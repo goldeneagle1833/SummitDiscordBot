@@ -135,47 +135,51 @@ async def on_member_join(member):
     channel = bot.get_channel(config.WELCOME_CHANNEL_ID)
     if channel:
         embed = discord.Embed(
-            title="👋 Welcome to Summit Discord!",
-            description=f"Welcome {member.mention}!",
+            title="Welcome to Sorcerers Summit!",
+            description=(
+                f"Hey {member.mention}, glad you're here. We run a ranked "
+                "community for Sorcery: Contested Realm. Here's how to jump in."
+            ),
             color=discord.Color.blue(),
         )
 
-        # Website
         embed.add_field(
-            name="🌐 Summit Website",
+            name="Find a game",
             value=(
-                "**[sorcererssummit.com](https://sorcererssummit.com)**\n"
-                "View leaderboards, match history, player stats, and more!"
+                "Go to <#1336912830867439676> and hit **Join Queue**. "
+                "Adding a deck link is optional.\n"
+                "Or challenge someone with `!challenge @user`. "
+                "`!lfg_help` has every command."
             ),
             inline=False,
         )
 
-        # Key Channels
         embed.add_field(
-            name="Key Channels",
+            name="Get your roles",
+            value="<#1319404888039489607>",
+            inline=False,
+        )
+
+        embed.add_field(
+            name="The website",
             value=(
-                "<#1336912830867439676> - Find games with the **Join Queue** button\n"
-                "<#1319404888039489607> - Get your roles via emoji reactions\n"
-                "<#1402265039951368273> - Fun & games / bot spam"
+                "**[sorcererssummit.com](https://sorcererssummit.com)** has the "
+                "leaderboard, your match history, the Meta Report and Top 8 decks. "
+                "Log in with Discord, Google or an email code."
             ),
             inline=False,
         )
 
-        # Bot Commands
         embed.add_field(
-            name="How to Find a Game",
+            name="Got a question?",
             value=(
-                "Head to <#1336912830867439676> and:\n"
-                "1️⃣ Click the **Join Queue** button\n"
-                "2️⃣ Enter your deck URL (optional)\n"
-                "3️⃣ Get matched with another player!\n\n"
-                "**Alternative:** Challenge someone directly with `!challenge @user`\n\n"
-                "Type `!lfg_help` for all commands"
+                (f"Mention {bot.user.mention}" if bot.user else "Mention Summit Bot")
+                + " and ask how anything works, or just ask in chat. "
+                "`!help` lists the commands."
             ),
             inline=False,
         )
 
-        # TTS Setup Guide
         embed.add_field(
             name="New to TTS?",
             value=(
@@ -184,8 +188,6 @@ async def on_member_join(member):
             ),
             inline=False,
         )
-
-        embed.set_footer(text="Questions? Ask in the server or check /help!")
 
         await channel.send(embed=embed)
 

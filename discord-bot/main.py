@@ -156,7 +156,11 @@ async def on_member_join(member):
 
         embed.add_field(
             name="Get your roles",
-            value="<#1319404888039489607>",
+            value=(
+                "Head to <#1319404888039489607> and pick the Avatars you play. "
+                "Each one opens that Avatar's own channel, where you can talk "
+                "decks with other players and see when someone's playing it live."
+            ),
             inline=False,
         )
 

@@ -25,6 +25,7 @@ from cogs.lfg.queue_definitions import queue_definition
 from cogs.lfg.state import lfg_queue, lfg_queue_lock
 from cogs.lfg.voice import NO_VOICE, VOICE, normalize_voice_preference, queue_has_voice_choice
 from repositories.voice_only_repo import set_voice_only, voice_only_ids
+from utils.player_ids import is_summit_player_number
 
 logger = logging.getLogger("discord_bot")
 
@@ -94,6 +95,8 @@ async def offer_no_voice_game(bot, queue_type, no_voice_player_id):
 
     label = _queue_label(queue_type)
     for user_id in voice_player_ids:
+        if is_summit_player_number(user_id):
+            continue  # a website-only player: no Discord DM to offer it in
         try:
             user = bot.get_user(user_id) or await bot.fetch_user(user_id)
             await user.send(

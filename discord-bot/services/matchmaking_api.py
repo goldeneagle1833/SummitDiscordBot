@@ -15,6 +15,7 @@ from cogs.lfg.queue import LIMITED_RUN_REQUIRED_MESSAGE, _process_queue_join, re
 from cogs.lfg.queue_definitions import enabled_queue_definitions, queue_definition, queue_is_enabled
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
+    NO_VOICE,
     VOICE_HOLD_SECONDS,
     VOICE_PREFERENCES,
     entry_voice_flexible,
@@ -39,6 +40,7 @@ from services.card_points_service import validate_deck_points
 from services.ranked_eligibility import ranked_block_message
 from services.precon_ladder import precon_choices
 from utils.player_ids import is_summit_player_number
+from utils.website_player import is_website_player, website_player
 from services.summit_result_reporting import record_sorcery_online_result, record_standalone_result
 from services import precon_service, precon_test_mode
 from repositories.elo_repo import get_pairing_by_id
@@ -90,6 +92,11 @@ async def _summit_member(bot, user_id):
     guild = bot.get_guild(config.GUILD_ID)
     if guild is None:
         raise web.HTTPServiceUnavailable(text="Summit guild is unavailable")
+    if is_summit_player_number(user_id):
+        # A website-only player (email or Google login, no Discord): they can
+        # queue through Play Sorcery Online without being in the Discord server.
+        # None (not a number the website handed out) reads as "not a member".
+        return guild, website_player(user_id)
     # Fast path: discord.py internal cache (instant)
     member = guild.get_member(user_id)
     if member is not None:
@@ -135,6 +142,7 @@ async def _status(bot, user_id):
         cog.clean_expired_lfg()
     _prune_results()
     elo_mode = active_event_mode()
+    website_account = is_website_player(member)
     async with lfg_queue_lock:
         joined = lfg_queue.get(user_id, {}).get("queues", {})
         queues = []
@@ -160,10 +168,14 @@ async def _status(bot, user_id):
                 "deck_mode": deck_mode,
                 # Every queue but Limited takes a voice / no_voice choice (voice is the default).
                 "voice_options": queue_has_voice_choice(queue_type),
-                "voice_choices": list(VOICE_PREFERENCES) if queue_has_voice_choice(queue_type) else [],
-                "default_voice": DEFAULT_VOICE,
+                # Voice rooms are on Discord: a website-only player can only pick no voice
+                "voice_choices": (
+                    ([NO_VOICE] if website_account else list(VOICE_PREFERENCES))
+                    if queue_has_voice_choice(queue_type) else []
+                ),
+                "default_voice": NO_VOICE if website_account else DEFAULT_VOICE,
                 # Joins may send voice_flexible: true ("also OK with the other choice").
-                "voice_flexible_supported": queue_has_voice_choice(queue_type),
+                "voice_flexible_supported": queue_has_voice_choice(queue_type) and not website_account,
                 "voice_hold_seconds": VOICE_HOLD_SECONDS if queue_has_voice_choice(queue_type) else 0,
             }
             # waiting_by_voice counts first choices, as before; waiting_willing counts
@@ -196,6 +208,8 @@ async def _status(bot, user_id):
         result = {key: value for key, value in result.items() if key != "expires_at"}
     return {
         "membership": "member",
+        # "website": an email/Google player with no Discord (no pings or DMs; PSO shows their match)
+        "account": "website" if website_account else "discord",
         "summit_invite_url": os.getenv("SUMMIT_DISCORD_INVITE", "https://discord.gg/sorcererssummit"),
         "voice_url": VOICE_URL,
         "elo_mode": elo_mode,
@@ -286,6 +300,10 @@ async def start_matchmaking_api(bot):
         if ban:
             raise web.HTTPForbidden(text=pairing_ban_message(ban))
         payload = await request.json()
+        if is_website_player(member):
+            # Optional name from Play Sorcery Online, used only when the website has none
+            sent_name = str(payload.get("display_name") or payload.get("displayName") or "").strip()
+            member = website_player(user_id, name=sent_name) or member
         queue_type = str(payload.get("queue_type", ""))
         definition = queue_definition(queue_type)
         if queue_type == "precon" and not queue_is_enabled("precon") and precon_service.test_mode_active():
@@ -351,7 +369,10 @@ async def start_matchmaking_api(bot):
             is_valid, message, _total, _budget = await validate_deck_points(deck_url)
             if not is_valid:
                 raise web.HTTPBadRequest(text=message)
-        if queue_has_voice_choice(queue_type):
+        if is_website_player(member) and queue_has_voice_choice(queue_type):
+            # Voice rooms are on Discord, so a player without Discord always plays no voice
+            voice, voice_flexible = NO_VOICE, False
+        if queue_has_voice_choice(queue_type) and not is_website_player(member):
             remember_voice_answers(user_id, voice, voice_flexible)
         interaction = WebsiteInteraction(bot, member, guild)
         await _process_queue_join(

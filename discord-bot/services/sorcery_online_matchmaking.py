@@ -12,6 +12,7 @@ from dotenv import dotenv_values
 
 from cogs.lfg.voice import NO_VOICE, VOICE
 from repositories.turn_order_repo import pick_first_player, save_chooser
+from utils.player_ids import is_summit_player_number
 
 
 logger = logging.getLogger("discord_bot")
@@ -105,11 +106,17 @@ def summit_matchmaking_api_key():
 
 
 def _provision_player(player):
+    player_id = str(player["discord_user_id"])
     entry = {
-        "discordUserId": str(player["discord_user_id"]),
+        "discordUserId": player_id,
         "displayName": player["display_name"],
         "deckUrl": player.get("deck_url") or None,
     }
+    if is_summit_player_number(player_id):
+        # A website-only player (no Discord): their Summit player number rides in
+        # discordUserId too, so seat links come back keyed the same way.
+        entry["summitUserId"] = player_id
+        entry["hasDiscord"] = False
     if player.get("precon"):
         # Precon queue: PSO loads the named precon ("lavamancer" / "frostmage")
         entry["precon"] = player["precon"]
@@ -165,10 +172,12 @@ async def provision_sorcery_online_match(
                     ) as response:
                         if response.status == 200:
                             data = await response.json()
+                            # A website-only player may come back under summitUserId
                             links = {
-                                int(player["discordUserId"]): player["gameUrl"]
+                                int(player.get("discordUserId") or player["summitUserId"]): player["gameUrl"]
                                 for player in data.get("players", [])
-                                if player.get("discordUserId") and player.get("gameUrl")
+                                if (player.get("discordUserId") or player.get("summitUserId"))
+                                and player.get("gameUrl")
                             }
                             if len(links) != 2:
                                 logger.warning(

@@ -467,7 +467,7 @@ class SlashCommandsCog(commands.Cog):
 
     @app_commands.command(
         name="ban",
-        description="🔧 [ADMIN] Block a player from the pairing service (opens a form)",
+        description="🔧 [ADMIN] Time a player out from Summit games (opens a form)",
     )
     @app_commands.describe(member="The player to block")
     @app_commands.default_permissions(administrator=True)
@@ -483,7 +483,7 @@ class SlashCommandsCog(commands.Cog):
         ban_cog = self.bot.get_cog("PairingBanCog")
         if not ban_cog:
             await interaction.response.send_message(
-                "Pairing bans are not available.", ephemeral=True
+                "Timeouts are not available.", ephemeral=True
             )
             return
         error = ban_cog.validate_target(interaction.user, member)
@@ -494,7 +494,7 @@ class SlashCommandsCog(commands.Cog):
 
     @app_commands.command(
         name="unban",
-        description="🔧 [ADMIN] Lift a player's pairing service block",
+        description="🔧 [ADMIN] Lift a player's Summit games timeout",
     )
     @app_commands.describe(member="The player to unblock")
     @app_commands.default_permissions(administrator=True)
@@ -509,7 +509,7 @@ class SlashCommandsCog(commands.Cog):
             return
         ban_cog = self.bot.get_cog("PairingBanCog")
         if not ban_cog:
-            await interaction.followup.send("Pairing bans are not available.", ephemeral=True)
+            await interaction.followup.send("Timeouts are not available.", ephemeral=True)
             return
         embed = await ban_cog.apply_unban(member, interaction.user)
         await interaction.followup.send(embed=embed, ephemeral=True)

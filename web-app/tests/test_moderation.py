@@ -125,6 +125,50 @@ class TestModerationRoute:
         assert admin_session.post(self.URL, json=self._body(action="pairing_block", duration="1y",
                                                             reason="no show")).status_code == 400
 
+    def _ban_row(self, match_db):
+        conn = sqlite3.connect(match_db)
+        try:
+            return conn.execute("SELECT duration_label, banned_at, expires_at FROM pairing_bans WHERE user_id = ?",
+                                (DISCORD_ID,)).fetchone()
+        except sqlite3.OperationalError:  # table not made yet = nothing stored
+            return None
+        finally:
+            conn.close()
+
+    def _hours(self, row):
+        from datetime import datetime
+        return (datetime.fromisoformat(row[2]) - datetime.fromisoformat(row[1])).total_seconds() / 3600
+
+    def test_pairing_block_for_one_week(self, admin_session, match_db):
+        _report(match_db)
+        resp = admin_session.post(self.URL, json=self._body(action="pairing_block", duration="1w",
+                                                            reason="Insults in game"))
+        assert resp.status_code == 200, resp.get_json()
+        row = self._ban_row(match_db)
+        assert row[0] == "1 week" and self._hours(row) == 168
+
+    def test_pairing_block_with_a_custom_length(self, admin_session, match_db):
+        _report(match_db)
+        resp = admin_session.post(self.URL, json=self._body(action="pairing_block", duration="custom",
+                                                            custom_hours=240, reason="Insults in game"))
+        assert resp.status_code == 200, resp.get_json()
+        row = self._ban_row(match_db)
+        assert row[0] == "10 days" and self._hours(row) == 240
+        [entry] = admin_session.get("/api/admin/player-reports").get_json()["entries"]
+        assert entry["moderation"]["duration_label"] == "10 days"
+
+    def test_custom_length_must_be_1_hour_to_365_days(self, admin_session, match_db):
+        for hours in (None, 0, -5, 8761, "abc"):
+            resp = admin_session.post(self.URL, json=self._body(action="pairing_block", duration="custom",
+                                                                custom_hours=hours, reason="no show"))
+            assert resp.status_code == 400, hours
+        assert self._ban_row(match_db) is None
+
+    def test_custom_labels(self):
+        from repositories.moderation_repo import custom_pairing_label
+        assert [custom_pairing_label(h) for h in (1, 36, 24, 120, 168, 336)] == [
+            "1 hour", "36 hours", "1 day", "5 days", "1 week", "2 weeks"]
+
 
 def _dm_ok(url, **kw):
     resp = MagicMock()
@@ -159,7 +203,7 @@ class TestReasonGoesToThePlayer:
         open_dm, message = _no_real_dms.call_args_list
         assert open_dm.kwargs["json"] == {"recipient_id": DISCORD_ID}
         embed = message.kwargs["json"]["embeds"][0]
-        assert "timed out" in embed["title"]
+        assert "muted" in embed["title"]
         assert {f["name"]: f["value"] for f in embed["fields"]}["Reason"] == "Spamming the LFG channel"
 
     def test_ban_dms_first_and_takes_the_dm_back_if_refused(self, admin_session, match_db, _no_real_dms):

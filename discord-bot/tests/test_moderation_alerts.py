@@ -108,7 +108,7 @@ async def test_each_new_report_and_block_is_dmed_once_with_buttons():
     assert report_embed.title.startswith("Player report #")
     assert "rude, toxic" in str(report_embed.fields).lower()
     labels = [getattr(c, "item", c).label for c in report_call.kwargs["view"].children]
-    assert labels == ["Timeout", "Ban", "Pairing Block", "Group chat", "Note", "Mod Tools"]
+    assert labels == ["Mute", "Ban", "Timeout", "Group chat", "Note", "Mod Tools"]
     assert block_call.kwargs["embed"].title == "Player blocked"
     assert "no show twice" in str(block_call.kwargs["embed"].fields)
 
@@ -200,7 +200,7 @@ async def test_strangers_cant_press_the_buttons():
 def test_timeout_form_has_a_duration_picker_defaulting_to_one_day():
     modal = ModerationReasonModal(action="timeout", target_id=REPORTED, target_name="Opponent",
                                   source_kind="report", source_ref="1", default_reason="x")
-    assert modal.title == "Time out Opponent"
+    assert modal.title == "Mute Opponent"
     assert [o.label for o in modal.duration.options] == ["1 hour", "1 day", "1 week", "28 days"]
     assert [o.default for o in modal.duration.options] == [False, True, False, False]
     assert modal.minutes == 1440
@@ -231,7 +231,7 @@ async def test_submitting_the_timeout_form_times_them_out_with_the_typed_reason(
     assert member.timeout.await_args.args[0].total_seconds() == 3600
     assert member.timeout.await_args.kwargs["reason"] == "Spamming the LFG channel (report #1, by Bruce)"
     embed = player.send.await_args.kwargs["embed"]
-    assert embed.title == "You've been timed out in Sorcerers Summit"
+    assert embed.title == "You've been muted in Sorcerers Summit"
     assert {f.name: f.value for f in embed.fields}["Reason"] == "Spamming the LFG channel"
     text = interaction.followup.send.await_args.args[0]
     assert "1 hour" in text and "DMed" in text
@@ -378,7 +378,7 @@ async def test_pairing_block_opens_the_ban_form_prefilled_without_naming_the_rep
     await button.callback(interaction)
 
     modal = interaction.response.send_modal.await_args.args[0]
-    assert modal.title == "Block from Pairing Service"
+    assert modal.title == "Timeout from Summit games"
     assert modal.reason.default.startswith("Reported after a match: was rude")
     assert "Reporter" not in modal.reason.default
 
@@ -406,6 +406,33 @@ async def test_submitting_the_form_blocks_and_logs_it():
     assert cog.apply_ban.await_args.kwargs["duration_key"] == "48h"
     [row] = get_actions_for_target(REPORTED)
     assert row["action"] == "pairing_block" and row["duration_label"] == "48 hours"
+    assert not interaction.followup.send.await_args.kwargs.get("ephemeral")
+
+
+@pytest.mark.asyncio
+async def test_alert_form_custom_length_is_logged_with_its_label():
+    from cogs.moderation_alerts import AlertPairingBlockModal
+
+    create_moderation_tables()
+    cog = MagicMock()
+    cog.apply_ban = AsyncMock(return_value=discord.Embed(title="Pairing ban applied"))
+    bot = MagicMock()
+    bot.get_cog.return_value = cog
+    target = MagicMock(id=REPORTED, global_name="Opponent")
+    admin = MagicMock(id=OWNER, global_name="Bruce")
+    modal = AlertPairingBlockModal.build(bot, target, admin, default_reason="Reported after a match",
+                                         source_kind="report", source_ref="1")
+    modal.custom_length._value = "2w"
+    with patch.object(type(modal.duration_select), "values", property(lambda self: ["custom"])):
+        interaction = MagicMock()
+        interaction.response.defer = AsyncMock()
+        interaction.followup.send = AsyncMock()
+        await modal.on_submit(interaction)
+
+    kwargs = cog.apply_ban.await_args.kwargs
+    assert kwargs["duration_key"] == "custom" and kwargs["custom_hours"] == 336
+    [row] = get_actions_for_target(REPORTED)
+    assert row["action"] == "pairing_block" and row["duration_label"] == "2 weeks"
 
 
 @pytest.mark.asyncio
@@ -433,7 +460,7 @@ async def test_website_pairing_blocks_are_followed_up_once():
 
     assert await cog.follow_up_web_pairing_blocks() == 1
     pairing_cog._remove_from_queue.assert_awaited_once_with(REPORTED)
-    assert "pairing service" in player.send.await_args.kwargs["embed"].title
+    assert "timed out from Summit games" in player.send.await_args.kwargs["embed"].title
     assert await cog.follow_up_web_pairing_blocks() == 0
 
 
@@ -847,7 +874,7 @@ async def test_website_summary_request_posts_summary_with_buttons_once():
     assert len(calls) == 1
     assert calls[0].kwargs["embed"].title.startswith("Player summary")
     labels = [getattr(c, "item", c).label for c in calls[0].kwargs["view"].children]
-    assert labels[:5] == ["Timeout", "Ban", "Pairing Block", "Group chat", "Note"]
+    assert labels[:5] == ["Mute", "Ban", "Timeout", "Group chat", "Note"]
     await cog.run_once()
     calls = [c for c in bot.mod_channel.send.await_args_list if c.args and "Mod Tools page" in c.args[0]]
     assert len(calls) == 1

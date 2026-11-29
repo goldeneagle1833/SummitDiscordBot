@@ -8,7 +8,8 @@ import logging
 
 from repositories.audit import AuditRepository
 from repositories.moderation_repo import (
-    PAIRING_BLOCK_DURATIONS, ModerationRepository, lift_pairing_block, set_pairing_block,
+    PAIRING_BLOCK_CUSTOM, PAIRING_BLOCK_DURATIONS, PAIRING_BLOCK_MAX_HOURS, ModerationRepository,
+    lift_pairing_block, set_pairing_block,
 )
 from services import discord_moderation as dm
 
@@ -21,7 +22,8 @@ UNDO_ACTIONS = ("remove_timeout", "unban", "lift_pairing_block")
 def run_moderation(data: dict, *, by_id, by_name, target_name: str, role: str = "admin"):
     """Do one moderation action. Returns (json_body, http_status).
 
-    ``data``: action, user_id, minutes (timeout), duration (pairing block),
+    ``data``: action, user_id, minutes (timeout), duration (pairing block: 24h/48h/72h/1w/lifetime,
+    or "custom" with custom_hours 1..8760),
     reason (required for timeout/ban/pairing block, 3+ characters; DMed to
     the player), source_kind ("block" | "report"), source_ref, confirm: true.
     Undo actions take an optional reason that is only kept in the log.
@@ -41,7 +43,7 @@ def run_moderation(data: dict, *, by_id, by_name, target_name: str, role: str = 
         try:
             minutes = int(data.get("minutes"))
         except (TypeError, ValueError):
-            return {"success": False, "error": "minutes is required for a timeout"}, 400
+            return {"success": False, "error": "minutes is required for a mute"}, 400
 
     if action in ACTIONS and (not reason or len(reason) < 3):
         return {"success": False, "error": "A reason is required; it is sent to the player"}, 400
@@ -59,11 +61,21 @@ def run_moderation(data: dict, *, by_id, by_name, target_name: str, role: str = 
     try:
         if action == "pairing_block":
             duration = data.get("duration")
-            if duration not in PAIRING_BLOCK_DURATIONS:
-                return {"success": False, "error": "Pick 24 hours, 48 hours, 72 hours or lifetime"}, 400
+            custom_hours = None
+            if duration == PAIRING_BLOCK_CUSTOM:
+                try:
+                    custom_hours = int(data.get("custom_hours"))
+                except (TypeError, ValueError):
+                    custom_hours = 0
+                if not 1 <= custom_hours <= PAIRING_BLOCK_MAX_HOURS:
+                    return {"success": False, "error": "A custom length must be 1 hour to 365 days"}, 400
+            elif duration not in PAIRING_BLOCK_DURATIONS:
+                return {"success": False,
+                        "error": "Pick 24 hours, 48 hours, 72 hours, 1 week, lifetime or a custom length"}, 400
             duration_label = set_pairing_block(
                 None, user_id=user_id, user_name=target_name,
                 by_id=by_id, by_name=who, reason=reason, duration_key=duration,
+                custom_hours=custom_hours,
             )
             bot_done = False  # the bot pulls them from the queue and DMs them
         elif action == "timeout":
@@ -85,7 +97,7 @@ def run_moderation(data: dict, *, by_id, by_name, target_name: str, role: str = 
             dm.unban_user(user_id, audit_reason)
         elif action == "lift_pairing_block":
             if not lift_pairing_block(None, user_id):
-                return {"success": False, "error": "They don't have a pairing block."}, 400
+                return {"success": False, "error": "They don't have a timeout."}, 400
             dm_sent = dm.send_dm(user_id, dm.lifted_dm_embed(action)) is not None
     except dm.ModerationError as e:
         return {"success": False, "error": str(e)}, 400

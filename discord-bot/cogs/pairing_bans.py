@@ -18,8 +18,11 @@ from discord.ext import commands
 import config
 from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users
 from utils.checks import is_bot_admin
+from repositories.pairing_bans_repo import custom_duration_label
 from utils.database import (
     BAN_DURATIONS,
+    CUSTOM_DURATION_KEY,
+    parse_custom_duration,
     format_time_remaining,
     get_active_pairing_bans,
     get_pairing_ban,
@@ -30,14 +33,16 @@ from utils.database import (
 
 logger = logging.getLogger("discord_bot")
 
-BAN_MODAL_TITLE = "Block from Pairing Service"
+BAN_MODAL_TITLE = "Timeout from Summit games"
 
 DURATION_DESCRIPTIONS = {
     "24h": "Blocked for one day",
     "48h": "Blocked for two days",
     "72h": "Blocked for three days",
+    "1w": "Blocked for one week",
     "lifetime": "Blocked until an admin lifts it",
 }
+CUSTOM_DESCRIPTION = "Type the length in the box below"
 
 
 def member_is_admin(member) -> bool:
@@ -62,16 +67,16 @@ def _display(user) -> str:
 def _ban_dm_embed(ban: dict) -> discord.Embed:
     """The DM a player receives when they are banned."""
     embed = discord.Embed(
-        title="You've been blocked from the Summit pairing service",
+        title="You've been timed out from Summit games",
         description=(
-            "An admin has blocked you from using the pairing service. While blocked "
-            "you can't join the LFG queue, use the website queue, send or accept "
+            "A moderator has timed you out from the Summit pairing service. Until it "
+            "ends you can't join the LFG queue, use the website queue, send or accept "
             "challenges, or issue ladder challenges."
         ),
         color=discord.Color.red(),
         timestamp=ban["banned_at"],
     )
-    embed.add_field(name="Time out", value=ban["duration_label"], inline=True)
+    embed.add_field(name="Length", value=ban["duration_label"], inline=True)
     if ban["expires_at"]:
         unix = int(ban["expires_at"].timestamp())
         embed.add_field(name="Lifts", value=f"<t:{unix}:f> (<t:{unix}:R>)", inline=True)
@@ -84,7 +89,7 @@ def _ban_dm_embed(ban: dict) -> discord.Embed:
 
 def _unban_dm_embed() -> discord.Embed:
     return discord.Embed(
-        title="Your pairing service block has been lifted",
+        title="Your Summit games timeout has been lifted",
         description="You can use the LFG queue, challenges and the website queue again.",
         color=discord.Color.green(),
         timestamp=datetime.datetime.now(datetime.timezone.utc),
@@ -113,12 +118,17 @@ def build_duration_select() -> discord.ui.Select:
                 description=DURATION_DESCRIPTIONS[key],
             )
             for key, (label, _hours) in BAN_DURATIONS.items()
+        ]
+        + [
+            discord.SelectOption(
+                label="Custom length", value=CUSTOM_DURATION_KEY, description=CUSTOM_DESCRIPTION
+            )
         ],
     )
 
 
 class PairingBanModal(discord.ui.Modal, title=BAN_MODAL_TITLE):
-    """Time out dropdown + reasoning. Discord supplies the Cancel and Submit buttons."""
+    """Length dropdown + reasoning. Discord supplies the Cancel and Submit buttons."""
 
     reason = discord.ui.TextInput(
         label="Reasoning",
@@ -129,34 +139,64 @@ class PairingBanModal(discord.ui.Modal, title=BAN_MODAL_TITLE):
         max_length=1000,
     )
 
+    custom_length = discord.ui.TextInput(
+        label="Custom length (if you picked Custom)",
+        style=discord.TextStyle.short,
+        placeholder="e.g. 5d, 36h, 2w (a plain number is days, up to 365 days)",
+        required=False,
+        max_length=20,
+    )
+
     def __init__(self, bot, target, admin):
         super().__init__(timeout=600)
         self.bot = bot
         self.target = target
         self.admin = admin
+        self.applied_label = None  # set once a ban is stored
         self.duration_select = build_duration_select()
-        # Dropdown first, reasoning underneath.
+        # Dropdown first, then the custom length box, reasoning underneath.
         self.remove_item(self.reason)
-        self.add_item(discord.ui.Label(text="Time out", component=self.duration_select))
+        self.remove_item(self.custom_length)
+        self.add_item(discord.ui.Label(text="Length", component=self.duration_select))
+        self.add_item(self.custom_length)
         self.add_item(self.reason)
 
+    def chosen_length(self):
+        """(duration_key, custom_hours, label) or (None, None, error message)."""
+        duration_key = self.duration_select.values[0] if self.duration_select.values else None
+        if duration_key == CUSTOM_DURATION_KEY:
+            hours = parse_custom_duration(self.custom_length.value)
+            if hours is None:
+                return None, None, (
+                    "Type a custom length like `5d`, `36h` or `2w` "
+                    "(1 hour up to 365 days). Nothing was changed."
+                )
+            return duration_key, hours, custom_duration_label(hours)
+        if duration_key not in BAN_DURATIONS:
+            return None, None, "Please pick a length."
+        return duration_key, None, BAN_DURATIONS[duration_key][0]
+
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        duration_key, custom_hours, label = self.chosen_length()
+        if duration_key is None:
+            await interaction.response.send_message(label, ephemeral=True)
+            return
         cog = self.bot.get_cog("PairingBanCog")
         if not cog:
-            await interaction.followup.send("Pairing bans are not available.", ephemeral=True)
+            await interaction.response.send_message("Timeouts are not available.", ephemeral=True)
             return
-        duration_key = self.duration_select.values[0] if self.duration_select.values else None
-        if duration_key not in BAN_DURATIONS:
-            await interaction.followup.send("Please pick a time out length.", ephemeral=True)
-            return
+        # Not ephemeral: everyone in the channel (e.g. the mod channel) sees
+        # that the block was applied, by whom and for how long.
+        await interaction.response.defer()
         embed = await cog.apply_ban(
             target=self.target,
             admin=self.admin,
             reason=self.reason.value.strip(),
             duration_key=duration_key,
+            custom_hours=custom_hours,
         )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        self.applied_label = label
+        await interaction.followup.send(embed=embed)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         logger.error(f"PairingBanModal error: {error}", exc_info=True)
@@ -189,14 +229,14 @@ class BanInitView(discord.ui.View):
         except (discord.HTTPException, AttributeError):
             pass
 
-    @discord.ui.button(label="🚫 Open Ban Form", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="🚫 Open Timeout Form", style=discord.ButtonStyle.danger)
     async def open_form_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(self.modal)
         await self._cleanup(interaction)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message("Ban cancelled.", ephemeral=True)
+        await interaction.response.send_message("Timeout cancelled.", ephemeral=True)
         await self._cleanup(interaction)
 
 
@@ -235,7 +275,9 @@ class PairingBanCog(commands.Cog):
                     logger.warning(f"Could not refresh LFG status after ban: {e}")
         return was_queued
 
-    async def apply_ban(self, target, admin, reason: str, duration_key: str) -> discord.Embed:
+    async def apply_ban(
+        self, target, admin, reason: str, duration_key: str, custom_hours: int | None = None
+    ) -> discord.Embed:
         """Store the ban, drop the player from the queue, DM them, log it. Returns the admin summary."""
         previous = get_pairing_ban(target.id)
         ban = set_pairing_ban(
@@ -245,6 +287,7 @@ class PairingBanCog(commands.Cog):
             duration_key,
             user_name=_display(target),
             banned_by_name=_display(admin),
+            custom_hours=custom_hours,
         )
         was_queued = await self._remove_from_queue(target.id)
         dm_sent = await _try_dm(target, _ban_dm_embed(ban))
@@ -280,12 +323,12 @@ class PairingBanCog(commands.Cog):
         )
 
         embed = discord.Embed(
-            title="Pairing ban applied" if not previous else "Pairing ban updated",
+            title="Timeout applied" if not previous else "Timeout updated",
             color=discord.Color.orange(),
             timestamp=ban["banned_at"],
         )
         embed.add_field(name="Player", value=f"{target.mention} ({_display(target)})", inline=False)
-        embed.add_field(name="Time out", value=ban["duration_label"], inline=True)
+        embed.add_field(name="Length", value=ban["duration_label"], inline=True)
         if ban["expires_at"]:
             unix = int(ban["expires_at"].timestamp())
             embed.add_field(name="Lifts", value=f"<t:{unix}:f> (<t:{unix}:R>)", inline=True)
@@ -297,15 +340,15 @@ class PairingBanCog(commands.Cog):
         if was_queued:
             notes.append("Removed them from the LFG queue.")
         embed.add_field(name="Notes", value="\n".join(notes), inline=False)
-        embed.set_footer(text=f"Banned by {_display(admin)} • use !unban to lift early")
+        embed.set_footer(text=f"Timed out by {_display(admin)} • use !unban to lift early")
         return embed
 
     async def apply_unban(self, target, admin) -> discord.Embed:
         removed = remove_pairing_ban(target.id)
         if not removed:
             return discord.Embed(
-                title="No active pairing ban",
-                description=f"{target.mention} isn't currently blocked from the pairing service.",
+                title="No active timeout",
+                description=f"{target.mention} isn't currently timed out from Summit games.",
                 color=discord.Color.greyple(),
             )
         dm_sent = await _try_dm(target, _unban_dm_embed())
@@ -329,8 +372,8 @@ class PairingBanCog(commands.Cog):
         logger.info(f"Pairing unban: {admin.id} unbanned {target.id}")
 
         embed = discord.Embed(
-            title="Pairing ban lifted",
-            description=f"{target.mention} can use the pairing service again.",
+            title="Timeout lifted",
+            description=f"{target.mention} can play Summit games again.",
             color=discord.Color.green(),
         )
         embed.add_field(name="Was", value=removed["duration_label"], inline=True)
@@ -340,9 +383,9 @@ class PairingBanCog(commands.Cog):
 
     def build_bans_embed(self) -> discord.Embed:
         bans = get_active_pairing_bans()
-        embed = discord.Embed(title="Active pairing bans", color=discord.Color.orange())
+        embed = discord.Embed(title="Active timeouts (Summit games)", color=discord.Color.orange())
         if not bans:
-            embed.description = "Nobody is currently blocked from the pairing service."
+            embed.description = "Nobody is currently timed out from Summit games."
             return embed
         lines = []
         for ban in bans[:25]:
@@ -357,7 +400,7 @@ class PairingBanCog(commands.Cog):
             )
         embed.description = "\n".join(lines)
         if len(bans) > 25:
-            embed.set_footer(text=f"Showing 25 of {len(bans)} bans")
+            embed.set_footer(text=f"Showing 25 of {len(bans)} timeouts")
         return embed
 
     # ── Prefix commands ───────────────────────────────────────────────
@@ -374,13 +417,13 @@ class PairingBanCog(commands.Cog):
         note = ""
         if existing:
             note = (
-                f"\n⚠️ {member.mention} already has a **{existing['duration_label']}** ban "
+                f"\n⚠️ {member.mention} already has a **{existing['duration_label']}** timeout "
                 f"({format_time_remaining(existing)} left). Submitting will replace it."
             )
         view = BanInitView(self.build_ban_modal(member, ctx.author))
         await ctx.send(
-            f"Click below to choose a time out and reasoning for blocking {member.mention} "
-            f"from the pairing service.{note}",
+            f"Click below to choose a length and reasoning for timing out {member.mention} "
+            f"from Summit games.{note}",
             view=view,
             delete_after=120,
         )

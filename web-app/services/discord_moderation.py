@@ -52,8 +52,8 @@ def _check(resp, action: str):
         raise ModerationError("They are not in the Summit Discord any more.")
     if resp.status_code == 403:
         raise ModerationError(
-            "Discord refused. The bot needs Moderate Members (timeout) or Ban Members, "
-            "and its role must be above theirs. Server admins can't be timed out."
+            "Discord refused. The bot needs Moderate Members (mute) or Ban Members, "
+            "and its role must be above theirs. Server admins can't be muted."
         )
     raise ModerationError(f"Discord returned {resp.status_code} for the {action}.")
 
@@ -140,7 +140,7 @@ def player_dm_embed(action: str, reason: str, minutes: int | None = None) -> dic
         until = datetime.now(timezone.utc) + timedelta(minutes=int(minutes or 0))
         unix = int(until.timestamp())
         embed = {
-            "title": f"You've been timed out in {SERVER_NAME}",
+            "title": f"You've been muted in {SERVER_NAME}",
             "description": "You can't chat, react or join voice in the server until it ends.",
             "color": 0xE67E22,
             "fields": [
@@ -158,10 +158,10 @@ def player_dm_embed(action: str, reason: str, minutes: int | None = None) -> dic
 def lifted_dm_embed(action: str) -> dict:
     """DM for a timeout or pairing block ended early by a moderator."""
     if action == "remove_timeout":
-        title = f"Your timeout in {SERVER_NAME} has been lifted"
+        title = f"Your mute in {SERVER_NAME} has been lifted"
         text = "You can chat, react and join voice again."
     else:
-        title = "Your pairing block has been lifted"
+        title = "Your Summit games timeout has been lifted"
         text = "You can join the LFG queue, the website queue and challenges again."
     return {"title": title, "description": text, "color": 0x2ECC71}
 

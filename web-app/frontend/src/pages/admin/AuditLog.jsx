@@ -62,7 +62,7 @@ export default function AuditLog() {
       <AdminCollapsible title="Admin Actions" subtitle="Perform administrative operations">
         <AdminActionsSection />
       </AdminCollapsible>
-      <AdminCollapsible title="Blocked Users" subtitle="All block records and player reports, with Timeout, Ban and Pairing Block">
+      <AdminCollapsible title="Blocked Users" subtitle="All block records and player reports, with Mute, Ban and Timeout">
         <div className="space-y-6">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-text-primary">Blocks</h3>

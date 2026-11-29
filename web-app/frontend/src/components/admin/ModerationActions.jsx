@@ -16,23 +16,42 @@ export const PAIRING_CHOICES = [
   { key: '24h', label: '24 hours' },
   { key: '48h', label: '48 hours' },
   { key: '72h', label: '72 hours' },
+  { key: '1w', label: '1 week' },
   { key: 'lifetime', label: 'Lifetime' },
+  { key: 'custom', label: 'Custom length' },
 ]
+const CUSTOM_UNITS = [
+  { hours: 1, label: 'hours' },
+  { hours: 24, label: 'days' },
+  { hours: 168, label: 'weeks' },
+]
+const MAX_CUSTOM_HOURS = 365 * 24
 
+// Hours for a custom length, or null when it is not 1 hour .. 365 days.
+export function customHours(amount, unitHours) {
+  const n = Number(amount)
+  if (!Number.isInteger(n) || n < 1) return null
+  const hours = n * unitHours
+  return hours <= MAX_CUSTOM_HOURS ? hours : null
+}
+
+// Wording: "Mute" is a Discord timeout (action 'timeout'); "Timeout" is a
+// pairing block from Summit games (action 'pairing_block'), matching PSO's
+// mod tools. Action keys stay the same.
 const TITLES = {
-  timeout: 'Time out', ban: 'Ban', pairing_block: 'Block from pairing',
-  remove_timeout: 'Remove the timeout for', unban: 'Unban', lift_pairing_block: 'Lift the pairing block for',
+  timeout: 'Mute', ban: 'Ban', pairing_block: 'Time out',
+  remove_timeout: 'Unmute', unban: 'Unban', lift_pairing_block: 'Lift the timeout for',
 }
 const CONFIRM = {
-  timeout: 'Confirm timeout', ban: 'Confirm ban', pairing_block: 'Confirm pairing block',
-  remove_timeout: 'Remove timeout', unban: 'Unban', lift_pairing_block: 'Lift pairing block',
+  timeout: 'Confirm mute', ban: 'Confirm ban', pairing_block: 'Confirm timeout',
+  remove_timeout: 'Unmute', unban: 'Unban', lift_pairing_block: 'Lift timeout',
 }
 const UNDO = ['remove_timeout', 'unban', 'lift_pairing_block']
 const BLURBS = {
   timeout: "They can't chat, react or join voice in the Summit Discord until it ends. The bot DMs them the reason.",
   ban: 'This bans them from the Summit Discord. The bot DMs them the reason first.',
-  pairing_block: "They can't join the LFG queue, the website queue or challenges until it ends. The bot DMs them the reason.",
-  remove_timeout: 'Their timeout ends now. The bot DMs them that it was lifted.',
+  pairing_block: "They can't play Summit games (LFG queue, website/PSO queue or challenges) until it ends. The bot DMs them the reason.",
+  remove_timeout: 'Their mute ends now. The bot DMs them that it was lifted.',
   unban: 'They can rejoin the Summit Discord with an invite link.',
   lift_pairing_block: 'They can queue again right away. The bot DMs them that it was lifted.',
 }
@@ -48,15 +67,15 @@ function formatDate(value) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-const UNDONE = { remove_timeout: 'Timeout removed', unban: 'Unbanned', lift_pairing_block: 'Pairing block lifted' }
+const UNDONE = { remove_timeout: 'Unmuted', unban: 'Unbanned', lift_pairing_block: 'Timeout lifted' }
 
 export function moderationSummary(m) {
   if (!m) return null
   const what = UNDONE[m.action] ?? (m.action === 'ban'
     ? 'Banned'
     : m.action === 'pairing_block'
-      ? `Pairing block ${m.duration_label ?? ''}`.trim()
-      : `Timed out ${durationLabel(m.duration_minutes)}`)
+      ? `Timed out ${m.duration_label ?? ''}`.trim()
+      : `Muted ${durationLabel(m.duration_minutes)}`)
   const who = m.by_name ? ` by ${m.by_name}` : ''
   const where = m.via === 'discord' ? ' (Discord)' : ''
   return `${what}${who}${where}, ${formatDate(m.created_at)}`
@@ -65,10 +84,15 @@ export function moderationSummary(m) {
 function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onConfirm, busy, error }) {
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES)
   const [duration, setDuration] = useState('24h')
+  const [customAmount, setCustomAmount] = useState('')
+  const [customUnit, setCustomUnit] = useState(24)
   const [reason, setReason] = useState(defaultReason ?? '')
   const isPairing = action === 'pairing_block'
+  const isCustom = isPairing && duration === 'custom'
+  const custom = isCustom ? customHours(customAmount, customUnit) : null
   const isUndo = UNDO.includes(action)
   const needsReason = !isUndo && reason.trim().length < 3
+  const needsLength = isCustom && custom === null
 
   return (
     <div
@@ -99,6 +123,38 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
               ))}
             </select>
           </label>
+        )}
+
+        {isCustom && (
+          <div className="space-y-1">
+            <span className="text-xs text-text-muted">Custom length (1 hour up to 365 days)</span>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                min="1"
+                step="1"
+                value={customAmount}
+                onChange={e => setCustomAmount(e.target.value)}
+                aria-label="Custom length amount"
+                placeholder="e.g. 10"
+                className="w-24 bg-bg-elevated border border-border rounded px-2 py-1.5 text-sm text-text-primary"
+              />
+              <select
+                value={customUnit}
+                onChange={e => setCustomUnit(Number(e.target.value))}
+                aria-label="Custom length unit"
+                className="flex-1 bg-bg-elevated border border-border rounded px-2 py-1.5 text-sm text-text-primary"
+              >
+                {CUSTOM_UNITS.map(u => (
+                  <option key={u.hours} value={u.hours}>{u.label}</option>
+                ))}
+              </select>
+            </div>
+            {customAmount !== '' && custom === null && (
+              <p className="text-xs text-accent-red">Pick 1 hour up to 365 days.</p>
+            )}
+          </div>
         )}
 
         {action === 'timeout' && (
@@ -144,9 +200,10 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
             onClick={() => onConfirm({
               minutes: action === 'timeout' ? minutes : undefined,
               duration: isPairing ? duration : undefined,
+              customHours: isCustom ? custom : undefined,
               reason: isUndo ? undefined : reason,
             })}
-            disabled={busy || needsReason}
+            disabled={busy || needsReason || needsLength}
             className={`px-3 py-1.5 text-sm rounded text-white hover:opacity-90 disabled:opacity-50 ${isUndo ? 'bg-brand-blue' : 'bg-accent-red'}`}
           >
             {busy ? 'Working...' : CONFIRM[action]}
@@ -158,7 +215,7 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
 }
 
 /**
- * Timeout / Ban (Discord) and Pairing Block (!ban) buttons for a blocked or
+ * Mute / Ban (Discord) and Timeout (pairing block, !ban) buttons for a blocked or
  * reported player, each with a confirm dialog and a reason box. The reason is
  * DMed to the player, so it starts from ``playerReason``, which never names
  * who reported or blocked them. Shows the last action taken (from the website
@@ -186,7 +243,7 @@ export default function ModerationActions({
 
   const close = () => { setPending(null); setError(null) }
 
-  const confirm = ({ minutes, duration, reason }) => {
+  const confirm = ({ minutes, duration, customHours: custom_hours, reason }) => {
     setBusy(true)
     setError(null)
     setDmNote(null)
@@ -195,6 +252,7 @@ export default function ModerationActions({
       user_id: userId,
       minutes,
       duration,
+      custom_hours,
       reason,
       source_kind: sourceKind,
       source_ref: sourceRef,
@@ -222,7 +280,7 @@ export default function ModerationActions({
             onClick={() => setPending('timeout')}
             className="px-2 py-1 text-xs border border-border rounded hover:bg-bg-elevated text-text-primary"
           >
-            Timeout
+            Mute
           </button>
           <button
             onClick={() => setPending('ban')}
@@ -234,16 +292,16 @@ export default function ModerationActions({
             onClick={() => setPending('pairing_block')}
             className="px-2 py-1 text-xs border border-border rounded hover:bg-bg-elevated text-text-primary whitespace-nowrap"
           >
-            Pairing Block
+            Timeout
           </button>
           {live?.timed_out_until && (
-            <button onClick={() => setPending('remove_timeout')} className={undoCls}>Remove timeout</button>
+            <button onClick={() => setPending('remove_timeout')} className={undoCls}>Unmute</button>
           )}
           {live?.banned && (
             <button onClick={() => setPending('unban')} className={undoCls}>Unban</button>
           )}
           {live?.pairing_block && (
-            <button onClick={() => setPending('lift_pairing_block')} className={undoCls}>Lift pairing block</button>
+            <button onClick={() => setPending('lift_pairing_block')} className={undoCls}>Lift timeout</button>
           )}
         </div>
       ) : (

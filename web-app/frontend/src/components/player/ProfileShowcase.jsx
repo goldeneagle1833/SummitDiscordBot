@@ -156,11 +156,6 @@ function SplitCards({ favorite, least }) {
         )}
         <div className="absolute inset-0 bg-gradient-to-l from-black/80 to-black/30" />
       </div>
-      {/* The slash between the two */}
-      <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100">
-        <line x1="60" y1="0" x2="40" y2="100" stroke="rgba(0,0,0,0.6)" strokeWidth="6" vectorEffect="non-scaling-stroke" />
-        <line x1="60" y1="0" x2="40" y2="100" stroke="#ffd700" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-      </svg>
       <HalfCard card={favorite} label={SPLIT_LABELS.favorite} accent="text-gray-300" align="left" />
       <HalfCard card={least} label={SPLIT_LABELS.least} accent="text-red-300" align="right" />
     </div>

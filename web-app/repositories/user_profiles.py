@@ -723,15 +723,18 @@ class UserProfileRepository:
     def all_profile_looks(self) -> dict:
         """{bare id: row} with each player's picture fields and showcase, for leaderboard pictures.
 
-        Rows are dicts with user_id, provider, avatar, profile_picture and
-        profile_showcase (raw). The Discord row wins over a Google one.
+        Rows are dicts with user_id, provider, avatar, profile_picture,
+        profile_showcase (raw) and the featured deck columns. The Discord row
+        wins over a Google one.
         """
         conn = self._get_connection()
         conn.row_factory = sqlite3.Row
         try:
             rows = conn.execute(
-                "SELECT user_id, provider, avatar, profile_picture, profile_showcase FROM user_profiles"
+                "SELECT user_id, provider, avatar, profile_picture, profile_showcase,"
+                " featured_deck_url, featured_deck_json, featured_deck_source FROM user_profiles"
                 " WHERE avatar IS NOT NULL OR profile_picture IS NOT NULL OR profile_showcase IS NOT NULL"
+                " OR featured_deck_json IS NOT NULL"
                 " ORDER BY CASE WHEN user_id LIKE 'google_%' THEN 1 ELSE 0 END"
             ).fetchall()
         except sqlite3.OperationalError:

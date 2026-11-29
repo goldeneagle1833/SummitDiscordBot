@@ -4,7 +4,10 @@ import { ELEMENT_FOIL_CLASS, pictureRingStyle } from '@/components/player/elemen
 
 /**
  * Small profile pictures for the leaderboards, ringed in the player's
- * favorite elements like the profile page (no ring when they picked none).
+ * favorite elements like the profile page (with no pick: their featured deck,
+ * else what they played most in their last 5 games; no ring when neither).
+ * ``avatar`` (avatar leaderboard rows) uses what they played most in their
+ * last 5 games with that avatar, when any of those had a deck.
  * Every player's picture and elements come in one request, shared by all rows.
  */
 let looksCache = null
@@ -56,17 +59,18 @@ function initials(name) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase()
 }
 
-export default function RingedPicture({ playerId, name, className = 'w-9 h-9' }) {
+export default function RingedPicture({ playerId, name, avatar = null, className = 'w-9 h-9' }) {
   const look = useProfileLook(playerId)
   const [failed, setFailed] = useState(false)
   const src = look?.picture
   useEffect(() => setFailed(false), [src])
-  // A ring only for players who picked elements; others just get their picture
-  const ring = pictureRingStyle(look?.elements)
+  // A ring only for players with elements; others just get their picture
+  const elements = (avatar && look?.avatars?.[String(avatar).trim().toLowerCase()]) || look?.elements
+  const ring = pictureRingStyle(elements)
   return (
     <span
       data-testid="ringed-picture"
-      data-elements={(look?.elements || []).join(' ') || undefined}
+      data-elements={(elements || []).join(' ') || undefined}
       className={`${className} shrink-0 inline-flex rounded-full ${ring ? `p-[3px] ${ELEMENT_FOIL_CLASS}` : ''}`}
       style={ring}
     >

@@ -1,5 +1,6 @@
 """Profile showcase: the player's short bio, favorite card and rival."""
 
+import json
 import sqlite3
 
 import pytest
@@ -33,7 +34,8 @@ def _login(client, user_id):
         sess["user_id"] = user_id
 
 
-EMPTY = {"bio": None, "favorite_card": None, "least_favorite_card": None, "rival": None, "elements": []}
+EMPTY = {"bio": None, "favorite_card": None, "least_favorite_card": None, "rival": None, "elements": [],
+         "ring_elements": []}
 
 
 def test_nothing_shows_until_the_player_fills_it_in(client, profile):
@@ -54,6 +56,7 @@ def test_owner_fills_every_box_and_visitors_see_them(client, profile):
         "least_favorite_card": None,
         "rival": None,
         "elements": [],
+        "ring_elements": [],
     }
 
 
@@ -206,3 +209,86 @@ def test_profile_looks_list_pictures_and_elements_for_leaderboards(client, match
         "elements": ["Earth", "Water"],
     }
     assert "300" not in looks  # no picture, no elements
+
+
+def _deck_dict(*elements, avatar="Sparkmage"):
+    return {
+        "avatar": [{"name": avatar, "type": "Avatar"}],
+        "spellbook": [{"name": f"Card {e}", "elements": e} for e in elements],
+    }
+
+
+def _deck(*elements, avatar="Sparkmage"):
+    return json.dumps(_deck_dict(*elements, avatar=avatar))
+
+
+def _deck_game(conn, ts, winner, loser, winner_deck, loser_deck="{}"):
+    conn.execute(
+        "INSERT INTO match_records (winner_id, losser_id, winner_display_name, losser_display_name,"
+        " timestamp, json_deck_data_winner, json_deck_data_loser) VALUES (?, ?, 'W', 'L', ?, ?, ?)",
+        (winner, loser, ts, winner_deck, loser_deck),
+    )
+
+
+def test_no_pick_rings_with_what_they_played_most_in_last_five_games(client, match_db, profile):
+    conn = sqlite3.connect(str(match_db))
+    # Older games (6th and 7th newest) are past the last five and don't count
+    _deck_game(conn, "2026-11-01 10:00:00", "100", "900", _deck("Air"))
+    _deck_game(conn, "2026-11-02 10:00:00", "100", "900", _deck("Air"))
+    _deck_game(conn, "2026-11-20 10:00:00", "100", "900", _deck("Fire", "Water"))
+    _deck_game(conn, "2026-11-21 10:00:00", "900", "100", "{}", _deck("Water", "Fire"))  # a loss counts too
+    _deck_game(conn, "2026-11-22 10:00:00", "100", "900", _deck("Earth"))
+    _deck_game(conn, "2026-11-23 10:00:00", "100", "900", _deck("Fire", "Water"))
+    _deck_game(conn, "2026-11-24 10:00:00", "100", "900", _deck("Earth"))
+    conn.commit()
+    conn.close()
+
+    body = client.get("/api/player/100/showcase").get_json()
+    assert body["elements"] == [] and body["ring_elements"] == ["Fire", "Water"]
+    looks = client.get("/api/profile-looks").get_json()["looks"]
+    assert looks["100"]["elements"] == ["Fire", "Water"]
+    assert "900" not in looks  # its games have no deck saved
+
+    # A pick always wins over the recent decks
+    _login(client, "100")
+    client.put("/api/player/100/showcase", json={"elements": ["Air"]})
+    from services import recent_elements
+    recent_elements.clear_cache()
+    assert client.get("/api/profile-looks").get_json()["looks"]["100"]["elements"] == ["Air"]
+
+
+def test_most_played_tie_goes_to_newest_deck_game():
+    from services.recent_elements import most_played
+    assert most_played([["Earth"], ["Fire"], ["Fire"], ["Earth"], []]) == ["Earth"]
+    assert most_played([[], []]) == []
+
+
+def test_featured_deck_comes_before_recent_games(client, match_db, profile):
+    from repositories.user_profiles import UserProfileRepository
+    conn = sqlite3.connect(str(match_db))
+    _deck_game(conn, "2026-11-20 10:00:00", "100", "900", _deck("Fire"))
+    conn.commit()
+    conn.close()
+    UserProfileRepository(match_db).set_featured_deck(
+        "100", "https://curiosa.io/decks/abc", _deck_dict("Earth", "Air"), auto_update=False)
+
+    assert client.get("/api/player/100/showcase").get_json()["ring_elements"] == ["Air", "Earth"]
+    assert client.get("/api/profile-looks").get_json()["looks"]["100"]["elements"] == ["Air", "Earth"]
+    _login(client, "100")
+    body = client.put("/api/player/100/showcase", json={"elements": ["Water"]}).get_json()
+    assert body["ring_elements"] == ["Water"]  # their own pick comes first
+
+
+def test_avatar_rows_use_their_games_with_that_avatar(client, match_db):
+    conn = sqlite3.connect(str(match_db))
+    for i in range(6):  # six newer Seer games push the Sparkmage ones out of the last five overall
+        _deck_game(conn, f"2026-11-2{i} 10:00:00", "100", "900", _deck("Water", avatar="Seer"))
+    _deck_game(conn, "2026-11-01 10:00:00", "100", "900", _deck("Fire", avatar="Sparkmage"))
+    _deck_game(conn, "2026-11-02 10:00:00", "100", "900", _deck("Fire", avatar="Sparkmage"))
+    conn.execute("UPDATE match_records SET winner_avatar = CASE WHEN json_deck_data_winner LIKE '%Seer%'"
+                 " THEN 'Seer' ELSE 'Sparkmage' END")
+    conn.commit()
+    conn.close()
+    look = client.get("/api/profile-looks").get_json()["looks"]["100"]
+    assert look["elements"] == ["Water"]
+    assert look["avatars"] == {"seer": ["Water"], "sparkmage": ["Fire"]}

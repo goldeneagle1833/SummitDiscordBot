@@ -39,6 +39,7 @@ from services.avatar_elo import (
     get_player_lifetime_avatar_elo,
 )
 from services import provisional
+from services import recent_elements as recent_elements_service
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
 from services.summit_player_numbers import account_id, bot_player_id
 
@@ -3469,13 +3470,22 @@ def get_profile_looks():
 
     {"looks": {bare id: {"picture": url | null, "elements": [...]}}}. Only
     players with a picture or elements are listed. Both are already public
-    on their profiles.
+    on their profiles. A player who picked no elements gets their featured
+    deck's elements, else the combination they played most in their last five
+    games; "avatars" ({avatar lower case: elements}) colors avatar leaderboard
+    rows by their last five games with that avatar (services/recent_elements).
     """
     try:
         rows = UserProfileRepository().all_profile_looks()
     except Exception as e:
         logger.warning("Could not load profile looks: %s", e)
         rows = {}
+    try:
+        recent = recent_elements_service.all_recent_elements()
+        recent_avatars = recent_elements_service.all_recent_avatar_elements()
+    except Exception as e:
+        logger.warning("Could not load recent elements: %s", e)
+        recent, recent_avatars = {}, {}
     looks = {}
     for bare, row in rows.items():
         picture = picture_url(row.get("profile_picture"))
@@ -3489,9 +3499,15 @@ def get_profile_looks():
         except (json.JSONDecodeError, TypeError):
             showcase = {}
         raw = showcase.get("elements") if isinstance(showcase, dict) else None
-        elements = [e for e in SHOWCASE_ELEMENTS if isinstance(raw, list) and e in raw]
+        picked = [e for e in SHOWCASE_ELEMENTS if isinstance(raw, list) and e in raw]
+        elements = recent_elements_service.ring_elements(picked, _manual_featured_deck(row), recent.get(bare))
         if picture or elements:
             looks[bare] = {"picture": picture, "elements": elements}
+    for bare, elements in recent.items():
+        looks.setdefault(bare, {"picture": None, "elements": list(elements)})
+    # Avatar leaderboard rows: what they played most with that avatar lately
+    for bare, by_avatar in recent_avatars.items():
+        looks.setdefault(bare, {"picture": None, "elements": []})["avatars"] = by_avatar
     resp = jsonify({"success": True, "looks": looks})
     resp.headers["Cache-Control"] = "private, max-age=300"
     return resp
@@ -3824,11 +3840,37 @@ def _showcase_elements(raw):
     return [e for e in SHOWCASE_ELEMENTS if e.lower() in picked], None
 
 
+def _manual_featured_deck(row):
+    """The featured deck the player chose (a dict), from a profile row, or None."""
+    if (row.get("featured_deck_source") or "manual") != "manual" or not row.get("featured_deck_url"):
+        return None
+    try:
+        deck = json.loads(row.get("featured_deck_json") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return deck if isinstance(deck, dict) else None
+
+
+def _ring_elements_for(player_id, picked):
+    picked = [e for e in SHOWCASE_ELEMENTS if isinstance(picked, list) and e in picked]
+    if picked:
+        return picked
+    try:
+        featured = UserProfileRepository().get_featured_deck(player_id)
+        deck = featured["deck"] if featured and featured["source"] == "manual" and featured["url"] else None
+        return recent_elements_service.ring_elements([], deck, recent_elements_service.recent_elements(player_id))
+    except Exception as e:
+        logger.warning("Could not work out ring elements for %s: %s", player_id, e)
+        return []
+
+
 def _showcase_payload(player_id, showcase):
     elements = showcase.get("elements")
     return {
         "bio": showcase.get("bio") or None,
         "elements": [e for e in SHOWCASE_ELEMENTS if isinstance(elements, list) and e in elements],
+        # The ring's colors: the pick, else the featured deck's, else the last five games'
+        "ring_elements": _ring_elements_for(player_id, elements),
         **{field: _showcase_card_payload(showcase.get(field)) for field in SHOWCASE_CARD_FIELDS},
         "rival": _rival_payload(player_id, showcase.get("rival")),
     }

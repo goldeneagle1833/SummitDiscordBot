@@ -261,7 +261,9 @@ export default function ShowcaseModal({ playerId, current, focus = 'bio', onClos
           <span className="block text-xs text-text-muted mb-1">Favorite elements (profile theme)</span>
           <ElementPicker value={elements} onChange={setElements} />
           <p className="text-xs text-text-muted mt-1">
-            Your profile takes on their colors. Pick one or more, or none for the normal look.
+            Your picture ring takes on their colors. Pick one or more, or none to let the ring
+            follow your featured deck, else what you played most in your last 5 games
+            {!current?.elements?.length && current?.ring_elements?.length ? ` (now ${current.ring_elements.join(' + ')})` : ''}.
           </p>
         </div>
 

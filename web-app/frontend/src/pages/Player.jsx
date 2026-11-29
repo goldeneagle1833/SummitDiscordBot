@@ -261,8 +261,10 @@ export default function Player() {
   }
 
   const hiddenSections = !data.is_owner && Object.values(vis).some((v) => !v)
-  // Favorite elements color the picture ring; none picked = the gold ring
-  const elements = showcase?.elements || []
+  // Favorite elements color the picture ring. None picked = the featured deck's
+  // elements, else what they played most in their last five games, else gold.
+  const pickedElements = showcase?.elements || []
+  const elements = pickedElements.length ? pickedElements : (showcase?.ring_elements || [])
 
   return (
     <div className="space-y-6">
@@ -307,13 +309,15 @@ export default function Player() {
           <ProfileBio bio={showcase.bio} isOwner={Boolean(data.is_owner)} onEdit={() => setShowcaseFocus('bio')} />
         )}
         elements={elements}
-        themePrompt={showcase && data.is_owner && !elements.length && (
+        themePrompt={showcase && data.is_owner && !pickedElements.length && (
           <button
             type="button"
             onClick={() => setShowcaseFocus('elements')}
             className="self-start text-sm text-text-muted hover:text-secondary underline decoration-dotted underline-offset-4"
           >
-            + Theme your profile with your elements
+            {elements.length
+              ? '+ Pick your elements (your ring follows your decks for now)'
+              : '+ Theme your profile with your elements'}
           </button>
         )}
         featured={(

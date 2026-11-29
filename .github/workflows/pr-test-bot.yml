@@ -8,23 +8,30 @@ on:
       - 'discord-bot/**'
       - '.github/workflows/pr-test-bot.yml'
 
+# Cancel an older run of this PR when a newer push arrives.
+concurrency:
+  group: pr-test-bot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout PR branch
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.10'
+          cache: 'pip'
+          cache-dependency-path: discord-bot/requirements.txt
 
       - name: Install dependencies
         run: |
           cd discord-bot
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest-xdist
 
       - name: Run pytest
         env:
@@ -32,7 +39,7 @@ jobs:
         run: |
           cd discord-bot
           cp config.example.py config.py
-          python -m pytest tests/ -v
+          python -m pytest tests/ -n auto -q --durations=10
         continue-on-error: false
 
       - name: Syntax check all Python files

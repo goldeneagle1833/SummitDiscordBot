@@ -16,8 +16,8 @@ Summit Discord Bot is a community bot for "Sorcery: Contested Realm" card game. 
 pip install -r discord-bot/requirements.txt
 python discord-bot/main.py
 
-# Run tests (185+ tests)
-cd discord-bot && pytest tests/ -v
+# Run tests (1,100+ tests; -n auto runs them in parallel, needs pytest-xdist)
+cd discord-bot && pytest tests/ -n auto -q
 ```
 
 ### Web App — Flask API
@@ -26,8 +26,8 @@ pip install -r web-app/requirements.txt
 cd web-app && python app.py        # Development (port 5000)
 gunicorn -c gunicorn_config.py     # Production
 
-# Run backend tests (73+ tests)
-cd web-app && pytest tests/ -v
+# Run backend tests (2,200+ tests; pip install pytest pytest-xdist)
+cd web-app && pytest tests/ -n auto -q
 ```
 
 ### Web App — React Frontend

@@ -15,6 +15,45 @@ from datetime import datetime, timedelta
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# The bot code opens its databases by relative name ("match_records.db"),
+# and some modules create them as soon as they are imported. Run the tests
+# from a scratch folder so a test run never touches real databases in
+# discord-bot/, and so parallel workers (pytest -n) each get their own copy.
+# A memory-backed folder is used when the machine has one.
+import shutil
+import tempfile
+
+_FAST_TMP = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
+_scratch = {}
+
+
+def _enter_scratch_folder():
+    if not _scratch:
+        _scratch["start"] = os.getcwd()
+        _scratch["dir"] = tempfile.mkdtemp(prefix="summit_bot_tests_", dir=_FAST_TMP)
+        os.chdir(_scratch["dir"])
+
+
+# A parallel worker switches right away. A normal run switches just before
+# collecting (pytest finds "tests/" from where it was started either way).
+# The parallel run's main process never imports the tests, so it stays put.
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    _enter_scratch_folder()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    if not hasattr(session.config, "workerinput") and session.config.getoption("numprocesses", None):
+        return  # parallel run's main process: workers do the collecting
+    _enter_scratch_folder()
+
+
+def pytest_unconfigure(config):
+    if _scratch:
+        os.chdir(_scratch["start"])
+        shutil.rmtree(_scratch["dir"], ignore_errors=True)
+        _scratch.clear()
+
 import repositories.elo_repo as elo_repo
 
 from utils.database import create_db

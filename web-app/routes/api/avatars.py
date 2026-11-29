@@ -10,10 +10,14 @@ import threading
 from collections import Counter
 from urllib.parse import unquote
 
-from flask import Blueprint, jsonify, request
+import functools
+import re
+
+from flask import Blueprint, current_app, jsonify, request
 
 from repositories.card_catalog import CardCatalogRepository
-from services.data_release import released_connection
+from services.data_release import cutoff_timestamp, released_connection
+from services.shared_stats_cache import SharedStatsCache, StatsBuilding
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
 from services import provisional
 from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS, AVATAR_IMAGES_DIR
@@ -777,7 +781,59 @@ def _pick_top_player(players, min_games=TOP_PLAYER_MIN_GAMES, strict=False):
     )
 
 
+# The public Avatars page only shows released batches (new data on the 1st
+# and 15th), but its stats were worked out again on every visit (4-6 s each).
+# Finished responses are saved per release and filter, shared by all workers,
+# and refreshed every 30 minutes so fixes to old games (disputes, removed
+# matches) still show up the same day.
+_page_cache = SharedStatsCache("avatars-page", version=1, ttl=30 * 60)
+_CACHE_ARGS = {
+    "event": re.compile(r"^(all|current|season_\d{1,6}|\d{1,12})$"),
+    "source": re.compile(r"^[\w-]{1,40}$"),
+}
+
+
+def _released_page_cache(view):
+    """Serve a saved copy of a released-data endpoint's JSON response.
+
+    Only requests whose query args are all known and well formed are saved
+    (so junk URLs can't fill the cache); anything else runs the view as before.
+    Empty or failed responses are never saved.
+    """
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        params = request.args.to_dict()
+        if any(k not in _CACHE_ARGS or not _CACHE_ARGS[k].match(v) for k, v in params.items()):
+            return view(*args, **kwargs)
+        app = current_app._get_current_object()
+        url = request.full_path
+        built = {}
+
+        def build():
+            with app.test_request_context(url):
+                resp = view(*args, **kwargs)
+            if getattr(resp, "status_code", 200) != 200:
+                return None
+            data = resp.get_json(silent=True)
+            built["data"] = data
+            return data if data else None  # keep [] / {} uncached
+
+        key = (view.__name__, tuple(sorted(params.items())), cutoff_timestamp())
+        try:
+            data = _page_cache.get(key, build)
+        except StatsBuilding:
+            return view(*args, **kwargs)
+        if data is None:
+            if "data" in built:
+                return jsonify(built["data"])
+            return view(*args, **kwargs)
+        return jsonify(data)
+
+    return wrapper
+
+
 @avatars_bp.route("/avatars")
+@_released_page_cache
 def get_all_avatars():
     """API endpoint for global avatar stats from all matches with deck data.
 
@@ -1925,6 +1981,7 @@ def get_avatar_elo_matrix(avatar_name):
 
 
 @avatars_bp.route("/avatars/elo-breakdown")
+@_released_page_cache
 def get_avatars_elo_breakdown():
     """Cross-avatar win rate breakdown by ELO bracket.
 
@@ -2381,6 +2438,7 @@ def get_avatar_deck_composition(avatar_name):
 
 
 @avatars_bp.route("/avatars/play-draw-stats")
+@_released_page_cache
 def get_play_draw_stats():
     """API endpoint for on-the-play vs on-the-draw win rates.
 
@@ -2723,6 +2781,7 @@ def list_all_avatars():
 
 
 @avatars_bp.route("/avatars/elo-bracket-matrix")
+@_released_page_cache
 def get_elo_bracket_matrix():
     """Win rate matrix: player ELO bracket vs opponent ELO bracket.
 

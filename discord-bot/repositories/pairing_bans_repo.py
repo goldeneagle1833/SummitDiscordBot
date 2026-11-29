@@ -2,7 +2,8 @@
 
 A pairing ban blocks a player from every way into the pairing service:
 the LFG queue buttons, the website queue, ``!challenge`` and ladder
-challenges. Bans are timed (24/48/72 hours) or lifetime (no expiry).
+challenges. Bans are timed (24/48/72 hours, 1 week, or a custom length a
+moderator types) or lifetime (no expiry).
 """
 
 import datetime
@@ -19,8 +20,54 @@ BAN_DURATIONS = {
     "24h": ("24 hours", 24),
     "48h": ("48 hours", 48),
     "72h": ("72 hours", 72),
+    "1w": ("1 week", 168),
     "lifetime": ("Lifetime", None),
 }
+
+# Dropdown value for "type your own length" (not in BAN_DURATIONS: it has no
+# fixed hours). The length comes from parse_custom_duration().
+CUSTOM_DURATION_KEY = "custom"
+MAX_CUSTOM_HOURS = 365 * 24
+
+_UNIT_HOURS = {
+    "h": 1, "hr": 1, "hrs": 1, "hour": 1, "hours": 1,
+    "d": 24, "day": 24, "days": 24,
+    "w": 168, "wk": 168, "wks": 168, "week": 168, "weeks": 168,
+}
+
+
+def parse_custom_duration(text: str | None) -> int | None:
+    """Hours from a typed length like "5d", "36h", "2 weeks" or "10" (days).
+
+    A bare number means days. Returns None when it can't be read or is
+    outside 1 hour .. 365 days.
+    """
+    import re
+
+    if not text:
+        return None
+    m = re.fullmatch(r"\s*(\d{1,4})\s*([a-zA-Z]*)\s*", str(text))
+    if not m:
+        return None
+    amount = int(m.group(1))
+    unit = m.group(2).lower() or "d"
+    if unit not in _UNIT_HOURS:
+        return None
+    hours = amount * _UNIT_HOURS[unit]
+    if hours < 1 or hours > MAX_CUSTOM_HOURS:
+        return None
+    return hours
+
+
+def custom_duration_label(hours: int) -> str:
+    """"2 weeks", "5 days", "36 hours" for a custom length."""
+    def plural(n, word):
+        return f"{n} {word}" if n == 1 else f"{n} {word}s"
+    if hours % 168 == 0:
+        return plural(hours // 168, "week")
+    if hours % 24 == 0:
+        return plural(hours // 24, "day")
+    return plural(hours, "hour")
 
 
 @contextmanager
@@ -92,14 +139,22 @@ def set_pairing_ban(
     duration_key: str,
     user_name: str | None = None,
     banned_by_name: str | None = None,
+    custom_hours: int | None = None,
 ) -> dict:
     """Create or replace a pairing ban. Returns the stored ban.
 
-    ``duration_key`` is one of the keys in ``BAN_DURATIONS``.
+    ``duration_key`` is one of the keys in ``BAN_DURATIONS``, or
+    ``CUSTOM_DURATION_KEY`` with ``custom_hours`` (1 hour .. 365 days).
     """
-    if duration_key not in BAN_DURATIONS:
+    if duration_key == CUSTOM_DURATION_KEY:
+        if not custom_hours or not (1 <= int(custom_hours) <= MAX_CUSTOM_HOURS):
+            raise ValueError(f"Custom ban length out of range: {custom_hours}")
+        hours = int(custom_hours)
+        label = custom_duration_label(hours)
+    elif duration_key in BAN_DURATIONS:
+        label, hours = BAN_DURATIONS[duration_key]
+    else:
         raise ValueError(f"Unknown ban duration: {duration_key}")
-    label, hours = BAN_DURATIONS[duration_key]
     now = _utcnow()
     expires_at = now + datetime.timedelta(hours=hours) if hours else None
     with _get_connection() as conn:

@@ -312,11 +312,27 @@ PAIRING_BLOCK_DURATIONS = {
     "24h": ("24 hours", 24),
     "48h": ("48 hours", 48),
     "72h": ("72 hours", 72),
+    "1w": ("1 week", 168),
     "lifetime": ("Lifetime", None),
 }
+# "Custom" length: the moderator gives a number of hours (1 hour .. 365 days).
+PAIRING_BLOCK_CUSTOM = "custom"
+PAIRING_BLOCK_MAX_HOURS = 365 * 24
 
 
-def set_pairing_block(db_path, *, user_id, user_name, by_id, by_name, reason, duration_key) -> str:
+def custom_pairing_label(hours: int) -> str:
+    """Same wording as the bot's custom_duration_label: "2 weeks", "5 days", "36 hours"."""
+    def plural(n, word):
+        return f"{n} {word}" if n == 1 else f"{n} {word}s"
+    if hours % 168 == 0:
+        return plural(hours // 168, "week")
+    if hours % 24 == 0:
+        return plural(hours // 24, "day")
+    return plural(hours, "hour")
+
+
+def set_pairing_block(db_path, *, user_id, user_name, by_id, by_name, reason, duration_key,
+                      custom_hours=None) -> str:
     """Store a pairing-service block, same table and shape as the bot's ``!ban``.
 
     Returns the duration label. The bot's matchmaking checks this table at
@@ -324,7 +340,13 @@ def set_pairing_block(db_path, *, user_id, user_name, by_id, by_name, reason, du
     """
     from datetime import datetime, timedelta, timezone
 
-    label, hours = PAIRING_BLOCK_DURATIONS[duration_key]
+    if duration_key == PAIRING_BLOCK_CUSTOM:
+        hours = int(custom_hours or 0)
+        if not 1 <= hours <= PAIRING_BLOCK_MAX_HOURS:
+            raise ValueError(f"Custom pairing block length out of range: {custom_hours}")
+        label = custom_pairing_label(hours)
+    else:
+        label, hours = PAIRING_BLOCK_DURATIONS[duration_key]
     now = datetime.now(timezone.utc)
     expires = now + timedelta(hours=hours) if hours else None
     conn = sqlite3.connect(str(db_path or MATCH_RECORDS_DB_PATH))

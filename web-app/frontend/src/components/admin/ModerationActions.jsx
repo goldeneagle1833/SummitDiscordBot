@@ -16,8 +16,24 @@ export const PAIRING_CHOICES = [
   { key: '24h', label: '24 hours' },
   { key: '48h', label: '48 hours' },
   { key: '72h', label: '72 hours' },
+  { key: '1w', label: '1 week' },
   { key: 'lifetime', label: 'Lifetime' },
+  { key: 'custom', label: 'Custom length' },
 ]
+const CUSTOM_UNITS = [
+  { hours: 1, label: 'hours' },
+  { hours: 24, label: 'days' },
+  { hours: 168, label: 'weeks' },
+]
+const MAX_CUSTOM_HOURS = 365 * 24
+
+// Hours for a custom length, or null when it is not 1 hour .. 365 days.
+export function customHours(amount, unitHours) {
+  const n = Number(amount)
+  if (!Number.isInteger(n) || n < 1) return null
+  const hours = n * unitHours
+  return hours <= MAX_CUSTOM_HOURS ? hours : null
+}
 
 const TITLES = {
   timeout: 'Time out', ban: 'Ban', pairing_block: 'Block from pairing',
@@ -65,10 +81,15 @@ export function moderationSummary(m) {
 function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onConfirm, busy, error }) {
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES)
   const [duration, setDuration] = useState('24h')
+  const [customAmount, setCustomAmount] = useState('')
+  const [customUnit, setCustomUnit] = useState(24)
   const [reason, setReason] = useState(defaultReason ?? '')
   const isPairing = action === 'pairing_block'
+  const isCustom = isPairing && duration === 'custom'
+  const custom = isCustom ? customHours(customAmount, customUnit) : null
   const isUndo = UNDO.includes(action)
   const needsReason = !isUndo && reason.trim().length < 3
+  const needsLength = isCustom && custom === null
 
   return (
     <div
@@ -99,6 +120,38 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
               ))}
             </select>
           </label>
+        )}
+
+        {isCustom && (
+          <div className="space-y-1">
+            <span className="text-xs text-text-muted">Custom length (1 hour up to 365 days)</span>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                min="1"
+                step="1"
+                value={customAmount}
+                onChange={e => setCustomAmount(e.target.value)}
+                aria-label="Custom length amount"
+                placeholder="e.g. 10"
+                className="w-24 bg-bg-elevated border border-border rounded px-2 py-1.5 text-sm text-text-primary"
+              />
+              <select
+                value={customUnit}
+                onChange={e => setCustomUnit(Number(e.target.value))}
+                aria-label="Custom length unit"
+                className="flex-1 bg-bg-elevated border border-border rounded px-2 py-1.5 text-sm text-text-primary"
+              >
+                {CUSTOM_UNITS.map(u => (
+                  <option key={u.hours} value={u.hours}>{u.label}</option>
+                ))}
+              </select>
+            </div>
+            {customAmount !== '' && custom === null && (
+              <p className="text-xs text-accent-red">Pick 1 hour up to 365 days.</p>
+            )}
+          </div>
         )}
 
         {action === 'timeout' && (
@@ -144,9 +197,10 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
             onClick={() => onConfirm({
               minutes: action === 'timeout' ? minutes : undefined,
               duration: isPairing ? duration : undefined,
+              customHours: isCustom ? custom : undefined,
               reason: isUndo ? undefined : reason,
             })}
-            disabled={busy || needsReason}
+            disabled={busy || needsReason || needsLength}
             className={`px-3 py-1.5 text-sm rounded text-white hover:opacity-90 disabled:opacity-50 ${isUndo ? 'bg-brand-blue' : 'bg-accent-red'}`}
           >
             {busy ? 'Working...' : CONFIRM[action]}
@@ -186,7 +240,7 @@ export default function ModerationActions({
 
   const close = () => { setPending(null); setError(null) }
 
-  const confirm = ({ minutes, duration, reason }) => {
+  const confirm = ({ minutes, duration, customHours: custom_hours, reason }) => {
     setBusy(true)
     setError(null)
     setDmNote(null)
@@ -195,6 +249,7 @@ export default function ModerationActions({
       user_id: userId,
       minutes,
       duration,
+      custom_hours,
       reason,
       source_kind: sourceKind,
       source_ref: sourceRef,

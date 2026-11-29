@@ -18,8 +18,11 @@ from discord.ext import commands
 import config
 from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users
 from utils.checks import is_bot_admin
+from repositories.pairing_bans_repo import custom_duration_label
 from utils.database import (
     BAN_DURATIONS,
+    CUSTOM_DURATION_KEY,
+    parse_custom_duration,
     format_time_remaining,
     get_active_pairing_bans,
     get_pairing_ban,
@@ -36,8 +39,10 @@ DURATION_DESCRIPTIONS = {
     "24h": "Blocked for one day",
     "48h": "Blocked for two days",
     "72h": "Blocked for three days",
+    "1w": "Blocked for one week",
     "lifetime": "Blocked until an admin lifts it",
 }
+CUSTOM_DESCRIPTION = "Type the length in the box below"
 
 
 def member_is_admin(member) -> bool:
@@ -113,6 +118,11 @@ def build_duration_select() -> discord.ui.Select:
                 description=DURATION_DESCRIPTIONS[key],
             )
             for key, (label, _hours) in BAN_DURATIONS.items()
+        ]
+        + [
+            discord.SelectOption(
+                label="Custom length", value=CUSTOM_DURATION_KEY, description=CUSTOM_DESCRIPTION
+            )
         ],
     )
 
@@ -129,34 +139,64 @@ class PairingBanModal(discord.ui.Modal, title=BAN_MODAL_TITLE):
         max_length=1000,
     )
 
+    custom_length = discord.ui.TextInput(
+        label="Custom length (if you picked Custom)",
+        style=discord.TextStyle.short,
+        placeholder="e.g. 5d, 36h, 2w (a plain number is days, up to 365 days)",
+        required=False,
+        max_length=20,
+    )
+
     def __init__(self, bot, target, admin):
         super().__init__(timeout=600)
         self.bot = bot
         self.target = target
         self.admin = admin
+        self.applied_label = None  # set once a ban is stored
         self.duration_select = build_duration_select()
-        # Dropdown first, reasoning underneath.
+        # Dropdown first, then the custom length box, reasoning underneath.
         self.remove_item(self.reason)
+        self.remove_item(self.custom_length)
         self.add_item(discord.ui.Label(text="Time out", component=self.duration_select))
+        self.add_item(self.custom_length)
         self.add_item(self.reason)
 
+    def chosen_length(self):
+        """(duration_key, custom_hours, label) or (None, None, error message)."""
+        duration_key = self.duration_select.values[0] if self.duration_select.values else None
+        if duration_key == CUSTOM_DURATION_KEY:
+            hours = parse_custom_duration(self.custom_length.value)
+            if hours is None:
+                return None, None, (
+                    "Type a custom length like `5d`, `36h` or `2w` "
+                    "(1 hour up to 365 days). Nothing was changed."
+                )
+            return duration_key, hours, custom_duration_label(hours)
+        if duration_key not in BAN_DURATIONS:
+            return None, None, "Please pick a time out length."
+        return duration_key, None, BAN_DURATIONS[duration_key][0]
+
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        duration_key, custom_hours, label = self.chosen_length()
+        if duration_key is None:
+            await interaction.response.send_message(label, ephemeral=True)
+            return
         cog = self.bot.get_cog("PairingBanCog")
         if not cog:
-            await interaction.followup.send("Pairing bans are not available.", ephemeral=True)
+            await interaction.response.send_message("Pairing bans are not available.", ephemeral=True)
             return
-        duration_key = self.duration_select.values[0] if self.duration_select.values else None
-        if duration_key not in BAN_DURATIONS:
-            await interaction.followup.send("Please pick a time out length.", ephemeral=True)
-            return
+        # Not ephemeral: everyone in the channel (e.g. the mod channel) sees
+        # that the block was applied, by whom and for how long.
+        await interaction.response.defer()
         embed = await cog.apply_ban(
             target=self.target,
             admin=self.admin,
             reason=self.reason.value.strip(),
             duration_key=duration_key,
+            custom_hours=custom_hours,
         )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        self.applied_label = label
+        await interaction.followup.send(embed=embed)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         logger.error(f"PairingBanModal error: {error}", exc_info=True)
@@ -235,7 +275,9 @@ class PairingBanCog(commands.Cog):
                     logger.warning(f"Could not refresh LFG status after ban: {e}")
         return was_queued
 
-    async def apply_ban(self, target, admin, reason: str, duration_key: str) -> discord.Embed:
+    async def apply_ban(
+        self, target, admin, reason: str, duration_key: str, custom_hours: int | None = None
+    ) -> discord.Embed:
         """Store the ban, drop the player from the queue, DM them, log it. Returns the admin summary."""
         previous = get_pairing_ban(target.id)
         ban = set_pairing_ban(
@@ -245,6 +287,7 @@ class PairingBanCog(commands.Cog):
             duration_key,
             user_name=_display(target),
             banned_by_name=_display(admin),
+            custom_hours=custom_hours,
         )
         was_queued = await self._remove_from_queue(target.id)
         dm_sent = await _try_dm(target, _ban_dm_embed(ban))

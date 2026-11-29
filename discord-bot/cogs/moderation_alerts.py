@@ -83,7 +83,7 @@ from repositories.moderation_repo import (
     save_group_chat,
     weekly_sent,
 )
-from repositories.pairing_bans_repo import BAN_DURATIONS, get_pairing_ban
+from repositories.pairing_bans_repo import get_pairing_ban
 
 logger = logging.getLogger("discord_bot")
 
@@ -435,15 +435,14 @@ class AlertPairingBlockModal:
         class _Modal(base):
             async def on_submit(self, interaction: discord.Interaction):
                 await super().on_submit(interaction)
-                duration_key = self.duration_select.values[0] if self.duration_select.values else None
-                if duration_key not in BAN_DURATIONS:
+                if not self.applied_label:
                     return
                 try:
                     log_moderation_action(
                         target_id=target.id,
                         target_name=_display(target),
                         action="pairing_block",
-                        duration_label=BAN_DURATIONS[duration_key][0],
+                        duration_label=self.applied_label,
                         reason=self.reason.value.strip(),
                         source_kind=source_kind,
                         source_ref=source_ref,

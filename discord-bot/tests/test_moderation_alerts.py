@@ -406,6 +406,33 @@ async def test_submitting_the_form_blocks_and_logs_it():
     assert cog.apply_ban.await_args.kwargs["duration_key"] == "48h"
     [row] = get_actions_for_target(REPORTED)
     assert row["action"] == "pairing_block" and row["duration_label"] == "48 hours"
+    assert not interaction.followup.send.await_args.kwargs.get("ephemeral")
+
+
+@pytest.mark.asyncio
+async def test_alert_form_custom_length_is_logged_with_its_label():
+    from cogs.moderation_alerts import AlertPairingBlockModal
+
+    create_moderation_tables()
+    cog = MagicMock()
+    cog.apply_ban = AsyncMock(return_value=discord.Embed(title="Pairing ban applied"))
+    bot = MagicMock()
+    bot.get_cog.return_value = cog
+    target = MagicMock(id=REPORTED, global_name="Opponent")
+    admin = MagicMock(id=OWNER, global_name="Bruce")
+    modal = AlertPairingBlockModal.build(bot, target, admin, default_reason="Reported after a match",
+                                         source_kind="report", source_ref="1")
+    modal.custom_length._value = "2w"
+    with patch.object(type(modal.duration_select), "values", property(lambda self: ["custom"])):
+        interaction = MagicMock()
+        interaction.response.defer = AsyncMock()
+        interaction.followup.send = AsyncMock()
+        await modal.on_submit(interaction)
+
+    kwargs = cog.apply_ban.await_args.kwargs
+    assert kwargs["duration_key"] == "custom" and kwargs["custom_hours"] == 336
+    [row] = get_actions_for_target(REPORTED)
+    assert row["action"] == "pairing_block" and row["duration_label"] == "2 weeks"
 
 
 @pytest.mark.asyncio

@@ -261,10 +261,14 @@ class TestBanCommand:
         modal = ban_cog.build_ban_modal(target, admin)
         assert modal.title == "Block from Pairing Service"
         labels = [type(c).__name__ for c in modal.children]
-        assert labels == ["Label", "TextInput"]
+        assert labels == ["Label", "TextInput", "TextInput"]
         assert modal.children[0].text == "Time out"
-        assert [o.value for o in modal.duration_select.options] == ["24h", "48h", "72h", "lifetime"]
-        assert [o.label for o in modal.duration_select.options] == ["24 hours", "48 hours", "72 hours", "Lifetime"]
+        assert modal.children[1] is modal.custom_length
+        assert modal.custom_length.required is False
+        assert [o.value for o in modal.duration_select.options] == ["24h", "48h", "72h", "1w", "lifetime", "custom"]
+        assert [o.label for o in modal.duration_select.options] == [
+            "24 hours", "48 hours", "72 hours", "1 week", "Lifetime", "Custom length"
+        ]
         assert modal.reason.label == "Reasoning"
         assert modal.reason.required is True
 
@@ -318,12 +322,12 @@ class TestBanCommand:
         assert fields["Reasoning"] == "Repeated no-shows"
         assert "<t:" in fields["Lifts"]
 
-        # Audit log + ephemeral confirmation to the admin
+        # Audit log + a confirmation everyone in the channel can see
         log.assert_called_once()
         assert log.call_args.args[2] == "pairing_ban"
-        interaction.response.defer.assert_awaited_once_with(ephemeral=True)
+        interaction.response.defer.assert_awaited_once_with()
         interaction.followup.send.assert_awaited_once()
-        assert interaction.followup.send.await_args.kwargs["ephemeral"] is True
+        assert not interaction.followup.send.await_args.kwargs.get("ephemeral")
         admin_embed = interaction.followup.send.await_args.kwargs["embed"]
         assert admin_embed.title == "Pairing ban applied"
         assert "Player was DMed" in {f.name: f.value for f in admin_embed.fields}["Notes"]
@@ -354,12 +358,13 @@ class TestBanCommand:
         modal.reason._value = "x"
         interaction = MagicMock()
         interaction.response.defer = AsyncMock()
-        interaction.followup.send = AsyncMock()
+        interaction.response.send_message = AsyncMock()
 
         await modal.on_submit(interaction)
 
         assert get_pairing_ban(TARGET_ID) is None
-        assert "pick a time out" in interaction.followup.send.await_args.args[0]
+        assert "pick a time out" in interaction.response.send_message.await_args.args[0]
+        assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
 
 
 # ── !unban / !bans ──────────────────────────────────────────────────
@@ -515,3 +520,70 @@ class TestEnforcement:
 
         ctx.author.send.assert_awaited_once()
         assert "blocked from the Summit pairing service" in ctx.author.send.await_args.args[0]
+
+
+class TestWeekAndCustomLengths:
+    @pytest.mark.parametrize("text,hours", [
+        ("5d", 120), ("5 days", 120), ("36h", 36), ("2w", 336), ("1 week", 168),
+        ("10", 240), (" 3 D ", 72), ("1h", 1), ("365d", 8760),
+    ])
+    def test_parse_custom_duration(self, text, hours):
+        from repositories.pairing_bans_repo import parse_custom_duration
+        assert parse_custom_duration(text) == hours
+
+    @pytest.mark.parametrize("text", ["", None, "0", "0h", "366d", "53w", "abc", "5 months", "-3d", "1.5d"])
+    def test_parse_custom_duration_rejects(self, text):
+        from repositories.pairing_bans_repo import parse_custom_duration
+        assert parse_custom_duration(text) is None
+
+    def test_custom_labels(self):
+        from repositories.pairing_bans_repo import custom_duration_label
+        assert custom_duration_label(168) == "1 week"
+        assert custom_duration_label(336) == "2 weeks"
+        assert custom_duration_label(120) == "5 days"
+        assert custom_duration_label(24) == "1 day"
+        assert custom_duration_label(36) == "36 hours"
+        assert custom_duration_label(1) == "1 hour"
+
+    def test_one_week_ban_expires_in_seven_days(self):
+        ban = set_pairing_ban(TARGET_ID, ADMIN_ID, "Rude", "1w")
+        assert ban["duration_label"] == "1 week"
+        assert ban["expires_at"] - ban["banned_at"] == datetime.timedelta(days=7)
+
+    def test_custom_ban_needs_hours(self):
+        with pytest.raises(ValueError):
+            set_pairing_ban(TARGET_ID, ADMIN_ID, "Rude", "custom")
+        with pytest.raises(ValueError):
+            set_pairing_ban(TARGET_ID, ADMIN_ID, "Rude", "custom", custom_hours=9000)
+
+    @pytest.mark.asyncio
+    async def test_modal_custom_length(self, ban_cog, admin, target):
+        modal = ban_cog.build_ban_modal(target, admin)
+        modal.duration_select._values = ["custom"]
+        modal.custom_length._value = "10d"
+        modal.reason._value = "Insults in game"
+        interaction = MagicMock()
+        interaction.response.defer = AsyncMock()
+        interaction.followup.send = AsyncMock()
+        with patch("cogs.pairing_bans.log_admin_action"):
+            await modal.on_submit(interaction)
+        ban = get_pairing_ban(TARGET_ID)
+        assert ban["duration_label"] == "10 days"
+        assert ban["expires_at"] - ban["banned_at"] == datetime.timedelta(days=10)
+        assert modal.applied_label == "10 days"
+        assert not interaction.followup.send.await_args.kwargs.get("ephemeral")
+
+    @pytest.mark.asyncio
+    async def test_modal_custom_length_unreadable_changes_nothing(self, ban_cog, admin, target):
+        modal = ban_cog.build_ban_modal(target, admin)
+        modal.duration_select._values = ["custom"]
+        modal.custom_length._value = "a while"
+        modal.reason._value = "Insults in game"
+        interaction = MagicMock()
+        interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+        await modal.on_submit(interaction)
+        assert get_pairing_ban(TARGET_ID) is None
+        assert modal.applied_label is None
+        interaction.response.defer.assert_not_awaited()
+        assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True

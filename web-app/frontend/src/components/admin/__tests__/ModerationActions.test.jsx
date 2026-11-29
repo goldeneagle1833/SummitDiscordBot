@@ -114,4 +114,44 @@ describe('ModerationActions pairing block', () => {
     await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
     expect(screen.getByRole('button', { name: 'Confirm pairing block' })).toBeDisabled()
   })
+
+  it('offers 1 week', async () => {
+    post.mockResolvedValue({ success: true, moderation: { action: 'pairing_block', duration_label: '1 week', by_name: 'Bruce', via: 'web', created_at: '2026-11-29 20:00:00' } })
+    const user = userEvent.setup()
+    render(<ModerationActions {...PROPS} playerReason="Rude" />)
+    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
+    await user.selectOptions(screen.getByRole('combobox'), '1w')
+    await user.click(screen.getByRole('button', { name: 'Confirm pairing block' }))
+    expect(post).toHaveBeenCalledWith('/api/admin/moderation', expect.objectContaining({
+      action: 'pairing_block', duration: '1w', custom_hours: undefined,
+    }))
+  })
+
+  it('sends a custom length in hours', async () => {
+    post.mockResolvedValue({ success: true, moderation: { action: 'pairing_block', duration_label: '10 days', by_name: 'Bruce', via: 'web', created_at: '2026-11-29 20:00:00' } })
+    const user = userEvent.setup()
+    render(<ModerationActions {...PROPS} playerReason="Rude" />)
+    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
+    await user.selectOptions(screen.getByRole('combobox'), 'custom')
+    const confirmBtn = screen.getByRole('button', { name: 'Confirm pairing block' })
+    expect(confirmBtn).toBeDisabled()
+    await user.type(screen.getByLabelText('Custom length amount'), '10')
+    expect(confirmBtn).toBeEnabled()
+    await user.click(confirmBtn)
+    expect(post).toHaveBeenCalledWith('/api/admin/moderation', expect.objectContaining({
+      action: 'pairing_block', duration: 'custom', custom_hours: 240,
+    }))
+    expect(await screen.findByText(/Pairing block 10 days by Bruce/)).toBeInTheDocument()
+  })
+
+  it('blocks a custom length over 365 days', async () => {
+    const user = userEvent.setup()
+    render(<ModerationActions {...PROPS} playerReason="Rude" />)
+    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
+    await user.selectOptions(screen.getByRole('combobox'), 'custom')
+    await user.selectOptions(screen.getByLabelText('Custom length unit'), '168')
+    await user.type(screen.getByLabelText('Custom length amount'), '60')
+    expect(screen.getByText('Pick 1 hour up to 365 days.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm pairing block' })).toBeDisabled()
+  })
 })

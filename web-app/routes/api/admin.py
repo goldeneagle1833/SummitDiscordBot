@@ -1695,7 +1695,8 @@ def moderate_player():
 
     Body: action ("timeout" | "ban" | "pairing_block", or the undo actions
     "remove_timeout" | "unban" | "lift_pairing_block"), user_id, minutes
-    (timeout), duration ("24h" | "48h" | "72h" | "lifetime", pairing block),
+    (timeout), duration ("24h" | "48h" | "72h" | "1w" | "lifetime" | "custom" with
+    custom_hours, pairing block),
     reason (required, 3+ characters; the player is DMed it, and for a
     timeout or ban it also goes in the Discord audit log),
     source_kind ("block" | "report"), source_ref, and confirm: true.

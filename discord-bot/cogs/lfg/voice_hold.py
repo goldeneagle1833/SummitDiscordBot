@@ -111,15 +111,12 @@ async def release_voice_holds(bot):
 
     from cogs.lfg.queue import _process_queue_join
     from services.matchmaking_api import WebsiteInteraction
+    from utils.website_player import queue_member
 
     guild = bot.get_guild(config.GUILD_ID)
     for user_id, queue_type, entry in ready:
-        member = guild.get_member(user_id) if guild else None
-        if member is None and guild:
-            try:
-                member = await guild.fetch_member(user_id)
-            except Exception as e:
-                logger.error(f"Voice hold: could not fetch member {user_id}: {e}")
+        # A Discord member, or a stand-in for a website-only player
+        member = await queue_member(bot, guild, user_id)
         if member is None:
             continue
         origin = entry.get("origin", "discord")

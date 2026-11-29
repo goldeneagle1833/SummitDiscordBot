@@ -42,8 +42,11 @@ from cogs.lfg.pairing_messages import (
     PairingPlayer,
     announce_pairing,
     ladder_stakes_note,
+    pick_reporter,
     send_pairing_messages,
 )
+from utils.player_ids import is_summit_player_number
+from utils.website_player import website_player
 from cogs.lfg.queue_definitions import enabled_queue_definitions, queue_notes_text
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
@@ -1964,7 +1967,13 @@ class LFGCog(commands.Cog):
         if matched_user_id:
             # Match found! Process the match
             try:
-                matched_user = await self.bot.fetch_user(matched_user_id)
+                if is_summit_player_number(matched_user_id):
+                    # A website-only player queued through Play Sorcery Online
+                    matched_user = website_player(matched_user_id)
+                    if matched_user is None:
+                        raise LookupError("Summit player number not found")
+                else:
+                    matched_user = await self.bot.fetch_user(matched_user_id)
             except Exception as e:
                 logger.error(f"Failed to fetch matched user {matched_user_id}: {e}")
                 matching_web_users.pop(matched_user_id, None)
@@ -2073,7 +2082,7 @@ class LFGCog(commands.Cog):
                 ),
             ]
             avatars = {user_id: challenger_avatar, matched_user_id: matched_avatar}
-            reporter_player, other_player = random.sample(players, 2)
+            reporter_player, other_player = pick_reporter(players)
             (
                 reporter_id,
                 reporter_global,

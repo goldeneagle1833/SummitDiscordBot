@@ -36,8 +36,11 @@ from cogs.lfg.pairing_messages import (
     announce_pairing,
     ladder_stakes_note,
     match_delivery_extras,  # re-exported: tests import it from here
+    pick_reporter,
     send_pairing_messages,
 )
+from utils.player_ids import is_summit_player_number
+from utils.website_player import website_player
 from utils.constants import SORCERY_NICKNAMES
 from cogs.lfg.avatar_alert import add_avatar_alert_checkbox, alert_ticked, send_avatar_alert
 from utils.database import save_pairing, set_pairing_avatars, get_pairing_ban, pairing_ban_message
@@ -835,13 +838,19 @@ async def _process_queue_join(
             # Website-origin joins still represent Summit Discord members. Use
             # the guild cache first so a transient Discord API lookup failure
             # cannot prevent the Summit Bot match messages from being sent.
-            matched_user = (
-                interaction.guild.get_member(matched_user_id)
-                if interaction.guild
-                else None
-            )
-            if matched_user is None:
-                matched_user = await bot.fetch_user(matched_user_id)
+            if is_summit_player_number(matched_user_id):
+                # A website-only player queued through Play Sorcery Online
+                matched_user = website_player(matched_user_id)
+                if matched_user is None:
+                    raise LookupError("Summit player number not found")
+            else:
+                matched_user = (
+                    interaction.guild.get_member(matched_user_id)
+                    if interaction.guild
+                    else None
+                )
+                if matched_user is None:
+                    matched_user = await bot.fetch_user(matched_user_id)
         except Exception as e:
             logger.error(f"Failed to fetch matched user {matched_user_id}: {e}")
             _clear_matching_web_users(interaction.user.id, matched_user_id)
@@ -984,7 +993,7 @@ async def _process_queue_join(
                 (matched_user_id, matched_global, matched_user, matched_user_deck_url, False),
             ]
             avatars = {interaction.user.id: joiner_avatar, matched_user_id: matched_avatar}
-            reporter_player, other_player = random.sample(players, 2)
+            reporter_player, other_player = pick_reporter(players)
             reporter_id, reporter_global, reporter_user, reporter_deck_url, reporter_is_joiner = reporter_player
             other_id, other_global, other_user, other_deck_url, _ = other_player
 

@@ -9,6 +9,7 @@ wording lives here and each path only supplies the players.
 """
 
 import logging
+import random
 
 import discord
 
@@ -28,6 +29,7 @@ from utils.database import (
 )
 from cogs.lfg.voice import voice_match_tag, voice_match_text
 from repositories.tag_me_repo import pairing_mentions, tag_me_mentions_for
+from utils.player_ids import is_summit_player_number
 
 logger = logging.getLogger("discord_bot")
 
@@ -105,6 +107,20 @@ class PairingPlayer:
         self.interaction = interaction
         # Avatar-mode events: the avatar read from their deck and locked to the match
         self.avatar = avatar
+
+
+def pick_reporter(players):
+    """Pick who gets the match report buttons: (reporter, other).
+
+    ``players`` is a pair of tuples whose first item is the player id. It is a
+    coin flip, except that a website-only player (no Discord, so no buttons)
+    never gets them while their opponent is on Discord. Play Sorcery Online
+    reports the result of their games either way.
+    """
+    first, second = random.sample(list(players), 2)
+    if is_summit_player_number(first[0]) and not is_summit_player_number(second[0]):
+        return second, first
+    return first, second
 
 
 def _refresh_tip(is_reporter):
@@ -222,6 +238,10 @@ async def _send_reporter(
         opponent_avatar=other.avatar,
     )
 
+    if is_summit_player_number(reporter.user_id):
+        # A website-only player: no Discord to message; Play Sorcery Online shows the match
+        return False
+
     if reporter.interaction is not None:
         try:
             await reporter.interaction.followup.send(
@@ -301,6 +321,10 @@ async def _send_other(
         self_avatar=other.avatar,
         opponent_avatar=reporter.avatar,
     )
+
+    if is_summit_player_number(other.user_id):
+        # A website-only player: no Discord to message; Play Sorcery Online shows the match
+        return False
 
     if other.interaction is not None:
         try:

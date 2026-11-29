@@ -16,6 +16,7 @@ import config
 from repositories.tag_me_repo import send_with_tag_me, tag_me_mentions_for
 from cogs.lfg.state import pending_match_reports, processed_matches, processed_matches_lock
 from cogs.lfg.helpers import (
+    MATCH_CORRECTION_CHANNEL_ID,
     correction_tip,
     match_type_presentation,
     scrub_urls,
@@ -1657,6 +1658,12 @@ class PersistentMatchCardReportButton(
                     return
 
             opponent_id = player2_id if reporter_id == player1_id else player1_id
+            if is_summit_player_number(opponent_id):
+                # A website-only opponent can't get a Discord confirmation
+                await interaction.response.send_message(
+                    WEBSITE_OPPONENT_REPORT_MESSAGE, ephemeral=True
+                )
+                return
             if (reporter_id, opponent_id) in pending_match_reports or (opponent_id, reporter_id) in pending_match_reports:
                 await interaction.response.send_message(
                     "A report for this match is already pending confirmation.",
@@ -1743,6 +1750,13 @@ class PersistentMatchCardReportButton(
                     )
             except Exception:
                 pass
+
+
+WEBSITE_OPPONENT_REPORT_MESSAGE = (
+    "Your opponent plays on Play Sorcery Online without Discord, so Play Sorcery Online "
+    "reports this game's result automatically when it ends, so there's nothing to do here. "
+    f"If the result looks wrong afterwards, ask an admin in <#{MATCH_CORRECTION_CHANNEL_ID}>."
+)
 
 
 class PersistentMatchCardCancelButton(

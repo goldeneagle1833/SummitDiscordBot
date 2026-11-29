@@ -8,7 +8,8 @@ export const ELEMENT_IMG = '/static/images/elements/'
 
 export const ELEMENT_THEMES = {
   // foil: light, base and deep shades the sheen runs through (like the rainbow foil badges)
-  Air: { color: '#7fe3ff', glow: '127, 227, 255', file: 'wind.png', word: 'Air', foil: ['#f2fdff', '#7fe3ff', '#2fa9d6'] },
+  // Air is white/silver (Bruce: the light blue read as Water)
+  Air: { color: '#dfe4ec', glow: '223, 228, 236', file: 'wind.png', word: 'Air', foil: ['#ffffff', '#cfd5de', '#7d8796'] },
   Earth: { color: '#a8682c', glow: '168, 104, 44', file: 'earth.png', word: 'Earth', foil: ['#f0cf9e', '#a8682c', '#5e3410'] },
   Fire: { color: '#ff3d2e', glow: '255, 61, 46', file: 'fire.png', word: 'Fire', foil: ['#ffd27a', '#ff3d2e', '#a8120a'] },
   Water: { color: '#2f6bff', glow: '47, 107, 255', file: 'water.png', word: 'Water', foil: ['#bfe0ff', '#2f6bff', '#16348f'] },

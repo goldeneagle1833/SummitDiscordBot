@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { get } from '@/api/client'
-import { pictureRingStyle } from '@/components/player/elementTheme'
+import { ELEMENT_FOIL_CLASS, pictureRingStyle } from '@/components/player/elementTheme'
 
 /**
  * Small profile pictures for the leaderboards, ringed in the player's
@@ -67,7 +67,7 @@ export default function RingedPicture({ playerId, name, className = 'w-9 h-9' })
     <span
       data-testid="ringed-picture"
       data-elements={(look?.elements || []).join(' ') || undefined}
-      className={`${className} shrink-0 inline-flex rounded-full ${ring ? 'p-[3px]' : ''}`}
+      className={`${className} shrink-0 inline-flex rounded-full ${ring ? `p-[3px] ${ELEMENT_FOIL_CLASS}` : ''}`}
       style={ring}
     >
       {src && !failed ? (

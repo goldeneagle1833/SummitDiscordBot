@@ -7,7 +7,7 @@ import { EventAvatarBadgeChips, useEventAvatarBadges } from '@/components/player
 import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { provisionalOf } from '@/utils/provisional'
-import { ELEMENT_IMG, ELEMENT_THEMES, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
+import { ELEMENT_FOIL_CLASS, ELEMENT_IMG, ELEMENT_THEMES, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
 
 function initials(name) {
   const parts = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/)
@@ -33,7 +33,7 @@ function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
     </div>
   )
   const picture = ring ? (
-    <div data-testid="element-ring" className="shrink-0 rounded-full p-[4px]" style={ring}>{bare}</div>
+    <div data-testid="element-ring" className={`shrink-0 rounded-full p-[4px] ${ELEMENT_FOIL_CLASS}`} style={ring}>{bare}</div>
   ) : bare
   if (!onEdit && !onReset) return picture
   return (

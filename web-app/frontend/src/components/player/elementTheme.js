@@ -7,10 +7,10 @@
 export const ELEMENT_IMG = '/static/images/elements/'
 
 export const ELEMENT_THEMES = {
-  Air: { color: '#b9c9f2', glow: '185, 201, 242', file: 'wind.png', word: 'Air' },
-  Earth: { color: '#c4924f', glow: '196, 146, 79', file: 'earth.png', word: 'Earth' },
-  Fire: { color: '#ef6a3e', glow: '239, 106, 62', file: 'fire.png', word: 'Fire' },
-  Water: { color: '#4f9be8', glow: '79, 155, 232', file: 'water.png', word: 'Water' },
+  Air: { color: '#7fe3ff', glow: '127, 227, 255', file: 'wind.png', word: 'Air' },
+  Earth: { color: '#5cc84a', glow: '92, 200, 74', file: 'earth.png', word: 'Earth' },
+  Fire: { color: '#ff3d2e', glow: '255, 61, 46', file: 'fire.png', word: 'Fire' },
+  Water: { color: '#2f6bff', glow: '47, 107, 255', file: 'water.png', word: 'Water' },
 }
 export const ELEMENT_ORDER = ['Air', 'Earth', 'Fire', 'Water']
 
@@ -26,26 +26,41 @@ export function themeElements(elements) {
   return ELEMENT_ORDER.filter((e) => elements?.includes(e))
 }
 
+/** Color stops giving each color an equal, solid block (a small blend between). */
+function segments(colors, unit) {
+  const full = unit === 'deg' ? 360 : 100
+  const step = full / colors.length
+  const blend = Math.min(step / 8, unit === 'deg' ? 6 : 2)
+  return colors.map((c, i) => {
+    const start = i === 0 ? 0 : i * step + blend
+    const end = i === colors.length - 1 ? full : (i + 1) * step - blend
+    return `${c} ${start}${unit} ${end}${unit}`
+  }).join(', ')
+}
+
 /** Inline style for the hero card, or undefined with no elements. */
 export function heroThemeStyle(elements) {
   const picked = themeElements(elements)
   if (!picked.length) return undefined
   const spots = GLOW_SPOTS[picked.length]
   const glows = picked.map((e, i) => (
-    `radial-gradient(ellipse 70% 90% at ${spots[i]}, rgba(${ELEMENT_THEMES[e].glow}, ${picked.length === 1 ? 0.34 : 0.28}), transparent 70%) padding-box`
+    `radial-gradient(ellipse 70% 90% at ${spots[i]}, rgba(${ELEMENT_THEMES[e].glow}, ${picked.length === 1 ? 0.42 : 0.36}), transparent 70%) padding-box`
   ))
   if (picked.length === 1) {
     // A second, fainter glow so a single element fills the card
-    glows.push(`radial-gradient(ellipse 60% 80% at 100% 100%, rgba(${ELEMENT_THEMES[picked[0]].glow}, 0.16), transparent 70%) padding-box`)
+    glows.push(`radial-gradient(ellipse 60% 80% at 100% 100%, rgba(${ELEMENT_THEMES[picked[0]].glow}, 0.22), transparent 70%) padding-box`)
   }
   const colors = picked.map((e) => ELEMENT_THEMES[e].color)
   const borderColors = colors.length === 1 ? [colors[0], `${colors[0]}55`, colors[0]] : colors
   return {
-    // Glows over the normal card color inside, the elements' colors on the border
-    background: `${glows.join(', ')}, linear-gradient(#161b22, #161b22) padding-box,`
+    // A solid band across the top (one block of color per element), glows
+    // over the normal card color inside, the elements' colors on the border
+    background: `linear-gradient(90deg, ${segments(colors, '%')}) top / 100% 6px no-repeat border-box,`
+      + ` ${glows.join(', ')}, linear-gradient(#161b22, #161b22) padding-box,`
       + ` linear-gradient(120deg, ${borderColors.join(', ')}) border-box`,
     borderColor: 'transparent',
-    boxShadow: `0 0 42px -14px rgba(${ELEMENT_THEMES[picked[0]].glow}, 0.55)`,
+    borderWidth: '2px',
+    boxShadow: `0 0 48px -12px rgba(${ELEMENT_THEMES[picked[0]].glow}, 0.6)`,
   }
 }
 
@@ -54,10 +69,10 @@ export function pictureRingStyle(elements) {
   const picked = themeElements(elements)
   if (!picked.length) return undefined
   const colors = picked.map((e) => ELEMENT_THEMES[e].color)
-  const ring = colors.length === 1 ? `${colors[0]}, ${colors[0]}` : `${colors.join(', ')}, ${colors[0]}`
+  // One solid arc per element, so each color reads on its own
   return {
-    background: `conic-gradient(from 210deg, ${ring})`,
-    boxShadow: `0 0 18px rgba(${ELEMENT_THEMES[picked[0]].glow}, 0.45)`,
+    background: colors.length === 1 ? colors[0] : `conic-gradient(from -45deg, ${segments(colors, 'deg')})`,
+    boxShadow: `0 0 14px rgba(${ELEMENT_THEMES[picked[0]].glow}, 0.55)`,
   }
 }
 

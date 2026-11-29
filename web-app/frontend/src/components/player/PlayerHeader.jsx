@@ -21,7 +21,7 @@ function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
   const ring = pictureRingStyle(elements)
   // With a theme the ring is the elements' colors (drawn around it), else the gold border
   const frame = ring
-    ? 'w-[74px] h-[74px] sm:w-[90px] sm:h-[90px] shrink-0 rounded-full border-2 border-bg-surface bg-bg-raised'
+    ? 'w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] shrink-0 rounded-full border-2 border-bg-surface bg-bg-raised'
     : 'w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-full border-[3px] border-secondary bg-bg-raised'
   // Card art is someone's artwork: name the card on hover so the credit is one click away
   const title = card ? `Card art: ${card}` : undefined
@@ -33,7 +33,7 @@ function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
     </div>
   )
   const picture = ring ? (
-    <div data-testid="element-ring" className="shrink-0 rounded-full p-[3px]" style={ring}>{bare}</div>
+    <div data-testid="element-ring" className="shrink-0 rounded-full p-[4px]" style={ring}>{bare}</div>
   ) : bare
   if (!onEdit && !onReset) return picture
   return (
@@ -73,10 +73,12 @@ function ElementChips({ elements }) {
         return (
           <li
             key={e}
-            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-0.5 rounded-full border text-xs font-semibold"
-            style={{ borderColor: `${t.color}88`, background: `rgba(${t.glow}, 0.14)`, color: t.color }}
+            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-0.5 rounded-full border-[1.5px] text-xs font-bold text-white"
+            style={{ borderColor: t.color, background: `rgba(${t.glow}, 0.3)` }}
           >
-            <img src={`${ELEMENT_IMG}${t.file}`} alt="" className="w-4 h-4" />
+            <span className="w-5 h-5 rounded-full bg-white/90 flex items-center justify-center">
+              <img src={`${ELEMENT_IMG}${t.file}`} alt="" className="w-3.5 h-3.5" />
+            </span>
             {t.word}
           </li>
         )

@@ -56,7 +56,7 @@ function initials(name) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase()
 }
 
-export default function RingedPicture({ playerId, name, className = 'w-8 h-8' }) {
+export default function RingedPicture({ playerId, name, className = 'w-9 h-9' }) {
   const look = useProfileLook(playerId)
   const [failed, setFailed] = useState(false)
   const src = look?.picture
@@ -66,7 +66,7 @@ export default function RingedPicture({ playerId, name, className = 'w-8 h-8' })
     <span
       data-testid="ringed-picture"
       data-elements={(look?.elements || []).join(' ') || undefined}
-      className={`${className} shrink-0 inline-flex rounded-full p-[2px]`}
+      className={`${className} shrink-0 inline-flex rounded-full p-[3px]`}
       style={ring}
     >
       {src && !failed ? (

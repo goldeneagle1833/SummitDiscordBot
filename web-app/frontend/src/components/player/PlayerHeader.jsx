@@ -7,7 +7,7 @@ import { EventAvatarBadgeChips, useEventAvatarBadges } from '@/components/player
 import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { provisionalOf } from '@/utils/provisional'
-import { ELEMENT_IMG, ELEMENT_THEMES, heroThemeStyle, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
+import { ELEMENT_IMG, ELEMENT_THEMES, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
 
 function initials(name) {
   const parts = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/)
@@ -62,7 +62,7 @@ function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
   )
 }
 
-/** The player's picked elements under their name: icon and word for each. */
+/** The player's picked elements under their name: icon and word for each (colors stay on the picture ring). */
 function ElementChips({ elements }) {
   const picked = themeElements(elements)
   if (!picked.length) return null
@@ -73,12 +73,9 @@ function ElementChips({ elements }) {
         return (
           <li
             key={e}
-            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-0.5 rounded-full border-[1.5px] text-xs font-bold text-white"
-            style={{ borderColor: t.color, background: `rgba(${t.glow}, 0.3)` }}
+            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-0.5 rounded-full border border-border bg-bg-raised text-xs font-semibold text-text-primary"
           >
-            <span className="w-5 h-5 rounded-full bg-white/90 flex items-center justify-center">
-              <img src={`${ELEMENT_IMG}${t.file}`} alt="" className="w-3.5 h-3.5" />
-            </span>
+            <img src={`${ELEMENT_IMG}${t.file}`} alt="" className="w-4 h-4" />
             {t.word}
           </li>
         )
@@ -217,7 +214,6 @@ export default function PlayerHeader({
     <section
       aria-label="Player"
       className="rounded-2xl border border-border bg-bg-surface p-5 sm:p-7 flex flex-wrap gap-6 sm:gap-8 items-center"
-      style={heroThemeStyle(elements)}
       data-elements={themeElements(elements).join(' ') || undefined}
     >
       <div className="flex items-center gap-5 flex-[1_1_380px] min-w-0">

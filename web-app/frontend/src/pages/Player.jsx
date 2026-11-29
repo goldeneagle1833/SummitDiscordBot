@@ -15,7 +15,6 @@ import FeaturedDeckModal from '@/components/player/FeaturedDeckModal'
 import ShowcaseModal from '@/components/player/ShowcaseModal'
 import ProfilePictureModal from '@/components/player/ProfilePictureModal'
 import { FavoriteCardBox, ProfileBio, RivalBox, useShowcase } from '@/components/player/ProfileShowcase'
-import { accentColor } from '@/components/player/elementTheme'
 import LimitedArena from '@/components/player/LimitedArena'
 import { PreconMatchHistory, PreconStandings, usePreconPlayer, withPreconFilters } from '@/components/player/PlayerPrecon'
 import MatchHistoryTable from '@/components/player/MatchHistoryTable'
@@ -262,9 +261,8 @@ export default function Player() {
   }
 
   const hiddenSections = !data.is_owner && Object.values(vis).some((v) => !v)
-  // Favorite elements theme the profile; none picked = the normal look
+  // Favorite elements color the picture ring; none picked = the gold ring
   const elements = showcase?.elements || []
-  const tabAccent = accentColor(elements)
 
   return (
     <div className="space-y-6">
@@ -368,7 +366,6 @@ export default function Player() {
                   ? 'text-text-primary border-secondary'
                   : 'text-text-muted border-transparent hover:text-text-primary'
               }`}
-              style={activeTab === t.id && tabAccent ? { borderColor: tabAccent } : undefined}
             >
               {t.label}
             </button>

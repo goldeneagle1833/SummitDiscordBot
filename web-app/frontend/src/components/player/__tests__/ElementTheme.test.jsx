@@ -3,7 +3,7 @@ import { fireEvent, waitFor } from '@testing-library/react'
 import { screen, renderWithRouter } from '@/test/test-utils'
 import PlayerHeader from '../PlayerHeader'
 import ShowcaseModal from '../ShowcaseModal'
-import { heroThemeStyle, themeElements } from '../elementTheme'
+import { pictureRingStyle, themeElements } from '../elementTheme'
 
 vi.mock('@/api/players', () => ({
   getRivalOptions: vi.fn(() => Promise.resolve({ players: [] })),
@@ -27,15 +27,15 @@ describe('element-themed profiles', () => {
     expect(card.getAttribute('style')).toBeNull()
     expect(screen.queryByLabelText('Favorite elements')).toBeNull()
     expect(screen.queryByTestId('element-ring')).toBeNull()
-    expect(heroThemeStyle([])).toBeUndefined()
+    expect(pictureRingStyle([])).toBeUndefined()
   })
 
-  it('shows the picked elements and themes the card', () => {
+  it('shows the picked elements and colors only the picture ring', () => {
     renderWithRouter(<PlayerHeader {...base} elements={['Water', 'Fire']} />)
     const card = screen.getByRole('region', { name: 'Player' })
     expect(card.dataset.elements).toBe('Fire Water')
-    expect(card.getAttribute('style')).toContain('border-color: transparent')
-    expect(heroThemeStyle(['Fire', 'Water']).background.match(/radial-gradient/g)).toHaveLength(2)
+    expect(card.getAttribute('style')).toBeNull()
+    expect(pictureRingStyle(['Fire', 'Water']).background).toContain('conic-gradient')
     expect(screen.getByText('Fire')).toBeInTheDocument()
     expect(screen.getByText('Water')).toBeInTheDocument()
     expect(screen.getByTestId('element-ring')).toBeInTheDocument()

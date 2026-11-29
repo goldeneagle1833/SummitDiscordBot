@@ -3,8 +3,8 @@ import { get } from '@/api/client'
 import { pictureRingStyle } from '@/components/player/elementTheme'
 
 /**
- * Small profile pictures for the leaderboards, ringed like the profile page:
- * gold, or a gradient of the player's favorite elements when they picked some.
+ * Small profile pictures for the leaderboards, ringed in the player's
+ * favorite elements like the profile page (no ring when they picked none).
  * Every player's picture and elements come in one request, shared by all rows.
  */
 let looksCache = null
@@ -61,13 +61,13 @@ export default function RingedPicture({ playerId, name, className = 'w-9 h-9' })
   const [failed, setFailed] = useState(false)
   const src = look?.picture
   useEffect(() => setFailed(false), [src])
-  // No glow here: a column of glowing rings is hard to read
-  const ring = { ...(pictureRingStyle(look?.elements) || { background: '#ffd700' }), boxShadow: 'none' }
+  // A ring only for players who picked elements; others just get their picture
+  const ring = pictureRingStyle(look?.elements)
   return (
     <span
       data-testid="ringed-picture"
       data-elements={(look?.elements || []).join(' ') || undefined}
-      className={`${className} shrink-0 inline-flex rounded-full p-[3px]`}
+      className={`${className} shrink-0 inline-flex rounded-full ${ring ? 'p-[3px]' : ''}`}
       style={ring}
     >
       {src && !failed ? (

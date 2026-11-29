@@ -101,9 +101,10 @@ function SingleCard({ card, label, accent }) {
   )
 }
 
-// The slash runs from 60% across the top to 40% across the bottom
-const LEFT_CLIP = 'polygon(0 0, 60% 0, 40% 100%, 0 100%)'
-const RIGHT_CLIP = 'polygon(60% 0, 100% 0, 100% 100%, 40% 100%)'
+// The two arts fade into each other along a slanted line through the middle
+const fade = (gradient) => ({ maskImage: gradient, WebkitMaskImage: gradient })
+const LEFT_FADE = fade('linear-gradient(105deg, #000 36%, transparent 64%)')
+const RIGHT_FADE = fade('linear-gradient(105deg, transparent 36%, #000 64%)')
 
 /** One half of the split box: small card, label and name, linking to the card page. */
 function HalfCard({ card, label, accent, align }) {
@@ -132,13 +133,13 @@ function HalfCard({ card, label, accent, align }) {
   )
 }
 
-/** Both cards: the art split by a slash, favorite on the left, least favorite on the right. */
+/** Both cards: the arts fading into each other on a slant, favorite on the left, least favorite on the right. */
 function SplitCards({ favorite, least }) {
   const favImage = cardImageUrl(favorite.image)
   const leastImage = cardImageUrl(least.image)
   return (
     <div className={`${TILE} flex justify-between`}>
-      <div aria-hidden="true" className="absolute inset-0" style={{ clipPath: LEFT_CLIP }}>
+      <div aria-hidden="true" className="absolute inset-0" style={LEFT_FADE}>
         {favImage && (
           <div
             className="absolute inset-0 bg-cover opacity-70 blur-[1px] scale-110"
@@ -147,7 +148,7 @@ function SplitCards({ favorite, least }) {
         )}
         <div className="absolute inset-0 bg-gradient-to-r from-black/80 to-black/30" />
       </div>
-      <div aria-hidden="true" className="absolute inset-0" style={{ clipPath: RIGHT_CLIP }}>
+      <div aria-hidden="true" className="absolute inset-0" style={RIGHT_FADE}>
         {leastImage && (
           <div
             className="absolute inset-0 bg-cover opacity-70 blur-[1px] scale-110 grayscale-[35%]"

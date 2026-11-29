@@ -33,7 +33,7 @@ def _login(client, user_id):
         sess["user_id"] = user_id
 
 
-EMPTY = {"bio": None, "favorite_card": None, "rival": None}
+EMPTY = {"bio": None, "favorite_card": None, "least_favorite_card": None, "rival": None}
 
 
 def test_nothing_shows_until_the_player_fills_it_in(client, profile):
@@ -51,6 +51,7 @@ def test_owner_fills_every_box_and_visitors_see_them(client, profile):
     assert client.get("/api/player/100/showcase").get_json() == {
         "bio": "Ohio Earth player. Loves big golems.",
         "favorite_card": {"name": "Pudge Butcher", "image": "bet-pudge_butcher-b-s.png"},
+        "least_favorite_card": None,
         "rival": None,
     }
 
@@ -141,3 +142,19 @@ def test_admin_edit_is_audit_logged(client, played, monkeypatch):
     assert client.put("/api/player/100/showcase", json={"bio": ""}).status_code == 200
     from repositories.audit import AuditRepository
     assert AuditRepository().get_logs()[0]["action"] == "edit_profile_showcase"
+
+
+def test_least_favorite_card_sits_beside_the_favorite(client, profile):
+    _login(client, "100")
+    client.put("/api/player/100/showcase", json={"favorite_card": "Pudge Butcher"})
+    # Picking the least favorite leaves the old favorite untouched
+    resp = client.put("/api/player/100/showcase", json={"least_favorite_card": "pudge butcher"})
+    assert resp.status_code == 200
+    body = client.get("/api/player/100/showcase").get_json()
+    assert body["favorite_card"]["name"] == "Pudge Butcher"
+    assert body["least_favorite_card"] == {"name": "Pudge Butcher", "image": "bet-pudge_butcher-b-s.png"}
+    assert client.put("/api/player/100/showcase", json={"least_favorite_card": "No Art"}).status_code == 400
+    client.put("/api/player/100/showcase", json={"least_favorite_card": ""})
+    body = client.get("/api/player/100/showcase").get_json()
+    assert body["least_favorite_card"] is None
+    assert body["favorite_card"]["name"] == "Pudge Butcher"

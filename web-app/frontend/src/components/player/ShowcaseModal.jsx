@@ -138,12 +138,13 @@ function RivalPicker({ playerId, value, onChange }) {
 }
 
 /**
- * Owner's editor for the profile boxes: short description, favorite card and
- * rival. ``focus`` ('bio' | 'card' | 'rival') jumps to the one they tapped.
+ * Owner's editor for the profile boxes: short description, favorite and least
+ * favorite card, and rival. ``focus`` ('bio' | 'card' | 'rival') jumps to the one they tapped.
  */
 export default function ShowcaseModal({ playerId, current, focus = 'bio', onClose, onSaved }) {
   const [bio, setBio] = useState(current?.bio || '')
   const [card, setCard] = useState(current?.favorite_card || null)
+  const [leastCard, setLeastCard] = useState(current?.least_favorite_card || null)
   const [rival, setRival] = useState(current?.rival || null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
@@ -165,6 +166,7 @@ export default function ShowcaseModal({ playerId, current, focus = 'bio', onClos
       await setShowcase(playerId, {
         bio: bio.trim(),
         favorite_card: card?.name || null,
+        least_favorite_card: leastCard?.name || null,
         rival: rival?.id || null,
       })
       onSaved?.()
@@ -209,6 +211,12 @@ export default function ShowcaseModal({ playerId, current, focus = 'bio', onClos
         <div ref={refs.card} className="mt-5">
           <label htmlFor="showcase-card" className="block text-xs text-text-muted mb-1">Favorite card</label>
           <CardSearch value={card} onChange={setCard} />
+        </div>
+
+        <div className="mt-5">
+          <label htmlFor="showcase-least-card" className="block text-xs text-text-muted mb-1">Least favorite card</label>
+          <CardSearch value={leastCard} onChange={setLeastCard} inputId="showcase-least-card" />
+          <p className="text-xs text-text-muted mt-1">Pick both and your profile shows them side by side, split by a slash.</p>
         </div>
 
         <div ref={refs.rival} className="mt-5">

@@ -1,15 +1,16 @@
 /**
  * Favorite elements (Profile showcase) color the ring around the player's
- * picture, on the profile and the leaderboards: one solid arc per element.
+ * picture, on the profile and the leaderboards, as an element foil ring.
  * No pick = no theme: the helpers return nothing and the gold ring stays.
  */
 export const ELEMENT_IMG = '/static/images/elements/'
 
 export const ELEMENT_THEMES = {
-  Air: { color: '#7fe3ff', glow: '127, 227, 255', file: 'wind.png', word: 'Air' },
-  Earth: { color: '#a8682c', glow: '168, 104, 44', file: 'earth.png', word: 'Earth' },
-  Fire: { color: '#ff3d2e', glow: '255, 61, 46', file: 'fire.png', word: 'Fire' },
-  Water: { color: '#2f6bff', glow: '47, 107, 255', file: 'water.png', word: 'Water' },
+  // foil: light, base and deep shades the sheen runs through (like the rainbow foil badges)
+  Air: { color: '#7fe3ff', glow: '127, 227, 255', file: 'wind.png', word: 'Air', foil: ['#f2fdff', '#7fe3ff', '#2fa9d6'] },
+  Earth: { color: '#a8682c', glow: '168, 104, 44', file: 'earth.png', word: 'Earth', foil: ['#f0cf9e', '#a8682c', '#5e3410'] },
+  Fire: { color: '#ff3d2e', glow: '255, 61, 46', file: 'fire.png', word: 'Fire', foil: ['#ffd27a', '#ff3d2e', '#a8120a'] },
+  Water: { color: '#2f6bff', glow: '47, 107, 255', file: 'water.png', word: 'Water', foil: ['#bfe0ff', '#2f6bff', '#16348f'] },
 }
 export const ELEMENT_ORDER = ['Air', 'Earth', 'Fire', 'Water']
 
@@ -17,25 +18,27 @@ export function themeElements(elements) {
   return ELEMENT_ORDER.filter((e) => elements?.includes(e))
 }
 
-/** Color stops giving each color an equal, solid block (a small blend between). */
-function segments(colors, unit) {
-  const full = unit === 'deg' ? 360 : 100
-  const step = full / colors.length
-  const blend = Math.min(step / 8, unit === 'deg' ? 6 : 2)
-  return colors.map((c, i) => {
-    const start = i === 0 ? 0 : i * step + blend
-    const end = i === colors.length - 1 ? full : (i + 1) * step - blend
-    return `${c} ${start}${unit} ${end}${unit}`
-  }).join(', ')
-}
+// Add this class with pictureRingStyle: it moves the foil sheen (index.css)
+export const ELEMENT_FOIL_CLASS = 'element-foil'
 
-/** The ring around the profile picture in the elements' colors. */
+/**
+ * The ring around the profile picture: a foil of the elements' shades with a
+ * slow moving sheen, like the rainbow foil badges but in the player's elements.
+ */
 export function pictureRingStyle(elements) {
   const picked = themeElements(elements)
   if (!picked.length) return undefined
-  const colors = picked.map((e) => ELEMENT_THEMES[e].color)
-  // One solid arc per element, so each color reads on its own
+  const stops = picked.length === 1
+    ? (() => {
+        const [light, base, deep] = ELEMENT_THEMES[picked[0]].foil
+        return [light, base, deep, base, '#ffffff', base, deep, base]
+      })()
+    : picked.flatMap((e) => {
+        const [light, base, deep] = ELEMENT_THEMES[e].foil
+        return [base, light, base, deep]
+      })
   return {
-    background: colors.length === 1 ? colors[0] : `conic-gradient(from -45deg, ${segments(colors, 'deg')})`,
+    background: `linear-gradient(110deg, ${[...stops, stops[0]].join(', ')})`,
+    backgroundSize: '200% 100%',
   }
 }

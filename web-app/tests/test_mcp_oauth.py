@@ -221,7 +221,10 @@ def test_my_matches_include_newest_games(client, match_db, monkeypatch):
     import sqlite3
     from services import data_release, public_match_history as history
 
+    import webapp_config
+
     history.clear_cache()
+    monkeypatch.setattr(webapp_config, "PUBLIC_MATCH_API_ENABLED", True)
     monkeypatch.setattr(data_release, "cutoff_timestamp", lambda now=None: "2027-02-01T00:00:00")
     deck = json.dumps({"avatar": [{"name": "Sparkmage", "type": "Avatar"}],
                        "spellbook": [{"name": "Spark", "elements": "Fire"}]})

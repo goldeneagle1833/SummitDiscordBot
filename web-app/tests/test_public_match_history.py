@@ -9,6 +9,7 @@ import sqlite3
 
 import pytest
 
+import webapp_config
 from services import data_release
 from services import glicko2_season as g2
 from services import public_match_history as history
@@ -46,6 +47,8 @@ def _insert(conn, table, winner, loser, ts, **cols):
 @pytest.fixture()
 def seeded(app, client, elo_db, match_db, monkeypatch):
     history.clear_cache()
+    # These tests cover the API while it is switched on (PUBLIC_MATCH_API_ENABLED=1)
+    monkeypatch.setattr(webapp_config, "PUBLIC_MATCH_API_ENABLED", True)
     # Every call must name the site showing the data
     client.environ_base["HTTP_X_SUMMIT_SITE"] = SITE
     # Everything up to the end of 2027-01-31 is released
@@ -176,6 +179,37 @@ def test_open_without_key_or_site_token(app, seeded):
         assert app.test_client().get("/api/public/players/search?q=Na&site=example.com").status_code == 200
     finally:
         app.config["SITE_GATE_ENABLED"] = False
+
+
+def test_paused_by_default_for_outside_callers(app, seeded, monkeypatch):
+    monkeypatch.setattr(webapp_config, "PUBLIC_MATCH_API_ENABLED", False)
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        for path in (f"{URL}?site={SITE}", f"/api/public/players/search?q=Na&site={SITE}"):
+            res = app.test_client().get(path)
+            assert res.status_code == 503
+            body = res.get_json()
+            assert body["paused"] is True and "temporarily unavailable" in body["error"]
+            assert "matches" not in body and "players" not in body
+            assert res.headers["Access-Control-Allow-Origin"] == "*"
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+
+
+def test_paused_still_serves_our_own_callers(app, seeded, monkeypatch):
+    """The Summit MCP server (site token) and our API-key partners keep working while paused."""
+    from utils import site_gate
+
+    monkeypatch.setattr(webapp_config, "PUBLIC_MATCH_API_ENABLED", False)
+    client = app.test_client()
+    with app.test_request_context():
+        token = site_gate.issue_site_token()
+    res = client.get(URL, query_string={"site": SITE}, headers={"X-Site-Token": token})
+    assert res.status_code == 200 and res.get_json()["matches"]
+    res = client.get(URL, query_string={"site": SITE}, headers={"X-API-Key": "test-api-key-123"})
+    assert res.status_code == 200
+    res = client.get(URL, query_string={"site": SITE}, headers={"X-Site-Token": "forged"})
+    assert res.status_code == 503
 
 
 def test_deck_info_reads_only_avatar_and_elements():

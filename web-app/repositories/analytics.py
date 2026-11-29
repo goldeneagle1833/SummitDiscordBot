@@ -13,7 +13,8 @@ from webapp_config import ANALYTICS_DB_PATH
 logger = logging.getLogger(__name__)
 
 # Throttle persist_expired_sessions to run at most once per 60 seconds
-_last_persist_time = 0
+# -inf, not 0: time.monotonic() counts from boot, so a fresh machine can read under 60
+_last_persist_time = float("-inf")
 _PERSIST_INTERVAL = 60
 
 # Browsers send a heartbeat every 60 s while the tab is visible and in use

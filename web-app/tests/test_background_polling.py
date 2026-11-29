@@ -81,7 +81,7 @@ def test_nav_checks_parts_fail_independently(user_session, monkeypatch, tmp_path
 def analytics(tmp_path, monkeypatch):
     db = tmp_path / "analytics.db"
     monkeypatch.setattr(analytics_mod, "ANALYTICS_DB_PATH", db)
-    monkeypatch.setattr(analytics_mod, "_last_persist_time", 0)
+    monkeypatch.setattr(analytics_mod, "_last_persist_time", float("-inf"))
     AnalyticsRepository._completed_sessions_ready = False
     AnalyticsRepository._session_views_ready = False
     repo = AnalyticsRepository()
@@ -121,7 +121,7 @@ def test_ended_session_is_saved_before_it_is_cleared(analytics, monkeypatch):
     repo, db = analytics
     repo.record_heartbeat("tab-1")
     _age_session(db, "tab-1", 600, 200)  # ended 200 s ago, lasted 400 s
-    monkeypatch.setattr(analytics_mod, "_last_persist_time", 0)  # a minute has passed
+    monkeypatch.setattr(analytics_mod, "_last_persist_time", float("-inf"))  # a minute has passed
     repo.record_heartbeat("tab-2")       # any later heartbeat triggers the save
 
     saved = _rows(db, "SELECT session_id, duration_seconds FROM completed_sessions")

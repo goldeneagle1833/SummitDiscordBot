@@ -1,7 +1,8 @@
 /**
  * Favorite elements (Profile showcase) color the ring around the player's
  * picture, on the profile and the leaderboards, as an element foil ring.
- * No pick = no theme: the helpers return nothing and the gold ring stays.
+ * No pick = the API sends ring_elements (featured deck, else recent games);
+ * no elements at all = the helpers return nothing and the gold ring stays.
  */
 export const ELEMENT_IMG = '/static/images/elements/'
 

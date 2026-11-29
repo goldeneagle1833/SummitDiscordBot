@@ -104,7 +104,7 @@ export default function LeaderboardTable({
                   <td className="px-3 py-2">
                     <div className="flex items-center gap-2.5">
                       <Link to={`/player/${playerId}`} tabIndex={-1} aria-hidden="true" className="shrink-0">
-                        <RingedPicture playerId={playerId} name={entry.name || entry.display_name} />
+                        <RingedPicture playerId={playerId} name={entry.name || entry.display_name} avatar={entry.avatar} />
                       </Link>
                       <div className="min-w-0">
                         <Link

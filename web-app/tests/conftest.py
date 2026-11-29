@@ -432,6 +432,19 @@ def _lift_bracket_pairing_hold(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_recent_elements():
+    """Each test reads its own match database, so drop the ten-minute cache."""
+    try:
+        from services import recent_elements
+    except Exception:
+        yield
+        return
+    recent_elements.clear_cache()
+    yield
+    recent_elements.clear_cache()
+
+
+@pytest.fixture(autouse=True)
 def predictable_player_numbers(monkeypatch):
     """Hand out Summit player numbers 1000000000000001, 0002, ... in tests.
 

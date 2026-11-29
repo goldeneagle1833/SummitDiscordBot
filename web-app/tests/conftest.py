@@ -1,14 +1,29 @@
 """Shared fixtures for web-app tests."""
 
+import atexit
 import os
+import shutil
 import sqlite3
 import tempfile
 from pathlib import Path
 
 import pytest
 
+# Test databases go in a memory-backed folder when the machine has one
+# (/dev/shm on Linux, including GitHub Actions). SQLite writes and the
+# tmp_path cleanup were most of the run time on a real disk.
+_FAST_TMP = "/dev/shm"
+_USE_FAST_TMP = (
+    os.environ.get("SUMMIT_TESTS_ON_DISK") != "1"
+    and os.path.isdir(_FAST_TMP)
+    and os.access(_FAST_TMP, os.W_OK)
+)
+
 # Override database paths BEFORE any app code runs
-_tmp_dir = tempfile.mkdtemp(prefix="summit_test_")
+_tmp_dir = tempfile.mkdtemp(
+    prefix="summit_test_", dir=_FAST_TMP if _USE_FAST_TMP else None
+)
+atexit.register(shutil.rmtree, _tmp_dir, True)
 
 os.environ["ELO_DB_PATH"] = str(Path(_tmp_dir) / "elo.db")
 os.environ["MATCH_RECORDS_DB_PATH"] = str(Path(_tmp_dir) / "match_records.db")
@@ -24,6 +39,39 @@ os.environ["ARTICLE_UPLOADS_DIR"] = str(Path(_tmp_dir) / "article_uploads")
 os.environ["SECRET_KEY"] = "test-secret-key-for-pytest"
 os.environ["API_KEYS"] = "test-api-key-123"
 os.environ["ADMIN_IDS"] = "admin_user_1"
+
+# -- Faster app creation ----------------------------------------------
+# Most tests build a fresh Flask app, and each one registers ~600 routes.
+# Werkzeug compiles a small URL-builder function for every route with
+# ast + compile(), which was most of the per-test setup time. The builder
+# depends only on the rule text and its defaults, so compile each one once
+# per test run and reuse it.
+from werkzeug.routing.rules import Rule as _WzRule
+
+_wz_compile_builder = _WzRule._compile_builder
+_wz_builder_cache = {}
+
+
+def _cached_compile_builder(self, append_unknown=True):
+    defaults = self.defaults or {}
+    try:
+        key = (
+            self.rule,
+            tuple(self._trace),
+            tuple(sorted((k, repr(v)) for k, v in defaults.items())),
+            tuple(sorted((k, type(c).__name__, repr(vars(c)))
+                         for k, c in self._converters.items() if k in defaults)),
+            append_unknown,
+        )
+    except Exception:
+        return _wz_compile_builder(self, append_unknown)
+    fn = _wz_builder_cache.get(key)
+    if fn is None:
+        fn = _wz_builder_cache[key] = _wz_compile_builder(self, append_unknown)
+    return fn
+
+
+_WzRule._compile_builder = _cached_compile_builder
 
 # Force reload webapp_config to pick up env overrides
 import importlib
@@ -359,7 +407,14 @@ def seed_matches(db_path, matches):
 # tests are about reporting, tables and results, not that hold, so it is
 # lifted for them; tests marked ``pairing_hold`` keep the real behaviour.
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_configure(config):
+    # tmp_path folders live under basetemp; keep them in memory too unless
+    # the run picked its own folder. xdist workers get their own subfolder.
+    if _USE_FAST_TMP and not config.option.basetemp and not hasattr(config, "workerinput"):
+        config.option.basetemp = tempfile.mkdtemp(prefix="summit_pytest_", dir=_FAST_TMP)
+        # Memory is not freed until the folder is gone, so remove it at exit.
+        atexit.register(shutil.rmtree, config.option.basetemp, True)
     config.addinivalue_line(
         "markers", "pairing_hold: keep the hide-pairings-until-decks-are-in hold active"
     )

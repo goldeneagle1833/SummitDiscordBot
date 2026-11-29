@@ -50,11 +50,37 @@ def test_counts_avatars_from_trimmed_decks(avatars_client):
     assert data[0]["top_player"]["name"] in ("P1", "P2")
 
 
-def test_new_match_shows_up_on_next_request(avatars_client, match_db):
+def test_new_match_shows_up_once_the_saved_page_refreshes(avatars_client, match_db):
+    import services.shared_stats_cache as shared
     avatars_client.get("/api/avatars?source=discord")
     _add(match_db, "2", "1", _deck("Druid"), _deck("Sorcerer"))
+    # The saved response is kept for up to 30 minutes...
+    data = avatars_client.get("/api/avatars?source=discord").get_json()
+    assert _by_name(data) == {"Sorcerer": (1, 0), "Druid": (0, 1)}
+    # ...then rebuilt, and the rows cache sees the new match
+    shared.clear_all()
+    for f in shared.CACHE_DIR.glob("avatars-page-*.json"):
+        f.unlink()
     data = avatars_client.get("/api/avatars?source=discord").get_json()
     assert _by_name(data) == {"Sorcerer": (1, 1), "Druid": (1, 1)}
+
+
+def test_saved_page_is_shared_and_skips_the_work(avatars_client, monkeypatch):
+    import routes.api.avatars as avatars
+    import services.shared_stats_cache as shared
+    first = avatars_client.get("/api/avatars?source=discord").get_json()
+    # A fresh worker (empty memory) reads the saved file instead of rebuilding
+    shared.clear_all()
+    monkeypatch.setattr(avatars, "_tally_avatar_stats_with_players",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("rebuilt")))
+    assert avatars_client.get("/api/avatars?source=discord").get_json() == first
+
+
+def test_unusual_query_args_are_not_saved(avatars_client):
+    import services.shared_stats_cache as shared
+    avatars_client.get("/api/avatars?source=discord&junk=1")
+    avatars_client.get("/api/avatars?event=../../x")
+    assert not list(shared.CACHE_DIR.glob("avatars-page-*.json"))
 
 
 def test_unchanged_database_is_not_scanned_again(avatars_client, monkeypatch):

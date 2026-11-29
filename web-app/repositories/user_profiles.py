@@ -916,7 +916,7 @@ class UserProfileRepository:
         return updated
 
     def get_showcase(self, user_id: str) -> dict:
-        """The player's own profile boxes: {"bio", "favorite_card", "home_store"}; {} when unset."""
+        """The player's own profile boxes: {"bio", "favorite_card", "least_favorite_card", "rival"}; {} when unset."""
         conn = self._get_connection()
         try:
             row = conn.execute(

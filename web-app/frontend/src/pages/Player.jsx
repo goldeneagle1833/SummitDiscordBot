@@ -317,6 +317,7 @@ export default function Player() {
               <>
                 <FavoriteCardBox
                   card={showcase.favorite_card}
+                  leastCard={showcase.least_favorite_card}
                   isOwner={Boolean(data.is_owner)}
                   onEdit={() => setShowcaseFocus('card')}
                 />

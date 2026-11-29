@@ -26,7 +26,7 @@ describe('profile showcase', () => {
       </>
     )
     expect(screen.getByText('+ Add a short description')).toBeTruthy()
-    expect(screen.getByText('Pick a card')).toBeTruthy()
+    expect(screen.getByText('Pick cards')).toBeTruthy()
     expect(screen.getByText('Pick a rival')).toBeTruthy()
   })
 
@@ -42,5 +42,26 @@ describe('profile showcase', () => {
     expect(screen.getByText('Pudge Butcher')).toBeTruthy()
     expect(screen.getByText('Rob').closest('a').getAttribute('href')).toBe('/player/3')
     expect(screen.queryByText('Edit')).toBeNull()
+  })
+
+  it('splits the box when both a favorite and least favorite card are picked', () => {
+    wrap(
+      <FavoriteCardBox
+        card={{ name: 'Pudge Butcher', image: 'p.png' }}
+        leastCard={{ name: 'Sinkhole', image: 's.png' }}
+        isOwner={false}
+      />
+    )
+    expect(screen.getByText('Favorite')).toBeTruthy()
+    expect(screen.getByText('Least Favorite')).toBeTruthy()
+    expect(screen.getByText('Pudge Butcher').closest('a').getAttribute('href')).toBe('/card/Pudge%20Butcher')
+    expect(screen.getByText('Sinkhole').closest('a').getAttribute('href')).toBe('/card/Sinkhole')
+  })
+
+  it('shows a lone least favorite card on its own and nudges the owner to add the other', () => {
+    wrap(<FavoriteCardBox card={null} leastCard={{ name: 'Sinkhole', image: 's.png' }} isOwner />)
+    expect(screen.getByText('Least Favorite Card')).toBeTruthy()
+    expect(screen.queryByText('Favorite Card')).toBeNull()
+    expect(screen.getByText('+ Add favorite')).toBeTruthy()
   })
 })

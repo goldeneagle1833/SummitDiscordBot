@@ -3756,23 +3756,28 @@ def _rival_payload(player_id, rival_id):
     }
 
 
-def _showcase_payload(player_id, showcase):
-    card = showcase.get("favorite_card")
+# Card boxes on the profile: the favorite card and the least favorite one
+SHOWCASE_CARD_FIELDS = ("favorite_card", "least_favorite_card")
+
+
+def _showcase_card_payload(card):
     if isinstance(card, dict) and card.get("name"):
         # The image file can change when card art is updated on the server
-        card = {"name": card["name"], "image": resolve_card_image(card["name"]) or card.get("image")}
-    else:
-        card = None
+        return {"name": card["name"], "image": resolve_card_image(card["name"]) or card.get("image")}
+    return None
+
+
+def _showcase_payload(player_id, showcase):
     return {
         "bio": showcase.get("bio") or None,
-        "favorite_card": card,
+        **{field: _showcase_card_payload(showcase.get(field)) for field in SHOWCASE_CARD_FIELDS},
         "rival": _rival_payload(player_id, showcase.get("rival")),
     }
 
 
 @players_bp.route("/player/<player_id>/showcase", methods=["GET"])
 def get_showcase(player_id):
-    """The player's short bio, favorite card and rival (each null when not set)."""
+    """The player's short bio, favorite / least favorite card and rival (each null when not set)."""
     player_id_normalized = bot_player_id(player_id)
     try:
         showcase = UserProfileRepository().get_showcase(player_id_normalized)
@@ -3805,10 +3810,10 @@ def get_rival_options(player_id):
 
 @players_bp.route("/player/<player_id>/showcase", methods=["PUT"])
 def set_showcase(player_id):
-    """Change any of bio / favorite_card / rival (owner or admin).
+    """Change any of bio / favorite_card / least_favorite_card / rival (owner or admin).
 
     Body fields are optional; a field that is sent replaces the old value,
-    and an empty value clears it. favorite_card is a card name; rival is
+    and an empty value clears it. The card fields are card names; rival is
     the id of a player they have played.
     """
     player_id_normalized, error = _owner_or_admin(player_id)
@@ -3827,11 +3832,12 @@ def set_showcase(player_id):
         if err:
             return jsonify({"error": err}), 400
         showcase["bio"] = bio
-    if "favorite_card" in data:
-        card, err = _showcase_card(data["favorite_card"])
-        if err:
-            return jsonify({"error": err}), 400
-        showcase["favorite_card"] = card
+    for field in SHOWCASE_CARD_FIELDS:
+        if field in data:
+            card, err = _showcase_card(data[field])
+            if err:
+                return jsonify({"error": err}), 400
+            showcase[field] = card
     if "rival" in data:
         rival = bot_player_id(data["rival"] or "")
         if rival and rival not in _opponent_records(player_id_normalized, rival):

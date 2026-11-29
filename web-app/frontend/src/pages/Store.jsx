@@ -13,6 +13,7 @@ import ImageLightbox from '@/components/store/ImageLightbox'
 import NewTag from '@/components/common/NewTag'
 import { useIsNew } from '@/hooks/useNewContent'
 import { ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
+import { sizedImage } from '../utils/sizedImage'
 
 export function LoginPromptModal({ onClose }) {
   const returnUrl = encodeURIComponent(window.location.href)
@@ -90,7 +91,7 @@ export function ProductGallery({ product }) {
         aria-label={`View ${product.name} image full screen`}
         className="group relative block w-full cursor-zoom-in"
       >
-        <FramedImage src={current} alt={product.name} framing={product.image_framing?.[current]} className="w-full aspect-[3/2]" />
+        <FramedImage src={sizedImage(current, 800)} alt={product.name} framing={product.image_framing?.[current]} className="w-full aspect-[3/2]" />
         <span className="absolute bottom-2 right-2 h-8 w-8 flex items-center justify-center rounded-full bg-black/60 text-white/90 opacity-70 group-hover:opacity-100 group-hover:text-secondary transition" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
@@ -119,7 +120,7 @@ export function ProductGallery({ product }) {
                 i === index ? 'border-secondary' : 'border-border hover:border-secondary/50'
               }`}
             >
-              <img src={url} alt="" className="h-12 w-12 object-cover" />
+              <img src={sizedImage(url, 200)} alt="" className="h-12 w-12 object-cover" />
             </button>
           ))}
         </div>

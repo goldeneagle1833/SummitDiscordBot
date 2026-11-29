@@ -6,6 +6,7 @@ import { getAvatarImageFiles } from '@/api/cards'
 import RankedMetagameTrends from '@/components/deck/RankedMetagameTrends'
 import { getDeckArchetype, getDeckArchetypes } from '@/api/deckArchetypes'
 import { getArchetypeTags, STRATEGY_COLORS } from '@/config/archetypeTags'
+import { sizedImage } from '../utils/sizedImage'
 
 // Archetypes are grouped on the server from the Top 8 page's tournament decks
 // and every deck reported in a ranked match (services/deck_archetypes.py).
@@ -52,7 +53,7 @@ function avatarImage(group, imageFiles) {
     || imageFiles.find((filename) => avatarName.includes(imageBase(filename)))
 
   // An Avatar with no matching artwork (e.g. Templar) gets a plain card.
-  return match ? `/avatar-images/${encodeURIComponent(match)}` : null
+  return match ? sizedImage(`/avatar-images/${encodeURIComponent(match)}`, 400) : null
 }
 
 function formatNumber(value) {

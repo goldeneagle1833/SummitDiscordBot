@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { getEventAvatarBadges } from '@/api/paperFinishes'
 import { getAvatarImageFiles } from '@/api/cards'
 import { getAvatarImagePath } from '@/utils/avatarBadges'
+import { sizedImage } from '../../utils/sizedImage'
 
 /**
  * Event avatar badges: an admin awards them from an event's Top 8 page. The
@@ -123,7 +124,7 @@ export function resetAvatarFilesCache(preload = null) {
 export function useAvatarImage(avatar) {
   const pick = (files) => {
     const file = files && avatar ? getAvatarImagePath(avatar, files) : null
-    return file ? `/avatar-images/${file}` : null
+    return file ? sizedImage(`/avatar-images/${file}`, 200) : null
   }
   const [src, setSrc] = useState(() => pick(filesCache))
   useEffect(() => {

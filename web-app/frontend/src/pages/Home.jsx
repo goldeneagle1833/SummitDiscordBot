@@ -19,6 +19,7 @@ import { applyPromoLayout, loadPromoSlides } from '@/utils/promoSlides'
 export { articleSlide } from '@/utils/promoSlides'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { isProvisional, provisionalOf } from '@/utils/provisional'
+import { sizedImage } from '../utils/sizedImage'
 
 // A player article published this recently gets a slide in the carousel
 
@@ -306,7 +307,7 @@ export function PromoCarousel() {
             <div className="absolute inset-0 bg-bg-elevated">
               {item.thumbnail && (
                 <img
-                  src={item.thumbnail}
+                  src={sizedImage(item.thumbnail, 1200)}
                   alt=""
                   className="absolute inset-0 w-full h-full object-cover opacity-30 group-hover:opacity-40 transition-opacity duration-500"
                   onError={(e) => { e.target.style.display = 'none' }}
@@ -524,7 +525,7 @@ function rankWithinAvatar(leaderboard) {
 
 function avatarImageSrc(avatar, files) {
   const file = avatar ? getAvatarImagePath(avatar, files) : null
-  return file ? `/avatar-images/${file}` : null
+  return file ? sizedImage(`/avatar-images/${file}`, 400) : null
 }
 
 const RANK_LABELS = { 1: 'I', 2: 'II', 3: 'III' }
@@ -676,7 +677,7 @@ export function StoreCard({ live = STORE_LIVE }) {
     <div className="relative overflow-hidden flex flex-col justify-between gap-5 p-6 bg-brand-panel border border-brand-line rounded-[10px] md:flex-1">
       {bgImage && (
         <>
-          <img src={bgImage} alt="" aria-hidden="true" data-testid="store-card-bg" className="absolute inset-0 w-full h-full object-cover" />
+          <img src={sizedImage(bgImage, 800)} alt="" aria-hidden="true" data-testid="store-card-bg" className="absolute inset-0 w-full h-full object-cover" />
           {/* Keeps the heading and button readable over any photo */}
           <div className="absolute inset-0 bg-gradient-to-t from-brand-panel via-brand-panel/80 to-brand-panel/40" />
         </>

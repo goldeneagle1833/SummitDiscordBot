@@ -9,6 +9,7 @@ import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import usePageTitle from '@/hooks/usePageTitle'
+import { sizedImage } from '../utils/sizedImage'
 
 const TCGPLAYER_IMPACT_LINK = 'https://partner.tcgplayer.com/c/5746741/1780961/21018'
 const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
@@ -178,7 +179,7 @@ function SimilarSeeds({ seeds, imageFiles }) {
               >
                 <div className="w-8 h-8 rounded-full bg-bg-raised flex items-center justify-center overflow-hidden flex-shrink-0">
                   {imgFile ? (
-                    <img src={`/avatar-images/${imgFile}`} alt={seed.avatar_name} className="w-full h-full object-cover" loading="lazy" />
+                    <img src={sizedImage(`/avatar-images/${imgFile}`, 400)} alt={seed.avatar_name} className="w-full h-full object-cover" loading="lazy" />
                   ) : (
                     <span className="text-xs text-text-muted">{(seed.avatar_name || '?')[0]}</span>
                   )}
@@ -272,7 +273,7 @@ export default function DeckDetail() {
               Avatar:
               <span className="inline-flex items-center gap-1.5 font-semibold text-text-primary">
                 {avatarImg && (
-                  <img src={`/avatar-images/${avatarImg}`} alt={seed.avatar_name} className="w-5 h-5 rounded-full object-cover" loading="lazy" />
+                  <img src={sizedImage(`/avatar-images/${avatarImg}`, 96)} alt={seed.avatar_name} className="w-5 h-5 rounded-full object-cover" loading="lazy" />
                 )}
                 {seed.avatar_name}
               </span>

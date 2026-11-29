@@ -18,6 +18,7 @@ import usePageTitle from "@/hooks/usePageTitle";
 import DataReleaseNote from "@/components/ui/DataReleaseNote";
 import MetaMap from "@/components/meta/MetaMap";
 import { avatarArchetypes } from "@/utils/avatarTiers";
+import { sizedImage } from "@/utils/sizedImage";
 
 const SORT_OPTIONS = [
   { value: "avatar-score", label: "Avatar Score" },
@@ -528,7 +529,7 @@ export default function Avatars() {
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 mb-8">
             {sorted.map((avatar, i) => {
               const imgFile = getAvatarImagePath(avatar.name, imageFiles);
-              const imgSrc = imgFile ? `/avatar-images/${imgFile}` : null;
+              const imgSrc = imgFile ? sizedImage(`/avatar-images/${imgFile}`, 400) : null;
               const settings = imageSettings[avatar.name] || {};
               const bgPos = `${settings.position_x ?? 50}% ${settings.position_y ?? 25}%`;
               const bgBrightness = settings.brightness ?? 1.0;

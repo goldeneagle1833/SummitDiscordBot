@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getAvatars, getAvatarImageFiles } from '@/api/cards'
 import { getAvatarImagePath } from '@/utils/avatarBadges'
+import { sizedImage } from '../../utils/sizedImage'
 
 /**
  * Avatar art and community win rates for a period ('lifetime', 'current' or an
@@ -48,7 +49,7 @@ export default function AvatarArtCard({ name, imageFiles = [], to, className = '
           <div
             aria-hidden="true"
             className="absolute inset-0 bg-cover opacity-60 transition-transform duration-300 group-hover:scale-105"
-            style={{ backgroundImage: `url('/avatar-images/${file}')`, backgroundPosition: '50% 25%' }}
+            style={{ backgroundImage: `url('${sizedImage(`/avatar-images/${file}`, 400)}')`, backgroundPosition: '50% 25%' }}
           />
           <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/60 to-black/30" />
         </>

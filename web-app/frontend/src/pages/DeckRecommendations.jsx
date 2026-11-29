@@ -7,6 +7,7 @@ import { getAvatarImageFiles } from '@/api/cards'
 import { getAvatarImageSettings } from '@/api/admin'
 import { useAuth } from '@/context/AuthContext'
 import usePageTitle from '@/hooks/usePageTitle'
+import { sizedImage } from '../utils/sizedImage'
 
 // Newest events first by default; ?sort=popular etc. still pick the others
 const DEFAULT_SORT = 'newest'
@@ -75,7 +76,7 @@ function DeckCardSkeleton() {
 function DeckCard({ deck, imageFiles, imageSettings, isAdmin, onEdit, onRemove, onHide, onUnhide, isAdminRec, onImageSettingsSaved }) {
   const navigate = useNavigate()
   const imgFile = getAvatarImagePath(deck.avatar_name, imageFiles)
-  const imgSrc = imgFile ? `/avatar-images/${imgFile}` : null
+  const imgSrc = imgFile ? sizedImage(`/avatar-images/${imgFile}`, 400) : null
   const settings = imageSettings?.[deck.avatar_name] || {}
   const bgPos = `${settings.position_x ?? 50}% ${settings.position_y ?? 25}%`
   const bgBrightness = settings.brightness ?? 1.0

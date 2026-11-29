@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect } from 'react'
 import { getAvatarImagePath } from '@/utils/avatarBadges'
 import { countsAt, windowSum } from '@/utils/elementTimeline'
 import RankedList from './RankedList'
+import { sizedImage } from '../../utils/sizedImage'
 
 const TOP_N = 12
 
@@ -70,7 +71,7 @@ export default function AvatarMetaChart({ cumulative, endIdx, days, imageFiles =
               <div className="flex items-center gap-2" data-testid={r.count > 0 ? 'meta-row' : undefined}>
                 <div className="w-44 sm:w-72 flex items-center gap-2 flex-shrink-0 min-w-0">
                   {imgFile ? (
-                    <img src={`/avatar-images/${imgFile}`} alt="" className="w-6 h-6 rounded-full object-cover object-top flex-shrink-0" />
+                    <img src={sizedImage(`/avatar-images/${imgFile}`, 96)} alt="" className="w-6 h-6 rounded-full object-cover object-top flex-shrink-0" />
                   ) : (
                     <span className="w-6 h-6 rounded-full bg-bg-raised flex-shrink-0" />
                   )}

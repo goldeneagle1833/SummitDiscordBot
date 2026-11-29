@@ -7,6 +7,7 @@ import { SubmitEventModal, ReviewSubmissionsModal } from '@/components/events/Ev
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import usePageTitle from '@/hooks/usePageTitle'
 import { useIsDesktop, usePrefersReducedMotion } from '@/hooks/useMediaQuery'
+import { sizedImage } from '../utils/sizedImage'
 
 const ELEMENT_COLORS = {
   Fire: { label: 'text-red-400', bar: 'bg-red-500' },
@@ -604,7 +605,7 @@ export default function Events() {
           <>
             <div
               className="absolute inset-0 bg-cover bg-center"
-              style={{ backgroundImage: `url('/avatar-images/${img}')`, opacity: 0.35, filter: 'brightness(0.8)' }}
+              style={{ backgroundImage: `url('${sizedImage(`/avatar-images/${img}`, 800)}')`, opacity: 0.35, filter: 'brightness(0.8)' }}
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />
           </>

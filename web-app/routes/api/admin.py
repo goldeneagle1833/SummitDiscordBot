@@ -1879,6 +1879,39 @@ def nav_picks_summary():
     return jsonify({"success": True, "saves": saves, "profiles": total})
 
 
+@admin_bp.route("/admin/favorite-card-picks", methods=["GET"])
+@require_admin
+def favorite_card_picks():
+    """How many players picked each card as favorite / least favorite (admin only).
+
+    Counts only, never who picked what. Images are looked up fresh in case
+    card art changed on the server.
+    """
+    from collections import Counter
+    from utils.card_images import resolve_card_image
+
+    counts = {"favorite_card": Counter(), "least_favorite_card": Counter()}
+    for showcase in UserProfileRepository().all_showcases():
+        for field, counter in counts.items():
+            card = showcase.get(field)
+            if isinstance(card, dict) and card.get("name"):
+                counter[card["name"]] += 1
+
+    def rows(counter):
+        return [
+            {"name": name, "count": n, "image": resolve_card_image(name)}
+            for name, n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+        ]
+
+    return jsonify({
+        "success": True,
+        "favorite": rows(counts["favorite_card"]),
+        "least_favorite": rows(counts["least_favorite_card"]),
+        "favorite_players": sum(counts["favorite_card"].values()),
+        "least_favorite_players": sum(counts["least_favorite_card"].values()),
+    })
+
+
 # Queue settings players set in profile Queue Settings or with bot commands.
 # Each table only stores players who changed the setting from its default.
 _QUEUE_SETTING_TABLES = (

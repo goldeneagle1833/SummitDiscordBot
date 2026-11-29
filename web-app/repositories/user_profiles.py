@@ -694,6 +694,32 @@ class UserProfileRepository:
                 saves.append([str(l) for l in labels])
         return saves, total
 
+    def all_showcases(self) -> list[dict]:
+        """Every saved profile showcase (no user ids), one per player.
+
+        A player can have a Discord and a Google row holding the same
+        showcase, so rows are merged on the bare id first.
+        """
+        conn = self._get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT user_id, profile_showcase FROM user_profiles"
+                " WHERE profile_showcase IS NOT NULL AND profile_showcase != ''"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []  # column not created yet
+        finally:
+            conn.close()
+        by_player = {}
+        for user_id, value in rows:
+            try:
+                showcase = json.loads(value)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(showcase, dict):
+                by_player.setdefault(str(user_id).removeprefix("google_"), showcase)
+        return list(by_player.values())
+
     @staticmethod
     def _both_ids(user_id) -> tuple[str, str]:
         """A player id as stored for Discord and for Google sign-ins."""

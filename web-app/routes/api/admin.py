@@ -1976,6 +1976,51 @@ def mcp_usage_summary():
     return jsonify(mcp_usage.summary(days))
 
 
+@admin_bp.route("/admin/mcp-usage/players", methods=["GET"])
+@require_admin
+def mcp_usage_players():
+    """Who used the signed-in AI app connector over the last ``days`` (optionally one ``tool``), admin only.
+
+    The usage log keeps only a one-way code per player; names come from matching that code
+    against the logins that signed in to an AI app (services/mcp_oauth).
+    """
+    from mcp_server import usage as mcp_usage
+    from routes.api.mcp_account import _display_name
+    from services import mcp_oauth
+    from services.summit_player_numbers import bot_player_id
+
+    days = min(max(1, request.args.get("days", 7, type=int)), mcp_usage.RETENTION_DAYS)
+    tool = (request.args.get("tool") or "").strip()[:64] or None
+    rows = mcp_usage.player_calls(days, tool=tool)
+
+    known = {}
+    try:
+        for user_id, info in mcp_oauth.signed_in_users().items():
+            pid = bot_player_id(user_id)
+            entry = known.setdefault(mcp_usage.caller_key(player_id=pid),
+                                     {"player_id": pid, "apps": [], "last_sign_in": 0})
+            entry["apps"] += [a for a in info["apps"] if a not in entry["apps"]]
+            entry["last_sign_in"] = max(entry["last_sign_in"], info["last_sign_in"])
+    except Exception:
+        logger.warning("Could not read AI app sign-ins", exc_info=True)
+
+    names = {}
+    players = []
+    for row in rows:
+        who = known.get(row.pop("caller"))
+        pid = who["player_id"] if who else None
+        if pid and pid not in names:
+            names[pid] = _display_name(pid)
+        players.append({
+            **row,
+            "player_id": pid,
+            "name": names.get(pid) if pid else None,
+            "profile": f"/player/{pid}" if pid else None,
+            "apps": who["apps"] if who else [],
+        })
+    return jsonify({"days": days, "tool": tool, "players": players})
+
+
 @admin_bp.route("/admin/data-exports", methods=["GET"])
 @require_admin
 def data_exports_summary():

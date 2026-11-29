@@ -35,7 +35,7 @@ describe('element-themed profiles', () => {
     const card = screen.getByRole('region', { name: 'Player' })
     expect(card.dataset.elements).toBe('Fire Water')
     expect(card.getAttribute('style')).toBeNull()
-    expect(pictureRingStyle(['Fire', 'Water']).background).toContain('#ff3d2e')
+    expect(pictureRingStyle(['Fire', 'Water'])['--element-foil']).toMatch(/conic-gradient\(.*#ff3d2e.*#2f6bff/)
     expect(screen.getByTestId('element-ring')).toHaveClass('element-foil')
     expect(screen.getByText('Fire')).toBeInTheDocument()
     expect(screen.getByText('Water')).toBeInTheDocument()

@@ -163,13 +163,28 @@ option {
   pointer-events: none;
 }
 
-/* Favorite elements foil ring around a profile picture (colors set inline
-   by elementTheme.pictureRingStyle); a very slow shimmer, slower than the rainbow foil */
+/* Favorite elements foil ring around a profile picture. The colors come in
+   as --element-foil (elementTheme.pictureRingStyle); every color is always on
+   the ring, and the foil turns almost unnoticeably: one turn in 5 minutes. */
+@keyframes element-foil-turn {
+  to { transform: rotate(360deg); }
+}
 .element-foil {
-  animation: foil-sheen 16s linear infinite;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.element-foil::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--element-foil);
+  animation: element-foil-turn 300s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .element-foil { animation: none; }
+  .element-foil::before { animation: none; }
 }
 
 /* Season avatar honour: avatar portrait in a gold / silver / bronze ring. */

@@ -18,12 +18,13 @@ export function themeElements(elements) {
   return ELEMENT_ORDER.filter((e) => elements?.includes(e))
 }
 
-// Add this class with pictureRingStyle: it moves the foil sheen (index.css)
+// Add this class with pictureRingStyle: it draws and turns the foil (index.css)
 export const ELEMENT_FOIL_CLASS = 'element-foil'
 
 /**
- * The ring around the profile picture: a foil of the elements' shades with a
- * slow moving sheen, like the rainbow foil badges but in the player's elements.
+ * The ring around the profile picture: a foil of the elements' shades, like
+ * the rainbow foil badges but in the player's elements. Every picked color is
+ * always on the ring; the ring turns very slowly (one turn in about 5 minutes).
  */
 export function pictureRingStyle(elements) {
   const picked = themeElements(elements)
@@ -35,10 +36,7 @@ export function pictureRingStyle(elements) {
       })()
     : picked.flatMap((e) => {
         const [light, base, deep] = ELEMENT_THEMES[e].foil
-        return [base, light, base, deep]
+        return [light, base, deep, base]
       })
-  return {
-    background: `linear-gradient(110deg, ${[...stops, stops[0]].join(', ')})`,
-    backgroundSize: '200% 100%',
-  }
+  return { '--element-foil': `conic-gradient(${[...stops, stops[0]].join(', ')})` }
 }

@@ -1,5 +1,10 @@
 # Summit Match History API
 
+> **Paused.** This API is temporarily switched off. Calls get HTTP 503 with
+> `{"success": false, "paused": true, "error": "...temporarily unavailable..."}`.
+> To turn it back on, set `PUBLIC_MATCH_API_ENABLED=1` in the server `.env` and
+> restart `summit-web`.
+
 Look up any player's ranked match history on Sorcerers Summit: results, opponents,
 rating changes, and the avatar and deck elements each side played. Deck lists and
 deck links are never included.

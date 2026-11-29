@@ -18,6 +18,9 @@ from services import api_usage
 from services import public_match_history as history
 from services import ranked_analytics
 from services.summit_player_numbers import bot_player_id
+from utils import site_gate
+
+import webapp_config
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +56,26 @@ SITE_MISSING = (
 )
 
 
+PAUSED_MESSAGE = (
+    "The Sorcerers Summit public match history API is temporarily unavailable. "
+    "Please check back later."
+)
+
+
+def _is_paused() -> bool:
+    """Off switch (webapp_config.PUBLIC_MATCH_API_ENABLED). Our own callers still get through:
+    the site's site token (the Summit MCP server uses one) or one of our API keys."""
+    if webapp_config.PUBLIC_MATCH_API_ENABLED:
+        return False
+    return not (site_gate.has_valid_api_key() or site_gate.has_valid_site_token())
+
+
 def _gate():
-    """Rate limit, then the required site. Returns an error response, or None to carry on."""
+    """Off switch, rate limit, then the required site. Returns an error response, or None to carry on."""
+    if _is_paused():
+        response = _respond({"success": False, "paused": True, "error": PAUSED_MESSAGE}, 503)
+        response.headers["Retry-After"] = "86400"
+        return response
     if not ranked_analytics.claim_request(_client_key()):
         return _error("Too many requests. Try again in a minute.", 429)
     if not api_usage.request_caller():

@@ -34,6 +34,12 @@ FEEDBACK_DB_PATH = Path(os.environ.get("FEEDBACK_DB_PATH", BASE_DIR / "feedback.
 # Shared secret the "Feedback auto PR" GitHub Action sends to claim new feedback
 # and report what it did. Empty = the automation endpoints are switched off.
 FEEDBACK_AUTOMATION_KEY = os.environ.get("FEEDBACK_AUTOMATION_KEY", "")
+
+# Open match history API (/api/public/players/...). Paused by Bruce 2026-11-29:
+# off unless PUBLIC_MATCH_API_ENABLED=1 is set in the .env. While off, outside
+# callers get a 503 "temporarily unavailable"; the site itself and the Summit
+# MCP server (site token or API key) still get through.
+PUBLIC_MATCH_API_ENABLED = os.environ.get("PUBLIC_MATCH_API_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 MONITORING_DB_PATH = Path(os.environ.get("MONITORING_DB_PATH", BASE_DIR / "monitoring.db"))
 META_REPORTS_DB_PATH = Path(os.environ.get("META_REPORTS_DB_PATH", BASE_DIR / "meta_reports.db"))
 CARD_SNAPSHOTS_DB_PATH = Path(os.environ.get("CARD_SNAPSHOTS_DB_PATH", BASE_DIR / "card_snapshots.db"))

@@ -128,6 +128,11 @@ def _presented_site_token() -> str | None:
     return request.headers.get(HEADER_NAME) or request.cookies.get(COOKIE_NAME)
 
 
+def has_valid_site_token() -> bool:
+    """True when the request carries a live site token (the React site or the Summit MCP server)."""
+    return _token_age(_presented_site_token()) is not None
+
+
 # ---------------------------------------------------------------------------
 # Same-site detection (used when *issuing* a token)
 # ---------------------------------------------------------------------------

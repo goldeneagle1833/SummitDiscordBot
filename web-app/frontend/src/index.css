@@ -164,9 +164,9 @@ option {
 }
 
 /* Favorite elements foil ring around a profile picture (colors set inline
-   by elementTheme.pictureRingStyle); the same slow sheen as the rainbow foil */
+   by elementTheme.pictureRingStyle); a very slow shimmer, slower than the rainbow foil */
 .element-foil {
-  animation: foil-sheen 6s linear infinite;
+  animation: foil-sheen 16s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .element-foil { animation: none; }

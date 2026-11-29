@@ -1,4 +1,9 @@
-"""DM the owner when a player blocks or reports someone, with Timeout / Ban.
+"""DM the owner when a player blocks or reports someone, with Mute / Ban / Timeout.
+
+Naming: moderators see "Mute" for a Discord timeout (internal action
+"timeout") and "Timeout" for a pairing block (internal "pairing_block" /
+button "pblock"), matching PSO's mod tools. Internal keys are unchanged so
+old alert buttons and stored actions keep working.
 
 Blocks come from the Summit profile page or Play Sorcery Online; reports come
 from the Report Player button on match messages or Play Sorcery Online. Both
@@ -183,7 +188,7 @@ def format_duration(minutes) -> str:
 
 
 def player_dm_embed(action: str, *, reason: str, minutes: int | None = None, server: str | None = None):
-    """The DM a player gets when they are timed out or banned.
+    """The DM a player gets when they are muted (Discord timeout) or banned.
 
     Only the reason the admin typed; never who reported or blocked them.
     """
@@ -191,7 +196,7 @@ def player_dm_embed(action: str, *, reason: str, minutes: int | None = None, ser
     if action == "timeout":
         until = discord.utils.utcnow() + datetime.timedelta(minutes=int(minutes or DEFAULT_TIMEOUT_MINUTES))
         embed = discord.Embed(
-            title=f"You've been timed out in {server}",
+            title=f"You've been muted in {server}",
             description="You can't chat, react or join voice in the server until it ends.",
             color=discord.Color.orange(),
         )
@@ -262,7 +267,7 @@ async def perform_moderation(
                 member = await guild.fetch_member(int(target_id))
             await member.timeout(datetime.timedelta(minutes=minutes), reason=audit_reason)
             target_name = target_name or _display(member)
-            done = f"Timed out **{target_name}** for {format_duration(minutes)}."
+            done = f"Muted **{target_name}** for {format_duration(minutes)}."
             if notify_player:
                 dm = await _dm_player(
                     client, target_id,
@@ -288,11 +293,11 @@ async def perform_moderation(
         else:
             return False, "Unknown action."
     except discord.NotFound:
-        return False, "They are not in the Summit server any more, so there is nobody to time out."
+        return False, "They are not in the Summit server any more, so there is nobody to mute."
     except discord.Forbidden:
         return False, (
-            "Discord refused. The bot needs Moderate Members (timeout) or Ban Members, "
-            "and its role must be above theirs. Server admins can't be timed out."
+            "Discord refused. The bot needs Moderate Members (mute) or Ban Members, "
+            "and its role must be above theirs. Server admins can't be muted."
         )
     except discord.HTTPException as e:
         return False, f"Discord returned an error: {e}"
@@ -337,7 +342,7 @@ class ModerationReasonModal(discord.ui.Modal):
     """
 
     def __init__(self, *, action, target_id, target_name, source_kind, source_ref, default_reason=""):
-        verb = "Time out" if action == "timeout" else "Ban"
+        verb = "Mute" if action == "timeout" else "Ban"
         super().__init__(title=f"{verb} {target_name}"[:45], timeout=600)
         self.action = action
         self.target_id = int(target_id)
@@ -367,7 +372,7 @@ class ModerationReasonModal(discord.ui.Modal):
             label="Reason (sent to the player)",
             style=discord.TextStyle.paragraph,
             placeholder=(
-                "Why are they being timed out? They get this in a DM."
+                "Why are they being muted? They get this in a DM."
                 if action == "timeout"
                 else "Why are they being banned? They get this in a DM before the ban."
             ),
@@ -461,7 +466,7 @@ class AlertPairingBlockModal:
 # ── buttons on the alert ─────────────────────────────────────────────
 
 
-BUTTON_LABELS = {"timeout": "Timeout", "ban": "Ban", "pblock": "Pairing Block"}
+BUTTON_LABELS = {"timeout": "Mute", "ban": "Ban", "pblock": "Timeout"}
 
 
 class PersistentModerationButton(
@@ -498,7 +503,7 @@ class PersistentModerationButton(
             return
         if self.action == "pblock":
             if interaction.client.get_cog("PairingBanCog") is None:
-                await interaction.response.send_message("Pairing bans are not available.", ephemeral=True)
+                await interaction.response.send_message("Timeouts (pairing blocks) are not available.", ephemeral=True)
                 return
             try:
                 target = interaction.client.get_user(self.target_id) or await interaction.client.fetch_user(
@@ -672,7 +677,7 @@ async def build_player_summary_embed(client, target_id, player_name: str, chat_c
     if record["actions"]:
         lines = []
         for action in record["actions"]:
-            name = {"timeout": "Timeout", "ban": "Ban", "pairing_block": "Pairing block"}.get(
+            name = {"timeout": "Mute", "ban": "Ban", "pairing_block": "Timeout"}.get(
                 action["action"], str(action["action"]).replace("_", " ").capitalize()
             )
             length = action.get("duration_label") or (
@@ -1361,8 +1366,8 @@ class ModerationAlertsCog(commands.Cog):
         embed.add_field(name="Reports", value=str(stats["reports"]), inline=True)
         embed.add_field(name="Blocks", value=str(stats["blocks"]), inline=True)
         embed.add_field(name="Repeat flags", value=str(stats["flagged"]), inline=True)
-        labels = {"timeout": "Timeouts", "ban": "Bans", "pairing_block": "Pairing blocks",
-                  "remove_timeout": "Timeouts lifted", "unban": "Unbans", "lift_pairing_block": "Pairing blocks lifted"}
+        labels = {"timeout": "Mutes", "ban": "Bans", "pairing_block": "Timeouts",
+                  "remove_timeout": "Mutes lifted", "unban": "Unbans", "lift_pairing_block": "Timeouts lifted"}
         actions = [f"{labels.get(a['action'], a['action'])}: {a['n']}" for a in stats["actions"]]
         embed.add_field(name="Actions taken", value="\n".join(actions) or "None", inline=False)
         embed.add_field(

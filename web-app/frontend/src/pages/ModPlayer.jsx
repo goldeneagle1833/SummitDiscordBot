@@ -191,7 +191,7 @@ function SendSummaryButton({ userId }) {
         className="px-3 py-1.5 text-sm rounded bg-brand-blue text-white hover:bg-brand-blue-light disabled:opacity-60">
         {state === 'sent' ? 'Sent to the mod channel ✓' : state === 'busy' ? 'Sending...' : 'Send summary to mod channel'}
       </button>
-      {state === 'sent' && <div className="text-xs text-text-muted">The bot posts it within 30 seconds, with Timeout, Ban, Pairing Block, Group chat and Note buttons.</div>}
+      {state === 'sent' && <div className="text-xs text-text-muted">The bot posts it within 30 seconds, with Mute, Ban, Timeout, Group chat and Note buttons.</div>}
       {error && <div className="text-xs text-accent-red">{error}</div>}
     </div>
   )

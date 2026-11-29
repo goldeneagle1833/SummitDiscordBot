@@ -168,7 +168,7 @@ class TestPairingBansRepo:
         remaining = format_time_remaining(ban)
         assert remaining.startswith("1 day, 23 hours") or remaining.startswith("2 days")
         msg = pairing_ban_message(ban)
-        assert "blocked from the Summit pairing service" in msg
+        assert "timed out from Summit games" in msg
         assert "Be nice" in msg
         assert "Time remaining" in msg
         assert f"<t:{int(ban['expires_at'].timestamp())}:R>" in msg
@@ -221,7 +221,7 @@ class TestBanCommand:
 
         await ban_cog.ban.callback(ban_cog, ctx, target)
 
-        assert "already has a **72 hours** ban" in ctx.send.await_args.args[0]
+        assert "already has a **72 hours** timeout" in ctx.send.await_args.args[0]
 
     @pytest.mark.asyncio
     async def test_ban_rejects_bad_targets(self, ban_cog, admin):
@@ -259,10 +259,10 @@ class TestBanCommand:
 
     def test_modal_layout(self, ban_cog, admin, target):
         modal = ban_cog.build_ban_modal(target, admin)
-        assert modal.title == "Block from Pairing Service"
+        assert modal.title == "Timeout from Summit games"
         labels = [type(c).__name__ for c in modal.children]
         assert labels == ["Label", "TextInput", "TextInput"]
-        assert modal.children[0].text == "Time out"
+        assert modal.children[0].text == "Length"
         assert modal.children[1] is modal.custom_length
         assert modal.custom_length.required is False
         assert [o.value for o in modal.duration_select.options] == ["24h", "48h", "72h", "1w", "lifetime", "custom"]
@@ -316,9 +316,9 @@ class TestBanCommand:
         # DM to the player carries the time out and the reasoning
         target.send.assert_awaited_once()
         dm_embed = target.send.await_args.kwargs["embed"]
-        assert "blocked from the Summit pairing service" in dm_embed.title
+        assert "timed out from Summit games" in dm_embed.title
         fields = {f.name: f.value for f in dm_embed.fields}
-        assert fields["Time out"] == "48 hours"
+        assert fields["Length"] == "48 hours"
         assert fields["Reasoning"] == "Repeated no-shows"
         assert "<t:" in fields["Lifts"]
 
@@ -329,7 +329,7 @@ class TestBanCommand:
         interaction.followup.send.assert_awaited_once()
         assert not interaction.followup.send.await_args.kwargs.get("ephemeral")
         admin_embed = interaction.followup.send.await_args.kwargs["embed"]
-        assert admin_embed.title == "Pairing ban applied"
+        assert admin_embed.title == "Timeout applied"
         assert "Player was DMed" in {f.name: f.value for f in admin_embed.fields}["Notes"]
 
     @pytest.mark.asyncio
@@ -363,7 +363,7 @@ class TestBanCommand:
         await modal.on_submit(interaction)
 
         assert get_pairing_ban(TARGET_ID) is None
-        assert "pick a time out" in interaction.response.send_message.await_args.args[0]
+        assert "pick a length" in interaction.response.send_message.await_args.args[0]
         assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
 
 
@@ -384,7 +384,7 @@ class TestUnbanCommand:
         assert "lifted" in target.send.await_args.kwargs["embed"].title
         assert log.call_args.args[2] == "pairing_unban"
         embed = ctx.send.await_args.kwargs["embed"]
-        assert embed.title == "Pairing ban lifted"
+        assert embed.title == "Timeout lifted"
 
     @pytest.mark.asyncio
     async def test_unban_without_ban(self, ban_cog, admin, target):
@@ -395,7 +395,7 @@ class TestUnbanCommand:
 
         log.assert_not_called()
         target.send.assert_not_awaited()
-        assert ctx.send.await_args.kwargs["embed"].title == "No active pairing ban"
+        assert ctx.send.await_args.kwargs["embed"].title == "No active timeout"
 
     @pytest.mark.asyncio
     async def test_bans_list(self, ban_cog, admin):
@@ -447,7 +447,7 @@ class TestEnforcement:
         assert mock_interaction.user.id not in lfg_queue
         mock_interaction.followup.send.assert_awaited_once()
         assert mock_interaction.followup.send.await_args.kwargs["ephemeral"] is True
-        assert "blocked from the Summit pairing service" in mock_interaction.followup.send.await_args.args[0]
+        assert "timed out from Summit games" in mock_interaction.followup.send.await_args.args[0]
 
     def test_matching_skips_banned_queued_player(self):
         set_pairing_ban(555, ADMIN_ID, "r", "24h")
@@ -474,7 +474,7 @@ class TestEnforcement:
         await cog.challenge.callback(cog, ctx, make_member(TARGET_ID))
 
         ctx.send.assert_awaited_once()
-        assert "blocked from the Summit pairing service" in ctx.send.await_args.args[0]
+        assert "timed out from Summit games" in ctx.send.await_args.args[0]
         assert ctx.send.await_args.kwargs.get("view") is None
 
     @pytest.mark.asyncio
@@ -519,7 +519,7 @@ class TestEnforcement:
             get_active_event.assert_not_called()
 
         ctx.author.send.assert_awaited_once()
-        assert "blocked from the Summit pairing service" in ctx.author.send.await_args.args[0]
+        assert "timed out from Summit games" in ctx.author.send.await_args.args[0]
 
 
 class TestWeekAndCustomLengths:

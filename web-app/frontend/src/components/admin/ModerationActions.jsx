@@ -35,20 +35,23 @@ export function customHours(amount, unitHours) {
   return hours <= MAX_CUSTOM_HOURS ? hours : null
 }
 
+// Wording: "Mute" is a Discord timeout (action 'timeout'); "Timeout" is a
+// pairing block from Summit games (action 'pairing_block'), matching PSO's
+// mod tools. Action keys stay the same.
 const TITLES = {
-  timeout: 'Time out', ban: 'Ban', pairing_block: 'Block from pairing',
-  remove_timeout: 'Remove the timeout for', unban: 'Unban', lift_pairing_block: 'Lift the pairing block for',
+  timeout: 'Mute', ban: 'Ban', pairing_block: 'Time out',
+  remove_timeout: 'Unmute', unban: 'Unban', lift_pairing_block: 'Lift the timeout for',
 }
 const CONFIRM = {
-  timeout: 'Confirm timeout', ban: 'Confirm ban', pairing_block: 'Confirm pairing block',
-  remove_timeout: 'Remove timeout', unban: 'Unban', lift_pairing_block: 'Lift pairing block',
+  timeout: 'Confirm mute', ban: 'Confirm ban', pairing_block: 'Confirm timeout',
+  remove_timeout: 'Unmute', unban: 'Unban', lift_pairing_block: 'Lift timeout',
 }
 const UNDO = ['remove_timeout', 'unban', 'lift_pairing_block']
 const BLURBS = {
   timeout: "They can't chat, react or join voice in the Summit Discord until it ends. The bot DMs them the reason.",
   ban: 'This bans them from the Summit Discord. The bot DMs them the reason first.',
-  pairing_block: "They can't join the LFG queue, the website queue or challenges until it ends. The bot DMs them the reason.",
-  remove_timeout: 'Their timeout ends now. The bot DMs them that it was lifted.',
+  pairing_block: "They can't play Summit games (LFG queue, website/PSO queue or challenges) until it ends. The bot DMs them the reason.",
+  remove_timeout: 'Their mute ends now. The bot DMs them that it was lifted.',
   unban: 'They can rejoin the Summit Discord with an invite link.',
   lift_pairing_block: 'They can queue again right away. The bot DMs them that it was lifted.',
 }
@@ -64,15 +67,15 @@ function formatDate(value) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-const UNDONE = { remove_timeout: 'Timeout removed', unban: 'Unbanned', lift_pairing_block: 'Pairing block lifted' }
+const UNDONE = { remove_timeout: 'Unmuted', unban: 'Unbanned', lift_pairing_block: 'Timeout lifted' }
 
 export function moderationSummary(m) {
   if (!m) return null
   const what = UNDONE[m.action] ?? (m.action === 'ban'
     ? 'Banned'
     : m.action === 'pairing_block'
-      ? `Pairing block ${m.duration_label ?? ''}`.trim()
-      : `Timed out ${durationLabel(m.duration_minutes)}`)
+      ? `Timed out ${m.duration_label ?? ''}`.trim()
+      : `Muted ${durationLabel(m.duration_minutes)}`)
   const who = m.by_name ? ` by ${m.by_name}` : ''
   const where = m.via === 'discord' ? ' (Discord)' : ''
   return `${what}${who}${where}, ${formatDate(m.created_at)}`
@@ -212,7 +215,7 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
 }
 
 /**
- * Timeout / Ban (Discord) and Pairing Block (!ban) buttons for a blocked or
+ * Mute / Ban (Discord) and Timeout (pairing block, !ban) buttons for a blocked or
  * reported player, each with a confirm dialog and a reason box. The reason is
  * DMed to the player, so it starts from ``playerReason``, which never names
  * who reported or blocked them. Shows the last action taken (from the website
@@ -277,7 +280,7 @@ export default function ModerationActions({
             onClick={() => setPending('timeout')}
             className="px-2 py-1 text-xs border border-border rounded hover:bg-bg-elevated text-text-primary"
           >
-            Timeout
+            Mute
           </button>
           <button
             onClick={() => setPending('ban')}
@@ -289,16 +292,16 @@ export default function ModerationActions({
             onClick={() => setPending('pairing_block')}
             className="px-2 py-1 text-xs border border-border rounded hover:bg-bg-elevated text-text-primary whitespace-nowrap"
           >
-            Pairing Block
+            Timeout
           </button>
           {live?.timed_out_until && (
-            <button onClick={() => setPending('remove_timeout')} className={undoCls}>Remove timeout</button>
+            <button onClick={() => setPending('remove_timeout')} className={undoCls}>Unmute</button>
           )}
           {live?.banned && (
             <button onClick={() => setPending('unban')} className={undoCls}>Unban</button>
           )}
           {live?.pairing_block && (
-            <button onClick={() => setPending('lift_pairing_block')} className={undoCls}>Lift pairing block</button>
+            <button onClick={() => setPending('lift_pairing_block')} className={undoCls}>Lift timeout</button>
           )}
         </div>
       ) : (

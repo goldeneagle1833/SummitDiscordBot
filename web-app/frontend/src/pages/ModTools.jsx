@@ -48,10 +48,10 @@ function StatusChips({ status }) {
   if (!status) return null
   const chips = []
   if (status.banned) chips.push(['Banned', 'bg-accent-red/15 text-accent-red'])
-  if (status.timed_out_until) chips.push([`Timed out until ${formatDate(status.timed_out_until, true)}`, 'bg-amber-500/15 text-amber-400'])
+  if (status.timed_out_until) chips.push([`Muted until ${formatDate(status.timed_out_until, true)}`, 'bg-amber-500/15 text-amber-400'])
   if (status.pairing_block) {
     const until = status.pairing_block.expires_at ? ` until ${formatDate(status.pairing_block.expires_at, true)}` : ' (lifetime)'
-    chips.push([`Pairing blocked${until}`, 'bg-amber-500/15 text-amber-400'])
+    chips.push([`Timed out${until}`, 'bg-amber-500/15 text-amber-400'])
   }
   if (!chips.length) return null
   return (
@@ -354,7 +354,7 @@ function ModeratorsTab() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-text-muted">
-        Moderators see this page only: player reports, player search, and timeouts, bans and pairing blocks.
+        Moderators see this page only: player reports, player search, and mutes, bans and timeouts.
         They can't open any other admin page.
       </p>
       <div className="flex flex-wrap items-center gap-2">
@@ -415,7 +415,7 @@ export default function ModTools() {
     <div className="space-y-5 max-w-4xl mx-auto">
       <div>
         <h1 className="text-2xl font-display text-secondary">Mod Tools</h1>
-        <p className="text-sm text-text-muted">Player reports, timeouts, bans and pairing blocks.</p>
+        <p className="text-sm text-text-muted">Player reports, mutes, bans and timeouts.</p>
       </div>
       <div role="tablist" aria-label="Mod Tools" className="flex flex-wrap gap-1 bg-bg-surface border border-border rounded-lg p-1 w-fit max-w-full">
         {tabs.map(t => (

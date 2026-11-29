@@ -281,9 +281,9 @@ def pairing_ban_message(ban: dict) -> str:
             f"(lifts <t:{unix}:R>, on <t:{unix}:f>)"
         )
     else:
-        when = "**Duration:** Lifetime. This block does not expire."
+        when = "**Duration:** Lifetime. This timeout does not expire."
     return (
-        "🚫 You are currently blocked from the Summit pairing service.\n"
+        "🚫 You are currently timed out from Summit games (the pairing service).\n"
         f"**Reason:** {reason}\n"
         f"{when}\n"
         "If you think this is a mistake, please contact a server admin."

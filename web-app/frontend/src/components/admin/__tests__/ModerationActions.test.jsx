@@ -31,18 +31,18 @@ describe('ModerationActions', () => {
     const user = userEvent.setup()
     render(<ModerationActions {...PROPS} />)
 
-    await user.click(screen.getByRole('button', { name: 'Timeout' }))
+    await user.click(screen.getByRole('button', { name: 'Mute' }))
     expect(post).not.toHaveBeenCalled()
-    expect(screen.getByRole('dialog')).toHaveTextContent('Time out Opponent?')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Mute Opponent?')
 
     await user.selectOptions(screen.getByRole('combobox'), '10080')
-    await user.click(screen.getByRole('button', { name: 'Confirm timeout' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm mute' }))
 
     expect(post).toHaveBeenCalledWith('/api/admin/moderation', expect.objectContaining({
       action: 'timeout', user_id: PROPS.userId, minutes: 10080, confirm: true,
       reason: 'Reported after a match: Rude', source_kind: 'report', source_ref: 5,
     }))
-    expect(await screen.findByText(/Timed out 1 week by Bruce/)).toBeInTheDocument()
+    expect(await screen.findByText(/Muted 1 week by Bruce/)).toBeInTheDocument()
     expect(screen.getByText('They were DMed the reason.')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -97,31 +97,31 @@ describe('ModerationActions pairing block', () => {
     post.mockResolvedValue({ success: true, moderation: { action: 'pairing_block', duration_label: '72 hours', by_name: 'Bruce', via: 'web', created_at: '2026-10-31 20:00:00' } })
     const user = userEvent.setup()
     render(<ModerationActions {...PROPS} playerReason="Reported after a match: Rude" />)
-    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
+    await user.click(screen.getByRole('button', { name: 'Timeout' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('sent to the player')
     expect(screen.getByRole('textbox')).toHaveValue('Reported after a match: Rude')
     await user.selectOptions(screen.getByRole('combobox'), '72h')
-    await user.click(screen.getByRole('button', { name: 'Confirm pairing block' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm timeout' }))
     expect(post).toHaveBeenCalledWith('/api/admin/moderation', expect.objectContaining({
       action: 'pairing_block', duration: '72h', reason: 'Reported after a match: Rude', confirm: true,
     }))
-    expect(await screen.findByText(/Pairing block 72 hours by Bruce/)).toBeInTheDocument()
+    expect(await screen.findByText(/Timed out 72 hours by Bruce/)).toBeInTheDocument()
   })
 
   it('needs a reason', async () => {
     const user = userEvent.setup()
     render(<ModerationActions {...PROPS} playerReason="" />)
-    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
-    expect(screen.getByRole('button', { name: 'Confirm pairing block' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Timeout' }))
+    expect(screen.getByRole('button', { name: 'Confirm timeout' })).toBeDisabled()
   })
 
   it('offers 1 week', async () => {
     post.mockResolvedValue({ success: true, moderation: { action: 'pairing_block', duration_label: '1 week', by_name: 'Bruce', via: 'web', created_at: '2026-11-29 20:00:00' } })
     const user = userEvent.setup()
     render(<ModerationActions {...PROPS} playerReason="Rude" />)
-    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
+    await user.click(screen.getByRole('button', { name: 'Timeout' }))
     await user.selectOptions(screen.getByRole('combobox'), '1w')
-    await user.click(screen.getByRole('button', { name: 'Confirm pairing block' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm timeout' }))
     expect(post).toHaveBeenCalledWith('/api/admin/moderation', expect.objectContaining({
       action: 'pairing_block', duration: '1w', custom_hours: undefined,
     }))
@@ -131,9 +131,9 @@ describe('ModerationActions pairing block', () => {
     post.mockResolvedValue({ success: true, moderation: { action: 'pairing_block', duration_label: '10 days', by_name: 'Bruce', via: 'web', created_at: '2026-11-29 20:00:00' } })
     const user = userEvent.setup()
     render(<ModerationActions {...PROPS} playerReason="Rude" />)
-    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
+    await user.click(screen.getByRole('button', { name: 'Timeout' }))
     await user.selectOptions(screen.getByRole('combobox'), 'custom')
-    const confirmBtn = screen.getByRole('button', { name: 'Confirm pairing block' })
+    const confirmBtn = screen.getByRole('button', { name: 'Confirm timeout' })
     expect(confirmBtn).toBeDisabled()
     await user.type(screen.getByLabelText('Custom length amount'), '10')
     expect(confirmBtn).toBeEnabled()
@@ -141,17 +141,17 @@ describe('ModerationActions pairing block', () => {
     expect(post).toHaveBeenCalledWith('/api/admin/moderation', expect.objectContaining({
       action: 'pairing_block', duration: 'custom', custom_hours: 240,
     }))
-    expect(await screen.findByText(/Pairing block 10 days by Bruce/)).toBeInTheDocument()
+    expect(await screen.findByText(/Timed out 10 days by Bruce/)).toBeInTheDocument()
   })
 
   it('blocks a custom length over 365 days', async () => {
     const user = userEvent.setup()
     render(<ModerationActions {...PROPS} playerReason="Rude" />)
-    await user.click(screen.getByRole('button', { name: 'Pairing Block' }))
+    await user.click(screen.getByRole('button', { name: 'Timeout' }))
     await user.selectOptions(screen.getByRole('combobox'), 'custom')
     await user.selectOptions(screen.getByLabelText('Custom length unit'), '168')
     await user.type(screen.getByLabelText('Custom length amount'), '60')
     expect(screen.getByText('Pick 1 hour up to 365 days.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Confirm pairing block' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Confirm timeout' })).toBeDisabled()
   })
 })

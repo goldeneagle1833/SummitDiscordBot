@@ -2273,11 +2273,11 @@ class LFGCog(commands.Cog):
 
         # Player Removal
         embed.add_field(
-            name="Pairing Bans",
+            name="Timeouts (Summit games)",
             value=(
-                "`!ban @user` - Block a player from the pairing service (opens a form: 24h/48h/72h/lifetime + reasoning; DMs them)\n"
-                "`!unban @user` - Lift a pairing ban early (DMs them)\n"
-                "`!bans` - List active pairing bans"
+                "`!ban @user` - Time a player out from Summit games (opens a form: 24h/48h/72h/1 week/lifetime/custom + reasoning; DMs them)\n"
+                "`!unban @user` - Lift a timeout early (DMs them)\n"
+                "`!bans` - List active timeouts"
             ),
             inline=False,
         )

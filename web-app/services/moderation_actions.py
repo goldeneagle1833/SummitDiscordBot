@@ -43,7 +43,7 @@ def run_moderation(data: dict, *, by_id, by_name, target_name: str, role: str = 
         try:
             minutes = int(data.get("minutes"))
         except (TypeError, ValueError):
-            return {"success": False, "error": "minutes is required for a timeout"}, 400
+            return {"success": False, "error": "minutes is required for a mute"}, 400
 
     if action in ACTIONS and (not reason or len(reason) < 3):
         return {"success": False, "error": "A reason is required; it is sent to the player"}, 400
@@ -97,7 +97,7 @@ def run_moderation(data: dict, *, by_id, by_name, target_name: str, role: str = 
             dm.unban_user(user_id, audit_reason)
         elif action == "lift_pairing_block":
             if not lift_pairing_block(None, user_id):
-                return {"success": False, "error": "They don't have a pairing block."}, 400
+                return {"success": False, "error": "They don't have a timeout."}, 400
             dm_sent = dm.send_dm(user_id, dm.lifted_dm_embed(action)) is not None
     except dm.ModerationError as e:
         return {"success": False, "error": str(e)}, 400

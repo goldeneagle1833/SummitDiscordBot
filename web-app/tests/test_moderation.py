@@ -203,7 +203,7 @@ class TestReasonGoesToThePlayer:
         open_dm, message = _no_real_dms.call_args_list
         assert open_dm.kwargs["json"] == {"recipient_id": DISCORD_ID}
         embed = message.kwargs["json"]["embeds"][0]
-        assert "timed out" in embed["title"]
+        assert "muted" in embed["title"]
         assert {f["name"]: f["value"] for f in embed["fields"]}["Reason"] == "Spamming the LFG channel"
 
     def test_ban_dms_first_and_takes_the_dm_back_if_refused(self, admin_session, match_db, _no_real_dms):

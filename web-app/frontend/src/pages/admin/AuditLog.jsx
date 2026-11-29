@@ -13,6 +13,7 @@ import ApiUsageSection from '@/components/admin/ApiUsageSection'
 import McpUsageSection from '@/components/admin/McpUsageSection'
 import QueueSettingsSection from '@/components/admin/QueueSettingsSection'
 import NavPicksSection from '@/components/admin/NavPicksSection'
+import FavoriteCardPicksSection from '@/components/admin/FavoriteCardPicksSection'
 import CardPointsSection from '@/components/admin/CardPointsSection'
 import ReactionRolesSection from '@/components/admin/ReactionRolesSection'
 import AuditLogTable from '@/components/admin/AuditLogTable'
@@ -39,6 +40,9 @@ export default function AuditLog() {
       </AdminCollapsible>
       <AdminCollapsible title="Most Pinned Pages" subtitle="Which pages people add to their top bar with Customize">
         <NavPicksSection />
+      </AdminCollapsible>
+      <AdminCollapsible title="Favorite Card Picks" subtitle="Cards players pick as their favorite and least favorite, and how many times">
+        <FavoriteCardPicksSection />
       </AdminCollapsible>
       <AdminCollapsible title="Matches with Notes" subtitle="All matches where players left a comment">
         <MatchNotesSection />

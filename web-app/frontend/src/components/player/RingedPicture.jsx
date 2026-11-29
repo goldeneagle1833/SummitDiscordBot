@@ -61,7 +61,8 @@ export default function RingedPicture({ playerId, name, className = 'w-9 h-9' })
   const [failed, setFailed] = useState(false)
   const src = look?.picture
   useEffect(() => setFailed(false), [src])
-  const ring = pictureRingStyle(look?.elements) || { background: '#ffd700' }
+  // No glow here: a column of glowing rings is hard to read
+  const ring = { ...(pictureRingStyle(look?.elements) || { background: '#ffd700' }), boxShadow: 'none' }
   return (
     <span
       data-testid="ringed-picture"

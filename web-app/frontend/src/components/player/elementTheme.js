@@ -8,7 +8,7 @@ export const ELEMENT_IMG = '/static/images/elements/'
 
 export const ELEMENT_THEMES = {
   Air: { color: '#7fe3ff', glow: '127, 227, 255', file: 'wind.png', word: 'Air' },
-  Earth: { color: '#5cc84a', glow: '92, 200, 74', file: 'earth.png', word: 'Earth' },
+  Earth: { color: '#a8682c', glow: '168, 104, 44', file: 'earth.png', word: 'Earth' },
   Fire: { color: '#ff3d2e', glow: '255, 61, 46', file: 'fire.png', word: 'Fire' },
   Water: { color: '#2f6bff', glow: '47, 107, 255', file: 'water.png', word: 'Water' },
 }

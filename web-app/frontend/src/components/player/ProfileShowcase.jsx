@@ -24,13 +24,13 @@ export function useShowcase(playerId, refreshKey = 0) {
 
 const TILE = 'w-full min-h-[170px] rounded-xl border border-border bg-bg-raised overflow-hidden relative'
 
-function EditButton({ onClick, label }) {
+function EditButton({ onClick, label, centered = false }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
-      className="absolute top-3 right-3 z-10 h-8 px-3 rounded-lg border border-white/20 bg-black/60 text-xs text-gray-200 hover:border-secondary hover:text-secondary"
+      className={`absolute z-10 ${centered ? 'bottom-3 left-1/2 -translate-x-1/2' : 'top-3 right-3'} h-8 px-3 rounded-lg border border-white/20 bg-black/60 text-xs text-gray-200 hover:border-secondary hover:text-secondary`}
     >
       Edit
     </button>
@@ -61,6 +61,8 @@ function EmptyBox({ title, text, action, onEdit }) {
 
 // What each card box is called. Change the words here to rename them.
 export const CARD_LABELS = { favorite: 'Favorite Card', least: 'Least Favorite Card' }
+// Shorter words when both share the box, so the two sides line up
+export const SPLIT_LABELS = { favorite: 'Favorite', least: 'Least Favorite' }
 
 /** One card filling the whole box: art behind, the card on the left. */
 function SingleCard({ card, label, accent }) {
@@ -111,10 +113,10 @@ function HalfCard({ card, label, accent, align }) {
     <Link
       to={`/card/${encodeURIComponent(card.name)}`}
       aria-label={`${label}: ${card.name}`}
-      className={`relative z-[1] flex flex-col gap-2 min-w-0 w-1/2 p-4 group ${right ? 'items-end text-right pt-12' : 'items-start pb-10'}`}
+      className={`relative z-[1] flex flex-col gap-2 min-w-0 w-[44%] p-4 group ${right ? 'items-end text-right' : 'items-start'}`}
       style={{ textShadow: '0 1px 4px rgba(0,0,0,0.9)' }}
     >
-      <div className={`text-[11px] font-bold uppercase tracking-wider leading-tight ${accent}`}>{label}</div>
+      <div className={`text-[11px] font-bold uppercase tracking-wider leading-tight min-h-[2.2em] ${accent}`}>{label}</div>
       {image && (
         <img
           src={image}
@@ -135,7 +137,7 @@ function SplitCards({ favorite, least }) {
   const favImage = cardImageUrl(favorite.image)
   const leastImage = cardImageUrl(least.image)
   return (
-    <div className={`${TILE} flex`}>
+    <div className={`${TILE} flex justify-between`}>
       <div aria-hidden="true" className="absolute inset-0" style={{ clipPath: LEFT_CLIP }}>
         {favImage && (
           <div
@@ -159,8 +161,8 @@ function SplitCards({ favorite, least }) {
         <line x1="60" y1="0" x2="40" y2="100" stroke="rgba(0,0,0,0.6)" strokeWidth="6" vectorEffect="non-scaling-stroke" />
         <line x1="60" y1="0" x2="40" y2="100" stroke="#ffd700" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
       </svg>
-      <HalfCard card={favorite} label={CARD_LABELS.favorite} accent="text-gray-300" align="left" />
-      <HalfCard card={least} label={CARD_LABELS.least} accent="text-red-300" align="right" />
+      <HalfCard card={favorite} label={SPLIT_LABELS.favorite} accent="text-gray-300" align="left" />
+      <HalfCard card={least} label={SPLIT_LABELS.least} accent="text-red-300" align="right" />
     </div>
   )
 }
@@ -184,7 +186,7 @@ export function FavoriteCardBox({ card, leastCard, isOwner, onEdit }) {
   }
   return (
     <section aria-label="Favorite cards" className="relative">
-      {isOwner && <EditButton onClick={onEdit} label="Edit favorite cards" />}
+      {isOwner && <EditButton onClick={onEdit} label="Edit favorite cards" centered={Boolean(card && leastCard)} />}
       {card && leastCard ? (
         <SplitCards favorite={card} least={leastCard} />
       ) : card ? (

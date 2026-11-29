@@ -52,8 +52,8 @@ describe('profile showcase', () => {
         isOwner={false}
       />
     )
-    expect(screen.getByText('Favorite Card')).toBeTruthy()
-    expect(screen.getByText('Least Favorite Card')).toBeTruthy()
+    expect(screen.getByText('Favorite')).toBeTruthy()
+    expect(screen.getByText('Least Favorite')).toBeTruthy()
     expect(screen.getByText('Pudge Butcher').closest('a').getAttribute('href')).toBe('/card/Pudge%20Butcher')
     expect(screen.getByText('Sinkhole').closest('a').getAttribute('href')).toBe('/card/Sinkhole')
   })

@@ -239,6 +239,7 @@ export default function Player() {
     { label: 'Profile picture', onClick: () => setShowPictureModal(true) },
     { label: 'Featured deck', onClick: () => setShowFeaturedModal(true) },
     { label: 'Profile showcase', onClick: () => setShowcaseFocus('bio') },
+    { label: 'Profile theme', onClick: () => setShowcaseFocus('elements') },
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },
     { label: 'Block list', onClick: () => setShowBlockListModal(true) },
@@ -260,6 +261,8 @@ export default function Player() {
   }
 
   const hiddenSections = !data.is_owner && Object.values(vis).some((v) => !v)
+  // Favorite elements color the picture ring; none picked = the gold ring
+  const elements = showcase?.elements || []
 
   return (
     <div className="space-y-6">
@@ -302,6 +305,16 @@ export default function Player() {
         shownBadges={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
         bio={showcase && (
           <ProfileBio bio={showcase.bio} isOwner={Boolean(data.is_owner)} onEdit={() => setShowcaseFocus('bio')} />
+        )}
+        elements={elements}
+        themePrompt={showcase && data.is_owner && !elements.length && (
+          <button
+            type="button"
+            onClick={() => setShowcaseFocus('elements')}
+            className="self-start text-sm text-text-muted hover:text-secondary underline decoration-dotted underline-offset-4"
+          >
+            + Theme your profile with your elements
+          </button>
         )}
         featured={(
           <>

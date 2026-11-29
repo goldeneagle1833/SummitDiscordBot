@@ -6,6 +6,7 @@ import { getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '
 import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import NameBadges from '@/components/player/NameBadges'
+import RingedPicture from '@/components/player/RingedPicture'
 import AvatarBadges, { AvatarCell } from '@/components/leaderboard/AvatarBadges'
 import { getAvatarImageFiles, getSeasonAvatarBadges } from '@/api/cards'
 import { badgesByPlayer, getAvatarImagePath } from '@/utils/avatarBadges'
@@ -588,6 +589,9 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
         </td>
         <td className="py-2.5 px-4">
           <span className="inline-flex items-center gap-2">
+            <Link to={`/player/${player.id}`} tabIndex={-1} aria-hidden="true" className="shrink-0 mr-0.5">
+              <RingedPicture playerId={player.id} name={player.name} />
+            </Link>
             <Link to={`/player/${player.id}`} className="hover:text-secondary transition-colors">
               {player.name}
             </Link>

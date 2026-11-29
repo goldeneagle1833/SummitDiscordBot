@@ -3463,6 +3463,40 @@ def get_profile_badge_prefs():
     return jsonify({"success": True, "prefs": prefs})
 
 
+@players_bp.route("/profile-looks", methods=["GET"])
+def get_profile_looks():
+    """Each player's picture and theme elements, for the pictures on the leaderboards.
+
+    {"looks": {bare id: {"picture": url | null, "elements": [...]}}}. Only
+    players with a picture or elements are listed. Both are already public
+    on their profiles.
+    """
+    try:
+        rows = UserProfileRepository().all_profile_looks()
+    except Exception as e:
+        logger.warning("Could not load profile looks: %s", e)
+        rows = {}
+    looks = {}
+    for bare, row in rows.items():
+        picture = picture_url(row.get("profile_picture"))
+        if not picture and row.get("avatar"):
+            if row.get("provider") == "google":
+                picture = row["avatar"]
+            elif not str(row.get("user_id", "")).startswith("google_"):
+                picture = f"https://cdn.discordapp.com/avatars/{row['user_id']}/{row['avatar']}.png?size=64"
+        try:
+            showcase = json.loads(row.get("profile_showcase") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            showcase = {}
+        raw = showcase.get("elements") if isinstance(showcase, dict) else None
+        elements = [e for e in SHOWCASE_ELEMENTS if isinstance(raw, list) and e in raw]
+        if picture or elements:
+            looks[bare] = {"picture": picture, "elements": elements}
+    resp = jsonify({"success": True, "looks": looks})
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    return resp
+
+
 @players_bp.route("/player/<player_id>/shown-badges", methods=["PUT"])
 def set_shown_badges(player_id):
     """Pick the badges on the profile's hero card (owner or admin).
@@ -3767,9 +3801,34 @@ def _showcase_card_payload(card):
     return None
 
 
+# The elements a player picks to theme their profile, in this order
+SHOWCASE_ELEMENTS = ("Air", "Earth", "Fire", "Water")
+
+
+def _showcase_elements(raw):
+    """(the picked elements in the standard order, error). Empty = no theme."""
+    if raw in (None, "", []):
+        return [], None
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return None, "Pick elements from the list"
+    picked = {str(e or "").strip().lower() for e in raw}
+    picked.discard("")
+    if "wind" in picked:
+        picked.add("air")
+        picked.discard("wind")
+    known = {e.lower(): e for e in SHOWCASE_ELEMENTS}
+    if picked - set(known):
+        return None, "Pick elements from the list"
+    return [e for e in SHOWCASE_ELEMENTS if e.lower() in picked], None
+
+
 def _showcase_payload(player_id, showcase):
+    elements = showcase.get("elements")
     return {
         "bio": showcase.get("bio") or None,
+        "elements": [e for e in SHOWCASE_ELEMENTS if isinstance(elements, list) and e in elements],
         **{field: _showcase_card_payload(showcase.get(field)) for field in SHOWCASE_CARD_FIELDS},
         "rival": _rival_payload(player_id, showcase.get("rival")),
     }
@@ -3777,7 +3836,7 @@ def _showcase_payload(player_id, showcase):
 
 @players_bp.route("/player/<player_id>/showcase", methods=["GET"])
 def get_showcase(player_id):
-    """The player's short bio, favorite / least favorite card and rival (each null when not set)."""
+    """The player's short bio, favorite / least favorite card, rival (each null when not set) and theme elements."""
     player_id_normalized = bot_player_id(player_id)
     try:
         showcase = UserProfileRepository().get_showcase(player_id_normalized)
@@ -3810,11 +3869,12 @@ def get_rival_options(player_id):
 
 @players_bp.route("/player/<player_id>/showcase", methods=["PUT"])
 def set_showcase(player_id):
-    """Change any of bio / favorite_card / least_favorite_card / rival (owner or admin).
+    """Change any of bio / favorite_card / least_favorite_card / rival / elements (owner or admin).
 
     Body fields are optional; a field that is sent replaces the old value,
     and an empty value clears it. The card fields are card names; rival is
-    the id of a player they have played.
+    the id of a player they have played; elements is a list of Air / Earth /
+    Fire / Water that themes the profile.
     """
     player_id_normalized, error = _owner_or_admin(player_id)
     if error:
@@ -3843,6 +3903,11 @@ def set_showcase(player_id):
         if rival and rival not in _opponent_records(player_id_normalized, rival):
             return jsonify({"error": "Pick a player you have played"}), 400
         showcase["rival"] = rival or None
+    if "elements" in data:
+        elements, err = _showcase_elements(data["elements"])
+        if err:
+            return jsonify({"error": err}), 400
+        showcase["elements"] = elements
 
     if not repo.set_showcase(player_id_normalized, showcase):
         return jsonify({"error": "Profile not found"}), 404

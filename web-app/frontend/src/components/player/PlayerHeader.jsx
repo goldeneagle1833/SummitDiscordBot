@@ -7,6 +7,7 @@ import { EventAvatarBadgeChips, useEventAvatarBadges } from '@/components/player
 import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { provisionalOf } from '@/utils/provisional'
+import { ELEMENT_IMG, ELEMENT_THEMES, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
 
 function initials(name) {
   const parts = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/)
@@ -14,19 +15,26 @@ function initials(name) {
   return text.toUpperCase()
 }
 
-function ProfilePicture({ name, src, card, onEdit, onReset }) {
+function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
   const [failed, setFailed] = useState(false)
   useEffect(() => setFailed(false), [src])
-  const frame = 'w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-full border-[3px] border-secondary bg-bg-raised'
+  const ring = pictureRingStyle(elements)
+  // With a theme the ring is the elements' colors (drawn around it), else the gold border
+  const frame = ring
+    ? 'w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] shrink-0 rounded-full border-2 border-bg-surface bg-bg-raised'
+    : 'w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-full border-[3px] border-secondary bg-bg-raised'
   // Card art is someone's artwork: name the card on hover so the credit is one click away
   const title = card ? `Card art: ${card}` : undefined
-  const picture = src && !failed ? (
+  const bare = src && !failed ? (
     <img src={src} alt={title || ''} title={title} className={`${frame} object-cover`} onError={() => setFailed(true)} />
   ) : (
     <div aria-hidden="true" className={`${frame} flex items-center justify-center font-display text-3xl text-secondary`}>
       {initials(name)}
     </div>
   )
+  const picture = ring ? (
+    <div data-testid="element-ring" className="shrink-0 rounded-full p-[4px]" style={ring}>{bare}</div>
+  ) : bare
   if (!onEdit && !onReset) return picture
   return (
     <div className="relative shrink-0 flex flex-col items-center gap-1">
@@ -51,6 +59,28 @@ function ProfilePicture({ name, src, card, onEdit, onReset }) {
         </button>
       )}
     </div>
+  )
+}
+
+/** The player's picked elements under their name: icon and word for each (colors stay on the picture ring). */
+function ElementChips({ elements }) {
+  const picked = themeElements(elements)
+  if (!picked.length) return null
+  return (
+    <ul className="flex flex-wrap gap-1.5" aria-label="Favorite elements">
+      {picked.map((e) => {
+        const t = ELEMENT_THEMES[e]
+        return (
+          <li
+            key={e}
+            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-0.5 rounded-full border border-border bg-bg-raised text-xs font-semibold text-text-primary"
+          >
+            <img src={`${ELEMENT_IMG}${t.file}`} alt="" className="w-4 h-4" />
+            {t.word}
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -149,7 +179,7 @@ function PostseasonBadge({ label, entries = [], onClick }) {
 export default function PlayerHeader({
   data, playerId, headline = {}, avatarEntries = [], eventFilter, pastEvents, onEventChange,
   canSeeLifetime, onReport, settingsItems = [], onPostseason, featured = null, bio = null, hiddenBadges = [], shownBadges = null,
-  onEditPicture, onResetPicture,
+  onEditPicture, onResetPicture, elements = [], themePrompt = null,
 }) {
   const marks = useBracketMarks(playerId)
   const honours = useAvatarHonours(playerId)
@@ -184,6 +214,7 @@ export default function PlayerHeader({
     <section
       aria-label="Player"
       className="rounded-2xl border border-border bg-bg-surface p-5 sm:p-7 flex flex-wrap gap-6 sm:gap-8 items-center"
+      data-elements={themeElements(elements).join(' ') || undefined}
     >
       <div className="flex items-center gap-5 flex-[1_1_380px] min-w-0">
         <ProfilePicture
@@ -192,6 +223,7 @@ export default function PlayerHeader({
           card={data.picture_kind === 'card' ? data.picture_card : null}
           onEdit={onEditPicture}
           onReset={onResetPicture}
+          elements={elements}
         />
         <div className="min-w-0 flex flex-col gap-2">
           <h1 className="text-3xl sm:text-4xl font-display text-text-primary leading-tight break-words">
@@ -199,7 +231,8 @@ export default function PlayerHeader({
               <span tabIndex={0}>{data.name}</span>
             </PostseasonName>
           </h1>
-          <div className="flex flex-wrap gap-2">
+          <ElementChips elements={elements} />
+          <div className="flex flex-wrap gap-2 empty:hidden">
             {marks?.best_label && shows('postseason') && (
               <PostseasonBadge label={marks.best_label} entries={marks.entries} onClick={onPostseason} />
             )}
@@ -221,6 +254,7 @@ export default function PlayerHeader({
             {moreCount > 0 && !chipRows && moreButton}
           </div>
           {bio}
+          {themePrompt}
         </div>
       </div>
 

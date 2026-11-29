@@ -720,6 +720,29 @@ class UserProfileRepository:
                 by_player.setdefault(str(user_id).removeprefix("google_"), showcase)
         return list(by_player.values())
 
+    def all_profile_looks(self) -> dict:
+        """{bare id: row} with each player's picture fields and showcase, for leaderboard pictures.
+
+        Rows are dicts with user_id, provider, avatar, profile_picture and
+        profile_showcase (raw). The Discord row wins over a Google one.
+        """
+        conn = self._get_connection()
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute(
+                "SELECT user_id, provider, avatar, profile_picture, profile_showcase FROM user_profiles"
+                " WHERE avatar IS NOT NULL OR profile_picture IS NOT NULL OR profile_showcase IS NOT NULL"
+                " ORDER BY CASE WHEN user_id LIKE 'google_%' THEN 1 ELSE 0 END"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return {}  # columns not created yet
+        finally:
+            conn.close()
+        out = {}
+        for row in rows:
+            out.setdefault(str(row["user_id"]).removeprefix("google_"), dict(row))
+        return out
+
     @staticmethod
     def _both_ids(user_id) -> tuple[str, str]:
         """A player id as stored for Discord and for Google sign-ins."""

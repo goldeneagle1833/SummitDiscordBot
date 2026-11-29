@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import NameBadges from '@/components/player/NameBadges'
+import RingedPicture from '@/components/player/RingedPicture'
 import { VoiceGamesCell } from '@/components/leaderboard/VoiceGames'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { provisionalOf } from '@/utils/provisional'
@@ -101,13 +102,20 @@ export default function LeaderboardTable({
                 <tr key={entry.entry_id || playerId} className="hover:bg-bg-elevated transition-colors">
                   <td className="px-3 py-2 text-sm text-text-muted">{rankDisplay}</td>
                   <td className="px-3 py-2">
-                    <Link
-                      to={`/player/${playerId}`}
-                      className="text-sm font-medium hover:text-primary transition-colors"
-                    >
-                      {entry.name || entry.display_name}
-                    </Link>
-                    <NameBadges playerId={playerId} className="ml-2" />
+                    <div className="flex items-center gap-2.5">
+                      <Link to={`/player/${playerId}`} tabIndex={-1} aria-hidden="true" className="shrink-0">
+                        <RingedPicture playerId={playerId} name={entry.name || entry.display_name} />
+                      </Link>
+                      <div className="min-w-0">
+                        <Link
+                          to={`/player/${playerId}`}
+                          className="text-sm font-medium hover:text-primary transition-colors"
+                        >
+                          {entry.name || entry.display_name}
+                        </Link>
+                        <NameBadges playerId={playerId} className="ml-2" />
+                      </div>
+                    </div>
                   </td>
                   {showAvatar && (
                     <td className="px-3 py-2 text-sm text-text-muted">{entry.avatar}</td>

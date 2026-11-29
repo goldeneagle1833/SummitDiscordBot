@@ -44,4 +44,23 @@ describe('McpUsageSection', () => {
     renderWithRouter(<McpUsageSection />)
     await waitFor(() => expect(screen.getByText('No AI app calls in this range.')).toBeInTheDocument())
   })
+
+  it('lists the signed-in players when a tile or tool count is tapped', async () => {
+    const players = { players: [
+      { player_id: '4242', name: 'Golden Eagle', profile: '/player/4242', calls: 4, error: 0, tools: { my_match_review: 3, my_decks: 1 }, apps: ['Claude'], last_seen: '2026-11-28T12:00:00+00:00' },
+      { player_id: null, name: null, profile: null, calls: 1, error: 0, tools: { my_decks: 1 }, apps: [], last_seen: '2026-11-28T12:00:00+00:00' },
+    ] }
+    get.mockImplementation((url) => Promise.resolve(url.startsWith('/api/admin/mcp-usage/players') ? players : body))
+    renderWithRouter(<McpUsageSection />)
+    await waitFor(() => expect(screen.getByText('Signed-in players')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Signed-in players/ }))
+    await waitFor(() => expect(screen.getByText('Golden Eagle')).toBeInTheDocument())
+    expect(get).toHaveBeenCalledWith('/api/admin/mcp-usage/players?days=7')
+    expect(screen.getByText('Golden Eagle').closest('a')).toHaveAttribute('href', '/player/4242')
+    expect(screen.getByText(/my_match_review 3 · my_decks 1 · Claude/)).toBeInTheDocument()
+    expect(screen.getByText(/Unknown player/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '6 signed in (3 players)' }))
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/api/admin/mcp-usage/players?days=7&tool=my_match_review'))
+  })
 })

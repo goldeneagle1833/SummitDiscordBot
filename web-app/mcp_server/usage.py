@@ -165,3 +165,34 @@ def summary(days: int = 7, now: datetime | None = None, path: Path | None = None
         "by_tool": by_tool,
         "retention_days": RETENTION_DAYS,
     }
+
+
+def player_calls(days: int = 7, tool: str | None = None, now: datetime | None = None,
+                 path: Path | None = None) -> list[dict]:
+    """Signed-in callers over the last ``days`` (optionally one tool): caller key, calls, tools, last call."""
+    now = now or datetime.now(timezone.utc)
+    start = (now.date() - timedelta(days=days - 1)).isoformat()
+    sql = ("SELECT caller, tool, outcome, SUM(calls), MAX(last_seen) FROM mcp_usage_daily "
+           "WHERE day >= ? AND caller LIKE 'p:%'")
+    args: list = [start]
+    if tool:
+        sql += " AND tool = ?"
+        args.append(tool)
+    sql += " GROUP BY caller, tool, outcome"
+    try:
+        conn = _connect(path)
+    except sqlite3.Error:
+        return []
+    try:
+        rows = conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+    out: dict[str, dict] = {}
+    for caller, tool_name, outcome, calls, last_seen in rows:
+        p = out.setdefault(caller, {"caller": caller, "calls": 0, "error": 0, "tools": {}, "last_seen": ""})
+        p["calls"] += calls
+        if outcome == "error":
+            p["error"] += calls
+        p["tools"][tool_name] = p["tools"].get(tool_name, 0) + calls
+        p["last_seen"] = max(p["last_seen"], last_seen)
+    return sorted(out.values(), key=lambda p: (-p["calls"], p["caller"]))

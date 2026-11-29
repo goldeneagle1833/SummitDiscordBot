@@ -386,6 +386,29 @@ def connections(user_id: str, db_path=None) -> list[dict]:
              "connected_at": r["first_at"], "last_used_at": r["last_at"]} for r in rows]
 
 
+def signed_in_users(db_path=None) -> dict[str, dict]:
+    """Every login that holds (or held, until cleanup) an AI-app token: user_id -> apps and last sign-in.
+
+    Admin page "AI Apps (MCP)" uses it to put names on its signed-in players.
+    """
+    conn = _connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT t.user_id, c.client_name, MAX(t.created_at) AS last_at FROM mcp_tokens t"
+            " LEFT JOIN mcp_clients c ON c.client_id = t.client_id GROUP BY t.user_id, t.client_id"
+        ).fetchall()
+    finally:
+        conn.close()
+    users: dict[str, dict] = {}
+    for r in rows:
+        u = users.setdefault(str(r["user_id"]), {"apps": [], "last_sign_in": 0})
+        name = r["client_name"] or "An AI app"
+        if name not in u["apps"]:
+            u["apps"].append(name)
+        u["last_sign_in"] = max(u["last_sign_in"], r["last_at"] or 0)
+    return users
+
+
 def disconnect(user_id: str, client_id: str | None = None, db_path=None) -> int:
     conn = _connect(db_path)
     try:

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { get } from '@/api/client'
 import Spinner from '@/components/ui/Spinner'
 import { parseServerTime } from '@/components/admin/DataExportsSection'
@@ -10,11 +11,74 @@ const RANGES = [
   { days: 90, label: '90 days' },
 ]
 
-function Tile({ label, value, color = 'text-secondary' }) {
-  return (
-    <div className="bg-bg-raised border border-border rounded-lg p-4 text-center">
+function Tile({ label, value, color = 'text-secondary', onClick, pressed }) {
+  const body = (
+    <>
       <div className={`text-2xl font-bold ${color}`}>{value ?? '--'}</div>
       <div className="text-xs text-text-muted mt-1 leading-tight">{label}</div>
+    </>
+  )
+  if (!onClick) return <div className="bg-bg-raised border border-border rounded-lg p-4 text-center">{body}</div>
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={pressed}
+      className={`bg-bg-raised border rounded-lg p-4 text-center transition-colors hover:border-sky-400 ${pressed ? 'border-sky-400' : 'border-border'}`}
+    >
+      {body}
+      <div className="text-[11px] text-sky-400 mt-1">{pressed ? 'Hide list' : 'Tap to see who'}</div>
+    </button>
+  )
+}
+
+/** Signed-in players who used the AI app connector, for one tool or all of them. */
+function SignedInPlayers({ days, tool, onClose }) {
+  const [players, setPlayers] = useState(null)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    setPlayers(null)
+    setError(null)
+    const q = tool ? `&tool=${encodeURIComponent(tool)}` : ''
+    get(`/api/admin/mcp-usage/players?days=${days}${q}`)
+      .then((d) => setPlayers(d.players ?? []))
+      .catch((e) => setError(e.message))
+  }, [days, tool])
+
+  return (
+    <div className="bg-bg-raised border border-sky-400/60 rounded-lg p-3 text-sm space-y-2" aria-label="Signed-in players">
+      <div className="flex items-baseline justify-between gap-3">
+        <h4 className="font-semibold text-sky-400">
+          Signed in{tool ? <> · <span className="font-mono">{tool}</span></> : ' · all tools'}
+        </h4>
+        <button type="button" onClick={onClose} className="text-xs text-text-muted hover:text-text-primary">Close</button>
+      </div>
+      {error && <p className="text-red-400">{error}</p>}
+      {!error && players === null && <Spinner />}
+      {players?.length === 0 && <p className="text-text-muted">Nobody signed in used this in this range.</p>}
+      {players?.length > 0 && (
+        <ul className="divide-y divide-border">
+          {players.map((p, i) => (
+            <li key={p.player_id ?? `unknown-${i}`} className="py-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                {p.profile ? (
+                  <Link to={p.profile} className="text-secondary hover:underline break-all">{p.name || `Player ${p.player_id}`}</Link>
+                ) : (
+                  <span className="text-text-muted">Unknown player (sign-in has expired)</span>
+                )}
+                <span className="font-bold">{fmt(p.calls)} {p.calls === 1 ? 'call' : 'calls'}</span>
+              </div>
+              <div className="text-xs text-text-muted mt-0.5">
+                {!tool && <>{Object.entries(p.tools).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${fmt(v)}`).join(' · ')} · </>}
+                {p.apps?.length > 0 && <>{p.apps.join(', ')} · </>}
+                {p.error ? <span className="text-red-400">{fmt(p.error)} {p.error === 1 ? 'error' : 'errors'} · </span> : null}
+                last call {formatWhen(p.last_seen)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -39,6 +103,9 @@ export default function McpUsageSection() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  // null, '' (all tools) or a tool name: whose signed-in players are listed
+  const [who, setWho] = useState(null)
+  const toggleWho = (tool) => setWho((cur) => (cur === tool ? null : tool))
 
   useEffect(() => {
     setLoading(true)
@@ -77,11 +144,12 @@ export default function McpUsageSection() {
         <>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <Tile label="Tool calls" value={fmt(t.calls)} />
-            <Tile label="Signed-in players" value={fmt(t.players)} color="text-sky-400" />
+            <Tile label="Signed-in players" value={fmt(t.players)} color="text-sky-400" onClick={() => toggleWho('')} pressed={who === ''} />
             <Tile label="Public visitors" value={fmt(t.visitors)} />
             <Tile label="Errors" value={fmt(t.error)} color={t.error ? 'text-red-400' : 'text-secondary'} />
             <Tile label="Rate limited" value={fmt(t.limited)} color={t.limited ? 'text-amber-400' : 'text-secondary'} />
           </div>
+          {who === '' && <SignedInPlayers days={days} tool={null} onClose={() => setWho(null)} />}
           <p className="text-xs text-text-muted">
             <span className="text-secondary">{fmt(t.public)} public</span>
             {' · '}
@@ -134,13 +202,27 @@ export default function McpUsageSection() {
                     <div className="text-xs text-text-muted mt-1">
                       {x.public ? <span className="text-secondary">{fmt(x.public)} public ({fmt(x.visitors)} {x.visitors === 1 ? 'visitor' : 'visitors'})</span> : null}
                       {x.public && x.account ? ' · ' : null}
-                      {x.account ? <span className="text-sky-400">{fmt(x.account)} signed in ({fmt(x.players)} {x.players === 1 ? 'player' : 'players'})</span> : null}
+                      {x.account ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleWho(x.tool)}
+                          aria-expanded={who === x.tool}
+                          className="text-sky-400 underline decoration-dotted underline-offset-2 hover:decoration-solid"
+                        >
+                          {fmt(x.account)} signed in ({fmt(x.players)} {x.players === 1 ? 'player' : 'players'})
+                        </button>
+                      ) : null}
                       {x.avg_ms != null && <> · avg {formatMs(x.avg_ms)}</>}
                       {x.no_result ? <> · {fmt(x.no_result)} not found</> : null}
                       {x.error ? <span className="text-red-400"> · {fmt(x.error)} {x.error === 1 ? 'error' : 'errors'}</span> : null}
                       {x.signin ? <span className="text-amber-400"> · {fmt(x.signin)} expired {x.signin === 1 ? 'sign-in' : 'sign-ins'}</span> : null}
                       {' · '}last call {formatWhen(x.last_seen)}
                     </div>
+                    {who === x.tool && (
+                      <div className="mt-2">
+                        <SignedInPlayers days={days} tool={x.tool} onClose={() => setWho(null)} />
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -148,8 +230,8 @@ export default function McpUsageSection() {
           </div>
           <p className="text-xs text-text-muted">
             Every tool call AI apps make through the Summit connectors: Public (sorcererssummit.com/mcp, no login) and
-            Signed in (/mcp/account). Players and visitors are counted from a one-way code, so no names, player ids or
-            IP addresses are stored. "Not found" is a normal answer (unknown player, card or Avatar); errors mean the
+            Signed in (/mcp/account). Visitors are counted from a one-way code, so no IP addresses are stored. Tap Signed-in
+            players, or a tool's "signed in" count, to see which players used it. "Not found" is a normal answer (unknown player, card or Avatar); errors mean the
             site couldn't answer. Each visitor can make 60 calls a minute. Usage is kept for {data.retention_days} days.
           </p>
         </>

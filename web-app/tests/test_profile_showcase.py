@@ -33,7 +33,7 @@ def _login(client, user_id):
         sess["user_id"] = user_id
 
 
-EMPTY = {"bio": None, "favorite_card": None, "least_favorite_card": None, "rival": None}
+EMPTY = {"bio": None, "favorite_card": None, "least_favorite_card": None, "rival": None, "elements": []}
 
 
 def test_nothing_shows_until_the_player_fills_it_in(client, profile):
@@ -53,6 +53,7 @@ def test_owner_fills_every_box_and_visitors_see_them(client, profile):
         "favorite_card": {"name": "Pudge Butcher", "image": "bet-pudge_butcher-b-s.png"},
         "least_favorite_card": None,
         "rival": None,
+        "elements": [],
     }
 
 
@@ -158,3 +159,50 @@ def test_least_favorite_card_sits_beside_the_favorite(client, profile):
     body = client.get("/api/player/100/showcase").get_json()
     assert body["least_favorite_card"] is None
     assert body["favorite_card"]["name"] == "Pudge Butcher"
+
+
+def test_elements_theme_the_profile_in_a_set_order(client, profile):
+    _login(client, "100")
+    resp = client.put("/api/player/100/showcase", json={"elements": ["water", "Fire", "fire"]})
+    assert resp.status_code == 200
+    assert resp.get_json()["elements"] == ["Fire", "Water"]
+    _login(client, "200")
+    assert client.get("/api/player/100/showcase").get_json()["elements"] == ["Fire", "Water"]
+
+
+def test_elements_keep_other_boxes_and_clear_back_to_plain(client, profile):
+    _login(client, "100")
+    client.put("/api/player/100/showcase", json={"bio": "Hi", "elements": ["Air", "Earth", "Fire", "Water"]})
+    assert client.put("/api/player/100/showcase", json={"elements": ["Wind"]}).get_json()["elements"] == ["Air"]
+    body = client.put("/api/player/100/showcase", json={"elements": []}).get_json()
+    assert body["elements"] == [] and body["bio"] == "Hi"
+
+
+def test_unknown_elements_are_refused(client, profile):
+    _login(client, "100")
+    assert client.put("/api/player/100/showcase", json={"elements": ["Void"]}).status_code == 400
+    assert client.put("/api/player/100/showcase", json={"elements": {"a": 1}}).status_code == 400
+    _login(client, "200")
+    assert client.put("/api/player/100/showcase", json={"elements": ["Fire"]}).status_code in (401, 403)
+
+
+def test_profile_looks_list_pictures_and_elements_for_leaderboards(client, match_db):
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        "INSERT INTO user_profiles (user_id, provider, display_name, avatar, first_login_at, last_login_at)"
+        " VALUES ('100', 'discord', 'A', 'abc', 'now', 'now')"
+    )
+    conn.execute(
+        "INSERT INTO user_profiles (user_id, provider, display_name, first_login_at, last_login_at)"
+        " VALUES ('300', 'discord', 'C', 'now', 'now')"
+    )
+    conn.commit()
+    conn.close()
+    _login(client, "100")
+    client.put("/api/player/100/showcase", json={"elements": ["Water", "Earth"]})
+    looks = client.get("/api/profile-looks").get_json()["looks"]
+    assert looks["100"] == {
+        "picture": "https://cdn.discordapp.com/avatars/100/abc.png?size=64",
+        "elements": ["Earth", "Water"],
+    }
+    assert "300" not in looks  # no picture, no elements

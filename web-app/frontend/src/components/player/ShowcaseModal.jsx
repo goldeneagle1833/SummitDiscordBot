@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { getRivalOptions, setShowcase } from '@/api/players'
 import { cardImageUrl, searchArticleCards } from '@/api/articles'
+import { resetProfileLooks } from '@/components/player/RingedPicture'
+import { ELEMENT_IMG, ELEMENT_ORDER, ELEMENT_THEMES } from '@/components/player/elementTheme'
 
 export const BIO_MAX = 160
 const inputCls = 'w-full bg-bg-raised border border-border rounded px-3 py-2 text-sm focus:border-secondary/70 outline-none'
@@ -137,18 +139,47 @@ function RivalPicker({ playerId, value, onChange }) {
   )
 }
 
+/** Tap the elements you play; your profile takes on their colors. */
+function ElementPicker({ value, onChange }) {
+  const toggle = (e) => onChange(value.includes(e) ? value.filter((x) => x !== e) : [...value, e])
+  return (
+    <div className="grid grid-cols-4 gap-2">
+      {ELEMENT_ORDER.map((e) => {
+        const t = ELEMENT_THEMES[e]
+        const on = value.includes(e)
+        return (
+          <button
+            key={e}
+            type="button"
+            aria-pressed={on}
+            onClick={() => toggle(e)}
+            className={`flex flex-col items-center gap-1 rounded-lg border py-2 text-xs font-semibold transition-colors ${
+              on ? '' : 'border-border bg-bg-raised text-text-muted hover:text-text-primary'
+            }`}
+            style={on ? { borderColor: t.color, background: `rgba(${t.glow}, 0.18)`, color: t.color } : undefined}
+          >
+            <img src={`${ELEMENT_IMG}${t.file}`} alt="" className={`w-6 h-6 ${on ? '' : 'opacity-60 grayscale'}`} />
+            {t.word}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 /**
  * Owner's editor for the profile boxes: short description, favorite and least
- * favorite card, and rival. ``focus`` ('bio' | 'card' | 'rival') jumps to the one they tapped.
+ * favorite card, rival and theme elements. ``focus`` ('bio' | 'card' | 'rival' | 'elements') jumps to the one they tapped.
  */
 export default function ShowcaseModal({ playerId, current, focus = 'bio', onClose, onSaved }) {
   const [bio, setBio] = useState(current?.bio || '')
   const [card, setCard] = useState(current?.favorite_card || null)
   const [leastCard, setLeastCard] = useState(current?.least_favorite_card || null)
   const [rival, setRival] = useState(current?.rival || null)
+  const [elements, setElements] = useState(current?.elements || [])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
-  const refs = { bio: useRef(null), card: useRef(null), rival: useRef(null) }
+  const refs = { bio: useRef(null), card: useRef(null), rival: useRef(null), elements: useRef(null) }
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose()
@@ -168,7 +199,9 @@ export default function ShowcaseModal({ playerId, current, focus = 'bio', onClos
         favorite_card: card?.name || null,
         least_favorite_card: leastCard?.name || null,
         rival: rival?.id || null,
+        elements: ELEMENT_ORDER.filter((e) => elements.includes(e)),
       })
+      resetProfileLooks()
       onSaved?.()
       onClose()
     } catch (err) {
@@ -222,6 +255,14 @@ export default function ShowcaseModal({ playerId, current, focus = 'bio', onClos
         <div ref={refs.rival} className="mt-5">
           <label htmlFor="showcase-rival" className="block text-xs text-text-muted mb-1">Rival</label>
           <RivalPicker playerId={playerId} value={rival} onChange={setRival} />
+        </div>
+
+        <div ref={refs.elements} className="mt-5">
+          <span className="block text-xs text-text-muted mb-1">Favorite elements (profile theme)</span>
+          <ElementPicker value={elements} onChange={setElements} />
+          <p className="text-xs text-text-muted mt-1">
+            Your profile takes on their colors. Pick one or more, or none for the normal look.
+          </p>
         </div>
 
         {error && <p className="text-xs text-accent-red mt-3">{error}</p>}

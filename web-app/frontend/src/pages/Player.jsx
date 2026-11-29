@@ -15,6 +15,7 @@ import FeaturedDeckModal from '@/components/player/FeaturedDeckModal'
 import ShowcaseModal from '@/components/player/ShowcaseModal'
 import ProfilePictureModal from '@/components/player/ProfilePictureModal'
 import { FavoriteCardBox, ProfileBio, RivalBox, useShowcase } from '@/components/player/ProfileShowcase'
+import { accentColor } from '@/components/player/elementTheme'
 import LimitedArena from '@/components/player/LimitedArena'
 import { PreconMatchHistory, PreconStandings, usePreconPlayer, withPreconFilters } from '@/components/player/PlayerPrecon'
 import MatchHistoryTable from '@/components/player/MatchHistoryTable'
@@ -239,6 +240,7 @@ export default function Player() {
     { label: 'Profile picture', onClick: () => setShowPictureModal(true) },
     { label: 'Featured deck', onClick: () => setShowFeaturedModal(true) },
     { label: 'Profile showcase', onClick: () => setShowcaseFocus('bio') },
+    { label: 'Profile theme', onClick: () => setShowcaseFocus('elements') },
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },
     { label: 'Block list', onClick: () => setShowBlockListModal(true) },
@@ -260,6 +262,9 @@ export default function Player() {
   }
 
   const hiddenSections = !data.is_owner && Object.values(vis).some((v) => !v)
+  // Favorite elements theme the profile; none picked = the normal look
+  const elements = showcase?.elements || []
+  const tabAccent = accentColor(elements)
 
   return (
     <div className="space-y-6">
@@ -302,6 +307,16 @@ export default function Player() {
         shownBadges={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
         bio={showcase && (
           <ProfileBio bio={showcase.bio} isOwner={Boolean(data.is_owner)} onEdit={() => setShowcaseFocus('bio')} />
+        )}
+        elements={elements}
+        themePrompt={showcase && data.is_owner && !elements.length && (
+          <button
+            type="button"
+            onClick={() => setShowcaseFocus('elements')}
+            className="self-start text-sm text-text-muted hover:text-secondary underline decoration-dotted underline-offset-4"
+          >
+            + Theme your profile with your elements
+          </button>
         )}
         featured={(
           <>
@@ -353,6 +368,7 @@ export default function Player() {
                   ? 'text-text-primary border-secondary'
                   : 'text-text-muted border-transparent hover:text-text-primary'
               }`}
+              style={activeTab === t.id && tabAccent ? { borderColor: tabAccent } : undefined}
             >
               {t.label}
             </button>

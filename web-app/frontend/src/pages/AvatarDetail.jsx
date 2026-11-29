@@ -10,6 +10,7 @@ import usePageTitle from '@/hooks/usePageTitle'
 import DataReleaseNote from '@/components/ui/DataReleaseNote'
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden } from '@/utils/provisional'
+import { sizedImage } from '../utils/sizedImage'
 
 // ── Helpers ───────────────────────────────────────────────────
 
@@ -398,7 +399,7 @@ export default function AvatarDetail() {
   if (!avatar) return null
 
   const imgFile = getAvatarImagePath(name, imageFiles)
-  const imgSrc = imgFile ? `/avatar-images/${imgFile}` : null
+  const imgSrc = imgFile ? sizedImage(`/avatar-images/${imgFile}`, 800) : null
   const avatarImgSettings = imageSettings[decodeURIComponent(name)] || imageSettings[avatar?.name] || {}
   const imgPos = `${avatarImgSettings.position_x ?? 50}% ${avatarImgSettings.position_y ?? 25}%`
   const imgBrightness = avatarImgSettings.brightness ?? 1.0

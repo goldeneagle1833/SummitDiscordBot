@@ -208,6 +208,12 @@ def register_static_routes(app: Flask) -> None:
     def avatar_images(filename):
         return send_from_directory(webapp_config.AVATAR_IMAGES_DIR, filename)
 
+    @app.route("/img/<int:width>/<source>/<path:filename>")
+    def resized_image(width, source, filename):
+        """Web-sized WEBP copy of avatar art or an uploaded image."""
+        from utils.resized_images import serve_resized
+        return serve_resized(width, source, filename)
+
     @app.route("/card-images/<path:filename>")
     def card_images(filename):
         response = send_from_directory(webapp_config.CARD_IMAGES_DIR, filename)

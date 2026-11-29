@@ -43,7 +43,7 @@ describe('AvatarHonours', () => {
     resetAvatarFilesCache(['got-imposter-b-f.png'])
     const { container } = renderWithRouter(<AvatarHonourBadge honours={HONOURS} />)
     const img = container.querySelector('.honour-ring-1 img')
-    expect(img).toHaveAttribute('src', '/avatar-images/got-imposter-b-f.png')
+    expect(img).toHaveAttribute('src', '/img/200/avatar/got-imposter-b-f.png')
   })
 
   it('falls back to the medal when the avatar has no picture', () => {

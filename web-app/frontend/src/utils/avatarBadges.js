@@ -1,6 +1,7 @@
 /**
  * Helpers for the "top player with this avatar" badges on the home leaderboard.
  */
+import { sizedImage } from './sizedImage'
 
 /** Match an avatar name (e.g. "Avatar of Earth") to a file in /avatar-images. */
 export function getAvatarImagePath(name, files = []) {
@@ -24,7 +25,7 @@ export function badgesByPlayer(badges = [], imageFiles = []) {
   for (const b of badges) {
     if (!b?.player_id || !b.avatar) continue
     const file = getAvatarImagePath(b.avatar, imageFiles)
-    const entry = { ...b, imgSrc: file ? `/avatar-images/${file}` : null }
+    const entry = { ...b, imgSrc: file ? sizedImage(`/avatar-images/${file}`, 200) : null }
     ;(map[String(b.player_id)] ||= []).push(entry)
   }
   for (const list of Object.values(map)) {

@@ -28,7 +28,7 @@ describe('Event avatar badges', () => {
   it("shows the avatar's portrait in the foil ring, or the foil card without one", () => {
     resetAvatarFilesCache(['Sparkmage.png'])
     const { container } = renderWithRouter(<EventAvatarBadgeChips badges={BADGES} />)
-    expect(container.querySelector('.foil-ring img')).toHaveAttribute('src', '/avatar-images/Sparkmage.png')
+    expect(container.querySelector('.foil-ring img')).toHaveAttribute('src', '/img/200/avatar/Sparkmage.png')
     resetAvatarFilesCache([])
     const other = renderWithRouter(<EventAvatarBadgeChips badges={BADGES} />)
     expect(other.container.querySelector('.foil-ring')).toBeNull()

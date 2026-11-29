@@ -15,6 +15,7 @@ export default defineConfig({
       '/avatar-images': 'http://127.0.0.1:5000',
       '/card-images': 'http://127.0.0.1:5000',
       '/static': 'http://127.0.0.1:5000',
+      '/img': 'http://127.0.0.1:5000',
       '/auth': 'http://127.0.0.1:5000',
     },
   },

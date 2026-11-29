@@ -265,6 +265,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "static",
     "avatar_images",
     "card_images",
+    "resized_image",  # web-sized copies of the same public images
 
     # -- Explorer Standings (public read-only) --
     "api.explorer.get_seasons",

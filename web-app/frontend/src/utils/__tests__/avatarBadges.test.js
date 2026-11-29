@@ -25,7 +25,7 @@ describe('badgesByPlayer', () => {
       FILES,
     )
     expect(map['3'].map((b) => b.avatar)).toEqual(['Dragonlord', 'Avatar of Air'])
-    expect(map['3'][0].imgSrc).toBe('/avatar-images/Dragonlord.jpg')
+    expect(map['3'][0].imgSrc).toBe('/img/200/avatar/Dragonlord.jpg')
     expect(map['1'][0].imgSrc).toBeNull()
     expect(map['2']).toBeUndefined()
   })

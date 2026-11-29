@@ -10,6 +10,7 @@ import Spinner from '@/components/ui/Spinner'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import usePageTitle from '@/hooks/usePageTitle'
 import useMediaQuery from '@/hooks/useMediaQuery'
+import { sizedImage } from '../utils/sizedImage'
 
 const ELEMENT_COLORS = {
   Fire: { label: 'text-red-400', bar: 'from-red-500 to-red-700' },
@@ -204,7 +205,7 @@ function MatchHistory({ entry, imageFiles }) {
       {entry.matches.map((match, i) => {
         const opp = match.opponent
         const imgFile = getAvatarImagePath(opp?.avatar, imageFiles)
-        const imgSrc = imgFile ? `/avatar-images/${imgFile}` : opp?.profile_image || null
+        const imgSrc = imgFile ? sizedImage(`/avatar-images/${imgFile}`, 200) : opp?.profile_image || null
         const isTopCut = match.phase === 'SingleElimination'
         return (
           <li key={match.round ?? i} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
@@ -315,7 +316,7 @@ function AvatarWinRates({ stats, imageFiles }) {
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
         {shown.map((avatar, i) => {
           const imgFile = getAvatarImagePath(avatar.name, imageFiles)
-          const imgSrc = imgFile ? `/avatar-images/${imgFile}` : null
+          const imgSrc = imgFile ? sizedImage(`/avatar-images/${imgFile}`, 400) : null
           return (
             <Link
               key={avatar.name}

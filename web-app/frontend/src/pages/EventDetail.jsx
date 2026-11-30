@@ -375,6 +375,17 @@ function AvatarWinRates({ stats, imageFiles }) {
 }
 
 /* ---- Deck Table ---- */
+// The saved sorcerytcg.com (Curiosa) event page, only when it is one.
+function curiosaEventUrl(url) {
+  try {
+    const u = new URL(url)
+    const okHost = /^((play|www)\.)?(sorcerytcg\.com|curiosa\.io)$/i.test(u.hostname)
+    return okHost && /^https?:$/.test(u.protocol) && /^\/events\/[A-Za-z0-9_-]+\/?$/.test(u.pathname) ? u.href : ''
+  } catch {
+    return ''
+  }
+}
+
 function DeckTable({ decks, isAdmin, tableType, eventFolder, onReorder, matchHistory, imageFiles, profiles, onProfilesChange }) {
   const [dragIdx, setDragIdx] = useState(null)
   const [expanded, setExpanded] = useState(null)
@@ -1022,6 +1033,16 @@ export default function EventDetail() {
               className="text-xs bg-bg-raised text-text-muted px-3 py-1.5 rounded border border-border hover:text-primary"
             >
               All {all_decks.length} decks ↓
+            </a>
+          )}
+          {curiosaEventUrl(matchHistory?.event_url) && (
+            <a
+              href={curiosaEventUrl(matchHistory.event_url)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs bg-bg-raised text-text-muted px-3 py-1.5 rounded border border-border hover:text-primary"
+            >
+              Event on Curiosa ↗
             </a>
           )}
         </div>

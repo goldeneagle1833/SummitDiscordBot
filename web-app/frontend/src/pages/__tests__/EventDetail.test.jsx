@@ -267,3 +267,22 @@ describe('EventDetail deck list layout', () => {
     expect(screen.getByText('Opponent: Gideon M')).toBeInTheDocument()
   })
 })
+
+describe('EventDetail Curiosa event link', () => {
+  it('links the event on Curiosa when its page was saved', async () => {
+    mockApi()
+    renderWithRouter(<EventDetail />)
+
+    const link = await screen.findByRole('link', { name: 'Event on Curiosa ↗' })
+    expect(link).toHaveAttribute('href', 'https://sorcerytcg.com/events/abc123')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it('shows no link without a saved sorcerytcg.com event page', async () => {
+    mockApi({ history: { ...HISTORY, event_url: 'https://example.com/events/abc' } })
+    renderWithRouter(<EventDetail />)
+
+    await screen.findByRole('button', { name: /paladin_of_io/ })
+    expect(screen.queryByRole('link', { name: 'Event on Curiosa ↗' })).toBeNull()
+  })
+})

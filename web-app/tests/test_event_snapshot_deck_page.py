@@ -97,3 +97,36 @@ def test_try_this_deck_refuses_snapshot_decks(events_dir):
     assert deck_rec_routes._resolve_deck_url(SNAP["id"])[0] is None
     assert deck_rec_routes._resolve_deck_url(REAL["id"]) == (
         "https://sorcerytcg.com/decks/cmrealdeck000001", "Old Import")
+
+
+def _save_history(events_dir, url):
+    (events_dir / "Trials" / "_match_history.json").write_text(
+        json.dumps({"event_url": url, "players": []}))
+
+
+def test_snapshot_deck_page_links_the_public_event(client, events_dir, monkeypatch):
+    from repositories import events as events_repo
+    monkeypatch.setattr(events_repo, "TOP_8_DIR", events_dir)
+    monkeypatch.setattr(events_repo.EventRepository, "__init__",
+                        lambda self, events_dir_=None: setattr(self, "_events_dir", events_dir))
+    _save_history(events_dir, "https://sorcerytcg.com/events/cmevent0001")
+
+    body = client.get(f"/api/deck-rec/{SNAP['id']}/info").get_json()
+    assert body["seed"]["curiosa_url"] == ""
+    assert body["seed"]["event_url"] == "https://sorcerytcg.com/events/cmevent0001"
+
+    # A deck that has its own sorcerytcg.com page keeps that link only
+    monkeypatch.setattr(deck_rec_routes, "_fetch_live_deck", lambda url: None)
+    body = client.get(f"/api/deck-rec/{REAL['id']}/info").get_json()
+    assert body["seed"]["curiosa_url"] == "https://sorcerytcg.com/decks/cmrealdeck000001"
+    assert body["seed"]["event_url"] == ""
+
+
+def test_event_link_only_for_sorcerytcg_event_pages(client, events_dir, monkeypatch):
+    from repositories import events as events_repo
+    monkeypatch.setattr(events_repo.EventRepository, "__init__",
+                        lambda self, events_dir_=None: setattr(self, "_events_dir", events_dir))
+    _save_history(events_dir, "https://example.com/not-an-event")
+
+    body = client.get(f"/api/deck-rec/{SNAP['id']}/info").get_json()
+    assert body["seed"]["event_url"] == ""

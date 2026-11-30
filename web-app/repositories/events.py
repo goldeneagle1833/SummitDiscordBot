@@ -10,7 +10,7 @@ import unicodedata
 from pathlib import Path
 
 from webapp_config import TOP_8_DIR, EVENT_RATINGS, EVENT_TAGS
-from services.curiosa import EVENT_SNAPSHOT_DECK_SOURCE
+from services.curiosa import EVENT_SNAPSHOT_DECK_SOURCE, CuriosaService
 from utils.formatting import (
     format_event_name,
     extract_year_from_name,
@@ -1140,6 +1140,18 @@ class EventRepository:
         except Exception as e:
             logger.error(f"Failed to read match history for {event_folder}: {e}")
             return None
+
+    def get_event_url(self, event_folder: str) -> str:
+        """The sorcerytcg.com page of an imported event, or "" when unknown.
+
+        Saved with the event's match history at import time. Only a
+        sorcerytcg.com event link is returned, so nothing else can leak out.
+        """
+        if not event_folder:
+            return ""
+        history = self._load_match_history(event_folder) or {}
+        url = (history.get("event_url") or "").strip()
+        return url if url and CuriosaService.get_event_id_from_url(url) else ""
 
     def _history_names(self, event_folder: str) -> dict[str, str]:
         """deck id -> the name each player registered under, from the saved

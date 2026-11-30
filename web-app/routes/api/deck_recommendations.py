@@ -483,6 +483,7 @@ def get_deck_info(deck_id: str):
                 "event_name": seed.event_name,
                 "card_count": seed.card_count,
                 "curiosa_url": seed.curiosa_url,
+                "event_url": _event_url_for(seed.curiosa_url, seed.event_name),
                 "primer": seed.primer or "",
             },
             "seed_cards": seed_cards,
@@ -492,6 +493,21 @@ def get_deck_info(deck_id: str):
     except Exception as e:
         logger.exception("Error in get_deck_info for %s: %s", deck_id, e)
         return jsonify({"error": "Failed to load deck info"}), 500
+
+
+def _event_url_for(curiosa_url: str, event_folder: str) -> str:
+    """The sorcerytcg.com event page for a saved event deck with no deck page.
+
+    Decks built from an event's frozen list have no sorcerytcg.com deck link,
+    so the deck page points at the public event instead. Only event decks
+    (public Top 8 imports) ever have an event folder, never ranked decks.
+    """
+    if curiosa_url or not event_folder:
+        return ""
+    try:
+        return EventRepository().get_event_url(event_folder)
+    except Exception:
+        return ""
 
 
 def _fetch_curiosa_deck_info(deck_id: str):
@@ -554,6 +570,7 @@ def _fetch_curiosa_deck_info(deck_id: str):
                 "event_name": event_name,
                 "card_count": sum(c["qty"] for c in detail_source),
                 "curiosa_url": curiosa_url,
+                "event_url": _event_url_for(curiosa_url, event_name),
                 "primer": "",
             },
             "seed_cards": seed_cards,

@@ -281,17 +281,16 @@ export default function DeckDetail() {
             </div>
             <div className="text-sm text-text-muted mb-1">Event: <span className="text-text-primary">{seed.event_name}</span></div>
             <div className="text-sm text-text-muted mb-2">Player: <span className="text-text-primary">{seed.player_name}</span></div>
-            {seed.curiosa_url && (
+            {(seed.curiosa_url || seed.event_deck_url) ? (
               <a
-                href={seed.curiosa_url}
+                href={seed.curiosa_url || seed.event_deck_url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-sm text-secondary hover:underline"
               >
                 View on Curiosa ↗
               </a>
-            )}
-            {!seed.curiosa_url && (
+            ) : (
               <CuriosaCopyButton
                 avatarName={seed.avatar_name}
                 cards={data.seed_cards}

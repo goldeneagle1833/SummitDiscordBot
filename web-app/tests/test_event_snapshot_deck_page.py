@@ -114,12 +114,16 @@ def test_snapshot_deck_page_links_the_public_event(client, events_dir, monkeypat
     body = client.get(f"/api/deck-rec/{SNAP['id']}/info").get_json()
     assert body["seed"]["curiosa_url"] == ""
     assert body["seed"]["event_url"] == "https://sorcerytcg.com/events/cmevent0001"
+    # The event page opens a player's deck by registration id, the snapshot deck's id
+    assert body["seed"]["event_deck_url"] == (
+        f"https://sorcerytcg.com/events/cmevent0001?player={SNAP['id']}")
 
     # A deck that has its own sorcerytcg.com page keeps that link only
     monkeypatch.setattr(deck_rec_routes, "_fetch_live_deck", lambda url: None)
     body = client.get(f"/api/deck-rec/{REAL['id']}/info").get_json()
     assert body["seed"]["curiosa_url"] == "https://sorcerytcg.com/decks/cmrealdeck000001"
     assert body["seed"]["event_url"] == ""
+    assert body["seed"]["event_deck_url"] == ""
 
 
 def test_event_link_only_for_sorcerytcg_event_pages(client, events_dir, monkeypatch):
@@ -130,3 +134,4 @@ def test_event_link_only_for_sorcerytcg_event_pages(client, events_dir, monkeypa
 
     body = client.get(f"/api/deck-rec/{SNAP['id']}/info").get_json()
     assert body["seed"]["event_url"] == ""
+    assert body["seed"]["event_deck_url"] == ""

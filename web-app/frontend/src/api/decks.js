@@ -34,3 +34,6 @@ export const extractDeckId = (curiosaUrl) => {
   const match = curiosaUrl?.match(/\/decks\/([^/?]+)/)
   return match ? match[1] : null
 }
+// Staff Pick order: pass every staff pick deck id in order, or reset to newest first
+export const adminReorderDecks = (deckIds) => post('/api/deck-rec/admin/reorder', { deck_ids: deckIds })
+export const adminResetDeckOrder = () => post('/api/deck-rec/admin/reorder', { reset: true })

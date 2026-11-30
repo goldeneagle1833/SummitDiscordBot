@@ -530,7 +530,7 @@ class DeckRecRepository:
             )
         """)
         # Migrate existing installs that predate these columns
-        for col, definition in (("primer", "TEXT"), ("stars", "INTEGER")):
+        for col, definition in (("primer", "TEXT"), ("stars", "INTEGER"), ("sort_order", "INTEGER")):
             try:
                 conn.execute(f"ALTER TABLE admin_recommended_decks ADD COLUMN {col} {definition}")
             except sqlite3.OperationalError:
@@ -645,6 +645,56 @@ class DeckRecRepository:
         conn.commit()
         conn.close()
         return deleted
+
+    def get_admin_deck_order(self) -> list[str]:
+        """Return admin deck IDs in the order the Staff Pick section shows them.
+
+        Decks an admin has not placed yet (sort_order NULL: every deck before the
+        first reorder, and any deck added since) come first, newest first. The
+        rest follow the saved order.
+        """
+        if not self._db_path.exists():
+            return []
+        try:
+            conn = sqlite3.connect(str(self._db_path))
+            self._ensure_admin_table(conn)
+            cur = conn.execute("""
+                SELECT deck_id FROM admin_recommended_decks
+                ORDER BY sort_order IS NOT NULL, sort_order, added_at DESC, id DESC
+            """)
+            ids = [row[0] for row in cur.fetchall()]
+            conn.close()
+            return ids
+        except Exception as e:
+            logger.error("Failed to get admin deck order: %s", e)
+            return []
+
+    def set_admin_deck_order(self, deck_ids: list[str]) -> bool:
+        """Save a manual order. deck_ids must list every admin deck exactly once."""
+        conn = sqlite3.connect(str(self._db_path))
+        try:
+            self._ensure_admin_table(conn)
+            current = {row[0] for row in conn.execute("SELECT deck_id FROM admin_recommended_decks")}
+            if len(deck_ids) != len(set(deck_ids)) or set(deck_ids) != current:
+                return False
+            conn.executemany(
+                "UPDATE admin_recommended_decks SET sort_order = ? WHERE deck_id = ?",
+                [(i, deck_id) for i, deck_id in enumerate(deck_ids)],
+            )
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+    def clear_admin_deck_order(self) -> None:
+        """Drop the manual order so the section goes back to newest first."""
+        conn = sqlite3.connect(str(self._db_path))
+        try:
+            self._ensure_admin_table(conn)
+            conn.execute("UPDATE admin_recommended_decks SET sort_order = NULL")
+            conn.commit()
+        finally:
+            conn.close()
 
     def get_admin_deck_ids(self) -> list[str]:
         """Return all admin recommended deck IDs."""

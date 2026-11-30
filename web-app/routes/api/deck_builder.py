@@ -186,7 +186,11 @@ def all_cards():
     if _all_cards_enriched is None:
         names = _get_all_card_names()
         _all_cards_enriched = [_enrich_card({"name": n, "quantity": 1}) for n in names]
-    return jsonify(_all_cards_enriched)
+    resp = jsonify(_all_cards_enriched)
+    # Same for everyone and only changes when the card list syncs: let the
+    # browser keep it for an hour so the Deck Builder opens instantly
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    return resp
 
 
 @deck_builder_bp.route("/fetch", methods=["POST"])

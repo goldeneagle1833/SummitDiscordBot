@@ -59,7 +59,8 @@ describe('BuilderWorkspace', () => {
     const headings = (await screen.findAllByRole('heading', { level: 4 })).map((h) => h.textContent)
     expect(headings).toEqual(['Spellbook4', 'Magic4', 'Atlas2', 'Collection1'])
     // Blaze has 4 (Ordinary limit) so both + buttons on its tile are off
-    const blazeDeckPlus = screen.getAllByRole('button', { name: 'Add one to Deck' })[0]
+    // The deck list shows at once; wait for the card grid to load
+    const blazeDeckPlus = (await screen.findAllByRole('button', { name: 'Add one to Deck' }))[0]
     expect(blazeDeckPlus.disabled).toBe(true)
   })
 

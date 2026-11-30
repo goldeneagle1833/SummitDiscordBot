@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { getPlayer, resetOwnProfile, undoProfileReset, setProfilePicture } from '@/api/players'
+import { getPlayer, resetOwnProfile, undoProfileReset, setProfilePicture, recordProfileView, getProfileViews } from '@/api/players'
 import { get } from '@/api/client'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -93,6 +93,18 @@ export default function Player() {
   const [showcaseFocus, setShowcaseFocus] = useState(null)
   const [showcaseKey, setShowcaseKey] = useState(0)
   const showcase = useShowcase(playerId, showcaseKey)
+  // Profile views: every open counts a visit (the server skips the owner and
+  // repeat visits the same day); only the owner sees the number
+  const [profileViews, setProfileViews] = useState(null)
+  useEffect(() => {
+    recordProfileView(playerId).catch(() => {})
+  }, [playerId])
+  const ownsPage = Boolean(data?.is_owner)
+  useEffect(() => {
+    setProfileViews(null)
+    if (!ownsPage) return
+    getProfileViews(playerId).then(setProfileViews).catch(() => {})
+  }, [playerId, ownsPage])
 
   // Profile tab, kept in the URL so a tab can be linked to
   const [searchParams, setSearchParams] = useSearchParams()
@@ -299,6 +311,8 @@ export default function Player() {
         onEventChange={(val) => refetch(val, 1, undefined, 1)}
         canSeeLifetime={canSeeLifetime}
         onReport={data.is_owner ? () => setShowReportModal(true) : undefined}
+        views={data.is_owner ? profileViews : null}
+        viewsAreOwn={isSelf}
         settingsItems={data.is_owner ? settingsItems : []}
         onEditPicture={data.is_owner ? () => setShowPictureModal(true) : undefined}
         onResetPicture={canResetPicture ? resetPicture : undefined}

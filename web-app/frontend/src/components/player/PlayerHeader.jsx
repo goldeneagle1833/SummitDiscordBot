@@ -171,6 +171,30 @@ function PostseasonBadge({ label, entries = [], onClick }) {
   )
 }
 
+/** How many visitors opened this profile; shown to the owner only. */
+export function ProfileViews({ views, own = true }) {
+  const total = views.total ?? 0
+  const week = views.last_7_days ?? 0
+  const who = own ? 'Only you can see this.' : 'Only the player (and admins) can see this.'
+  return (
+    <p
+      className="inline-flex items-center gap-1.5 text-sm text-text-muted"
+      title={`${who} Each visitor counts once a day, and your own visits don't count.`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+      <span>
+        <strong className="text-text-primary tabular-nums">{total.toLocaleString()}</strong>
+        {' '}profile {total === 1 ? 'view' : 'views'}
+        {total > 0 && <> · <span className="tabular-nums">{week.toLocaleString()}</span> this week</>}
+      </span>
+      <span className="sr-only">{who}</span>
+    </p>
+  )
+}
+
 /**
  * The profile's hero card: name, avatar ratings, postseason badge, the
  * headline ELO / rank / record, the period picker, the owner's actions and
@@ -179,7 +203,7 @@ function PostseasonBadge({ label, entries = [], onClick }) {
 export default function PlayerHeader({
   data, playerId, headline = {}, avatarEntries = [], eventFilter, pastEvents, onEventChange,
   canSeeLifetime, onReport, settingsItems = [], onPostseason, featured = null, bio = null, hiddenBadges = [], shownBadges = null,
-  onEditPicture, onResetPicture, elements = [], themePrompt = null,
+  onEditPicture, onResetPicture, elements = [], themePrompt = null, views = null, viewsAreOwn = true,
 }) {
   const marks = useBracketMarks(playerId)
   const honours = useAvatarHonours(playerId)
@@ -344,6 +368,7 @@ export default function PlayerHeader({
             {settingsItems.length > 0 && <SettingsMenu items={settingsItems} />}
           </div>
         )}
+        {views && <ProfileViews views={views} own={viewsAreOwn} />}
       </div>
 
       {/* Featured deck, favorite card, home store: only the filled ones for

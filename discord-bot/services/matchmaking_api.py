@@ -806,6 +806,30 @@ async def start_matchmaking_api(bot):
         )
         return web.json_response({"sent": sent, "results": results})
 
+    async def pso_stream(request):
+        """A player pressed "Stream to Summit" in their Play Sorcery Online game."""
+        from services.pso_stream import start_stream
+
+        try:
+            payload = await request.json()
+            user_id = int(payload.get("discord_id"))
+        except (AttributeError, TypeError, ValueError):
+            raise web.HTTPBadRequest(text="discord_id is required")
+        guild, member = await _summit_member(bot, user_id)
+        if not member or is_website_player(member):
+            raise web.HTTPForbidden(text="Join the Summit Discord server to stream there")
+        cog = bot.get_cog("PsoStreamCog")
+        try:
+            result = await start_stream(
+                bot, guild, member, payload, getattr(cog, "created_rooms", None),
+            )
+        except LookupError as exc:
+            raise web.HTTPConflict(text=str(exc))
+        except discord.HTTPException as exc:
+            logger.warning("PSO stream request for %s failed: %s", user_id, exc)
+            raise web.HTTPConflict(text="Discord would not open the stream. Try again in a moment.")
+        return web.json_response(result)
+
     app = web.Application(middlewares=[_authentication], client_max_size=16 * 1024)
     app.router.add_get("/users/{user_id}/status", status)
     app.router.add_post("/users/{user_id}/queues", join)
@@ -823,6 +847,7 @@ async def start_matchmaking_api(bot):
     app.router.add_post("/meta-report-notify", meta_report_notify)
     app.router.add_post("/meta-report-dm", meta_report_dm)
     app.router.add_post("/precon-refresh", precon_refresh)
+    app.router.add_post("/pso-stream", pso_stream)
     app.router.add_post(
         "/explorer-application-notify", explorer_application_notify
     )

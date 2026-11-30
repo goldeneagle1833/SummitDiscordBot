@@ -100,6 +100,11 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "/")
 # Discord OAuth configuration
 DISCORD_CLIENT_ID = os.environ.get("DISCORD_CLIENT_ID")
 DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET")
+# The Discord application whose Activity streams Play Sorcery Online games (the
+# Summit bot's application). Defaults to the login application above; set these
+# when the bot is a different Discord application from the website login.
+DISCORD_ACTIVITY_CLIENT_ID = os.environ.get("DISCORD_ACTIVITY_CLIENT_ID") or DISCORD_CLIENT_ID
+DISCORD_ACTIVITY_CLIENT_SECRET = os.environ.get("DISCORD_ACTIVITY_CLIENT_SECRET") or DISCORD_CLIENT_SECRET
 DISCORD_REDIRECT_URI = os.environ.get(
     "DISCORD_REDIRECT_URI", "http://localhost:5000/auth/discord/callback"
 )

@@ -30,6 +30,7 @@ from cogs.article_notifications import ArticleNotificationsCog
 from cogs.article_discussions import ArticleDiscussionsCog
 from cogs.card_catalog_sync import CardCatalogSyncCog, ensure_card_catalog_table
 from cogs.dynamic_voice import DynamicVoiceCog
+from cogs.pso_stream import PsoStreamCog
 from cogs.content_monitor import ContentMonitorCog
 from cogs.health_monitor import HealthMonitorCog
 from cogs.pairing_bans import PairingBanCog
@@ -224,6 +225,7 @@ async def setup_cogs():
     await bot.add_cog(MagooMonitorCog(bot))  # Archimago complaint vibe monitor
     await bot.add_cog(CardCatalogSyncCog(bot))  # Daily card catalog sync from Sorcery TCG API
     await bot.add_cog(DynamicVoiceCog(bot))  # Auto-create temporary voice rooms
+    await bot.add_cog(PsoStreamCog(bot))  # LIVE marker on voice channels streaming a PSO game
     await bot.add_cog(ContentMonitorCog(bot))  # Auto-create promo banners from sorcery-content links
     await bot.add_cog(HealthMonitorCog(bot))  # Periodic API health checks, DMs owner on degradation
     await bot.add_cog(PairingBanCog(bot))  # !ban / !unban: block players from the pairing service

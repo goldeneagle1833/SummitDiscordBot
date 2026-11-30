@@ -12,6 +12,7 @@ from discord.ext import commands
 import logging
 
 import config
+from services.pso_stream import strip_live
 
 ROOM_NAMES = [
     "Grassy Gnoll",
@@ -35,6 +36,11 @@ _ROOM_NAME_SET = set(ROOM_NAMES)
 logger = logging.getLogger("discord_bot")
 
 
+def _is_room_name(name: str) -> bool:
+    """A room keeps being a room while it carries the "🔴 LIVE" stream marker."""
+    return strip_live(name) in _ROOM_NAME_SET
+
+
 class DynamicVoiceCog(commands.Cog):
     """Creates and cleans up temporary voice channels on the fly."""
 
@@ -49,7 +55,7 @@ class DynamicVoiceCog(commands.Cog):
         return (
             channel.category == hub.category
             and channel.id != hub.id
-            and channel.name in _ROOM_NAME_SET
+            and _is_room_name(channel.name)
         )
 
     @commands.Cog.listener()
@@ -61,7 +67,7 @@ class DynamicVoiceCog(commands.Cog):
         for channel in hub.category.voice_channels:
             if channel.id == hub.id:
                 continue
-            if channel.name in _ROOM_NAME_SET and len(channel.members) == 0:
+            if _is_room_name(channel.name) and len(channel.members) == 0:
                 await self._delete_channel(channel)
 
     @commands.Cog.listener()

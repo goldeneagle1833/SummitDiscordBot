@@ -14,6 +14,7 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.parse
 from array import array
 from datetime import date
 from typing import NamedTuple
@@ -484,6 +485,7 @@ def get_deck_info(deck_id: str):
                 "card_count": seed.card_count,
                 "curiosa_url": seed.curiosa_url,
                 "event_url": _event_url_for(seed.curiosa_url, seed.event_name),
+                "event_deck_url": _event_deck_url(seed.curiosa_url, seed.event_name, seed.deck_id),
                 "primer": seed.primer or "",
             },
             "seed_cards": seed_cards,
@@ -508,6 +510,20 @@ def _event_url_for(curiosa_url: str, event_folder: str) -> str:
         return EventRepository().get_event_url(event_folder)
     except Exception:
         return ""
+
+
+def _event_deck_url(curiosa_url: str, event_folder: str, deck_id: str) -> str:
+    """The player's deck on the sorcerytcg.com event page, for decks built
+    from an event's frozen list.
+
+    Those decks are keyed by the player's registration id, which is the id
+    the event page takes as ?player=.
+    """
+    event_url = _event_url_for(curiosa_url, event_folder)
+    if not event_url or not deck_id:
+        return ""
+    base = event_url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    return f"{base}?{urllib.parse.urlencode({'player': deck_id})}"
 
 
 def _fetch_curiosa_deck_info(deck_id: str):
@@ -571,6 +587,7 @@ def _fetch_curiosa_deck_info(deck_id: str):
                 "card_count": sum(c["qty"] for c in detail_source),
                 "curiosa_url": curiosa_url,
                 "event_url": _event_url_for(curiosa_url, event_name),
+                "event_deck_url": _event_deck_url(curiosa_url, event_name, deck_id),
                 "primer": "",
             },
             "seed_cards": seed_cards,

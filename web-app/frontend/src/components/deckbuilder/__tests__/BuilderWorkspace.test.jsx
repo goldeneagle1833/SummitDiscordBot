@@ -8,7 +8,12 @@ const CARDS = [
   { name: 'Lone Unique', type: 'Minion', rarity: 'Unique', cost: 5, elements: 'Water' },
 ]
 
-vi.mock('@/api/deckBuilder', () => ({ fetchAllCards: () => Promise.resolve(CARDS) }))
+const fetchSuggestions = vi.fn(() => Promise.resolve({
+  decks_considered: 120,
+  same_avatar_decks: 9,
+  suggestions: [{ name: 'Arid Desert', share: 61.4, decks: 40, win_rate: 53.6 }, { name: 'Blaze', share: 40, decks: 20 }],
+}))
+vi.mock('@/api/deckBuilder', () => ({ fetchAllCards: () => Promise.resolve(CARDS), fetchSuggestions: (...a) => fetchSuggestions(...a) }))
 
 import BuilderWorkspace from '../BuilderWorkspace'
 
@@ -56,5 +61,16 @@ describe('BuilderWorkspace', () => {
     // Blaze has 4 (Ordinary limit) so both + buttons on its tile are off
     const blazeDeckPlus = screen.getAllByRole('button', { name: 'Add one to Deck' })[0]
     expect(blazeDeckPlus.disabled).toBe(true)
+  })
+
+  it('shows suggestions for the deck, best first, with why', async () => {
+    setup({ avatar: CARDS[0], mainboard: [{ ...CARDS[3], quantity: 1 }] })
+    await screen.findByText('4 cards')
+    fireEvent.click(screen.getByRole('button', { name: /Suggested/ }))
+    expect(await screen.findByText('In 61% of similar decks · 54% win')).toBeTruthy()
+    expect(screen.getByText('In 40% of similar decks')).toBeTruthy()
+    expect(fetchSuggestions).toHaveBeenCalledWith({ avatar: 'Sparkmage', cards: ['Lone Unique'], limit: 48 })
+    expect(screen.getByText(/2 cards/)).toBeTruthy()
+    expect(screen.getByText(/9 with your Avatar/)).toBeTruthy()
   })
 })

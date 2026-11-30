@@ -12,6 +12,7 @@ deck_builder pilot (``!pilot_on deck_builder``; site admins always have it):
   GET  /api/deck-builder/pilot          — is the new builder on for this visitor
   POST /api/deck-builder/<id>/share     — turn a saved deck's share link on/off
   GET  /api/deck-builder/shared/<token> — open a shared deck (no login)
+  POST /api/deck-builder/suggestions    — cards similar Top 8 decks play
 """
 
 import json
@@ -369,3 +370,26 @@ def get_shared_deck(token):
     if not deck:
         return jsonify({"error": "This share link is not valid any more."}), 404
     return jsonify(deck)
+
+
+@deck_builder_bp.route("/suggestions", methods=["POST"])
+def deck_suggestions():
+    """Cards that similar public Top 8 decks play, for the deck being built.
+
+    Body: {"avatar": "Sparkmage", "cards": ["Blaze", ...], "limit": 24}
+    """
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    from services import deck_suggestions as suggestions_service
+
+    data = request.get_json(silent=True) or {}
+    avatar = data.get("avatar")
+    avatar = avatar.strip()[:80] if isinstance(avatar, str) else None
+    cards = [c[:120] for c in (data.get("cards") or []) if isinstance(c, str)][:200]
+    limit = data.get("limit", suggestions_service.DEFAULT_LIMIT)
+    if not isinstance(limit, int):
+        limit = suggestions_service.DEFAULT_LIMIT
+    result = suggestions_service.suggest(avatar, cards, limit=limit)
+    for row in result["suggestions"]:
+        row["image"] = _resolve_card_image(row["name"])
+    return jsonify(result)

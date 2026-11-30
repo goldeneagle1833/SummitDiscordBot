@@ -6,7 +6,7 @@
 // kept by the browser for an hour), cards are filtered in memory, the grid
 // renders in pages as you scroll, and the grid uses small 200px image copies.
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { fetchAllCards } from '@/api/deckBuilder'
+import { fetchAllCards, fetchSuggestions } from '@/api/deckBuilder'
 import { sizedImage } from '@/utils/sizedImage'
 import { countCards, isAvatar, isSite, RARITY_COPY_LIMITS } from '@/utils/deckRules'
 import Spinner from '@/components/ui/Spinner'
@@ -76,7 +76,7 @@ function Stepper({ label, count, onMinus, onPlus, plusDisabled, title }) {
   )
 }
 
-const CardTile = memo(function CardTile({ card, deckCount, collCount, isCurrentAvatar, onAdd, onRemove, onSetAvatar, onCardClick }) {
+const CardTile = memo(function CardTile({ card, deckCount, collCount, isCurrentAvatar, onAdd, onRemove, onSetAvatar, onCardClick, hint }) {
   const src = thumb(card)
   const site = isSite(card)
   const limit = RARITY_COPY_LIMITS[card.rarity]
@@ -104,6 +104,11 @@ const CardTile = memo(function CardTile({ card, deckCount, collCount, isCurrentA
         )}
       </button>
       <p className="text-[11px] leading-tight truncate" title={card.name}>{card.name}</p>
+      {hint && (
+        <p className="text-[10px] leading-tight text-secondary -mt-1" title="Share of similar public Top 8 decks that play it, and its ranked win rate">
+          {hint}
+        </p>
+      )}
       {isAvatar(card) ? (
         <button
           type="button"
@@ -146,6 +151,9 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
   const [costs, setCosts] = useState(() => new Set())
   const [setName, setSetName] = useState('')
   const [inDeckOnly, setInDeckOnly] = useState(false)
+  const [suggestedOnly, setSuggestedOnly] = useState(false)
+  const [suggestions, setSuggestions] = useState(null)
+  const [suggestMeta, setSuggestMeta] = useState(null)
   const [shown, setShown] = useState(PAGE)
   const sentinel = useRef(null)
   const query = useDeferredValue(search)
@@ -168,6 +176,37 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
     return { deck, coll }
   }, [mainboard, sideboard])
 
+  // Suggestions follow the deck: asked again (after a short pause) whenever
+  // the Avatar or the cards change, only while the Suggested view is open
+  const deckKey = useMemo(
+    () => [avatar?.name || '', ...[...new Set(mainboard.map((c) => c.name))].sort()].join('|'),
+    [avatar, mainboard],
+  )
+  useEffect(() => {
+    if (!suggestedOnly) return undefined
+    let live = true
+    const timer = setTimeout(() => {
+      const [av, ...names] = deckKey.split('|')
+      fetchSuggestions({ avatar: av || null, cards: names.filter(Boolean), limit: 48 })
+        .then((res) => {
+          if (!live) return
+          setSuggestions(res.suggestions || [])
+          setSuggestMeta({ decks: res.decks_considered, sameAvatar: res.same_avatar_decks })
+        })
+        .catch(() => { if (live) setSuggestions([]) })
+    }, suggestions ? 500 : 0)
+    return () => { live = false; clearTimeout(timer) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestedOnly, deckKey])
+
+  const suggestionHints = useMemo(() => {
+    const hints = new Map()
+    for (const sug of suggestions || []) {
+      hints.set(sug.name, `In ${Math.round(sug.share)}% of similar decks${sug.win_rate != null ? ` · ${Math.round(sug.win_rate)}% win` : ''}`)
+    }
+    return hints
+  }, [suggestions])
+
   const setNames = useMemo(() => {
     const names = new Set()
     for (const c of cards || []) for (const s of c.all_sets || []) names.add(s)
@@ -177,7 +216,12 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
   const filtered = useMemo(() => {
     if (!cards) return []
     const q = query.trim().toLowerCase()
-    return cards.filter((c) => {
+    let pool = cards
+    if (suggestedOnly) {
+      const byName = new Map(cards.map((c) => [c.name, c]))
+      pool = (suggestions || []).map((sug) => byName.get(sug.name)).filter(Boolean)
+    }
+    return pool.filter((c) => {
       if (q && !(c.name.toLowerCase().includes(q)
         || (c.sub_types || '').toLowerCase().includes(q)
         || (c.rules_text || '').toLowerCase().includes(q))) return false
@@ -192,10 +236,10 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
       if (inDeckOnly && !counts.deck.has(c.name) && !counts.coll.has(c.name)) return false
       return true
     })
-  }, [cards, query, types, elements, rarities, costs, setName, inDeckOnly, counts])
+  }, [cards, query, types, elements, rarities, costs, setName, inDeckOnly, counts, suggestedOnly, suggestions])
 
   // New filters start from the top of the list again
-  useEffect(() => { setShown(PAGE) }, [query, types, elements, rarities, costs, setName, inDeckOnly])
+  useEffect(() => { setShown(PAGE) }, [query, types, elements, rarities, costs, setName, inDeckOnly, suggestedOnly])
 
   // Render more cards as the end of the grid scrolls into view
   useEffect(() => {
@@ -208,10 +252,10 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
     return () => io.disconnect()
   }, [filtered.length, shown])
 
-  const anyFilter = search || types.size || elements.size || rarities.size || costs.size || setName || inDeckOnly
+  const anyFilter = search || types.size || elements.size || rarities.size || costs.size || setName || inDeckOnly || suggestedOnly
   const clear = () => {
     setSearch(''); setTypes(new Set()); setElements(new Set()); setRarities(new Set())
-    setCosts(new Set()); setSetName(''); setInDeckOnly(false)
+    setCosts(new Set()); setSetName(''); setInDeckOnly(false); setSuggestedOnly(false)
   }
 
   return (
@@ -248,11 +292,26 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
             {setNames.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
           <Chip active={inDeckOnly} onClick={() => setInDeckOnly((v) => !v)}>In my deck</Chip>
+          <Chip
+            active={suggestedOnly}
+            onClick={() => setSuggestedOnly((v) => !v)}
+            title="Cards that similar public Top 8 decks play, best match first"
+          >
+            ★ Suggested
+          </Chip>
           {anyFilter ? (
             <button type="button" onClick={clear} className="text-xs text-secondary hover:underline ml-1">Clear</button>
           ) : null}
         </div>
-        <p className="text-xs text-text-muted">{cards ? `${filtered.length} cards` : ''}</p>
+        <p className="text-xs text-text-muted">
+          {cards ? `${filtered.length} cards` : ''}
+          {suggestedOnly && suggestMeta && (
+            <span>
+              {' · '}suggested from {suggestMeta.decks} public Top 8 deck lists
+              {suggestMeta.sameAvatar != null ? ` (${suggestMeta.sameAvatar} with your Avatar)` : ''}, best match first
+            </span>
+          )}
+        </p>
       </div>
 
       {error && <p className="text-sm text-accent-red">{error}</p>}
@@ -271,10 +330,12 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
               onRemove={onRemove}
               onSetAvatar={onSetAvatar}
               onCardClick={onCardClick}
+              hint={suggestedOnly ? suggestionHints.get(card.name) : null}
             />
           ))}
         </div>
       )}
+      {cards && suggestedOnly && suggestions === null && <Spinner className="py-6" />}
       {cards && shown < filtered.length && (
         <div ref={sentinel} className="flex justify-center py-3">
           <button type="button" onClick={() => setShown((n) => n + PAGE)} className="text-xs text-text-muted hover:text-text">
@@ -282,7 +343,7 @@ export function CardBrowser({ mainboard, sideboard, avatar, onAdd, onRemove, onS
           </button>
         </div>
       )}
-      {cards && filtered.length === 0 && (
+      {cards && filtered.length === 0 && !(suggestedOnly && suggestions === null) && (
         <p className="text-sm text-text-muted text-center py-8">No cards match these filters.</p>
       )}
     </div>

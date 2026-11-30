@@ -47,3 +47,6 @@ export const setDeckSharing = (id, enabled) =>
 
 export const loadSharedDeck = (token) =>
   get(`/api/deck-builder/shared/${encodeURIComponent(token)}`)
+
+export const fetchSuggestions = ({ avatar, cards, limit }) =>
+  post('/api/deck-builder/suggestions', { avatar, cards, limit })

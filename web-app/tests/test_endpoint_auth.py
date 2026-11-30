@@ -106,6 +106,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.clear_featured_deck",  # owner/admin, checked in the handler
     "api.players.get_showcase",  # bio / favorite card / rival the player chose to show
     "api.players.set_showcase",  # owner/admin, checked in the handler
+    "api.players.record_profile_view",  # counts a visit; returns nothing
+    "api.players.get_profile_views",  # owner/admin, checked in the handler
     "api.players.get_rival_options",  # owner/admin, checked in the handler
     "api.misc.deck_link_previews",  # deck-site links only
     "api.players.reset_own_profile",

@@ -61,6 +61,12 @@ export const clearFeaturedDeck = (id) => del(`/api/player/${id}/featured-deck`)
 export const getShowcase = (id) => get(`/api/player/${id}/showcase`)
 /** Change any of bio / favorite_card (a card name) / rival (a player id); empty clears. */
 export const setShowcase = (id, fields) => put(`/api/player/${id}/showcase`, fields)
+
+// Counts a visit (the server skips the owner and repeat visits the same day)
+export const recordProfileView = (id) => post(`/api/player/${id}/view`)
+
+// Profile view counts, for the owner (and admins) only
+export const getProfileViews = (id) => get(`/api/player/${id}/views`)
 /** The player's picture: { kind: 'discord' | 'card' | 'upload', card, url, discord_url }. Owner or staff. */
 export const getProfilePicture = (id) => get(`/api/player/${id}/profile-picture`)
 /** { kind: 'discord' } goes back to the Discord picture; { kind: 'card', card: name } uses card art. */

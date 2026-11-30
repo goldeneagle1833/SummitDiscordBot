@@ -49,6 +49,8 @@ GUILD_ID = 000000000000000000  # Your test server (guild) ID
 SUMMIT_GUILD_ID = 000000000000000000  # Same as GUILD_ID for testing
 # Who gets block/report DMs with Timeout/Ban buttons (defaults to [OWNER_ID])
 # MODERATION_ALERT_USER_IDS = [000000000000000000]
+# Who gets a DM for each new website feedback (defaults to [OWNER_ID])
+# FEEDBACK_ALERT_USER_IDS = [000000000000000000]
 # Moderator channel that also gets every block/report alert (0 turns it off;
 # defaults to the Summit mod channel)
 # MODERATION_ALERT_CHANNEL_ID = 000000000000000000

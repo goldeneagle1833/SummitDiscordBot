@@ -24,6 +24,7 @@ from cogs.reddit_bridge import RedditBridgeCog
 from cogs.magoo_monitor import MagooMonitorCog
 from cogs.store_notifications import StoreNotificationsCog
 from cogs.feedback_notifications import FeedbackNotificationsCog
+from cogs.feedback_admin_alerts import FeedbackAdminAlertsCog
 from cogs.feedback_intake import FeedbackIntakeCog
 from cogs.ask_bot import AskBotCog
 from cogs.article_notifications import ArticleNotificationsCog
@@ -209,6 +210,7 @@ async def setup_cogs():
     await bot.add_cog(PurchaseTrackingCog(bot))
     await bot.add_cog(StoreNotificationsCog(bot))  # Store order DMs + admin pings
     await bot.add_cog(FeedbackNotificationsCog(bot))  # DM users when feedback resolved
+    await bot.add_cog(FeedbackAdminAlertsCog(bot))  # DM the owner each new website feedback
     await bot.add_cog(FeedbackIntakeCog(bot))  # Discord bug/feature channel -> website Feedback board
     await bot.add_cog(AskBotCog(bot))  # @mention questions answered from the Summit code
     await bot.add_cog(ArticleNotificationsCog(bot))  # Player article review DMs

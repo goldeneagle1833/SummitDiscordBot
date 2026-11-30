@@ -7,6 +7,7 @@ import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
+import CuriosaCopyButton from '@/components/deck/CuriosaCopyButton'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import usePageTitle from '@/hooks/usePageTitle'
 import { sizedImage } from '../utils/sizedImage'
@@ -289,6 +290,13 @@ export default function DeckDetail() {
               >
                 View on Curiosa ↗
               </a>
+            )}
+            {!seed.curiosa_url && (
+              <CuriosaCopyButton
+                avatarName={seed.avatar_name}
+                cards={data.seed_cards}
+                eventUrl={seed.event_url}
+              />
             )}
           </div>
           <div className="flex flex-wrap items-start gap-2">

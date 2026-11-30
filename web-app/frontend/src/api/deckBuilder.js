@@ -50,3 +50,9 @@ export const loadSharedDeck = (token) =>
 
 export const fetchSuggestions = ({ avatar, cards, limit }) =>
   post('/api/deck-builder/suggestions', { avatar, cards, limit })
+
+export const setDeckOnProfile = (id, enabled) =>
+  post(`/api/deck-builder/${id}/profile`, { enabled })
+
+export const fetchPlayerBuilderDecks = (playerId) =>
+  get(`/api/deck-builder/player/${encodeURIComponent(playerId)}/decks`)

@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { fetchDeckFromUrl, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck, fetchBuilderPilot, setDeckSharing, loadSharedDeck } from '@/api/deckBuilder'
+import { fetchDeckFromUrl, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck, fetchBuilderPilot, setDeckSharing, loadSharedDeck, setDeckOnProfile } from '@/api/deckBuilder'
 import { useAuth } from '@/context/AuthContext'
 import { checkDeck, splitMainboard, parseDeckText, buildDeckText, isAvatar, SPELLBOOK_MIN, ATLAS_MIN, COLLECTION_MAX } from '@/utils/deckRules'
 import Spinner from '@/components/ui/Spinner'
@@ -2054,6 +2054,8 @@ export default function DeckBuilder() {
   const [pasteMsg, setPasteMsg] = useState(null)
   const [searchParams] = useSearchParams()
   const sharedParam = searchParams.get('shared')
+  const deckParam = searchParams.get('deck')
+  const [showOnProfile, setShowOnProfile] = useState(false)
 
   useEffect(() => { fetchBuilderPilot().then(setPilot) }, [user])
   // The builder opens ready to use: an empty "New Deck" straight away
@@ -2084,6 +2086,24 @@ export default function DeckBuilder() {
       .finally(() => setLoading(false))
   }, [pilot, sharedParam])
 
+  // Open one of your own saved decks (?deck=<id>, from the profile Decks tab)
+  useEffect(() => {
+    if (!pilot || !user || !deckParam || !/^\d+$/.test(deckParam)) return
+    handleLoadSaved(Number(deckParam))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pilot, user, deckParam])
+
+  const handleToggleProfile = async () => {
+    if (!savedDeckId) return
+    try {
+      const res = await setDeckOnProfile(savedDeckId, !showOnProfile)
+      setShowOnProfile(res.show_on_profile)
+      setShareToken(res.share_token || null)
+    } catch (err) {
+      setSaveMsg(err.message || 'Could not change that')
+    }
+  }
+
   const resetDeck = () => {
     setDeckName('New Deck')
     setAvatar(null)
@@ -2093,6 +2113,7 @@ export default function DeckBuilder() {
     setDeckUrl('')
     setSavedDeckId(null)
     setShareToken(null)
+    setShowOnProfile(false)
     setSharedView(false)
     setError(null)
   }
@@ -2133,6 +2154,7 @@ export default function DeckBuilder() {
     try {
       const res = await setDeckSharing(savedDeckId, !shareToken)
       setShareToken(res.share_token || null)
+      if (!res.share_token) setShowOnProfile(false) // no link = off the profile too
     } catch (err) {
       setSaveMsg(err.message || 'Could not change sharing')
     }
@@ -2193,6 +2215,7 @@ export default function DeckBuilder() {
         const res = await saveNewDeck(payload)
         setSavedDeckId(res.id)
         setShareToken(null)
+        setShowOnProfile(false)
         setSharedView(false)
         setSaveMsg('Deck saved')
       }
@@ -2229,6 +2252,7 @@ export default function DeckBuilder() {
       setDeckUrl(deck.source_url || '')
       setSavedDeckId(deck.id)
       setShareToken(deck.share_token || null)
+      setShowOnProfile(Boolean(deck.show_on_profile))
       setSharedView(false)
       setShowMyDecks(false)
     } catch (err) {
@@ -2579,6 +2603,12 @@ export default function DeckBuilder() {
                   >
                     {shareToken ? 'Stop Sharing' : 'Share'}
                   </button>
+                )}
+                {pilot && savedDeckId && (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-text-muted cursor-pointer select-none" title="Visitors see it on the Decks tab of your profile">
+                    <input type="checkbox" checked={showOnProfile} onChange={handleToggleProfile} className="accent-yellow-400" />
+                    On my profile
+                  </label>
                 )}
                 {saveMsg && (
                   <span className="text-xs text-green-400">{saveMsg}</span>

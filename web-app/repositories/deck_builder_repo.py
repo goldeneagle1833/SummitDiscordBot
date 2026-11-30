@@ -57,14 +57,14 @@ class DeckBuilderRepository:
         cursor = conn.cursor()
         if search:
             cursor.execute(
-                """SELECT id, name, source_url, share_token, created_at, updated_at
+                """SELECT id, name, source_url, share_token, show_on_profile, created_at, updated_at
                    FROM saved_decks WHERE user_id = ? AND name LIKE ?
                    ORDER BY updated_at DESC""",
                 (str(user_id), f"%{search}%"),
             )
         else:
             cursor.execute(
-                """SELECT id, name, source_url, share_token, created_at, updated_at
+                """SELECT id, name, source_url, share_token, show_on_profile, created_at, updated_at
                    FROM saved_decks WHERE user_id = ? ORDER BY updated_at DESC""",
                 (str(user_id),),
             )
@@ -115,10 +115,16 @@ class DeckBuilderRepository:
             token = None
             if enabled:
                 token = row["share_token"] or secrets.token_urlsafe(9)
-            conn.execute(
-                "UPDATE saved_decks SET share_token = ? WHERE id = ? AND user_id = ?",
-                (token, deck_id, str(user_id)),
-            )
+                conn.execute(
+                    "UPDATE saved_decks SET share_token = ? WHERE id = ? AND user_id = ?",
+                    (token, deck_id, str(user_id)),
+                )
+            else:
+                # No link means visitors can't open it, so it leaves the profile too
+                conn.execute(
+                    "UPDATE saved_decks SET share_token = NULL, show_on_profile = 0 WHERE id = ? AND user_id = ?",
+                    (deck_id, str(user_id)),
+                )
             conn.commit()
             return token
         finally:
@@ -149,3 +155,79 @@ class DeckBuilderRepository:
             "card_tags": json.loads(d["card_tags_json"] or "{}"),
             "updated_at": d["updated_at"],
         }
+
+    # -- Decks tab on player profiles (deck_builder pilot) -----------------
+
+    def set_show_on_profile(self, deck_id: int, user_id: str, enabled: bool) -> dict | bool:
+        """Show or hide a deck on its owner's profile. Showing it makes sure it
+        has a share token (visitors open it with that). False when the deck is
+        not the user's."""
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                "SELECT share_token FROM saved_decks WHERE id = ? AND user_id = ?",
+                (deck_id, str(user_id)),
+            ).fetchone()
+            if not row:
+                return False
+            token = row["share_token"]
+            if enabled and not token:
+                token = secrets.token_urlsafe(9)
+            conn.execute(
+                "UPDATE saved_decks SET show_on_profile = ?, share_token = ? WHERE id = ? AND user_id = ?",
+                (1 if enabled else 0, token, deck_id, str(user_id)),
+            )
+            conn.commit()
+            return {"show_on_profile": bool(enabled), "share_token": token}
+        finally:
+            conn.close()
+
+    def list_profile_decks(self, user_ids: list[str], include_hidden: bool) -> list[dict]:
+        """Decks for a profile's Decks tab: a summary per deck, newest first.
+        Visitors (include_hidden False) get only decks shown on the profile."""
+        ids = [str(u) for u in user_ids if u]
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        where = f"user_id IN ({marks})" + ("" if include_hidden else " AND show_on_profile = 1 AND share_token IS NOT NULL")
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                f"""SELECT id, name, avatar_json, mainboard_json, sideboard_json, share_token,
+                           show_on_profile, updated_at
+                    FROM saved_decks WHERE {where} ORDER BY updated_at DESC LIMIT 100""",
+                ids,
+            ).fetchall()
+        finally:
+            conn.close()
+        out = []
+        for r in rows:
+            try:
+                avatar = json.loads(r["avatar_json"] or "null") or {}
+                main = json.loads(r["mainboard_json"] or "[]")
+                side = json.loads(r["sideboard_json"] or "[]")
+            except ValueError:
+                continue
+            qty = lambda c: int(c.get("quantity") or 1) if isinstance(c, dict) else 0
+            atlas = sum(qty(c) for c in main if "site" in str((c or {}).get("type", "")).lower())
+            elements = set()
+            for c in main:
+                for e in str((c or {}).get("elements") or "").split(","):
+                    e = e.strip()
+                    if e and e != "None":
+                        elements.add(e)
+            item = {
+                "id": r["id"],
+                "name": r["name"],
+                "avatar": {"name": avatar.get("name"), "image": avatar.get("image")} if avatar.get("name") else None,
+                "spellbook": sum(qty(c) for c in main) - atlas,
+                "atlas": atlas,
+                "collection": sum(qty(c) for c in side),
+                "elements": sorted(elements),
+                "updated_at": r["updated_at"],
+                "share_token": r["share_token"] if (include_hidden or r["show_on_profile"]) else None,
+            }
+            if include_hidden:
+                item["show_on_profile"] = bool(r["show_on_profile"])
+            out.append(item)
+        return out

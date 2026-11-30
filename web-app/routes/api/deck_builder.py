@@ -13,6 +13,8 @@ deck_builder pilot (``!pilot_on deck_builder``; site admins always have it):
   POST /api/deck-builder/<id>/share     — turn a saved deck's share link on/off
   GET  /api/deck-builder/shared/<token> — open a shared deck (no login)
   POST /api/deck-builder/suggestions    — cards similar Top 8 decks play
+  POST /api/deck-builder/<id>/profile   — show/hide a saved deck on the owner's profile
+  GET  /api/deck-builder/player/<id>/decks — a profile's Decks tab
 """
 
 import json
@@ -393,3 +395,39 @@ def deck_suggestions():
     for row in result["suggestions"]:
         row["image"] = _resolve_card_image(row["name"])
     return jsonify(result)
+
+
+
+def _bare_id(value) -> str:
+    return str(value or "").removeprefix("google_")
+
+
+@deck_builder_bp.route("/<int:deck_id>/profile", methods=["POST"])
+@require_auth
+def show_deck_on_profile(deck_id):
+    """Show ({"enabled": true}) or hide a saved deck on the owner's profile."""
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    data = request.get_json(silent=True) or {}
+    result = _repo.set_show_on_profile(deck_id, str(session["user_id"]), bool(data.get("enabled", True)))
+    if result is False:
+        return jsonify({"error": "Deck not found"}), 404
+    return jsonify(result)
+
+
+@deck_builder_bp.route("/player/<player_id>/decks", methods=["GET"])
+def player_builder_decks(player_id):
+    """A player's Deck Builder decks for their profile's Decks tab.
+
+    The owner sees every deck they saved; visitors only the ones the owner
+    chose to show on their profile. These are decks people build here by
+    hand, never ranked match decks.
+    """
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    bare = _bare_id(player_id)[:64]
+    if not bare:
+        return jsonify({"decks": [], "is_owner": False})
+    is_owner = bool(session.get("user_id")) and _bare_id(session.get("user_id")) == bare
+    decks = _repo.list_profile_decks([bare, f"google_{bare}"], include_hidden=is_owner)
+    return jsonify({"decks": decks, "is_owner": is_owner})

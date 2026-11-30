@@ -155,3 +155,63 @@ def test_sharing_is_off_while_pilot_is_off(client, deck_db, pilot):
 def test_unknown_share_token(client, deck_db, pilot):
     pilot["on"] = True
     assert client.get("/api/deck-builder/shared/nope").status_code == 404
+
+
+# -- Decks tab on player profiles ------------------------------------------
+
+def test_profile_tab_owner_sees_all_visitors_only_shown(client, deck_db, pilot):
+    pilot["on"] = True
+    _login(client, "555")
+    shown_id = _save(client)
+    hidden_id = _save(client)
+    res = client.post(f"/api/deck-builder/{shown_id}/profile", json={"enabled": True}).get_json()
+    assert res["show_on_profile"] is True and res["share_token"]  # showing makes a link
+
+    own = client.get("/api/deck-builder/player/555/decks").get_json()
+    assert own["is_owner"] is True
+    assert {d["id"] for d in own["decks"]} == {shown_id, hidden_id}
+    summary = next(d for d in own["decks"] if d["id"] == shown_id)
+    assert summary["spellbook"] == 2 and summary["atlas"] == 4 and summary["collection"] == 0
+    assert summary["avatar"]["name"] == "Druid"
+    assert summary["show_on_profile"] is True
+
+    _login(client, "someone_else")
+    seen = client.get("/api/deck-builder/player/555/decks").get_json()
+    assert seen["is_owner"] is False
+    assert [d["id"] for d in seen["decks"]] == [shown_id]
+    assert seen["decks"][0]["share_token"] == res["share_token"]
+    assert "show_on_profile" not in seen["decks"][0]
+    # The visitor can open it through its link
+    assert client.get(f"/api/deck-builder/shared/{res['share_token']}").status_code == 200
+
+
+def test_google_accounts_match_their_profile(client, deck_db, pilot):
+    pilot["on"] = True
+    _login(client, "google_777")
+    deck_id = _save(client)
+    client.post(f"/api/deck-builder/{deck_id}/profile", json={"enabled": True})
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert len(client.get("/api/deck-builder/player/777/decks").get_json()["decks"]) == 1
+    assert len(client.get("/api/deck-builder/player/google_777/decks").get_json()["decks"]) == 1
+
+
+def test_stop_sharing_takes_deck_off_profile(client, deck_db, pilot):
+    pilot["on"] = True
+    _login(client, "555")
+    deck_id = _save(client)
+    client.post(f"/api/deck-builder/{deck_id}/profile", json={"enabled": True})
+    client.post(f"/api/deck-builder/{deck_id}/share", json={"enabled": False})
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.get("/api/deck-builder/player/555/decks").get_json()["decks"] == []
+
+
+def test_profile_switch_needs_owner_and_pilot(client, deck_db, pilot):
+    pilot["on"] = True
+    _login(client, "555")
+    deck_id = _save(client)
+    _login(client, "other")
+    assert client.post(f"/api/deck-builder/{deck_id}/profile", json={"enabled": True}).status_code == 404
+    pilot["on"] = False
+    assert client.get("/api/deck-builder/player/555/decks").status_code == 404

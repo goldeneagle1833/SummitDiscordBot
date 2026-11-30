@@ -41,6 +41,16 @@ def create_deck_builder_tables():
         ON saved_decks(user_id)
     """)
 
+    # Share links (deck_builder pilot): an unguessable token the owner can
+    # hand out; NULL means the deck is private.
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(saved_decks)")}
+    if "share_token" not in cols:
+        cursor.execute("ALTER TABLE saved_decks ADD COLUMN share_token TEXT")
+    cursor.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_decks_share
+        ON saved_decks(share_token) WHERE share_token IS NOT NULL
+    """)
+
     conn.commit()
     conn.close()
     logger.info("deck_builder tables ready")

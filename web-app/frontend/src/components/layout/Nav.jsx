@@ -11,6 +11,7 @@ import useNewContent from '@/hooks/useNewContent'
 import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 import { dismissArrival, pageKeyForPath } from '@/utils/newContent'
 import WhatsNewBar from '@/components/layout/WhatsNewBar'
+import { fetchBuilderPilot } from '@/api/deckBuilder'
 
 // Discord, Patreon and Reddit live in SocialLinks as icons, and the logo is
 // the Home link, so none of them are text options here.
@@ -571,6 +572,11 @@ export default function Nav() {
   // Store sits in the menu only on phones (top bar from md up)
   const menuHasNew = [...newKeys].some((k) => k !== 'store')
   const menuStoreNew = storeShown && newKeys.has('store')
+  // deck_builder pilot: the Deck Visualizer link reads "Deck Builder". Saved
+  // nav prefs keep the old label as their key, so only the text changes.
+  const [builderPilot, setBuilderPilot] = useState(false)
+  useEffect(() => { fetchBuilderPilot().then(setBuilderPilot) }, [user])
+  const linkText = (label) => (builderPilot && label === 'Deck Visualizer' ? 'Deck Builder' : label)
   // The "What's new" bar shows for one visit: leaving the page closes it
   const currentKey = pageKeyForPath(location.pathname)
   const prevKeyRef = useRef(currentKey)
@@ -676,7 +682,7 @@ export default function Nav() {
                     location.pathname === to ? 'text-secondary' : 'text-text hover:text-secondary'
                   }`}
                 >
-                  {label}
+                  {linkText(label)}
                   {isNew(to) && <NewDot className="ml-1.5" />}
                 </Link>
               ),
@@ -849,7 +855,7 @@ export default function Nav() {
           <SidebarHeading label="Decks" />
           <SidebarLink to="/deck-rec" dot={isNew('/deck-rec')} label="Sorcery Deck Rec" location={location} onClick={close} />
           <SidebarLink to="/top-8" dot={isNew('/top-8')} label="Top 8 Decks" location={location} onClick={close} />
-          <SidebarLink to="/deck-builder" dot={isNew('/deck-builder')} label="Deck Visualizer" location={location} onClick={close} />
+          <SidebarLink to="/deck-builder" dot={isNew('/deck-builder')} label={linkText('Deck Visualizer')} location={location} onClick={close} />
           <SidebarLink to="/deck-archetypes" dot={isNew('/deck-archetypes')} label="Deck Archetypes" location={location} onClick={close} />
 
           <SidebarHeading label="Meta & Stats" />

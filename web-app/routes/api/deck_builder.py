@@ -7,6 +7,11 @@ Endpoints:
   GET  /api/deck-builder/my-decks — list user's saved decks (auth required)
   GET  /api/deck-builder/<id>   — load a saved deck (auth required)
   DELETE /api/deck-builder/<id> — delete a saved deck (auth required)
+
+deck_builder pilot (``!pilot_on deck_builder``; site admins always have it):
+  GET  /api/deck-builder/pilot          — is the new builder on for this visitor
+  POST /api/deck-builder/<id>/share     — turn a saved deck's share link on/off
+  GET  /api/deck-builder/shared/<token> — open a shared deck (no login)
 """
 
 import json
@@ -17,7 +22,8 @@ from flask import Blueprint, jsonify, request, session
 
 from repositories.deck_builder_repo import DeckBuilderRepository
 from services.curiosa import CuriosaService
-from utils.auth import require_auth
+from utils.auth import is_admin, require_auth
+from services.pilots import is_pilot_active
 from utils.formatting import normalize_card_name
 from repositories.card_catalog import CardCatalogRepository
 from utils.card_images import resolve_card_image
@@ -316,3 +322,46 @@ def delete_saved_deck(deck_id):
     if not deleted:
         return jsonify({"error": "Deck not found"}), 404
     return jsonify({"message": "Deck deleted"})
+
+
+# ---------------------------------------------------------------------------
+# deck_builder pilot: new builder, share links
+# ---------------------------------------------------------------------------
+
+PILOT_NAME = "deck_builder"
+
+
+def _pilot_on() -> bool:
+    """Admins always get the new builder so they can try it before launch."""
+    return is_admin() or is_pilot_active(PILOT_NAME)
+
+
+@deck_builder_bp.route("/pilot", methods=["GET"])
+def builder_pilot():
+    """Whether this visitor gets the new Deck Builder (else the old Visualizer)."""
+    return jsonify({"enabled": _pilot_on()})
+
+
+@deck_builder_bp.route("/<int:deck_id>/share", methods=["POST"])
+@require_auth
+def share_deck(deck_id):
+    """Turn a saved deck's share link on ({"enabled": true}) or off."""
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    user_id = str(session["user_id"])
+    data = request.get_json(silent=True) or {}
+    result = _repo.set_share_token(deck_id, user_id, bool(data.get("enabled", True)))
+    if result is False:
+        return jsonify({"error": "Deck not found"}), 404
+    return jsonify({"share_token": result})
+
+
+@deck_builder_bp.route("/shared/<token>", methods=["GET"])
+def get_shared_deck(token):
+    """Open a deck someone shared. Only decks whose owner turned sharing on."""
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    deck = _repo.get_shared_deck(token[:64])
+    if not deck:
+        return jsonify({"error": "This share link is not valid any more."}), 404
+    return jsonify(deck)

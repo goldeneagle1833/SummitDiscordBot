@@ -1,6 +1,8 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
-import { fetchDeckFromUrl, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck } from '@/api/deckBuilder'
+import { useSearchParams } from 'react-router-dom'
+import { fetchDeckFromUrl, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck, fetchBuilderPilot, setDeckSharing, loadSharedDeck } from '@/api/deckBuilder'
 import { useAuth } from '@/context/AuthContext'
+import { checkDeck, splitMainboard, parseDeckText, buildDeckText, isAvatar, SPELLBOOK_MIN, ATLAS_MIN, COLLECTION_MAX } from '@/utils/deckRules'
 import Spinner from '@/components/ui/Spinner'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -1176,12 +1178,12 @@ function FilterPanel({ filters, setFilter, resetFilters, allCards }) {
 
 // ─── Add Cards Panel ─────────────────────────────────────────────────────────
 
-function AddCardsPanel({ onAddCardToDeck }) {
-  const [expanded, setExpanded] = useState(false)
+function AddCardsPanel({ onAddCardToDeck, pilot = false, defaultOpen = false, defaultType = 'Any' }) {
+  const [expanded, setExpanded] = useState(defaultOpen)
   const [allCardsDb, setAllCardsDb] = useState(null) // null = not loaded, [] = loaded
   const [loadingCards, setLoadingCards] = useState(false)
   const [search, setSearch] = useState('')
-  const [typeFilter, setTypeFilter] = useState('Any')
+  const [typeFilter, setTypeFilter] = useState(defaultType)
   const [elementFilter, setElementFilter] = useState('Any')
   const [page, setPage] = useState(0)
 
@@ -1224,6 +1226,18 @@ function AddCardsPanel({ onAddCardToDeck }) {
 
   // Reset page when filters change
   useEffect(() => { setPage(0) }, [search, typeFilter, elementFilter])
+
+  // Opened from "Pick Avatar": load the card list straight away
+  useEffect(() => {
+    if (defaultOpen && allCardsDb === null) {
+      setLoadingCards(true)
+      fetchAllCards()
+        .then((cards) => setAllCardsDb(cards))
+        .catch(() => setAllCardsDb([]))
+        .finally(() => setLoadingCards(false))
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const pageCards = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE)
@@ -1289,12 +1303,33 @@ function AddCardsPanel({ onAddCardToDeck }) {
                         {card.rarity ? ` \u2022 ${card.rarity}` : ''}
                       </span>
                     </div>
-                    <button
-                      onClick={() => onAddCardToDeck(card)}
-                      className="shrink-0 px-2.5 py-1 bg-secondary text-black rounded text-xs font-medium hover:bg-secondary/80 transition-colors"
-                    >
-                      Add
-                    </button>
+                    {pilot && isAvatar(card) ? (
+                      <button
+                        onClick={() => onAddCardToDeck(card)}
+                        className="shrink-0 px-2.5 py-1 bg-secondary text-black rounded text-xs font-medium hover:bg-secondary/80 transition-colors"
+                      >
+                        Set Avatar
+                      </button>
+                    ) : (
+                      <div className="shrink-0 flex items-center gap-1">
+                        <button
+                          onClick={() => onAddCardToDeck(card)}
+                          className="px-2.5 py-1 bg-secondary text-black rounded text-xs font-medium hover:bg-secondary/80 transition-colors"
+                          title={pilot ? (card.type === 'Site' ? 'Add to Atlas' : 'Add to Spellbook') : undefined}
+                        >
+                          Add
+                        </button>
+                        {pilot && (
+                          <button
+                            onClick={() => onAddCardToDeck(card, 'sideboard')}
+                            className="px-2 py-1 bg-bg-raised border border-border rounded text-xs hover:border-secondary transition-colors"
+                            title="Add to Collection"
+                          >
+                            + Coll.
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1936,7 +1971,7 @@ function DeckSection({ title, cards, section, groupBy, sortBy, sortDir, layout, 
         const groupQty = groupCards.reduce((s, c) => s + (c.quantity || 1), 0)
         return (
           <div key={key} className="mb-4">
-            {groupBy !== 'flat' && (
+            {groupBy !== 'flat' && !(sortedGroups.length === 1 && label.toLowerCase() === title.toLowerCase()) && (
               <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
                 {label} ({groupQty})
               </h4>
@@ -1951,6 +1986,46 @@ function DeckSection({ title, cards, section, groupBy, sortBy, sortDir, layout, 
           {section === 'sideboard' ? 'Drag cards here to add to sideboard' : 'No cards'}
         </p>
       )}
+    </div>
+  )
+}
+
+// ─── Deck Check (deck_builder pilot) ─────────────────────────────────────────
+
+function DeckCheckPanel({ avatar, mainboard, sideboard }) {
+  const { legal, counts, problems } = useMemo(
+    () => checkDeck({ avatar, mainboard, sideboard }),
+    [avatar, mainboard, sideboard],
+  )
+  const chip = (label, n, ok, rule) => (
+    <span
+      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border ${
+        ok ? 'border-green-500/40 text-green-400 bg-green-500/10' : 'border-border text-text-muted bg-bg-elevated'
+      }`}
+      title={rule}
+    >
+      {label} <span className="tabular-nums">{n}</span>
+    </span>
+  )
+  return (
+    <div className={`rounded-lg border px-4 py-3 space-y-2 ${legal ? 'border-green-500/40 bg-green-500/5' : 'border-amber-500/40 bg-amber-500/5'}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`text-sm font-semibold ${legal ? 'text-green-400' : 'text-amber-400'}`}>
+          {legal ? 'Deck is legal' : 'Not legal yet'}
+        </span>
+        {chip('Avatar', avatar ? 1 : 0, !!avatar, 'Exactly one Avatar')}
+        {chip('Spellbook', `${counts.spellbook}/${SPELLBOOK_MIN}`, counts.spellbook >= SPELLBOOK_MIN, `At least ${SPELLBOOK_MIN} cards`)}
+        {chip('Atlas', `${counts.atlas}/${ATLAS_MIN}`, counts.atlas >= ATLAS_MIN, `At least ${ATLAS_MIN} Sites`)}
+        {chip('Collection', `${counts.collection}/${COLLECTION_MAX}`, counts.collection <= COLLECTION_MAX, `Up to ${COLLECTION_MAX} cards`)}
+      </div>
+      {problems.length > 0 && (
+        <ul className="text-xs text-text-muted list-disc pl-5 space-y-0.5">
+          {problems.map((p) => <li key={p}>{p}</li>)}
+        </ul>
+      )}
+      <p className="text-[11px] text-text-muted">
+        Copy limits: Ordinary 4, Exceptional 3, Elite 2, Unique 1 (counted across Spellbook, Atlas and Collection).
+      </p>
     </div>
   )
 }
@@ -2000,6 +2075,116 @@ export default function DeckBuilder() {
   // Drag and drop state
   const dragData = useRef(null)
 
+  // deck_builder pilot: start from scratch, paste a list, legality check,
+  // share links. Off = the page behaves exactly like the old Deck Visualizer.
+  const [pilot, setPilot] = useState(false)
+  const [started, setStarted] = useState(false)
+  const [shareToken, setShareToken] = useState(null)
+  const [shareCopied, setShareCopied] = useState(false)
+  const [sharedView, setSharedView] = useState(false)
+  const [showPaste, setShowPaste] = useState(false)
+  const [pasteText, setPasteText] = useState('')
+  const [pasteMsg, setPasteMsg] = useState(null)
+  const [addPanelKey, setAddPanelKey] = useState(0)
+  const [addPanelMode, setAddPanelMode] = useState(null) // null | 'avatar' | 'cards'
+  const [searchParams] = useSearchParams()
+  const sharedParam = searchParams.get('shared')
+
+  useEffect(() => { fetchBuilderPilot().then(setPilot) }, [user])
+
+  // Open a shared deck (?shared=<token>) as an unsaved copy
+  useEffect(() => {
+    if (!pilot || !sharedParam) return
+    setLoading(true)
+    setError(null)
+    loadSharedDeck(sharedParam)
+      .then((deck) => {
+        setDeckName(deck.name || 'Shared Deck')
+        setAvatar(deck.avatar || null)
+        setMainboard(deck.mainboard || [])
+        setSideboard(deck.sideboard || [])
+        setCardTags(deck.card_tags || {})
+        setDeckUrl('')
+        setSavedDeckId(null)
+        setShareToken(null)
+        setSharedView(true)
+        setStarted(true)
+      })
+      .catch((err) => setError(err.message || 'Could not open that shared deck'))
+      .finally(() => setLoading(false))
+  }, [pilot, sharedParam])
+
+  const resetDeck = () => {
+    setDeckName('New Deck')
+    setAvatar(null)
+    setMainboard([])
+    setSideboard([])
+    setCardTags({})
+    setDeckUrl('')
+    setSavedDeckId(null)
+    setShareToken(null)
+    setSharedView(false)
+    setError(null)
+  }
+
+  const handleNewDeck = () => {
+    resetDeck()
+    setStarted(true)
+    setShowPaste(false)
+    setAddPanelMode('avatar')
+    setAddPanelKey((k) => k + 1)
+  }
+
+  const handlePasteImport = async () => {
+    if (!pasteText.trim()) return
+    setPasteMsg(null)
+    try {
+      const cards = await fetchAllCards()
+      const parsed = parseDeckText(pasteText, cards)
+      if (!parsed.avatar && !parsed.mainboard.length && !parsed.sideboard.length) {
+        setPasteMsg('No cards found. Use one card per line, like "4 Card Name".')
+        return
+      }
+      resetDeck()
+      setDeckName('Imported Deck')
+      setAvatar(parsed.avatar)
+      setMainboard(parsed.mainboard)
+      setSideboard(parsed.sideboard)
+      setStarted(true)
+      setShowPaste(false)
+      setPasteText('')
+      setPasteMsg(parsed.unknown.length
+        ? `Could not find ${parsed.unknown.length} line${parsed.unknown.length === 1 ? '' : 's'}: ${parsed.unknown.slice(0, 5).join(' · ')}${parsed.unknown.length > 5 ? ' …' : ''}`
+        : null)
+    } catch (err) {
+      setPasteMsg(err.message || 'Could not load the card list')
+    }
+  }
+
+  const handleToggleShare = async () => {
+    if (!savedDeckId) return
+    try {
+      const res = await setDeckSharing(savedDeckId, !shareToken)
+      setShareToken(res.share_token || null)
+    } catch (err) {
+      setSaveMsg(err.message || 'Could not change sharing')
+    }
+  }
+
+  const shareUrl = shareToken ? `${window.location.origin}/deck-builder?shared=${shareToken}` : null
+  const copyShareUrl = () => {
+    if (!shareUrl) return
+    navigator.clipboard.writeText(shareUrl).then(() => {
+      setShareCopied(true)
+      setTimeout(() => setShareCopied(false), 2000)
+    })
+  }
+
+  const openAvatarPicker = () => {
+    setAddPanelMode('avatar')
+    setAddPanelKey((k) => k + 1)
+  }
+
   const handleFetch = async () => {
     if (!deckUrl.trim()) return
     setLoading(true)
@@ -2014,6 +2199,8 @@ export default function DeckBuilder() {
       setSideboard(data.sideboard || [])
       setCardTags({})
       setSavedDeckId(null)
+      setShareToken(null)
+      setSharedView(false)
     } catch (err) {
       setError(err.message || 'Failed to fetch deck')
     } finally {
@@ -2040,6 +2227,8 @@ export default function DeckBuilder() {
       } else {
         const res = await saveNewDeck(payload)
         setSavedDeckId(res.id)
+        setShareToken(null)
+        setSharedView(false)
         setSaveMsg('Deck saved')
       }
       setTimeout(() => setSaveMsg(null), 2000)
@@ -2074,6 +2263,8 @@ export default function DeckBuilder() {
       setCardTags(deck.card_tags || {})
       setDeckUrl(deck.source_url || '')
       setSavedDeckId(deck.id)
+      setShareToken(deck.share_token || null)
+      setSharedView(false)
       setShowMyDecks(false)
     } catch (err) {
       setError(err.message || 'Failed to load deck')
@@ -2145,25 +2336,38 @@ export default function DeckBuilder() {
     setter((prev) => prev.filter((c) => c.name !== cardName))
   }, [])
 
-  // Add a new card from the card database to mainboard
-  const onAddCardToDeck = useCallback((card) => {
-    setMainboard((prev) => {
+  // Add a new card from the card database to mainboard (pilot: Avatars become
+  // the deck's Avatar, and cards can go straight to the Collection)
+  const onAddCardToDeck = useCallback((card, section = 'mainboard') => {
+    if (pilot && isAvatar(card)) {
+      setAvatar({ ...card, quantity: 1 })
+      // Avatar picked: keep the panel open, now showing every card
+      if (addPanelMode === 'avatar') {
+        setAddPanelMode('cards')
+        setAddPanelKey((k) => k + 1)
+      }
+      return
+    }
+    const setter = section === 'sideboard' ? setSideboard : setMainboard
+    setter((prev) => {
       const existing = prev.find((c) => c.name === card.name)
       if (existing) {
         return prev.map((c) => c.name === card.name ? { ...c, quantity: (c.quantity || 1) + 1 } : c)
       }
       return [...prev, { ...card, quantity: 1 }]
     })
-  }, [])
+  }, [pilot, addPanelMode])
 
   // Export deck in Curiosa bulk format
   const handleExport = useCallback(() => {
-    const lines = mainboard.map((card) => `${card.quantity || 1} ${card.name}`)
-    navigator.clipboard.writeText(lines.join('\n')).then(() => {
+    const text = pilot
+      ? buildDeckText({ avatar, mainboard })
+      : mainboard.map((card) => `${card.quantity || 1} ${card.name}`).join('\n')
+    navigator.clipboard.writeText(text).then(() => {
       setExportCopied(true)
       setTimeout(() => setExportCopied(false), 2000)
     })
-  }, [mainboard])
+  }, [mainboard, avatar, pilot])
 
   const tcgUrl = useMemo(() => buildTcgPlayerUrl(mainboard), [mainboard])
 
@@ -2204,25 +2408,90 @@ export default function DeckBuilder() {
     }
   }, [])
 
-  const hasDeck = mainboard.length > 0 || sideboard.length > 0
+  const hasDeck = mainboard.length > 0 || sideboard.length > 0 || (pilot && (started || !!avatar))
+  const { spellbook: filteredSpellbook, atlas: filteredAtlas } = useMemo(
+    () => splitMainboard(filteredMainboard), [filteredMainboard],
+  )
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-display font-bold">Deck Visualizer</h1>
-      <p className="text-sm text-text-muted">
-        Paste a Curiosa deck URL to visualize, sort, filter, and organize your deck.
-        Drag cards between mainboard and sideboard. Add custom tags for your own groupings.
-      </p>
+      <h1 className="text-2xl font-display font-bold">{pilot ? 'Deck Builder' : 'Deck Visualizer'}</h1>
+      {pilot ? (
+        <p className="text-sm text-text-muted">
+          Start a new deck, paste a list, or load a Curiosa deck. Pick an Avatar, then fill your
+          Spellbook, Atlas and Collection. The deck check tells you when it is legal.
+        </p>
+      ) : (
+        <p className="text-sm text-text-muted">
+          Paste a Curiosa deck URL to visualize, sort, filter, and organize your deck.
+          Drag cards between mainboard and sideboard. Add custom tags for your own groupings.
+        </p>
+      )}
+
+      {pilot && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={handleNewDeck}
+            className="px-4 py-2 bg-secondary text-black rounded font-medium text-sm hover:bg-secondary/80 transition-colors"
+          >
+            + New Deck
+          </button>
+          <button
+            onClick={() => { setShowPaste((v) => !v); setPasteMsg(null) }}
+            className="px-4 py-2 bg-bg-elevated border border-border rounded font-medium text-sm hover:border-secondary transition-colors"
+          >
+            Paste a List
+          </button>
+        </div>
+      )}
+
+      {pilot && showPaste && (
+        <div className="bg-bg-surface border border-border rounded-lg p-4 space-y-2">
+          <p className="text-xs text-text-muted">
+            One card per line, like <span className="font-mono">4 Card Name</span>. Headings such as Avatar,
+            Spellbook, Atlas and Collection are understood. Avatars and Sites are sorted for you.
+          </p>
+          <textarea
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            rows={8}
+            placeholder={'1 Sparkmage\n4 Card Name\n...'}
+            className="w-full bg-bg-elevated border border-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:border-secondary"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handlePasteImport}
+              disabled={!pasteText.trim()}
+              className="px-4 py-1.5 bg-secondary text-black rounded text-sm font-medium hover:bg-secondary/80 transition-colors disabled:opacity-40"
+            >
+              Import
+            </button>
+            <button onClick={() => setShowPaste(false)} className="px-2 py-1.5 text-text-muted hover:text-text text-sm">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pilot && pasteMsg && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded px-4 py-2 text-sm text-amber-400">{pasteMsg}</div>
+      )}
+
+      {pilot && sharedView && hasDeck && (
+        <div className="bg-secondary/10 border border-secondary/30 rounded px-4 py-2 text-sm">
+          You're looking at a deck someone shared. Change anything you like{user ? ', then Save Deck to keep your own copy.' : '. Log in to save your own copy.'}
+        </div>
+      )}
 
       {/* URL Input */}
-      <div className="flex gap-2">
+      <div className={`flex gap-2 ${pilot ? 'flex-wrap' : ''}`}>
         <input
           type="url"
           value={deckUrl}
           onChange={(e) => setDeckUrl(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') handleFetch() }}
           placeholder="https://curiosa.io/decks/..."
-          className="flex-1 bg-bg-elevated border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-secondary"
+          className={`flex-1 ${pilot ? 'min-w-[200px]' : ''} bg-bg-elevated border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-secondary`}
         />
         <button
           onClick={handleFetch}
@@ -2303,18 +2572,26 @@ export default function DeckBuilder() {
       {hasDeck && !loading && (
         <>
           {/* Deck header */}
-          <div className="flex items-center gap-4">
+          <div className={`flex items-center gap-4 ${pilot ? 'flex-wrap' : ''}`}>
             {avatar?.image && (
               <img src={`/card-images/${avatar.image}`} alt={avatar.name} className="h-20 rounded" />
             )}
-            <div className="flex-1">
+            <div className={`flex-1 ${pilot ? 'min-w-[180px]' : ''}`}>
               <input
                 type="text"
                 value={deckName}
                 onChange={(e) => setDeckName(e.target.value)}
                 className="text-xl font-semibold bg-transparent border-b border-transparent hover:border-border focus:border-secondary focus:outline-none w-full"
               />
-              {avatar && <p className="text-sm text-text-muted">{avatar.name}</p>}
+              {!pilot && avatar && <p className="text-sm text-text-muted">{avatar.name}</p>}
+              {pilot && (
+                <p className="text-sm text-text-muted">
+                  {avatar ? avatar.name : 'No Avatar yet'}
+                  <button onClick={openAvatarPicker} className="ml-2 text-xs text-secondary hover:underline">
+                    {avatar ? 'Change' : 'Pick Avatar'}
+                  </button>
+                </p>
+              )}
             </div>
             {user && (
               <div className="flex items-center gap-2 shrink-0">
@@ -2334,6 +2611,15 @@ export default function DeckBuilder() {
                     Save As New
                   </button>
                 )}
+                {pilot && savedDeckId && (
+                  <button
+                    onClick={handleToggleShare}
+                    className="px-3 py-2 bg-bg-elevated border border-border rounded text-sm hover:border-secondary transition-colors"
+                    title={shareToken ? 'Stop sharing: the link stops working' : 'Make a link anyone can open'}
+                  >
+                    {shareToken ? 'Stop Sharing' : 'Share'}
+                  </button>
+                )}
                 {saveMsg && (
                   <span className="text-xs text-green-400">{saveMsg}</span>
                 )}
@@ -2341,14 +2627,36 @@ export default function DeckBuilder() {
             )}
           </div>
 
+          {pilot && shareUrl && (
+            <div className="flex flex-wrap items-center gap-2 bg-bg-surface border border-border rounded-lg px-3 py-2">
+              <span className="text-xs text-text-muted">Share link (anyone with it can view and copy this deck):</span>
+              <input readOnly value={shareUrl} onFocus={(e) => e.target.select()} className="flex-1 min-w-[180px] bg-bg-elevated border border-border rounded px-2 py-1 text-xs font-mono" />
+              <button onClick={copyShareUrl} className="px-3 py-1 bg-secondary text-black rounded text-xs font-medium hover:bg-secondary/80 transition-colors">
+                {shareCopied ? 'Copied!' : 'Copy'}
+              </button>
+            </div>
+          )}
+
+          {pilot && <DeckCheckPanel avatar={avatar} mainboard={mainboard} sideboard={sideboard} />}
+
+          {pilot && (
+            <AddCardsPanel
+              key={addPanelKey}
+              onAddCardToDeck={onAddCardToDeck}
+              pilot={pilot}
+              defaultOpen={pilot && addPanelMode !== null}
+              defaultType={pilot && addPanelMode === 'avatar' ? 'Avatar' : 'Any'}
+            />
+          )}
+
           {/* Stats: mainboard only, the sideboard is not part of the deck */}
           <DeckStats cards={mainboard} />
 
           {/* Filter panel */}
           <FilterPanel filters={filters} setFilter={setFilter} resetFilters={resetFilters} allCards={allCards} />
 
-          {/* Add Cards panel */}
-          <AddCardsPanel onAddCardToDeck={onAddCardToDeck} />
+          {/* Add Cards panel (pilot: shown higher up, under the deck check) */}
+          {!pilot && <AddCardsPanel onAddCardToDeck={onAddCardToDeck} />}
 
           {/* Controls bar */}
           <div className="flex flex-wrap items-center gap-3">
@@ -2406,7 +2714,7 @@ export default function DeckBuilder() {
               <button
                 onClick={handleExport}
                 className="px-3 py-1.5 bg-bg-elevated border border-border rounded text-xs font-medium hover:border-secondary transition-colors"
-                title="Copy deck list to clipboard (Curiosa bulk format)"
+                title={pilot ? 'Copy the list (Avatar, Spellbook, Atlas) to paste into Curiosa' : 'Copy deck list to clipboard (Curiosa bulk format)'}
               >
                 {exportCopied ? 'Copied!' : 'Export List'}
               </button>
@@ -2429,8 +2737,31 @@ export default function DeckBuilder() {
             <CardSandbox cards={allCards} onCardClick={setSelectedCard} />
           ) : (
             <>
+              {pilot && ['Spellbook', 'Atlas'].map((title) => (
+                <DeckSection
+                  key={title}
+                  title={title}
+                  cards={title === 'Atlas' ? filteredAtlas : filteredSpellbook}
+                  section="mainboard"
+                  groupBy={groupBy}
+                  sortBy={sortBy}
+                  sortDir={sortDir}
+                  layout={layout}
+                  cardTags={cardTags}
+                  allTags={allTags}
+                  onDragStart={onDragStart}
+                  onDrop={onDrop}
+                  onAddTag={onAddTag}
+                  onRemoveTag={onRemoveTag}
+                  onAddCard={onAddCard}
+                  onRemoveCard={onRemoveCard}
+                  onDeleteCard={onDeleteCard}
+                  onCardClick={setSelectedCard}
+                />
+              ))}
+
               {/* Mainboard */}
-              <DeckSection
+              {!pilot && <DeckSection
                 title="Mainboard"
                 cards={filteredMainboard}
                 section="mainboard"
@@ -2448,11 +2779,11 @@ export default function DeckBuilder() {
                 onRemoveCard={onRemoveCard}
                 onDeleteCard={onDeleteCard}
                 onCardClick={setSelectedCard}
-              />
+              />}
 
               {/* Sideboard */}
               <DeckSection
-                title="Sideboard / Collection"
+                title={pilot ? 'Collection' : 'Sideboard / Collection'}
                 cards={filteredSideboard}
                 section="sideboard"
                 groupBy={groupBy}

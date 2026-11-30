@@ -1,6 +1,7 @@
 """Repository for saved deck builder decks."""
 
 import json
+import secrets
 import sqlite3
 from pathlib import Path
 
@@ -56,14 +57,14 @@ class DeckBuilderRepository:
         cursor = conn.cursor()
         if search:
             cursor.execute(
-                """SELECT id, name, source_url, created_at, updated_at
+                """SELECT id, name, source_url, share_token, created_at, updated_at
                    FROM saved_decks WHERE user_id = ? AND name LIKE ?
                    ORDER BY updated_at DESC""",
                 (str(user_id), f"%{search}%"),
             )
         else:
             cursor.execute(
-                """SELECT id, name, source_url, created_at, updated_at
+                """SELECT id, name, source_url, share_token, created_at, updated_at
                    FROM saved_decks WHERE user_id = ? ORDER BY updated_at DESC""",
                 (str(user_id),),
             )
@@ -96,3 +97,55 @@ class DeckBuilderRepository:
         conn.commit()
         conn.close()
         return deleted
+
+    # -- Share links (deck_builder pilot) ---------------------------------
+
+    def set_share_token(self, deck_id: int, user_id: str, enabled: bool) -> str | None | bool:
+        """Turn a deck's share link on (returns the token, reusing an existing
+        one) or off (returns None). Returns False when the deck is not the
+        user's."""
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                "SELECT share_token FROM saved_decks WHERE id = ? AND user_id = ?",
+                (deck_id, str(user_id)),
+            ).fetchone()
+            if not row:
+                return False
+            token = None
+            if enabled:
+                token = row["share_token"] or secrets.token_urlsafe(9)
+            conn.execute(
+                "UPDATE saved_decks SET share_token = ? WHERE id = ? AND user_id = ?",
+                (token, deck_id, str(user_id)),
+            )
+            conn.commit()
+            return token
+        finally:
+            conn.close()
+
+    def get_shared_deck(self, token: str) -> dict | None:
+        """A deck by its share token, without the owner's id."""
+        if not token:
+            return None
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                """SELECT name, avatar_json, mainboard_json, sideboard_json,
+                          card_tags_json, updated_at
+                   FROM saved_decks WHERE share_token = ?""",
+                (token,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return None
+        d = dict(row)
+        return {
+            "name": d["name"],
+            "avatar": json.loads(d["avatar_json"] or "null"),
+            "mainboard": json.loads(d["mainboard_json"]),
+            "sideboard": json.loads(d["sideboard_json"]),
+            "card_tags": json.loads(d["card_tags_json"] or "{}"),
+            "updated_at": d["updated_at"],
+        }

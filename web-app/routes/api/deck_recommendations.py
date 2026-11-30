@@ -378,6 +378,8 @@ def get_decks():
         event_dates = events.get_event_dates()
         event_ranks = events.get_event_ranks()
         show_hidden = request.args.get("show_hidden") == "1" and is_admin()
+        # Read fresh each time (one small query) so a reorder shows without a cache reset
+        admin_rank = {deck_id: i for i, deck_id in enumerate(corpus.repo.get_admin_deck_order())}
 
         deck_list = []
         for seed in seeds:
@@ -400,6 +402,8 @@ def get_decks():
                 # Position on the Top 8 page (0 = newest); Deck Rec's "Newest First" follows it
                 "event_rank": event_ranks.get(seed.event_name),
                 "is_admin_rec": seed.is_admin_rec,
+                # Staff Pick position (0 = first); None for tournament decks
+                "admin_rank": admin_rank.get(seed.deck_id) if seed.is_admin_rec else None,
                 "primer": seed.primer or "",
                 "stars": seed.stars,
             }
@@ -858,6 +862,28 @@ def admin_remove_deck(deck_id: str):
     except Exception as e:
         logger.exception("Error in admin_remove_deck for %s: %s", deck_id, e)
         return jsonify({"error": "Failed to remove deck"}), 500
+
+
+@deck_rec_bp.route("/admin/reorder", methods=["POST"])
+@require_admin
+def admin_reorder_decks():
+    """Save the Staff Pick order, or {"reset": true} to go back to newest first. Admin only."""
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        repo = DeckRecRepository()
+        if data.get("reset"):
+            repo.clear_admin_deck_order()
+            return jsonify({"ok": True})
+        deck_ids = data.get("deck_ids")
+        if not isinstance(deck_ids, list) or not all(isinstance(d, str) for d in deck_ids):
+            return jsonify({"error": "deck_ids must be a list"}), 400
+        if not repo.set_admin_deck_order(deck_ids):
+            # Someone added or removed a deck meanwhile; the page reloads the list
+            return jsonify({"error": "The staff pick list changed. Reload and try again."}), 409
+        return jsonify({"ok": True})
+    except Exception as e:
+        logger.exception("Error in admin_reorder_decks: %s", e)
+        return jsonify({"error": "Failed to save the order"}), 500
 
 
 @deck_rec_bp.route("/admin/hide-deck/<deck_id>", methods=["POST"])

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import AvatarImageAdmin from '@/components/ui/AvatarImageAdmin'
 import TryDeckButton from '@/components/deck/TryDeckButton'
+import StaffPickReorder from '@/components/deck/StaffPickReorder'
 import { getDeckRecList, adminAddDeck, adminUpdateDeck, adminRemoveDeck, adminHideDeck, adminUnhideDeck } from '@/api/decks'
 import { getAvatarImageFiles } from '@/api/cards'
 import { getAvatarImageSettings } from '@/api/admin'
@@ -375,6 +376,7 @@ export default function DeckRecommendations() {
   const [modalOpen, setModalOpen] = useState(false)
   const [editDeck, setEditDeck] = useState(null)
   const [staffPicksOpen, setStaffPicksOpen] = useState(true)
+  const [reordering, setReordering] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [hiddenCount, setHiddenCount] = useState(0)
 
@@ -418,7 +420,13 @@ export default function DeckRecommendations() {
   const loading = decksLoading && !allDecks.length
 
   // Separate admin vs tournament
-  const adminDecks = useMemo(() => allDecks.filter((d) => d.is_admin_rec), [allDecks])
+  // Staff picks follow the admin-set order (newest first until an admin moves them)
+  const adminDecks = useMemo(
+    () => allDecks
+      .filter((d) => d.is_admin_rec)
+      .sort((a, b) => (a.admin_rank ?? NO_RANK) - (b.admin_rank ?? NO_RANK)),
+    [allDecks],
+  )
   const tournamentDecks = useMemo(() => allDecks.filter((d) => !d.is_admin_rec), [allDecks])
 
   // Unique avatars and years for filters
@@ -587,7 +595,7 @@ export default function DeckRecommendations() {
               type="button"
               onClick={() => setStaffPicksOpen((v) => !v)}
               aria-expanded={staffPicksOpen}
-              className="w-full flex items-center gap-3 px-4 py-3 hover:bg-bg-raised transition-colors"
+              className="w-full flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-left hover:bg-bg-raised transition-colors"
             >
               <span className={`text-text-muted text-lg transition-transform ${staffPicksOpen ? 'rotate-90' : ''}`}>&#9656;</span>
               <h2 className="font-display text-text-primary text-xl">Summit Admin Recommendations</h2>
@@ -597,17 +605,35 @@ export default function DeckRecommendations() {
                 <span
                   role="button"
                   tabIndex={0}
-                  className="ml-auto text-xs bg-secondary text-bg-base px-3 py-1 rounded hover:opacity-90 cursor-pointer"
+                  className="ml-auto whitespace-nowrap text-xs bg-secondary text-bg-base px-3 py-1 rounded hover:opacity-90 cursor-pointer"
                   onClick={(e) => { e.stopPropagation(); setEditDeck(null); setModalOpen(true) }}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setEditDeck(null); setModalOpen(true) } }}
                 >
                   + Add Deck
                 </span>
               )}
+              {isAdmin && adminDecks.length > 1 && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className={`whitespace-nowrap text-xs border border-secondary px-3 py-1 rounded cursor-pointer ${reordering ? 'bg-secondary text-bg-base hover:opacity-90' : 'text-secondary hover:bg-secondary/10'}`}
+                  onClick={(e) => { e.stopPropagation(); setStaffPicksOpen(true); setReordering((v) => !v) }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setStaffPicksOpen(true); setReordering((v) => !v) } }}
+                >
+                  {reordering ? 'Done' : 'Reorder'}
+                </span>
+              )}
             </button>
             {staffPicksOpen && (
               <div className="px-4 pb-4 pt-2 border-t border-border">
-                {adminDecks.length > 0 ? (
+                {isAdmin && reordering ? (
+                  <StaffPickReorder
+                    decks={adminDecks}
+                    onOrderChange={(ids) => setAllDecks((prev) => prev.map((d) => (
+                      d.is_admin_rec ? { ...d, admin_rank: ids.indexOf(d.deck_id) } : d)))}
+                    onReload={fetchData}
+                  />
+                ) : adminDecks.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                     {adminDecks.map((deck) => (
                       <DeckCard

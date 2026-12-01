@@ -43,6 +43,8 @@ config.py
 bot.log
 *.log
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.cache
 

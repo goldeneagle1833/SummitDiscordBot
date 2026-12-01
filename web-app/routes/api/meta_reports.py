@@ -3,7 +3,7 @@
 Public:
   GET  /api/meta-reports                    published reports, newest first
   GET  /api/meta-reports/<slug>             one published report
-  GET  /api/meta-reports/<slug>/map-history the meta map dots of this and earlier published reports
+  GET  /api/meta-reports/<slug>/map-history the meta map dots of this and earlier published reports (?view=top: Top players view)
   POST /api/meta-reports/subscribe          {email} -> confirmation email
   POST /api/meta-reports/email/confirm      {token}
   POST /api/meta-reports/email/unsubscribe  {token}
@@ -110,7 +110,7 @@ def get_report(slug):
     report = repo.get(slug)
     if not report or report["status"] != "published":
         return jsonify({"error": "Report not found"}), 404
-    return jsonify(meta_report.public_report(meta_report.with_deck_types(report, repo)))
+    return jsonify(meta_report.public_report(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo)))
 
 
 MAP_HISTORY_LIMIT = 12
@@ -129,12 +129,20 @@ def get_map_history(slug):
     report = repo.get(slug)
     if not report or report["status"] != "published":
         return jsonify({"error": "Report not found"}), 404
+    top = request.args.get("view") == "top"
     earlier = [r for r in repo.reports_before(report["from"], limit=40) if r["status"] == "published"]
     reports = [report] + earlier[:MAP_HISTORY_LIMIT - 1]
     items = []
     for r in reversed(reports):
         period = meta_report.Period.from_slug(r["slug"])
-        rows = ((r.get("payload") or {}).get("ranked") or {}).get("archetypes") or []
+        payload = r.get("payload") or {}
+        if top:
+            # Top players view: that report's saved top players totals (worked out
+            # once from our own match records if the report predates the view).
+            payload = ((meta_report.with_top_players(r, repo).get("payload") or {}).get("top") or {})
+            if not payload.get("available"):
+                continue
+        rows = (payload.get("ranked") or {}).get("archetypes") or []
         items.append({
             "slug": r["slug"],
             "label": period.label(),
@@ -250,7 +258,7 @@ def admin_get(slug):
     report = repo.get(slug)
     if not report:
         return jsonify({"error": "Report not found"}), 404
-    return jsonify({**_admin_row(repo, report), "report": meta_report.public_report(meta_report.with_deck_types(report, repo))})
+    return jsonify({**_admin_row(repo, report), "report": meta_report.public_report(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo))})
 
 
 @meta_reports_bp.route("/meta-reports/admin/build", methods=["POST"])

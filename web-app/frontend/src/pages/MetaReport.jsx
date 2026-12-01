@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
@@ -15,6 +15,10 @@ import DeckTypeMatchups, { cellStyle } from '@/components/meta/DeckTypeMatchups'
  * Every number is built on the server (services/meta_report.py) from Summit
  * ranked games (totals only), PSO's ranked card data and the Top 8 page. This
  * page only lays it out; the report picker switches between published reports.
+ *
+ * "Games from: All players | Top players" (?view=top) swaps the ranked sections
+ * for the same numbers worked out from each Avatar's top 10 players (report.top).
+ * Card data and the tournament sections are the same in both views.
  */
 
 const UP = '#3fb950'
@@ -59,6 +63,36 @@ function Story({ story }) {
   )
 }
 
+function TopTag({ on }) {
+  if (!on) return null
+  return (
+    <span className="ml-2 align-middle inline-block font-sans text-[11px] uppercase tracking-wider text-secondary border border-secondary/50 rounded px-1.5">
+      Top players
+    </span>
+  )
+}
+
+function ViewToggle({ view, onChange }) {
+  return (
+    <div>
+      <span className="block text-[11px] uppercase tracking-wider text-text-muted mb-0.5" id="meta-view-label">Games from</span>
+      <div className="inline-flex border border-border rounded-md overflow-hidden" role="group" aria-labelledby="meta-view-label">
+        {[['all', 'All players'], ['top', 'Top players']].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={view === key}
+            onClick={() => onChange(key)}
+            className={`px-3.5 py-2 text-sm ${view === key ? 'bg-secondary text-black font-semibold' : 'bg-bg-surface text-text-muted hover:text-text-primary'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Tiers({ archetypes }) {
   const groups = { S: [], A: [], B: [], C: [] }
   archetypes.forEach((a) => groups[a.tier]?.push(a))
@@ -77,9 +111,10 @@ function Tiers({ archetypes }) {
               <span
                 key={`${a.avatar}|${a.elements}`}
                 className="bg-bg-raised border border-border rounded px-2 py-1 text-sm flex gap-1.5 items-center"
-                title={`${a.share}% of decks · ${a.winRate}% win rate · ${a.games} games`}
+                title={`${a.share}% of decks · ${a.winRate}% win rate · ${a.games} games${a.players ? ` · ${a.players} top players` : ''}`}
               >
                 {a.avatar} <ElementPair pair={a.elements} /> <Move move={a.move} />
+                {a.players ? <span className="text-[11px] text-text-muted">{a.players} players</span> : null}
               </span>
             )) : <span className="text-text-muted text-sm">None this period</span>}
           </div>
@@ -531,6 +566,8 @@ export default function MetaReport() {
   const [error, setError] = useState(null)
   const [copied, setCopied] = useState(false)
   const [mapHistory, setMapHistory] = useState(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const wantsTop = searchParams.get('view') === 'top'
 
   usePageTitle(report ? `Meta Report: ${report.period?.label}` : 'Meta Report')
 
@@ -557,11 +594,11 @@ export default function MetaReport() {
     if (!current) return undefined
     let cancelled = false
     setMapHistory(null)
-    getMetaMapHistory(current)
+    getMetaMapHistory(current, wantsTop ? 'top' : 'all')
       .then((res) => { if (!cancelled) setMapHistory(res?.reports || null) })
       .catch(() => { if (!cancelled) setMapHistory(null) })
     return () => { cancelled = true }
-  }, [current])
+  }, [current, wantsTop])
 
   const copySummary = useCallback(async () => {
     if (!report) return
@@ -574,7 +611,17 @@ export default function MetaReport() {
     }
   }, [report])
 
-  const archetypes = report?.ranked?.archetypes || []
+  const topAvailable = !!report?.top?.available
+  const isTop = wantsTop && topAvailable
+  const ranked = (isTop ? report?.top?.ranked : report?.ranked) || {}
+  const topDef = report?.top?.definition || {}
+  const archetypes = ranked.archetypes || []
+  const setView = (v) => {
+    const next = new URLSearchParams(searchParams)
+    if (v === 'top') next.set('view', 'top')
+    else next.delete('view')
+    setSearchParams(next, { replace: true })
+  }
   const loading = reports === null || (current && !report && !error)
 
   return (
@@ -594,7 +641,7 @@ export default function MetaReport() {
               <select
                 id="meta-period"
                 value={current || ''}
-                onChange={(e) => navigate(`/meta-report/${e.target.value}`)}
+                onChange={(e) => navigate(`/meta-report/${e.target.value}${wantsTop ? '?view=top' : ''}`)}
                 className="bg-bg-surface border border-border rounded px-3 py-2 text-sm max-w-full"
               >
                 {reports.map((r) => (
@@ -602,16 +649,17 @@ export default function MetaReport() {
                 ))}
               </select>
             </div>
+            {topAvailable && <ViewToggle view={isTop ? 'top' : 'all'} onChange={setView} />}
             {report && (
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted flex-1 min-w-[200px]">
-                <span><b className="text-text-primary tabular-nums">{(report.ranked?.rankedGames || 0).toLocaleString()}</b> ranked games</span>
+                <span><b className="text-text-primary tabular-nums">{(ranked.rankedGames || 0).toLocaleString()}</b> {isTop ? 'ranked games with a top player' : 'ranked games'}</span>
                 <span><b className="text-text-primary">{report.tournaments?.events?.length || 0}</b> Top 8 events</span>
               </div>
             )}
             {report && (
               <div className="flex gap-2 flex-wrap">
                 <ShareLinkButton
-                  path={`/meta-report/${report.slug}`}
+                  path={`/meta-report/${report.slug}${isTop ? '?view=top' : ''}`}
                   nativeShare
                   shareTitle={`Summit Meta Report: ${report.period?.label}`}
                   shareText={report.story?.[0]?.headline}
@@ -638,30 +686,36 @@ export default function MetaReport() {
         </div>
       ) : (
         <div className="grid gap-9 mt-6">
-          <Section title="The story this period">
+          {isTop && (
+            <div className="border border-secondary/45 bg-secondary/[0.06] rounded-lg px-4 py-3 text-sm -mb-3">
+              <b className="text-secondary">Top players view.</b>{' '}
+              Only games played by each Avatar&apos;s {topDef.perAvatar || 10} highest rated players on its season ladder ({topDef.minGames || 8}+ games on it) at the end of this period. It shows what an Avatar does in skilled hands. An Avatar needs {topDef.minPlayers || 5}+ top players and {topDef.minAvatarGames || 40}+ games to appear. Matchups and counter picks only use games where both players are top players. Staples, spotlights and the tournament sections are the same in both views.
+            </div>
+          )}
+          <Section title="The story this period" sub={isTop ? 'Written for the All players view.' : undefined}>
             <div className={panel}><Story story={report.story} /></div>
           </Section>
 
-          <Section title="Meta map" sub={`Play rate across, win rate up. Top right is the deck to beat; top left is the sleeper nobody's on yet.${mapHistory?.length > 1 ? ' Trails show where each Avatar sat in earlier reports; press Play to watch the meta move.' : ''}`}>
-            <MetaMap archetypes={archetypes} fluid history={mapHistory?.length && mapHistory[mapHistory.length - 1]?.slug === report.slug ? mapHistory : null} />
+          <Section title={<>Meta map<TopTag on={isTop} /></>} sub={`Play rate across, win rate up. Top right is the deck to beat; top left is the sleeper nobody's on yet.${mapHistory?.length > 1 ? ' Trails show where each Avatar sat in earlier reports; press Play to watch the meta move.' : ''}`}>
+            <MetaMap key={isTop ? 'top' : 'all'} archetypes={archetypes} fluid history={mapHistory?.length && mapHistory[mapHistory.length - 1]?.slug === report.slug ? mapHistory : null} />
           </Section>
 
-          <Section title="Tiers" sub="Each Avatar, placed by win rate and how much it's played in ranked. Arrows show the move since the last report.">
+          <Section title={<>Tiers<TopTag on={isTop} /></>} sub={isTop ? "Each Avatar, placed by win rate and how much it's played by top players. The player count is how many different top players' games feed it. Arrows show the move since the last report's Top players view." : "Each Avatar, placed by win rate and how much it's played in ranked. Arrows show the move since the last report."}>
             {archetypes.length ? <Tiers archetypes={archetypes} /> : <div className={`${panel} text-sm text-text-muted`}>Not enough ranked games this period.</div>}
           </Section>
 
-          <Section title="Staples and spotlights" sub={`The cards everyone runs, plus three spotlights that change every report, from Play Sorcery Online's ranked games. Win rates need ${report.cards?.minGames || 20}+ games.${report.cards?.mode === 'top' ? '' : ' Rising and Falling compare with the last report.'}`}>
+          <Section title="Staples and spotlights" sub={`The cards everyone runs, plus three spotlights that change every report, from Play Sorcery Online's ranked games. Win rates need ${report.cards?.minGames || 20}+ games.${report.cards?.mode === 'top' ? '' : ' Rising and Falling compare with the last report.'}${isTop ? ' The same in both views: card data covers every PSO ranked game.' : ''}`}>
             <Cards cards={report.cards} />
           </Section>
 
-          <Section title="Element trend" sub="Share of Summit ranked decks using each element, day by day across this report's two weeks, smoothed over three days. Two-element decks count for both, so the lines add up to more than 100%. The number after each element is its share for the whole period and its change since the last report.">
-            <ElementTrend trend={report.ranked?.elementTrend} />
+          <Section title={<>Element trend<TopTag on={isTop} /></>} sub="Share of Summit ranked decks using each element, day by day across this report's two weeks, smoothed over three days. Two-element decks count for both, so the lines add up to more than 100%. The number after each element is its share for the whole period and its change since the last report.">
+            <ElementTrend trend={ranked.elementTrend} />
           </Section>
 
-          <Section title="What beats what" sub={`The six most-played Avatars, row against column, in Summit ranked games. Totals only; cells under ${report.ranked?.matchups?.minGames || 10} games stay blank.`}>
-            <CounterPicks counters={report.ranked?.counters} />
-            <Matchups matchups={report.ranked?.matchups} />
-            <DeckTypeMatchups data={report.ranked?.deckTypes} />
+          <Section title={<>What beats what<TopTag on={isTop} /></>} sub={`The six most-played Avatars, row against column, in Summit ranked games${isTop ? ' where both players are top players' : ''}. Totals only; cells under ${ranked.matchups?.minGames || 10} games stay blank.`}>
+            <CounterPicks counters={ranked.counters} />
+            <Matchups matchups={ranked.matchups} />
+            <DeckTypeMatchups key={isTop ? 'top' : 'all'} data={ranked.deckTypes} />
           </Section>
 
           <div className="grid gap-5 grid-cols-[repeat(auto-fit,minmax(min(100%,460px),1fr))]">
@@ -683,6 +737,7 @@ export default function MetaReport() {
               <li>Ranked games count toward totals only. No ranked deck lists or player names appear in a report.</li>
               <li>Deck lists come only from public Top 8 events.</li>
               <li>Small samples are hidden: an Avatar needs 20 games (or 1% of decks) for the tiers, matchups and counter picks need 10, and card win rates need 20. In Your deck&apos;s matchups, a deck type (or deck type and Avatar) needs as many games as an Avatar does for the tiers, and each opponent needs 10.</li>
+              <li>The Top players view uses each Avatar&apos;s 10 highest rated players on its season ladder (8+ games on it) at the end of the period, from the rating saved with every ranked game. It only exists for seasons with Avatar ladders, needs 5 different top players and 40 games per Avatar, never names players and drops card names from counter picks.</li>
               <li>Counter pick explanations use game length, who went first, mana curve, element pairs and how often winning decks ran a card. A card is only named when 10 or more winning decks ran it.</li>
             </ul>
           </Section>

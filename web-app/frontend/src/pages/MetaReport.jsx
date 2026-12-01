@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
+import { getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
@@ -530,6 +530,7 @@ export default function MetaReport() {
   const [report, setReport] = useState(null)
   const [error, setError] = useState(null)
   const [copied, setCopied] = useState(false)
+  const [mapHistory, setMapHistory] = useState(null)
 
   usePageTitle(report ? `Meta Report: ${report.period?.label}` : 'Meta Report')
 
@@ -548,6 +549,17 @@ export default function MetaReport() {
     getMetaReport(current)
       .then((res) => { if (!cancelled) setReport(res) })
       .catch((err) => { if (!cancelled) { setReport(null); setError(err) } })
+    return () => { cancelled = true }
+  }, [current])
+
+  // Earlier reports' dots for the meta map's trails and Play button (saved totals only).
+  useEffect(() => {
+    if (!current) return undefined
+    let cancelled = false
+    setMapHistory(null)
+    getMetaMapHistory(current)
+      .then((res) => { if (!cancelled) setMapHistory(res?.reports || null) })
+      .catch(() => { if (!cancelled) setMapHistory(null) })
     return () => { cancelled = true }
   }, [current])
 
@@ -630,14 +642,13 @@ export default function MetaReport() {
             <div className={panel}><Story story={report.story} /></div>
           </Section>
 
-          <div className="grid gap-5 grid-cols-[repeat(auto-fit,minmax(min(100%,460px),1fr))]">
-            <Section title="Tiers" sub="Each Avatar, placed by win rate and how much it's played in ranked. Arrows show the move since the last report.">
-              {archetypes.length ? <Tiers archetypes={archetypes} /> : <div className={`${panel} text-sm text-text-muted`}>Not enough ranked games this period.</div>}
-            </Section>
-            <Section title="Meta map" sub="Play rate across, win rate up. Top right is the deck to beat; top left is the sleeper nobody's on yet.">
-              <MetaMap archetypes={archetypes} />
-            </Section>
-          </div>
+          <Section title="Meta map" sub={`Play rate across, win rate up. Top right is the deck to beat; top left is the sleeper nobody's on yet.${mapHistory?.length > 1 ? ' Trails show where each Avatar sat in earlier reports; press Play to watch the meta move.' : ''}`}>
+            <MetaMap archetypes={archetypes} fluid history={mapHistory?.length && mapHistory[mapHistory.length - 1]?.slug === report.slug ? mapHistory : null} />
+          </Section>
+
+          <Section title="Tiers" sub="Each Avatar, placed by win rate and how much it's played in ranked. Arrows show the move since the last report.">
+            {archetypes.length ? <Tiers archetypes={archetypes} /> : <div className={`${panel} text-sm text-text-muted`}>Not enough ranked games this period.</div>}
+          </Section>
 
           <Section title="Staples and spotlights" sub={`The cards everyone runs, plus three spotlights that change every report, from Play Sorcery Online's ranked games. Win rates need ${report.cards?.minGames || 20}+ games.${report.cards?.mode === 'top' ? '' : ' Rising and Falling compare with the last report.'}`}>
             <Cards cards={report.cards} />

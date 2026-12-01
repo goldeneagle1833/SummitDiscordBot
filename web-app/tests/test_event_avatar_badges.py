@@ -402,3 +402,22 @@ def test_manual_foil_routes(setup, elo_db, admin_session, monkeypatch):
     folder = ok.get_json()["foil"]["folder"]
     assert admin_session.delete(f"/api/admin/manual-foils/{folder}").status_code == 200
     assert admin_session.delete(f"/api/admin/manual-foils/{folder}").status_code == 404
+
+
+def test_manual_foil_tied_to_top8_event(setup, elo_db):
+    from services import event_avatar_badges as eab
+
+    _player(elo_db, "5", "Hand Given")
+    _realm(setup)
+    assert EVENT in [e["folder"] for e in eab.top8_events()]
+
+    foil = eab.add_manual("5", "Druid", "", None, admin="A", event_folder=EVENT)
+    assert foil["event_folder"] == EVENT
+    assert foil["event"]                        # filled from the event
+    assert eab.get_badges_by_player()["5"][0]["event_folder"] == EVENT
+
+    eab.undo(EVENT)                             # the event's own Undo keeps it
+    assert eab.list_manual()[0]["event_folder"] == EVENT
+
+    with pytest.raises(ValueError):
+        eab.add_manual("5", "Druid", "", None, admin="A", event_folder="No Such Event")

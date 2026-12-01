@@ -55,6 +55,7 @@ vi.mock('@/api/paperFinishes', () => ({
   getAvatarBadgeRecordCheck: vi.fn(() => Promise.resolve({ badges: [] })),
   getManualFoils: vi.fn(() => Promise.resolve({
     avatars: ['Druid', 'Flamecaller'],
+    events: [{ folder: 'SCG Con Atlanta', name: 'SCG Con Atlanta', event_date: '2026-11-15' }],
     foils: [{ folder: 'manual-foil-abc', avatar: 'Druid', event: 'Organiser prize', event_date_display: 'Nov 15, 2026', manual: true, player: { user_id: '2', name: 'Avaloneer' } }],
   })),
   addManualFoil: vi.fn(() => Promise.resolve({ success: true, foil: { avatar: 'Flamecaller', event: 'Store Champs', player: { user_id: '9', name: 'Geoffrey' } } })),
@@ -168,10 +169,12 @@ describe('PaperBadges foils by hand', () => {
     fireEvent.change(screen.getByPlaceholderText('Search Summit players...'), { target: { value: 'Geo' } })
     fireEvent.click(await screen.findByRole('button', { name: 'Geoffrey' }))
     fireEvent.change(screen.getByLabelText('Avatar'), { target: { value: 'Flamecaller' } })
+    fireEvent.change(screen.getByLabelText('Top 8 event'), { target: { value: 'SCG Con Atlanta' } })
+    expect(screen.getByLabelText('Event')).toHaveValue('SCG Con Atlanta')
     fireEvent.change(screen.getByLabelText('Event'), { target: { value: 'Store Champs' } })
     fireEvent.click(screen.getByRole('button', { name: 'Give foil' }))
     await waitFor(() => expect(api.addManualFoil).toHaveBeenCalledWith({
-      user_id: '9', avatar: 'Flamecaller', event: 'Store Champs', event_date: null,
+      user_id: '9', avatar: 'Flamecaller', event: 'Store Champs', event_date: '2026-11-15', event_folder: 'SCG Con Atlanta',
     }))
     expect(await screen.findByText('Gave Geoffrey Top Flamecaller · Store Champs.')).toBeInTheDocument()
 

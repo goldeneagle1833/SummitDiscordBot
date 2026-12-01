@@ -583,7 +583,7 @@ function LinkedAccounts({ rows, act, busy }) {
   )
 }
 
-const EMPTY_FOIL = { player: null, avatar: '', event: '', event_date: '' }
+const EMPTY_FOIL = { player: null, avatar: '', event_folder: '', event: '', event_date: '' }
 
 // Rainbow foils (Top <avatar> badges) an admin gives by hand, outside the
 // best-finisher award on an event's Top 8 page. They skip the winning record
@@ -605,7 +605,18 @@ function HandFoils({ playerQuery, eventQuery }) {
   useEffect(load, [load])
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
-  const ready = form.player && form.avatar && form.event.trim()
+  const ready = form.player && form.avatar && (form.event.trim() || form.event_folder)
+  // Picking a Top 8 event fills in its name and date (both can still be edited).
+  const pickEvent = (e) => {
+    const folder = e.target.value
+    const ev = (data?.events || []).find((x) => x.folder === folder)
+    setForm((f) => ({
+      ...f,
+      event_folder: folder,
+      event: ev ? ev.name : f.event,
+      event_date: ev?.event_date && /^\d{4}-\d{2}-\d{2}$/.test(ev.event_date) ? ev.event_date : (ev ? '' : f.event_date),
+    }))
+  }
 
   const give = async (e) => {
     e.preventDefault()
@@ -619,6 +630,7 @@ function HandFoils({ playerQuery, eventQuery }) {
         avatar: form.avatar,
         event: form.event.trim(),
         event_date: form.event_date || null,
+        event_folder: form.event_folder || null,
       })
       resetEventAvatarBadgesCache()
       setDone(`Gave ${res.foil.player.name} Top ${res.foil.avatar} · ${res.foil.event}.`)
@@ -682,6 +694,15 @@ function HandFoils({ playerQuery, eventQuery }) {
               {(data?.avatars || []).map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
           </label>
+          <label className="space-y-1 sm:col-span-2">
+            <span className="block text-xs text-text-muted">Top 8 event (optional: links the foil to that event's page)</span>
+            <select value={form.event_folder} onChange={pickEvent} className={input} aria-label="Top 8 event">
+              <option value="">Not a Top 8 event</option>
+              {(data?.events || []).map((ev) => (
+                <option key={ev.folder} value={ev.folder}>{ev.name}{ev.event_date ? ` (${ev.event_date})` : ''}</option>
+              ))}
+            </select>
+          </label>
           <label className="space-y-1">
             <span className="block text-xs text-text-muted">Event (or what it's for)</span>
             <input value={form.event} onChange={set('event')} maxLength={120} placeholder="e.g. Avatar of the Realm 2026" className={input} aria-label="Event" />
@@ -722,7 +743,10 @@ function HandFoils({ playerQuery, eventQuery }) {
                 {f.player.name}
               </Link>
               <div className="text-xs text-text-muted">
-                {[f.event, f.event_date_display, 'given by hand'].filter(Boolean).join(' · ')}
+                {f.event_folder ? (
+                  <Link to={`/top-8/${encodeURIComponent(f.event_folder)}`} className="text-text-primary hover:text-secondary">{f.event}</Link>
+                ) : f.event}
+                {[f.event_date_display, 'given by hand'].filter(Boolean).map((t) => ` · ${t}`).join('')}
               </div>
             </div>
             {confirming === f.folder ? (

@@ -347,20 +347,21 @@ def list_manual_foils():
         "success": True,
         "foils": event_avatar_badges.list_manual(),
         "avatars": event_avatar_badges.avatar_names(),
+        "events": event_avatar_badges.top8_events(),
     }), 200
 
 
 @paper_finishes_bp.route("/admin/manual-foils", methods=["POST"])
 @require_admin
 def add_manual_foil():
-    """Give one rainbow foil by hand: {user_id, avatar, event, event_date?}."""
+    """Give one rainbow foil by hand: {user_id, avatar, event?, event_date?, event_folder?}."""
     from services import event_avatar_badges
 
     data = _body()
     try:
         foil = event_avatar_badges.add_manual(
             data.get("user_id"), data.get("avatar"), data.get("event"), data.get("event_date"),
-            admin=str(_admin()[1]),
+            admin=str(_admin()[1]), event_folder=data.get("event_folder"),
         )
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 400

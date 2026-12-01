@@ -45,6 +45,10 @@ export const awardEventAvatarBadges = (folder, picks) =>
   post(`/api/admin/event-avatar-badges/${encodeURIComponent(folder)}`, picks ? { picks } : {})
 export const undoEventAvatarBadges = (folder) =>
   del(`/api/admin/event-avatar-badges/${encodeURIComponent(folder)}`)
+// Rainbow foils given by hand ({ user_id, avatar, event, event_date? }); GET also lists avatar names
+export const getManualFoils = () => get('/api/admin/manual-foils')
+export const addManualFoil = (foil) => post('/api/admin/manual-foils', foil)
+export const deleteManualFoil = (folder) => del(`/api/admin/manual-foils/${encodeURIComponent(folder)}`)
 // Awarded badges that miss the winning record rule (admin review, removes nothing)
 export const getAvatarBadgeRecordCheck = () => get('/api/admin/event-avatar-badges-record-check')
 

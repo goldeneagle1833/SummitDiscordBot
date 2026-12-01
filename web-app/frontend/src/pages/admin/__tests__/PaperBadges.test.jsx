@@ -52,7 +52,15 @@ vi.mock('@/api/paperFinishes', () => ({
   updateBadgeOnlyEvent: vi.fn(() => Promise.resolve({ success: true })),
   deleteBadgeOnlyEvent: vi.fn(() => Promise.resolve({ success: true })),
   reviewSorceryName: vi.fn(() => Promise.resolve({ success: true })),
+  getAvatarBadgeRecordCheck: vi.fn(() => Promise.resolve({ badges: [] })),
+  getManualFoils: vi.fn(() => Promise.resolve({
+    avatars: ['Druid', 'Flamecaller'],
+    foils: [{ folder: 'manual-foil-abc', avatar: 'Druid', event: 'Organiser prize', event_date_display: 'Nov 15, 2026', manual: true, player: { user_id: '2', name: 'Avaloneer' } }],
+  })),
+  addManualFoil: vi.fn(() => Promise.resolve({ success: true, foil: { avatar: 'Flamecaller', event: 'Store Champs', player: { user_id: '9', name: 'Geoffrey' } } })),
+  deleteManualFoil: vi.fn(() => Promise.resolve({ success: true })),
 }))
+vi.mock('@/api/cards', () => ({ getAvatarImageFiles: vi.fn(() => Promise.resolve([])) }))
 
 describe('PaperBadges search', () => {
   it('filters results by player name and by event name', async () => {
@@ -147,5 +155,28 @@ describe('PaperBadges linked accounts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(api.reviewSorceryName).toHaveBeenCalledWith('aria', '5', 'approve'))
     expect(screen.getByText('Approved (1)')).toBeInTheDocument()
+  })
+})
+
+describe('PaperBadges foils by hand', () => {
+  it('gives a foil to a picked player and takes one back', async () => {
+    renderWithRouter(<PaperBadges />)
+    fireEvent.click(await screen.findByRole('button', { name: '+ Give a rainbow foil' }))
+    expect(await screen.findByText('Organiser prize · Nov 15, 2026 · given by hand')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pick player' }))
+    fireEvent.change(screen.getByPlaceholderText('Search Summit players...'), { target: { value: 'Geo' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Geoffrey' }))
+    fireEvent.change(screen.getByLabelText('Avatar'), { target: { value: 'Flamecaller' } })
+    fireEvent.change(screen.getByLabelText('Event'), { target: { value: 'Store Champs' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Give foil' }))
+    await waitFor(() => expect(api.addManualFoil).toHaveBeenCalledWith({
+      user_id: '9', avatar: 'Flamecaller', event: 'Store Champs', event_date: null,
+    }))
+    expect(await screen.findByText('Gave Geoffrey Top Flamecaller · Store Champs.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Take back' }))
+    await waitFor(() => expect(api.deleteManualFoil).toHaveBeenCalledWith('manual-foil-abc'))
   })
 })

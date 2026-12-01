@@ -337,6 +337,50 @@ def event_avatar_badges_record_check():
     }), 200
 
 
+@paper_finishes_bp.route("/admin/manual-foils", methods=["GET"])
+@require_admin
+def list_manual_foils():
+    """Rainbow foils given by hand, plus the avatar names to pick from."""
+    from services import event_avatar_badges
+
+    return jsonify({
+        "success": True,
+        "foils": event_avatar_badges.list_manual(),
+        "avatars": event_avatar_badges.avatar_names(),
+    }), 200
+
+
+@paper_finishes_bp.route("/admin/manual-foils", methods=["POST"])
+@require_admin
+def add_manual_foil():
+    """Give one rainbow foil by hand: {user_id, avatar, event, event_date?}."""
+    from services import event_avatar_badges
+
+    data = _body()
+    try:
+        foil = event_avatar_badges.add_manual(
+            data.get("user_id"), data.get("avatar"), data.get("event"), data.get("event_date"),
+            admin=str(_admin()[1]),
+        )
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    _log("manual_foil_added", target_id=foil["player"]["user_id"],
+         target_name=f"Top {foil['avatar']} · {foil['event']}")
+    return jsonify({"success": True, "foil": foil}), 200
+
+
+@paper_finishes_bp.route("/admin/manual-foils/<path:folder>", methods=["DELETE"])
+@require_admin
+def delete_manual_foil(folder):
+    """Take back one hand-given rainbow foil."""
+    from services import event_avatar_badges
+
+    if not event_avatar_badges.delete_manual(folder):
+        return jsonify({"success": False, "error": "That foil is not here any more"}), 404
+    _log("manual_foil_removed", target_name=folder)
+    return jsonify({"success": True}), 200
+
+
 @paper_finishes_bp.route("/admin/event-avatar-badges/<path:folder>", methods=["GET"])
 @require_admin
 def preview_event_avatar_badges(folder):

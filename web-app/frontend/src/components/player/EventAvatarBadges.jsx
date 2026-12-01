@@ -168,17 +168,17 @@ const eventPath = (folder) => `/top-8/${encodeURIComponent(folder)}`
 /** Hero card chips: one per badge, each opening its event's Top 8 page. */
 /** One event avatar badge as a hero card chip (rainbow foil). */
 export function EventAvatarBadgeChip({ badge: b }) {
-  return (
-    <Link
-      to={eventPath(b.folder)}
-      title={b.title}
-      className="foil-chip flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full text-xs sm:text-sm"
-    >
+  const inner = (
+    <>
       <FoilAvatar avatar={b.avatar} size={20} id={`chip-${b.folder}-${b.avatar}`} />
       <strong className="foil-text whitespace-nowrap">{b.label}</strong>
       <span className="text-text-muted truncate">{b.event}</span>
-    </Link>
+    </>
   )
+  const className = 'foil-chip flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full text-xs sm:text-sm'
+  // A foil an admin gave by hand has no Top 8 page to open.
+  if (b.manual) return <span title={b.title} className={className}>{inner}</span>
+  return <Link to={eventPath(b.folder)} title={b.title} className={className}>{inner}</Link>
 }
 
 export function EventAvatarBadgeChips({ badges = [] }) {
@@ -212,9 +212,13 @@ export function EventAvatarBadgesSection({ badges = [] }) {
               <FoilAvatar avatar={b.avatar} size={26} id={`row-${b.folder}-${b.avatar}`} />
               <strong className="foil-text">{b.label}</strong>
             </span>
-            <Link to={eventPath(b.folder)} className="font-semibold text-text-primary hover:text-secondary flex-1 min-w-[12rem]">
-              {b.event}
-            </Link>
+            {b.manual ? (
+              <span className="font-semibold text-text-primary flex-1 min-w-[12rem]">{b.event}</span>
+            ) : (
+              <Link to={eventPath(b.folder)} className="font-semibold text-text-primary hover:text-secondary flex-1 min-w-[12rem]">
+                {b.event}
+              </Link>
+            )}
             <span className="text-sm text-text-muted">
               {[
                 b.finish,

@@ -18,7 +18,11 @@ import {
   deleteBadgeOnlyEvent,
   reviewSorceryName,
   getAvatarBadgeRecordCheck,
+  getManualFoils,
+  addManualFoil,
+  deleteManualFoil,
 } from '@/api/paperFinishes'
+import { resetEventAvatarBadgesCache, FoilAvatar } from '@/components/player/EventAvatarBadges'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 
 /**
@@ -48,6 +52,7 @@ const TABS = [
   { id: 'manual', label: 'Added by hand' },
   { id: 'nodecks', label: 'No deck lists' },
   { id: 'accounts', label: 'Linked accounts' },  // count shown = waiting for approval
+  { id: 'handfoils', label: 'Foils by hand' },
   { id: 'foils', label: 'Foil record check' },
 ]
 
@@ -578,6 +583,168 @@ function LinkedAccounts({ rows, act, busy }) {
   )
 }
 
+const EMPTY_FOIL = { player: null, avatar: '', event: '', event_date: '' }
+
+// Rainbow foils (Top <avatar> badges) an admin gives by hand, outside the
+// best-finisher award on an event's Top 8 page. They skip the winning record
+// rule, show on the profile like any other foil, and the bot gives the
+// matching Rainbow Foil Discord role.
+function HandFoils({ playerQuery, eventQuery }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [form, setForm] = useState(EMPTY_FOIL)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(null)
+  const [confirming, setConfirming] = useState(null)
+
+  const load = useCallback(() => {
+    getManualFoils()
+      .then((res) => setData(res))
+      .catch((e) => setError(e.message || 'Could not load hand-given foils'))
+  }, [])
+  useEffect(load, [load])
+
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
+  const ready = form.player && form.avatar && form.event.trim()
+
+  const give = async (e) => {
+    e.preventDefault()
+    if (!ready) return
+    setBusy(true)
+    setError(null)
+    setDone(null)
+    try {
+      const res = await addManualFoil({
+        user_id: form.player.user_id,
+        avatar: form.avatar,
+        event: form.event.trim(),
+        event_date: form.event_date || null,
+      })
+      resetEventAvatarBadgesCache()
+      setDone(`Gave ${res.foil.player.name} Top ${res.foil.avatar} · ${res.foil.event}.`)
+      setForm(EMPTY_FOIL)
+      load()
+    } catch (err) {
+      setError(err.message || 'Could not give the foil')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (foil) => {
+    setBusy(true)
+    setError(null)
+    setDone(null)
+    try {
+      await deleteManualFoil(foil.folder)
+      resetEventAvatarBadgesCache()
+      setDone(`Took back ${foil.player.name}'s Top ${foil.avatar} · ${foil.event}.`)
+      setConfirming(null)
+      load()
+    } catch (err) {
+      setError(err.message || 'Could not take the foil back')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const input = 'h-10 w-full rounded-lg border border-border bg-bg-raised px-3 text-sm text-text-primary'
+  const player = playerQuery.trim().toLowerCase()
+  const event = eventQuery.trim().toLowerCase()
+  const shown = (data?.foils || []).filter((f) =>
+    (!event || (f.event || '').toLowerCase().includes(event))
+    && (!player || (f.player?.name || '').toLowerCase().includes(player)))
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={give} className="bg-bg-surface border border-border rounded-xl p-4 space-y-3">
+        <h2 className="font-semibold text-text-primary">Give a rainbow foil by hand</h2>
+        <p className="text-xs text-text-muted max-w-3xl">
+          For a foil the event's Top 8 page can't give: an event that isn't imported, a prize given by the organiser, or a
+          correction. It shows on the player's profile as Top &lt;avatar&gt; · &lt;event&gt; and the bot gives them the
+          Rainbow Foil Discord role. Hand-given foils skip the winning record rule: it's your call.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <span className="block text-xs text-text-muted">Summit player</span>
+            <div className="flex flex-wrap items-center gap-2 min-h-10">
+              {form.player && <strong className="text-secondary">{form.player.display_name}</strong>}
+              <PlayerPicker
+                label={form.player ? 'Change' : 'Pick player'}
+                onPick={(p) => setForm((f) => ({ ...f, player: p }))}
+              />
+            </div>
+          </div>
+          <label className="space-y-1">
+            <span className="block text-xs text-text-muted">Avatar</span>
+            <select value={form.avatar} onChange={set('avatar')} className={input} aria-label="Avatar">
+              <option value="">Pick an avatar...</option>
+              {(data?.avatars || []).map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="block text-xs text-text-muted">Event (or what it's for)</span>
+            <input value={form.event} onChange={set('event')} maxLength={120} placeholder="e.g. Avatar of the Realm 2026" className={input} aria-label="Event" />
+          </label>
+          <label className="space-y-1">
+            <span className="block text-xs text-text-muted">Date (optional)</span>
+            <input type="date" value={form.event_date} onChange={set('event_date')} className={input} aria-label="Date" />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {done && <span className="text-sm text-green-400 mr-auto">{done}</span>}
+          {error && <span className="text-sm text-accent-red mr-auto">{error}</span>}
+          <button
+            type="submit"
+            disabled={!ready || busy}
+            className="px-4 h-10 rounded-lg text-sm font-semibold bg-secondary text-black hover:opacity-90 disabled:opacity-50"
+          >
+            {busy ? 'Working...' : 'Give foil'}
+          </button>
+        </div>
+      </form>
+
+      <ul className="bg-bg-surface border border-border rounded-xl divide-y divide-border">
+        {!data && !error && <li className="px-4 py-6 text-sm text-text-muted">Loading...</li>}
+        {data && shown.length === 0 && (
+          <li className="px-4 py-6 text-sm text-text-muted">
+            {data.foils.length ? 'Nothing matches your search.' : 'No foils given by hand yet.'}
+          </li>
+        )}
+        {shown.map((f) => (
+          <li key={f.folder} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
+            <span className="foil-chip inline-flex items-center gap-2 px-2.5 py-1 rounded-full">
+              <FoilAvatar avatar={f.avatar} size={22} id={`hand-${f.folder}`} />
+              <strong className="foil-text">Top {f.avatar}</strong>
+            </span>
+            <div className="flex-1 min-w-[12rem]">
+              <Link to={`/player/${f.player.user_id}`} className="font-semibold text-secondary hover:underline">
+                {f.player.name}
+              </Link>
+              <div className="text-xs text-text-muted">
+                {[f.event, f.event_date_display, 'given by hand'].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+            {confirming === f.folder ? (
+              <span className="flex items-center gap-2">
+                <span className="text-xs text-text-muted">Also removes their Discord foil role.</span>
+                <button type="button" disabled={busy} onClick={() => remove(f)} className="px-3 h-8 rounded-lg text-xs font-semibold border border-accent-red/50 text-accent-red hover:bg-accent-red/10">
+                  Take back
+                </button>
+                <button type="button" onClick={() => setConfirming(null)} className="text-xs text-text-muted hover:text-text-primary">Keep</button>
+              </span>
+            ) : (
+              <button type="button" disabled={busy} onClick={() => setConfirming(f.folder)} className="px-3 h-8 rounded-lg text-xs border border-border text-text-muted hover:text-accent-red hover:border-accent-red/50">
+                Remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 // Top avatar (rainbow foil) badges awarded before the winning record rule
 // whose player did not have one. Review only: to take one back, open the
 // event's Top 8 page, Award top avatar badges, and award again.
@@ -726,13 +893,22 @@ export default function PaperBadges() {
         <Link to="/admin" className="text-sm text-text-muted hover:text-text-primary">← Admin</Link>
         <div className="flex flex-wrap items-center justify-between gap-3 mt-1">
           <h1 className="text-2xl font-display text-secondary">Paper Tournament Badges</h1>
-          <button
-            type="button"
-            onClick={() => setTab('manual')}
-            className="px-4 h-10 rounded-lg text-sm font-semibold border border-secondary text-secondary hover:bg-secondary hover:text-black"
-          >
-            + Add a result by hand
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('handfoils')}
+              className="px-4 h-10 rounded-lg text-sm font-semibold border border-secondary text-secondary hover:bg-secondary hover:text-black"
+            >
+              + Give a rainbow foil
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('manual')}
+              className="px-4 h-10 rounded-lg text-sm font-semibold border border-secondary text-secondary hover:bg-secondary hover:text-black"
+            >
+              + Add a result by hand
+            </button>
+          </div>
         </div>
         <p className="text-sm text-text-muted mt-1 max-w-3xl">
           Every top cut on the Top 8 page, matched to Summit players by name. A matched player gets a badge on their
@@ -785,7 +961,7 @@ export default function PaperBadges() {
             className={`px-4 h-10 rounded-lg text-sm font-semibold border ${tab === t.id ? 'bg-secondary text-black border-secondary' : 'border-border text-text-primary hover:border-secondary'}`}
           >
             {t.label}
-            {t.id === 'foils' ? null : t.id === 'accounts' ? (
+            {t.id === 'foils' || t.id === 'handfoils' ? null : t.id === 'accounts' ? (
               waitingLinks > 0 && <span className="ml-1.5 inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full bg-accent-red text-white text-xs">{waitingLinks}</span>
             ) : ((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
           </button>
@@ -794,9 +970,11 @@ export default function PaperBadges() {
 
       {error && <p className="text-accent-red text-sm">{error}</p>}
 
+      {tab === 'handfoils' && <HandFoils eventQuery={eventQuery} playerQuery={playerQuery} />}
+
       {tab === 'foils' && <FoilRecordCheck eventQuery={eventQuery} playerQuery={playerQuery} />}
 
-      {!['events', 'manual', 'nodecks', 'accounts', 'foils'].includes(tab) && (
+      {!['events', 'manual', 'nodecks', 'accounts', 'foils', 'handfoils'].includes(tab) && (
         <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
           {filtered[tab].length === 0 && (
             <li className="px-4 py-6 text-sm text-text-muted">{searching ? 'Nothing matches your search.' : 'Nothing here.'}</li>

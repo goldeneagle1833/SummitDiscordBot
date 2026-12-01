@@ -353,3 +353,52 @@ def test_failing_awards_lists_old_losing_badges(setup, elo_db, match_db):
     rows = failing_awards()
     assert [(r["avatar"], r["player"]["name"]) for r in rows] == [("Seer", "Catherine")]
     assert (rows[0]["wins"], rows[0]["losses"]) == (4, 5)
+
+
+def test_manual_foil_add_list_delete(setup, elo_db):
+    from services import event_avatar_badges as eab
+
+    _player(elo_db, "5", "Hand Given")
+    foil = eab.add_manual("5", "flamecaller", "Organiser prize", "2026-11-15", admin="A")
+    assert foil["avatar"] == "Flamecaller" and foil["manual"] is True
+    assert foil["player"]["name"] == "Hand Given"
+
+    badges = eab.get_badges_by_player()["5"]
+    assert badges[0]["label"] == "Top Flamecaller" and badges[0]["manual"] is True
+    assert eab.failing_awards() == []            # no record: never flagged
+    assert [f["folder"] for f in eab.list_manual()] == [foil["folder"]]
+
+    # Awarding or undoing a real event leaves it alone
+    _realm(setup)
+    eab.award(EVENT, admin="A")
+    eab.undo(EVENT)
+    assert eab.list_manual()
+
+    assert eab.delete_manual(EVENT) is False      # not a hand-given folder
+    assert eab.delete_manual(foil["folder"]) is True
+    assert "5" not in eab.get_badges_by_player()
+
+
+def test_manual_foil_rejects_bad_input(setup):
+    from services import event_avatar_badges as eab
+
+    for args in (("", "Druid", "E", None), ("5", "Not An Avatar", "E", None),
+                 ("5", "Druid", " ", None), ("5", "Druid", "E", "15/11/2026")):
+        with pytest.raises(ValueError):
+            eab.add_manual(*args, admin="A")
+
+
+def test_manual_foil_routes(setup, elo_db, admin_session, monkeypatch):
+    import webapp_config
+
+    monkeypatch.setattr(webapp_config, "ADMIN_USER_IDS", ["admin_user_1"], raising=False)
+    resp = admin_session.get("/api/admin/manual-foils")
+    if resp.status_code == 403:
+        pytest.skip("admin session fixture is not an admin in this config")
+    assert "Druid" in resp.get_json()["avatars"]
+    bad = admin_session.post("/api/admin/manual-foils", json={"user_id": "5", "avatar": "Nope", "event": "E"})
+    assert bad.status_code == 400
+    ok = admin_session.post("/api/admin/manual-foils", json={"user_id": "5", "avatar": "Druid", "event": "E"})
+    folder = ok.get_json()["foil"]["folder"]
+    assert admin_session.delete(f"/api/admin/manual-foils/{folder}").status_code == 200
+    assert admin_session.delete(f"/api/admin/manual-foils/{folder}").status_code == 404

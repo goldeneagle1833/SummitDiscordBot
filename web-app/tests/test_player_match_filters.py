@@ -229,3 +229,48 @@ def test_without_combined_lists_stay_split(client, filter_matches):
     data = client.get("/api/player/100").get_json()
     assert {m["match_type"] for m in data["matches"]} == {"ranked"}
     assert [m["match_type"] for m in data["casual_matches"]] == ["casual"]
+
+
+def test_avatar_filter_reads_old_winner_only_decks(client, filter_matches, match_db):
+    """Old games only saved json_deck_data (the winner's deck); the avatar
+    filter and the table read it, like the player avatar page always did."""
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        """INSERT INTO match_records
+           (winner_id, winner_display_name, winner_elo_change,
+            losser_id, losser_display_name, loser_elo_change,
+            timestamp, match_type, json_deck_data)
+           VALUES ('100', 'Hicham', 10, '300', 'Bob', -10, '2025-01-01 12:00:00', 'ranked', ?)""",
+        (_deck("Pathfinder"),),
+    )
+    conn.commit()
+    conn.close()
+
+    data = client.get("/api/player/100?avatar=Pathfinder&combined=1").get_json()
+    assert data["match_filters"]["ranked"] == {"wins": 2, "losses": 2}
+    old = [m for m in data["matches"] if m["opponent"] == "Bob"]
+    assert len(old) == 1 and old[0]["player_avatar"] == "Pathfinder"
+
+
+def test_avatar_filter_narrows_external_matches(client, filter_matches, monkeypatch):
+    externals = [
+        {"id": 1, "winner_id": "100", "loser_id": "400", "winner_display_name": "Hicham",
+         "loser_display_name": "Eve", "timestamp": "2026-10-10 12:00:00",
+         "json_deck_data_winner": _deck("Pathfinder"), "json_deck_data_loser": _deck("Seer")},
+        {"id": 2, "winner_id": "400", "loser_id": "100", "winner_display_name": "Eve",
+         "loser_display_name": "Hicham", "timestamp": "2026-10-11 12:00:00",
+         "json_deck_data_winner": _deck("Seer"), "json_deck_data_loser": _deck("Druid")},
+    ]
+
+    class FakeExternalRepo:
+        def get_player_matches(self, player_id):
+            return [dict(e) for e in externals]
+
+    monkeypatch.setattr(players_routes, "ExternalMatchRepository", FakeExternalRepo)
+
+    data = client.get("/api/player/100").get_json()
+    assert data["external_stats"]["total"] == 2
+
+    data = client.get("/api/player/100?avatar=pathfinder").get_json()
+    assert [m["match_id"] for m in data["external_matches"]] == [1]
+    assert data["external_stats"] == {"wins": 1, "losses": 0, "win_rate": 100.0, "total": 1}

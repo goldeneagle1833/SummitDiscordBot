@@ -13,12 +13,16 @@ function withCurrent(list, value, label = value) {
   return [{ value, label }, ...list]
 }
 
-export default function MatchFilters({ filters = {}, data, onChange }) {
+export default function MatchFilters({ filters = {}, data, onChange, locked = {} }) {
   const options = data?.options || {}
+  // locked: filters a page always applies (the player avatar page's avatar).
+  // Their dropdowns are hidden, they don't count as "active" and Clear keeps them.
+  const isLocked = (key) => Boolean(locked[key])
+  const emit = (next) => onChange({ ...next, ...locked })
   const set = (key, value, extra = {}) => {
     const next = { ...filters, ...extra, [key]: value }
     Object.keys(next).forEach((k) => { if (!next[k]) delete next[k] })
-    onChange(next)
+    emit(next)
   }
 
   const opponents = withCurrent(
@@ -30,8 +34,10 @@ export default function MatchFilters({ filters = {}, data, onChange }) {
   const oppAvatars = withCurrent((options.opponent_avatars || []).map((a) => ({ value: a, label: a })), filters.opponent_avatar)
 
   const cards = options.cards
-  const active = ['game_type', 'opponent', 'result', 'avatar', 'opponent_avatar', 'play_draw', 'card'].some((k) => filters[k])
+  const active = ['game_type', 'opponent', 'result', 'avatar', 'opponent_avatar', 'play_draw', 'card'].some((k) => filters[k] && !isLocked(k))
   if (!active && !(options.opponents || []).length) return null
+  const columns = 6 + (cards ? 1 : 0) - (isLocked('avatar') ? 1 : 0)
+  const LG_COLS = { 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6', 7: 'lg:grid-cols-7' }
   const ranked = data?.ranked || { wins: 0, losses: 0 }
   const casual = data?.casual || { wins: 0, losses: 0 }
   const precon = data?.precon
@@ -43,7 +49,7 @@ export default function MatchFilters({ filters = {}, data, onChange }) {
 
   return (
     <div className="bg-bg-surface border border-border rounded-lg p-4 space-y-3">
-      <div className={`grid grid-cols-2 gap-3 ${cards ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
+      <div className={`grid grid-cols-2 gap-3 ${LG_COLS[columns]}`}>
         <label className="flex flex-col gap-1 text-xs text-text-muted">
           Type
           <select value={filters.game_type || ''} onChange={(e) => set('game_type', e.target.value)} className={SELECT_CLASS}>
@@ -73,13 +79,15 @@ export default function MatchFilters({ filters = {}, data, onChange }) {
             <option value="loss">Losses</option>
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-xs text-text-muted">
-          Avatar
-          <select value={filters.avatar || ''} onChange={(e) => set('avatar', e.target.value)} className={SELECT_CLASS}>
-            <option value="">All avatars</option>
-            {avatars.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </label>
+        {!isLocked('avatar') && (
+          <label className="flex flex-col gap-1 text-xs text-text-muted">
+            Avatar
+            <select value={filters.avatar || ''} onChange={(e) => set('avatar', e.target.value)} className={SELECT_CLASS}>
+              <option value="">All avatars</option>
+              {avatars.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-xs text-text-muted">
           Opp. Avatar
           <select value={filters.opponent_avatar || ''} onChange={(e) => set('opponent_avatar', e.target.value)} className={SELECT_CLASS}>
@@ -120,7 +128,7 @@ export default function MatchFilters({ filters = {}, data, onChange }) {
           </p>
           <button
             type="button"
-            onClick={() => onChange({})}
+            onClick={() => emit({})}
             className="h-9 px-3 rounded-lg border border-border text-xs text-text-muted hover:border-secondary hover:text-secondary"
           >
             Clear filters

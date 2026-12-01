@@ -154,11 +154,12 @@ export function withPreconFilters(base, precon, filters = {}) {
 }
 
 /** Precon games for the Matches tab (shown below the match history). */
-export function PreconMatchHistory({ data, filters = {} }) {
+export function PreconMatchHistory({ data, filters = {}, hideWhenEmpty = false }) {
   const allGames = data?.games || []
   if (!allGames.length) return null
   const games = filterPreconGames(allGames, filters)
   if (!games.length) {
+    if (hideWhenEmpty) return null
     return (
       <section>
         <h3 className="text-lg font-semibold text-text-primary mb-1">Precon (LM/FM) Match History</h3>

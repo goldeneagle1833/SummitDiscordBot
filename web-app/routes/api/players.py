@@ -156,6 +156,21 @@ def _extract_deck_info(deck_json):
     return avatar_name, elements
 
 
+def _side_deck_jsons(row):
+    """(player deck JSON, opponent deck JSON) for a profile match row.
+
+    Uses the per-player columns (13 winner, 14 loser). Older games only saved
+    json_deck_data (index 2), the winner's deck, so that fills in the
+    winner's side when its own column is empty (as the avatar page always did).
+    """
+    did_win = bool(row[0])
+    winner_json = row[13] if len(row) > 13 else None
+    loser_json = row[14] if len(row) > 14 else None
+    if (not winner_json or winner_json == "{}") and not (loser_json and loser_json != "{}"):
+        winner_json = row[2] if len(row) > 2 else None
+    return (winner_json, loser_json) if did_win else (loser_json, winner_json)
+
+
 def _own_match_note(comment, reporter_id, player_id):
     """Extract the current player's own comment, stripping metadata and opponent's notes."""
     if not comment:
@@ -2518,8 +2533,9 @@ def player_api(player_id):
     # so picking one never empties its own dropdown.
     def _row_facts(row):
         did_win = row[0]
-        my_avatar, _ = _extract_deck_info(row[13] if did_win else row[14]) if len(row) > 14 else (None, None)
-        opp_avatar, _ = _extract_deck_info(row[14] if did_win else row[13]) if len(row) > 14 else (None, None)
+        my_json, opp_json = _side_deck_jsons(row)
+        my_avatar, _ = _extract_deck_info(my_json)
+        opp_avatar, _ = _extract_deck_info(opp_json)
         return {
             "opponent_id": str(row[11]) if did_win else str(row[10]),
             "opponent": row[5] if did_win else row[4],
@@ -2722,10 +2738,11 @@ def player_api(player_id):
             has_deck = True
             has_deck_json = True
 
-        player_avatar_name, deck_elements = _extract_deck_info(player_deck_json)
-
-        opponent_deck_json = loser_json if did_win else winner_json
-        opponent_avatar_name, opponent_elements = _extract_deck_info(opponent_deck_json)
+        # Avatars also read old games that only saved the winner's deck, so
+        # the table agrees with the Avatar filters
+        shown_player_json, shown_opponent_json = _side_deck_jsons(row)
+        player_avatar_name, deck_elements = _extract_deck_info(shown_player_json)
+        opponent_avatar_name, opponent_elements = _extract_deck_info(shown_opponent_json)
 
         show_deck_urls = is_owner or visibility.get("deck_urls", False)
         show_deck_snapshots = is_owner or visibility.get("deck_snapshots", False)
@@ -2787,17 +2804,39 @@ def player_api(player_id):
     # External match pagination (data already fetched above for avatar/deck stats)
     external_page = request.args.get("external_page", 1, type=int)
     external_page = max(1, external_page)
-    total_external_matches = len(external_matches_raw)
+    # The avatar / opponent avatar / result filters narrow the external list
+    # too (the player avatar page shows one avatar's games); the other filters
+    # need facts external games don't have, so they leave it alone.
+    external_filter_keys = ("avatar", "opponent_avatar", "result")
+    external_list = external_matches_raw
+    if any(k in match_filters for k in external_filter_keys):
+        def _external_passes(em):
+            did_win = str(em.get("winner_id")) == str(player_id_normalized)
+            mine = em.get("json_deck_data_winner") if did_win else em.get("json_deck_data_loser")
+            theirs = em.get("json_deck_data_loser") if did_win else em.get("json_deck_data_winner")
+            facts = {
+                "avatar": _extract_deck_info(mine)[0],
+                "opponent_avatar": _extract_deck_info(theirs)[0],
+                "result": "win" if did_win else "loss",
+            }
+            return all(
+                str(facts[k] or "").lower() == match_filters[k].lower()
+                for k in external_filter_keys if k in match_filters
+            )
+
+        external_list = [em for em in external_matches_raw if _external_passes(em)]
+
+    total_external_matches = len(external_list)
     total_external_pages = (total_external_matches + per_page - 1) // per_page if total_external_matches > 0 else 1
     external_page = min(external_page, total_external_pages)
     ext_start = (external_page - 1) * per_page
     ext_end = ext_start + per_page
-    paginated_external = external_matches_raw[ext_start:ext_end]
+    paginated_external = external_list[ext_start:ext_end]
 
     external_match_history = []
     ext_wins = 0
     ext_losses = 0
-    for em in external_matches_raw:
+    for em in external_list:
         if str(em["winner_id"]) == str(player_id_normalized):
             ext_wins += 1
         else:

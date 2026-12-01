@@ -15,7 +15,7 @@ function initials(name) {
   return text.toUpperCase()
 }
 
-function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
+export function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
   const [failed, setFailed] = useState(false)
   useEffect(() => setFailed(false), [src])
   const ring = pictureRingStyle(elements)
@@ -63,7 +63,7 @@ function ProfilePicture({ name, src, card, onEdit, onReset, elements }) {
 }
 
 /** The player's picked elements under their name: icon and word for each (colors stay on the picture ring). */
-function ElementChips({ elements }) {
+export function ElementChips({ elements }) {
   const picked = themeElements(elements)
   if (!picked.length) return null
   return (
@@ -84,7 +84,7 @@ function ElementChips({ elements }) {
   )
 }
 
-function BigStat({ value, label, gold = false }) {
+export function BigStat({ value, label, gold = false }) {
   return (
     <div>
       <div className={`text-4xl font-extrabold leading-none tabular-nums ${gold ? 'text-secondary' : 'text-text-primary'}`}>

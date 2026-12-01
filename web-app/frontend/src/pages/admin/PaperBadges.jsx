@@ -16,6 +16,7 @@ import {
   importBadgeOnlyEvent,
   updateBadgeOnlyEvent,
   deleteBadgeOnlyEvent,
+  adminUnlinkSorceryName,
 } from '@/api/paperFinishes'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 
@@ -27,6 +28,7 @@ import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 const STATUS_TEXT = {
   auto: 'Same name',
   linked: 'Linked by admin',
+  claimed: 'Linked by player',
   assigned: 'Given by admin',
   nobody: 'Not a Summit player',
   shared_uploader: 'Deck posted by someone else',
@@ -44,6 +46,7 @@ const TABS = [
   { id: 'events', label: 'Events' },
   { id: 'manual', label: 'Added by hand' },
   { id: 'nodecks', label: 'No deck lists' },
+  { id: 'accounts', label: 'Linked accounts' },
 ]
 
 const CUTS = [2, 4, 8, 16, 32, 64, 128]
@@ -61,7 +64,7 @@ const PLACES = [
 const EMPTY_FORM = { player: null, event: '', event_date: '', place: 1, avatar: '' }
 
 function tabFor(row) {
-  if (['auto', 'linked', 'assigned'].includes(row.status)) return 'matched'
+  if (['auto', 'linked', 'claimed', 'assigned'].includes(row.status)) return 'matched'
   if (NEEDS_LOOK.has(row.status) || (row.status === 'unmatched' && row.candidates.length)) return 'look'
   return 'none'
 }
@@ -128,7 +131,7 @@ function ResultRow({ row, act }) {
         )}
         {!row.player && <span className="text-sm text-text-muted">{STATUS_TEXT[row.status]}</span>}
 
-        {row.status === 'auto' && (
+        {(row.status === 'auto' || row.status === 'claimed') && (
           <button type="button" className={`${btn} border-accent-red/50 hover:border-accent-red`} onClick={() => act(() => rejectPaperName(paperName, row.player.user_id))}>
             Not them
           </button>
@@ -462,6 +465,49 @@ function NoDeckEvents({ rows, act, busy }) {
   )
 }
 
+/**
+ * Sorcery TCG names players linked to their own profile. The name is typed,
+ * not proven, so the first player to link a name keeps it; when someone else
+ * says it is theirs, remove the link here and they can link it themselves.
+ */
+function LinkedAccounts({ rows, act, busy }) {
+  const btn = 'px-2.5 py-1 rounded-lg border text-sm'
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-text-muted max-w-3xl">
+        Names players linked as their Sorcery TCG account (profile settings, or "Link this event" on an event page). Each
+        name belongs to the first player who linked it. If someone else says a name is theirs, remove it here so they can
+        link it, or link it to them from the results tabs.
+      </p>
+      <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
+        {rows.length === 0 && <li className="px-4 py-6 text-sm text-text-muted">No linked accounts yet.</li>}
+        {rows.map((row) => (
+          <li key={row.name_key} className="grid grid-cols-1 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] gap-x-4 gap-y-1 px-4 py-3 items-center">
+            <div className="font-semibold text-text-primary break-words">{row.sorcery_name}</div>
+            <Link to={`/player/${row.player.user_id}`} className="text-sm font-semibold text-secondary hover:underline">
+              {row.player.name}
+            </Link>
+            <div className="text-xs text-text-muted">
+              {row.results} top cut result{row.results === 1 ? '' : 's'} · {(row.set_at || '').slice(0, 10)}
+            </div>
+            <div>
+              <button
+                type="button"
+                className={`${btn} border-border hover:border-accent-red`}
+                onClick={() => {
+                  if (window.confirm(`Remove "${row.sorcery_name}" from ${row.player.name}?`)) act(() => adminUnlinkSorceryName(row.name_key))
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export default function PaperBadges() {
   usePageTitle('Paper Tournament Badges')
   const [data, setData] = useState(null)
@@ -524,6 +570,9 @@ export default function PaperBadges() {
       none: keep(groups.none),
       events: (data?.events || []).filter((ev) => eventHit(ev.name)),
       manual: (data?.manual || []).filter((m) => eventHit(m.event) && (!player || (m.player?.name || '').toLowerCase().includes(player))),
+      accounts: (data?.accounts || []).filter(
+        (a) => !player || [a.sorcery_name, a.player?.name].some((n) => (n || '').toLowerCase().includes(player)),
+      ),
       nodecks: (data?.badge_only || []).filter(
         (ev) => eventHit(ev.name) && (!player || ev.top_cut_names.some((n) => (n || '').toLowerCase().includes(player))),
       ),
@@ -601,14 +650,14 @@ export default function PaperBadges() {
             className={`px-4 h-10 rounded-lg text-sm font-semibold border ${tab === t.id ? 'bg-secondary text-black border-secondary' : 'border-border text-text-primary hover:border-secondary'}`}
           >
             {t.label}
-            {((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
+            {((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks' && t.id !== 'accounts') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
           </button>
         ))}
       </div>
 
       {error && <p className="text-accent-red text-sm">{error}</p>}
 
-      {!['events', 'manual', 'nodecks'].includes(tab) && (
+      {!['events', 'manual', 'nodecks', 'accounts'].includes(tab) && (
         <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
           {filtered[tab].length === 0 && (
             <li className="px-4 py-6 text-sm text-text-muted">{searching ? 'Nothing matches your search.' : 'Nothing here.'}</li>
@@ -622,6 +671,8 @@ export default function PaperBadges() {
       {tab === 'manual' && <ManualResults rows={filtered.manual} act={act} busy={busy} />}
 
       {tab === 'nodecks' && <NoDeckEvents rows={filtered.nodecks} act={act} busy={busy} />}
+
+      {tab === 'accounts' && <LinkedAccounts rows={filtered.accounts} act={act} busy={busy} />}
 
       {tab === 'events' && (
         <ul className="bg-bg-surface border border-border rounded-xl divide-y divide-border">

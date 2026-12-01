@@ -15,6 +15,9 @@ Three small tables in match_records.db:
   badges only. Its players posted no decks, so it is kept here with its
   standings instead of as a folder on the Top 8 page, and nothing that
   lists events (Top 8, Deck Archetypes, Popular Cards, Deck Rec) sees it.
+- sorcery_account_links: a Sorcery TCG (sorcerytcg.com) account name a
+  player linked to their own profile. One player per name (first claim
+  wins); a player can link a few names, for an account that was renamed.
 """
 
 import datetime
@@ -90,6 +93,15 @@ class PaperLinkRepository:
                 event_date TEXT,
                 top_cut INTEGER NOT NULL,
                 standings TEXT NOT NULL,
+                set_by TEXT,
+                set_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sorcery_account_links (
+                name_key TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                sorcery_name TEXT NOT NULL,
                 set_by TEXT,
                 set_at TEXT NOT NULL
             )
@@ -312,5 +324,57 @@ class PaperLinkRepository:
             conn.execute("DELETE FROM paper_result_assignments WHERE folder = ?", (folder,))
             conn.execute("DELETE FROM paper_badge_events WHERE folder = ?", (folder,))
         conn.commit()
+        conn.close()
+        return changed
+
+    # -- Sorcery TCG account names a player linked themselves -------------
+
+    _ACCOUNT_COLUMNS = ("name_key", "user_id", "sorcery_name", "set_by", "set_at")
+
+    def get_account_links(self) -> list[dict]:
+        conn = self._get_connection()
+        rows = conn.execute(
+            f"SELECT {', '.join(self._ACCOUNT_COLUMNS)} FROM sorcery_account_links ORDER BY set_at"
+        ).fetchall()
+        conn.close()
+        return [dict(zip(self._ACCOUNT_COLUMNS, r)) for r in rows]
+
+    def get_account_link(self, name_key: str) -> dict | None:
+        conn = self._get_connection()
+        row = conn.execute(
+            f"SELECT {', '.join(self._ACCOUNT_COLUMNS)} FROM sorcery_account_links WHERE name_key = ?",
+            (name_key,),
+        ).fetchone()
+        conn.close()
+        return dict(zip(self._ACCOUNT_COLUMNS, row)) if row else None
+
+    def add_account_link(self, name_key: str, user_id: str, sorcery_name: str, set_by: str | None = None) -> bool:
+        """Claim the name for this player. False if someone already has it."""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                """INSERT INTO sorcery_account_links (name_key, user_id, sorcery_name, set_by, set_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(name_key) DO UPDATE SET sorcery_name = excluded.sorcery_name,
+                       set_by = excluded.set_by, set_at = excluded.set_at
+                   WHERE sorcery_account_links.user_id = excluded.user_id""",
+                (name_key, str(user_id), sorcery_name, set_by, _now()),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def remove_account_link(self, name_key: str, user_id: str | None = None) -> bool:
+        """Free the name (only if it is this player's, when a player is given)."""
+        conn = self._get_connection()
+        if user_id is None:
+            cur = conn.execute("DELETE FROM sorcery_account_links WHERE name_key = ?", (name_key,))
+        else:
+            cur = conn.execute(
+                "DELETE FROM sorcery_account_links WHERE name_key = ? AND user_id = ?", (name_key, str(user_id))
+            )
+        conn.commit()
+        changed = cur.rowcount > 0
         conn.close()
         return changed

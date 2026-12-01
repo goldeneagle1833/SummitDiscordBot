@@ -38,6 +38,9 @@ import PrivacySettingsModal from '@/components/player/PrivacySettingsModal'
 import BlockListModal from '@/components/player/BlockListModal'
 import QueueSettingsModal from '@/components/player/QueueSettingsModal'
 import DataExportModal from '@/components/player/DataExportModal'
+import SorceryAccountModal from '@/components/player/SorceryAccountModal'
+import PaperEvents, { usePaperEvents } from '@/components/player/PaperEvents'
+import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 import CardStats from '@/components/player/CardStats'
 import { useBracketMarks } from '@/components/player/BracketMarks'
 import { useAuth } from '@/context/AuthContext'
@@ -80,6 +83,9 @@ export default function Player() {
   const [showQueueSettingsModal, setShowQueueSettingsModal] = useState(false)
   const [showDataExportModal, setShowDataExportModal] = useState(false)
   const [showBadgesModal, setShowBadgesModal] = useState(false)
+  // Link Sorcery TCG account: null when closed, else { event: folder or null }
+  const [sorceryLink, setSorceryLink] = useState(null)
+  const [paperEventsKey, setPaperEventsKey] = useState(0)
   const [showPictureModal, setShowPictureModal] = useState(false)
   // The hero card badges the player just picked; undefined = use the player data
   const [shownBadges, setShownBadgesState] = useState(undefined)
@@ -121,13 +127,17 @@ export default function Player() {
   useEffect(() => {
     if (!openPanel || !data) return
     if (openPanel === 'block-list' && data.is_owner) setShowBlockListModal(true)
+    // ?open=link-sorcery&event=<folder> (from an event page's "link this event")
+    if (openPanel === 'link-sorcery' && data.is_owner) setSorceryLink({ event: searchParams.get('event') || null })
     const next = new URLSearchParams(searchParams)
     next.delete('open')
+    next.delete('event')
     setSearchParams(next, { replace: true })
   }, [openPanel, data]) // eslint-disable-line react-hooks/exhaustive-deps
   const avatarHonours = useAvatarHonours(playerId)
   const paperFinishes = usePaperFinishes(playerId)
   const eventAvatarBadges = useEventAvatarBadges(playerId)
+  const paperEvents = usePaperEvents(playerId, paperEventsKey)
   const precon = usePreconPlayer(playerId)
   const bracketMarks = useBracketMarks(playerId)
   const hasPostseason =
@@ -254,6 +264,7 @@ export default function Player() {
     { label: 'Profile theme', onClick: () => setShowcaseFocus('elements') },
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },
+    { label: 'Sorcery TCG account', onClick: () => setSorceryLink({ event: null }) },
     { label: 'Block list', onClick: () => setShowBlockListModal(true) },
     /^\d+$/.test(String(playerId)) && { label: 'Queue settings', onClick: () => setShowQueueSettingsModal(true) },
     { label: data.profile_reset_at ? 'Undo Fresh Start' : 'Fresh Start', onClick: () => setShowResetModal(true) },
@@ -416,6 +427,11 @@ export default function Player() {
           {sectionVisible('recent_decks') && (
             <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open />
           )}
+          <PaperEvents
+            events={paperEvents}
+            isOwner={Boolean(data.is_owner)}
+            onLink={() => setSorceryLink({ event: null })}
+          />
           {data.matches?.length > 0 && (
             <div className="flex justify-end">
               <button type="button" onClick={() => setTab('matches')} className="text-sm font-semibold text-secondary hover:underline">
@@ -582,6 +598,17 @@ export default function Player() {
           shown={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
           onClose={() => setShowBadgesModal(false)}
           onSaved={setShownBadgesState}
+        />
+      )}
+
+      {sorceryLink && (
+        <SorceryAccountModal
+          eventFolder={sorceryLink.event}
+          onClose={() => setSorceryLink(null)}
+          onChanged={() => {
+            resetPaperFinishesCache()
+            setPaperEventsKey((k) => k + 1)
+          }}
         />
       )}
 

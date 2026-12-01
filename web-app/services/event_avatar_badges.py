@@ -95,7 +95,19 @@ def _conn():
            )"""
     )
     _widen_key(conn)
+    _add_event_folder(conn)
     return conn
+
+
+def _add_event_folder(conn) -> None:
+    """Hand-given foils can point at a Top 8 event (event_folder); older tables lack the column."""
+    if any(r["name"] == "event_folder" for r in conn.execute("PRAGMA table_info(event_avatar_badges)")):
+        return
+    with _lock_migrate:
+        if any(r["name"] == "event_folder" for r in conn.execute("PRAGMA table_info(event_avatar_badges)")):
+            return
+        conn.execute("ALTER TABLE event_avatar_badges ADD COLUMN event_folder TEXT")
+        conn.commit()
 
 
 def _widen_key(conn) -> None:
@@ -362,6 +374,8 @@ def _badge(row) -> dict:
         "awarded_at": row["awarded_at"],
         "winning_record": winning_record(row["wins"], row["losses"]),
         "manual": str(row["folder"] or "").startswith("manual-foil-"),
+        # The Top 8 page a hand-given foil links to, if the admin picked one
+        "event_folder": (row["event_folder"] if "event_folder" in row.keys() else None),
     }
 
 
@@ -477,10 +491,35 @@ def is_manual(folder) -> bool:
     return str(folder or "").startswith(MANUAL_PREFIX)
 
 
-def add_manual(user_id, avatar: str, event_name: str, event_date: str | None, admin: str) -> dict:
-    """Give one rainbow foil by hand. Raises ValueError on a bad avatar or missing fields."""
+def top8_events() -> list[dict]:
+    """Top 8 page events an admin can tie a hand-given foil to, newest first."""
+    try:
+        events = EventRepository().get_all_events() or []
+    except Exception as e:
+        logger.warning("Could not list events for hand-given foils: %s", e)
+        return []
+    out = [{"folder": e["folder"], "name": e.get("name") or e["folder"], "event_date": e.get("event_date")}
+           for e in events if e.get("folder")]
+    out.sort(key=lambda e: (e["event_date"] or "", e["name"]), reverse=True)
+    return out
+
+
+def add_manual(user_id, avatar: str, event_name: str, event_date: str | None, admin: str,
+               event_folder: str | None = None) -> dict:
+    """Give one rainbow foil by hand. Raises ValueError on a bad avatar or missing fields.
+
+    With ``event_folder`` the foil belongs to that Top 8 event: its name and
+    date are used when none are typed, and the profile badge links to it.
+    """
     user_id = pf.bare_id(user_id)
     event_name = (event_name or "").strip()
+    event_folder = (event_folder or "").strip() or None
+    if event_folder:
+        event = _find_event(EventRepository(), event_folder)
+        if event is None:
+            raise ValueError("That event is not on the Top 8 page")
+        event_name = event_name or event.get("name") or event_folder
+        event_date = event_date or event.get("event_date")
     if not user_id:
         raise ValueError("Pick a Summit player")
     if not event_name:
@@ -500,8 +539,8 @@ def add_manual(user_id, avatar: str, event_name: str, event_date: str | None, ad
         try:
             conn.execute(
                 """INSERT INTO event_avatar_badges (folder, avatar, user_id, event_name, event_date,
-                       awarded_by, awarded_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (folder, spelled, user_id, event_name[:120], event_date, admin, _now()),
+                       awarded_by, awarded_at, event_folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (folder, spelled, user_id, event_name[:120], event_date, admin, _now(), event_folder),
             )
             conn.commit()
             row = conn.execute("SELECT * FROM event_avatar_badges WHERE folder = ?", (folder,)).fetchone()

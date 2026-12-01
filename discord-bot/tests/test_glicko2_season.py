@@ -751,3 +751,15 @@ async def test_removing_a_match_rebuilds_lifetime_avatar_elo():
     bad = await _record(A, B, winner_avatar="Seer", loser_avatar="Witch")
     remove_match_record(bad)
     assert _avatar_lifetime()[(A, "Seer")][1] == 1
+
+
+def test_manual_set_can_set_rd_and_volatility_or_keep_the_rating():
+    entry = g2.Rating(1600.0, 110.0, 0.06, "2027-01-01T00:00:00")
+    out = g2.manual_set(entry, None, "2027-01-01T00:00:00", rd=95, vol=0.05)
+    assert (out.rating, out.rd, out.vol) == (1600.0, 95.0, 0.05)
+    # Clamped to what the system can hold
+    out = g2.manual_set(entry, 1700, "2027-01-01T00:00:00", rd=500, vol=0.0001)
+    assert (out.rating, out.rd, out.vol) == (1700.0, g2.RD_MAX, g2.VOL_MIN)
+    # Old call shape unchanged: rating only, RD as of that moment
+    out = g2.manual_set(entry, 1550, "2027-01-01T00:00:00")
+    assert (out.rating, out.rd, out.vol) == (1550.0, 110.0, 0.06)

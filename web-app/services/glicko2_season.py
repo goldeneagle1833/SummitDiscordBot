@@ -55,6 +55,11 @@ START_RD = 200.0       # new entries move fast for their first games
 RD_FLOOR = 80.0        # ratings never go stiff late in the season
 START_VOL = 0.06
 TAU = 0.5
+# What an admin may set an entry's uncertainty (RD, "variability") and
+# volatility to by hand. RD can't usefully go outside the floor and the start
+# value: games pull it up to the floor and time away caps it at the start.
+RD_MIN, RD_MAX = RD_FLOOR, START_RD
+VOL_MIN, VOL_MAX = 0.01, 0.2
 PERIOD_DAYS = 1.0      # uncertainty grows a little for each day without games
 TOP_CUT_MIN_GAMES = 8  # an entry needs this many games to count for top cut
 # Until then the entry is provisional: its rating and its per-game changes are
@@ -114,15 +119,28 @@ def rd_at(entry: Rating, at: str) -> float:
     return min(grown, START_RD)
 
 
-def manual_set(entry: Rating, rating, at: str) -> Rating:
+def manual_set(entry: Rating, rating, at: str, rd=None, vol=None) -> Rating:
     """``entry`` after an admin sets its rating to ``rating`` at ``at``.
 
-    Only the number moves: the entry keeps the uncertainty it had at that
-    moment (``rd_at``) and its volatility, so its next game swings by the
-    usual amount for its game count. An entry with no games yet keeps the
-    start uncertainty. Inactivity decay counts again from ``at``.
+    By default only the number moves: the entry keeps the uncertainty it had
+    at that moment (``rd_at``) and its volatility, so its next game swings by
+    the usual amount for its game count. An entry with no games yet keeps the
+    start uncertainty. ``rating=None`` keeps the rating; ``rd`` / ``vol`` set
+    the uncertainty / volatility too (clamped to RD_MIN..RD_MAX and
+    VOL_MIN..VOL_MAX). Inactivity decay counts again from ``at``.
     """
-    return Rating(float(rating), rd_at(entry, at), entry.vol, at)
+    new_rating = entry.rating if rating is None else float(rating)
+    new_rd = rd_at(entry, at) if rd is None else min(max(float(rd), RD_MIN), RD_MAX)
+    new_vol = entry.vol if vol is None else min(max(float(vol), VOL_MIN), VOL_MAX)
+    return Rating(new_rating, new_rd, new_vol, at)
+
+
+def _adjustment_values(conn, table) -> str:
+    """The rd / vol / keep_rating columns of an adjustments table (NULL/0 on old tables)."""
+    have = _columns(conn, table)
+    return ", ".join(col if col in have else default for col, default in (
+        ("rd", "NULL"), ("vol", "NULL"), ("keep_rating", "0"),
+    ))
 
 
 def decay_owed(entry: Rating, games, until: str | None) -> float:
@@ -262,6 +280,16 @@ def _add_columns(conn, table, columns):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
+# Admin "Rating stats" sets: also the uncertainty / volatility, and
+# keep_rating = 1 when the admin left the rating itself alone (``rating`` then
+# holds the value it had, for the record, and a rebuild doesn't apply it).
+ADJUSTMENT_EXTRA_COLUMNS = (
+    ("rd", "REAL"),
+    ("vol", "REAL"),
+    ("keep_rating", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+
 def ensure_elo_schema(conn: sqlite3.Connection) -> None:
     """Add the rating-system setting, its lock and the Glicko-2 columns to elo.db."""
     if _table_exists(conn, "events"):
@@ -303,6 +331,7 @@ def ensure_elo_schema(conn: sqlite3.Connection) -> None:
                created_at    TEXT    NOT NULL
            )"""
     )
+    _add_columns(conn, "event_rating_adjustments", ADJUSTMENT_EXTRA_COLUMNS)
 
 
 # Seasons 1-8 live in match_records / match_records_archive and never change.
@@ -608,26 +637,34 @@ def _avatar_games(elo_conn, event_id, user_id, avatar) -> int:
     return (row[0] or 0) if row else 0
 
 
-def add_adjustment(elo_conn, event, user_id, name, rating, avatar=None, at=None) -> None:
+def add_adjustment(elo_conn, event, user_id, name, rating, avatar=None, at=None,
+                   rd=None, vol=None) -> Rating:
     """An admin spot reset: set an entry's rating, keeping its uncertainty (``manual_set``).
 
-    Stored so a later season rebuild applies it again at the same point.
-    Does not commit.
+    ``rating=None`` leaves the rating as it is; ``rd`` / ``vol`` set the
+    uncertainty / volatility as well. Stored so a later season rebuild applies
+    it again at the same point. Returns the entry as set. Does not commit.
     """
     at = at or datetime.datetime.now().isoformat()
-    elo_conn.execute(
-        "INSERT INTO event_rating_adjustments (event_id, user_id, avatar, rating, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (event["event_id"], user_id, avatar, float(rating), at),
-    )
+    _add_columns(elo_conn, "event_rating_adjustments", ADJUSTMENT_EXTRA_COLUMNS)
     if avatar:
-        entry = manual_set(load_avatar(elo_conn, event["event_id"], user_id, avatar), rating, at)
+        current = load_avatar(elo_conn, event["event_id"], user_id, avatar)
     else:
-        entry = manual_set(load_player(elo_conn, user_id), rating, at)
+        current = load_player(elo_conn, user_id)
+    entry = manual_set(current, rating, at, rd, vol)
+    elo_conn.execute(
+        "INSERT INTO event_rating_adjustments "
+        "(event_id, user_id, avatar, rating, created_at, rd, vol, keep_rating) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (event["event_id"], user_id, avatar, entry.rating, at,
+         None if rd is None else entry.rd, None if vol is None else entry.vol,
+         1 if rating is None else 0),
+    )
     if avatar:
         _save_avatar(elo_conn, event["event_id"], user_id, name, avatar, entry, games_delta=0)
     else:
         _save_player(elo_conn, user_id, name, entry, games_delta=0)
+    return entry
 
 
 # --- Inactivity decay ---------------------------------------------------------
@@ -817,8 +854,9 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
     avatar_mode = event.get("elo_mode") == "avatar"
     matches = season_matches(match_conn, event)
     adjustments = elo_conn.execute(
-        "SELECT user_id, avatar, rating, created_at FROM event_rating_adjustments "
-        "WHERE event_id = ? ORDER BY created_at, adjustment_id",
+        "SELECT user_id, avatar, rating, created_at, "
+        f"{_adjustment_values(elo_conn, 'event_rating_adjustments')} "
+        "FROM event_rating_adjustments WHERE event_id = ? ORDER BY created_at, adjustment_id",
         (event_id,),
     ).fetchall()
 
@@ -835,12 +873,13 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
     match_updates = []
     for at, _, _, kind, item in timeline:
         if kind == "adj":
-            user_id, avatar, rating, created_at = item
+            user_id, avatar, rating, created_at, rd, vol, keep = item
+            rating = None if keep else rating
             if avatar:
                 key = (user_id, avatar)
-                avatars[key] = manual_set(avatars.get(key, Rating()), rating, created_at)
+                avatars[key] = manual_set(avatars.get(key, Rating()), rating, created_at, rd, vol)
             else:
-                players[user_id] = manual_set(players.get(user_id, Rating()), rating, created_at)
+                players[user_id] = manual_set(players.get(user_id, Rating()), rating, created_at, rd, vol)
             continue
         m = item
         w, l = m["winner_id"], m["losser_id"]
@@ -1016,6 +1055,8 @@ def ensure_lifetime_schema(conn: sqlite3.Connection) -> None:
                created_at    TEXT    NOT NULL
            )"""
     )
+    # avatar: a lifetime avatar entry's set (NULL = the player's lifetime rating)
+    _add_columns(conn, "lifetime_rating_adjustments", (("avatar", "TEXT"), *ADJUSTMENT_EXTRA_COLUMNS))
 
 
 def _setting(elo_conn, key):
@@ -1171,19 +1212,40 @@ def apply_lifetime_avatar_match(elo_conn, winner_id, winner_name, winner_avatar,
     }
 
 
-def add_lifetime_adjustment(elo_conn, user_id, name, rating, at=None) -> None:
+def add_lifetime_adjustment(elo_conn, user_id, name, rating, at=None,
+                            avatar=None, rd=None, vol=None) -> Rating:
     """An admin reset of a Glicko-2 lifetime rating, kept so rebuilds apply it again.
 
-    Keeps the player's uncertainty (``manual_set``).
+    Keeps the player's uncertainty (``manual_set``) unless ``rd`` is given;
+    ``rating=None`` leaves the rating as it is. With ``avatar`` it sets that
+    lifetime avatar entry instead of the player's lifetime rating. Returns the
+    entry as set. Does not commit.
     """
     at = at or datetime.datetime.now().isoformat()
     ensure_lifetime_schema(elo_conn)
+    current = load_lifetime_avatar(elo_conn, user_id, avatar) if avatar else load_lifetime(elo_conn, user_id)
+    entry = manual_set(current, rating, at, rd, vol)
     elo_conn.execute(
-        "INSERT INTO lifetime_rating_adjustments (user_id, rating, created_at) VALUES (?, ?, ?)",
-        (user_id, float(rating), at),
+        "INSERT INTO lifetime_rating_adjustments "
+        "(user_id, rating, created_at, avatar, rd, vol, keep_rating) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (user_id, entry.rating, at, avatar,
+         None if rd is None else entry.rd, None if vol is None else entry.vol,
+         1 if rating is None else 0),
     )
-    _save_lifetime(elo_conn, user_id, name, manual_set(load_lifetime(elo_conn, user_id), rating, at),
-                   games_delta=0)
+    if avatar:
+        elo_conn.execute(
+            """INSERT INTO lifetime_avatar_standings
+                   (user_id, avatar, user_display_name, elo, rating, rd, vol, last_at, games)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+               ON CONFLICT (user_id, avatar) DO UPDATE SET
+                   user_display_name = COALESCE(excluded.user_display_name, user_display_name),
+                   elo = excluded.elo, rating = excluded.rating, rd = excluded.rd,
+                   vol = excluded.vol, last_at = excluded.last_at""",
+            (user_id, avatar, name, entry.display, entry.rating, entry.rd, entry.vol, entry.last_at),
+        )
+    else:
+        _save_lifetime(elo_conn, user_id, name, entry, games_delta=0)
+    return entry
 
 
 def lifetime_matches(match_conn) -> list[dict]:
@@ -1215,9 +1277,11 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
     if not lifetime_is_glicko2(elo_conn):
         raise ValueError("the lifetime ladder is still Elo")
     matches = lifetime_matches(match_conn)
+    have = _columns(elo_conn, "lifetime_rating_adjustments")
     adjustments = elo_conn.execute(
-        "SELECT user_id, rating, created_at FROM lifetime_rating_adjustments "
-        "ORDER BY created_at, adjustment_id"
+        f"SELECT user_id, rating, created_at, {'avatar' if 'avatar' in have else 'NULL'}, "
+        f"{_adjustment_values(elo_conn, 'lifetime_rating_adjustments')} "
+        "FROM lifetime_rating_adjustments ORDER BY created_at, adjustment_id"
     ).fetchall()
     timeline = [(str(a[2]), 0, i, "adj", a) for i, a in enumerate(adjustments)]
     timeline += [(str(m["timestamp"]), 1, i, "match", m) for i, m in enumerate(matches)]
@@ -1233,8 +1297,13 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
     avatar_updates = []
     for _, _, _, kind, item in timeline:
         if kind == "adj":
-            user_id, rating, created_at = item
-            players[user_id] = manual_set(players.get(user_id, Rating()), rating, created_at)
+            user_id, rating, created_at, avatar, rd, vol, keep = item
+            rating = None if keep else rating
+            if avatar:
+                key = (user_id, avatar)
+                avatar_entries[key] = manual_set(avatar_entries.get(key, Rating()), rating, created_at, rd, vol)
+            else:
+                players[user_id] = manual_set(players.get(user_id, Rating()), rating, created_at, rd, vol)
             continue
         m = item
         w, l = m["winner_id"], m["losser_id"]
@@ -1287,14 +1356,19 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
             f"UPDATE {table} SET {' = ?, '.join(AVATAR_LIFETIME_COLUMNS)} = ? WHERE rowid = ?",
             avatar_updates,
         )
+    lifetime_avatar_names = {
+        (row[0], row[1]): row[2] for row in elo_conn.execute(
+            "SELECT user_id, avatar, user_display_name FROM lifetime_avatar_standings"
+        ).fetchall()
+    }
     elo_conn.execute("DELETE FROM lifetime_avatar_standings")
     elo_conn.executemany(
         """INSERT INTO lifetime_avatar_standings
                (user_id, avatar, user_display_name, elo, rating, rd, vol, last_at, games)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
-            (uid, avatar, avatar_names.get((uid, avatar)), e.display, e.rating, e.rd, e.vol, e.last_at,
-             avatar_games[(uid, avatar)])
+            (uid, avatar, avatar_names.get((uid, avatar)) or lifetime_avatar_names.get((uid, avatar)),
+             e.display, e.rating, e.rd, e.vol, e.last_at, avatar_games.get((uid, avatar), 0))
             for (uid, avatar), e in avatar_entries.items()
         ],
     )

@@ -108,7 +108,7 @@ async def test_each_new_report_and_block_is_dmed_once_with_buttons():
     assert report_embed.title.startswith("Player report #")
     assert "rude, toxic" in str(report_embed.fields).lower()
     labels = [getattr(c, "item", c).label for c in report_call.kwargs["view"].children]
-    assert labels == ["Mute", "Ban", "Timeout", "Group chat", "Note", "Mod Tools"]
+    assert labels == ["Mute", "Ban", "Timeout", "Shadow ban", "Group chat", "Note", "Mod Tools"]
     assert block_call.kwargs["embed"].title == "Player blocked"
     assert "no show twice" in str(block_call.kwargs["embed"].fields)
 
@@ -874,7 +874,7 @@ async def test_website_summary_request_posts_summary_with_buttons_once():
     assert len(calls) == 1
     assert calls[0].kwargs["embed"].title.startswith("Player summary")
     labels = [getattr(c, "item", c).label for c in calls[0].kwargs["view"].children]
-    assert labels[:5] == ["Mute", "Ban", "Timeout", "Group chat", "Note"]
+    assert labels[:6] == ["Mute", "Ban", "Timeout", "Shadow ban", "Group chat", "Note"]
     await cog.run_once()
     calls = [c for c in bot.mod_channel.send.await_args_list if c.args and "Mod Tools page" in c.args[0]]
     assert len(calls) == 1
@@ -1037,3 +1037,105 @@ async def test_bang_command_and_discord_bans_thank_reporters():
     _report(reporter_id=777777777777777777, reporter_name="Two")
     await cog.on_member_ban(MagicMock(id=GUILD), MagicMock(id=REPORTED))
     assert len(_thanks_dms(bot)) == 2
+
+
+# ── shadow ban button ─────────────────────────────────────────────────
+
+
+def _shadow_rows():
+    with sqlite3.connect("match_records.db") as conn:
+        from repositories.shadow_bans_repo import CREATE_SQL
+        conn.execute(CREATE_SQL)
+        return conn.execute("SELECT user_id, reason FROM shadow_bans").fetchall()
+
+
+@pytest.fixture
+def _no_shadow_bans():
+    from repositories.shadow_bans_repo import create_shadow_bans_table
+    create_shadow_bans_table()
+    with sqlite3.connect("match_records.db") as conn:
+        conn.execute("DELETE FROM shadow_bans")
+    yield
+    with sqlite3.connect("match_records.db") as conn:
+        conn.execute("DELETE FROM shadow_bans")
+
+
+@pytest.mark.asyncio
+async def test_shadow_ban_button_opens_a_mods_only_reason_form(_no_shadow_bans):
+    create_moderation_tables()
+    button = PersistentModerationButton("shadow", REPORTED, "report", "1")
+    match = PersistentModerationButton.__discord_ui_compiled_template__.fullmatch(button.item.custom_id)
+    assert match and match["action"] == "shadow"
+    assert button.item.label == "Shadow ban"
+    interaction = MagicMock()
+    interaction.user.id = OWNER
+    interaction.client.get_user.return_value = MagicMock(global_name="Opponent")
+    interaction.response.send_modal = AsyncMock()
+
+    await button.callback(interaction)
+
+    modal = interaction.response.send_modal.await_args.args[0]
+    assert isinstance(modal, mod.ShadowBanModal)
+    assert modal.title == "Shadow ban Opponent"
+    assert modal.reason.label == "Reason (only mods see this)"
+    assert modal.reason.required and modal.reason.min_length == 3
+    assert not modal.reason.default  # never prefilled with player-facing text
+    assert _shadow_rows() == []  # nothing happens until Submit
+
+
+@pytest.mark.asyncio
+async def test_submitting_shadow_ban_is_silent_and_logged(_no_shadow_bans):
+    create_moderation_tables()
+    player = MagicMock()
+    player.send = AsyncMock()
+    guild = MagicMock()
+    guild.ban = AsyncMock()
+    modal = mod.ShadowBanModal(target_id=REPORTED, target_name="Opponent", source_kind="report", source_ref="1")
+    interaction = MagicMock()
+    interaction.user = MagicMock(id=OWNER, global_name="Bruce")
+    interaction.client.get_user.return_value = player
+    interaction.client.get_guild.return_value = guild
+    interaction.response.send_message = AsyncMock()
+    with patch.object(type(modal.reason), "value", property(lambda self: " Win trading ")):
+        await modal.on_submit(interaction)
+
+    assert _shadow_rows() == [(str(REPORTED), "Win trading")]
+    player.send.assert_not_awaited()
+    guild.ban.assert_not_awaited()
+    text = interaction.response.send_message.await_args.args[0]
+    assert "Shadow banned **Opponent**" in text and "not told" in text
+    with sqlite3.connect("match_records.db") as conn:
+        row = conn.execute(
+            "SELECT action, duration_label, via FROM moderation_actions WHERE target_id = ? ORDER BY id DESC",
+            (str(REPORTED),),
+        ).fetchone()
+    assert row == ("shadow_ban", "Until lifted", "discord")
+
+
+@pytest.mark.asyncio
+async def test_shadow_ban_button_offers_lift_when_already_shadow_banned(_no_shadow_bans):
+    create_moderation_tables()
+    from repositories.shadow_bans_repo import set_shadow_ban
+    set_shadow_ban(REPORTED, reason="Win trading")
+    button = PersistentModerationButton("shadow", REPORTED, "report", "1")
+    interaction = MagicMock()
+    interaction.user = MagicMock(id=OWNER, global_name="Bruce")
+    interaction.client.get_user.return_value = MagicMock(global_name="Opponent")
+    interaction.response.send_message = AsyncMock()
+    interaction.response.send_modal = AsyncMock()
+
+    await button.callback(interaction)
+
+    interaction.response.send_modal.assert_not_awaited()
+    kwargs = interaction.response.send_message.await_args.kwargs
+    assert kwargs["ephemeral"] is True
+    view = kwargs["view"]
+    assert isinstance(view, mod.LiftShadowBanView)
+
+    press = MagicMock()
+    press.user = interaction.user
+    press.response.edit_message = AsyncMock()
+    await view.lift.callback(press)
+
+    assert _shadow_rows() == []
+    assert "Lifted the shadow ban" in press.response.edit_message.await_args.kwargs["content"]

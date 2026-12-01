@@ -37,6 +37,11 @@ chat opens, the mod channel (never the chat) gets a summary of every report,
 block, note and past action against the player. Closing a chat saves the
 conversation on the player's record and posts it as a .txt in the mod channel.
 
+**Shadow ban** is silent: no DM, no Discord change. The player can still
+queue and looks like they are searching but is never paired (same table as
+the website's Mod Tools shadow ban). If they already are, the button offers
+**Lift shadow ban** to the presser only.
+
 Also: a **Note** button for private mod notes; a heads-up in the mod channel
 when a player gets 3+ reports/blocks in 7 days (MODERATION_REPEAT_THRESHOLD /
 MODERATION_REPEAT_DAYS); and a weekly summary every Monday 9 AM Eastern.
@@ -89,6 +94,7 @@ from repositories.moderation_repo import (
     weekly_sent,
 )
 from repositories.pairing_bans_repo import get_pairing_ban
+from repositories.shadow_bans_repo import is_shadow_banned, remove_shadow_ban, set_shadow_ban
 
 logger = logging.getLogger("discord_bot")
 
@@ -463,15 +469,111 @@ class AlertPairingBlockModal:
         return modal
 
 
+# ── shadow ban form ──────────────────────────────────────────────────
+
+
+def apply_shadow_ban(*, target_id, target_name, moderator, reason, source_kind=None, source_ref=None,
+                     lift=False) -> tuple[bool, str]:
+    """Shadow ban (or lift) silently: no DM, no Discord change. Returns (ok, message).
+
+    Same table and log as the website's Mod Tools shadow ban; matchmaking
+    applies it through is_blocked_pair.
+    """
+    by = _display(moderator)
+    action = "lift_shadow_ban" if lift else "shadow_ban"
+    if lift:
+        if not remove_shadow_ban(target_id):
+            return False, f"**{target_name}** isn't shadow banned."
+        done = f"Lifted the shadow ban on **{target_name}**. They can be paired again. They were not told."
+    else:
+        set_shadow_ban(target_id, user_name=target_name, by_id=moderator.id, by_name=by, reason=reason)
+        done = (
+            f"Shadow banned **{target_name}**. They can still queue and look like they are searching, "
+            "but they will never be paired. They were not told. Lift it from this button or Mod Tools."
+        )
+    try:
+        log_moderation_action(
+            target_id=target_id, target_name=target_name, action=action,
+            duration_label=None if lift else "Until lifted", reason=reason,
+            source_kind=source_kind, source_ref=source_ref,
+            by_id=moderator.id, by_name=by, via="discord",
+        )
+        log_admin_action(
+            moderator.id, by, f"discord_{action}",
+            target_id=target_id, target_name=target_name, details=reason,
+        )
+    except Exception as e:
+        logger.error(f"Shadow ban done but not logged: {e}", exc_info=True)
+    logger.info("Moderation: %s %s %s", by, action, target_id)
+    return True, done
+
+
+class ShadowBanModal(discord.ui.Modal):
+    """Shadow ban form: a reason only mods see, then Submit (the confirm step)."""
+
+    def __init__(self, *, target_id, target_name, source_kind, source_ref):
+        super().__init__(title=f"Shadow ban {target_name}"[:45], timeout=600)
+        self.target_id = int(target_id)
+        self.target_name = target_name
+        self.source_kind = source_kind
+        self.source_ref = source_ref
+        self.reason = discord.ui.TextInput(
+            label="Reason (only mods see this)",
+            style=discord.TextStyle.paragraph,
+            placeholder="They can still queue but are never paired, and they are not told. Lasts until lifted.",
+            required=True,
+            min_length=3,
+            max_length=1000,
+        )
+        self.add_item(self.reason)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not can_use_mod_buttons(interaction.client, interaction):
+            await interaction.response.send_message("Only admins and moderators can do this.", ephemeral=True)
+            return
+        reason = self.reason.value.strip()
+        ok, message = apply_shadow_ban(
+            target_id=self.target_id, target_name=self.target_name, moderator=interaction.user,
+            reason=reason, source_kind=self.source_kind, source_ref=self.source_ref,
+        )
+        text = message if ok else f"Not done: {message}"
+        if ok:
+            text += f"\nReason: {reason[:1500]}"
+        await interaction.response.send_message(text)
+
+
+class LiftShadowBanView(discord.ui.View):
+    """Shown (only to the presser) when the player is already shadow banned."""
+
+    def __init__(self, *, target_id, target_name, source_kind, source_ref):
+        super().__init__(timeout=300)
+        self.target_id = int(target_id)
+        self.target_name = target_name
+        self.source_kind = source_kind
+        self.source_ref = source_ref
+
+    @discord.ui.button(label="Lift shadow ban", style=discord.ButtonStyle.primary)
+    async def lift(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not can_use_mod_buttons(interaction.client, interaction):
+            await interaction.response.send_message("Only admins and moderators can do this.", ephemeral=True)
+            return
+        ok, message = apply_shadow_ban(
+            target_id=self.target_id, target_name=self.target_name, moderator=interaction.user,
+            reason=None, source_kind=self.source_kind, source_ref=self.source_ref, lift=True,
+        )
+        button.disabled = True
+        await interaction.response.edit_message(content=message if ok else f"Not done: {message}", view=self)
+
+
 # ── buttons on the alert ─────────────────────────────────────────────
 
 
-BUTTON_LABELS = {"timeout": "Mute", "ban": "Ban", "pblock": "Timeout"}
+BUTTON_LABELS = {"timeout": "Mute", "ban": "Ban", "pblock": "Timeout", "shadow": "Shadow ban"}
 
 
 class PersistentModerationButton(
     discord.ui.DynamicItem[discord.ui.Button],
-    template=r"mod:(?P<action>timeout|ban|pblock):(?P<target>\d+):(?P<kind>block|report|player):(?P<ref>[\w-]*)",
+    template=r"mod:(?P<action>timeout|ban|pblock|shadow):(?P<target>\d+):(?P<kind>block|report|player):(?P<ref>[\w-]*)",
 ):
     """Timeout / Ban button on a block or report DM.
 
@@ -500,6 +602,23 @@ class PersistentModerationButton(
             await interaction.response.send_message(
                 "Only admins and moderators can use these buttons.", ephemeral=True
             )
+            return
+        if self.action == "shadow":
+            target_name = await resolve_name(interaction.client, self.target_id)
+            if is_shadow_banned(self.target_id):
+                await interaction.response.send_message(
+                    f"**{target_name}** is already shadow banned (never paired, not told).",
+                    view=LiftShadowBanView(
+                        target_id=self.target_id, target_name=target_name,
+                        source_kind=self.kind, source_ref=self.ref,
+                    ),
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.send_modal(ShadowBanModal(
+                target_id=self.target_id, target_name=target_name,
+                source_kind=self.kind, source_ref=self.ref,
+            ))
             return
         if self.action == "pblock":
             if interaction.client.get_cog("PairingBanCog") is None:
@@ -1000,6 +1119,7 @@ def moderation_view(target_id, kind: str, ref) -> discord.ui.View:
         view.add_item(PersistentModerationButton("timeout", int(target_id), kind, str(ref or "")))
         view.add_item(PersistentModerationButton("ban", int(target_id), kind, str(ref or "")))
         view.add_item(PersistentModerationButton("pblock", int(target_id), kind, str(ref or "")))
+        view.add_item(PersistentModerationButton("shadow", int(target_id), kind, str(ref or "")))
         view.add_item(PersistentGroupChatButton(int(target_id), kind, str(ref or "")))
     if len(f"{NOTE_PREFIX}{target_id}") <= 100:
         view.add_item(PersistentNoteButton(target_id))

@@ -64,3 +64,56 @@ def test_card_picks_public_counts_only(client, match_db, images):
     assert body["least_favorite_players"] == 1 and body["least_favorite_others"] == 1
     text = str(body)
     assert "111" not in text and "Player" not in text and "hello" not in text and "Abundance" not in text
+
+
+# ── Logged-in player's own spot ─────────────────────────────────────
+
+from routes.api.fun_stats import _with_viewer
+
+
+def _game(w, l, ts, minutes=20):
+    return {
+        "winner_id": w, "losser_id": l, "timestamp": ts,
+        "winner_display_name": f"P{w}", "losser_display_name": f"P{l}",
+        "json_deck_data_winner": _deck("Seer"), "json_deck_data_loser": _deck("Sparkmage"),
+        "match_time": minutes, "winner_elo_change": 10, "loser_elo_change": -10,
+        "winner_lifetime_elo_change": None, "loser_lifetime_elo_change": None,
+    }
+
+
+def _games():
+    rows = []
+    # Player 1 wins 12 in a row over 12 days, player 2 wins 3 in a row
+    for i in range(12):
+        rows.append(_game(1, 9, f"2026-11-{i + 1:02d}T10:00:00"))
+    for i in range(3):
+        rows.append(_game(2, 9, f"2026-11-{i + 1:02d}T11:00:00", 30))
+    rows.append(_game(9, 2, "2026-11-05T12:00:00"))
+    return rows
+
+
+def test_no_viewer_has_no_me_and_no_ids():
+    stats = _with_viewer(_games(), None)
+    assert "me" not in stats
+    assert "_pid" not in str(stats)
+    assert stats["win_streaks"]["best"][0]["name"] == "P1"
+
+
+def test_viewer_gets_own_rank_even_outside_top():
+    stats = _with_viewer(_games(), "2")
+    me = stats["me"]
+    assert me["win_streak_best"]["rank"] == 2 and me["win_streak_best"]["best_streak"] == 3
+    assert me["most_active"]["rank"] == 3 and me["most_active"]["games"] == 4
+    assert me["rival"] == {"opponent_name": "P9", "encounters": 4, "wins": 3, "losses": 1}
+    assert me["match_duration"]["average_minutes"] == 27.5
+    assert me["win_streak_active"] is None
+    assert "_pid" not in str(stats)
+
+
+def test_logged_in_response_not_cacheable(client, match_db):
+    with client.session_transaction() as sess:
+        sess["user_id"] = "111"
+    r = client.get("/api/fun-stats?event=all")
+    assert r.status_code == 200
+    assert "no-store" in r.headers.get("Cache-Control", "")
+    assert "me" in r.get_json()["stats"]

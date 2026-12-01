@@ -38,8 +38,10 @@ lists badges saved before this rule that miss it, for an admin to review.
 import datetime
 import json
 import logging
+import re
 import sqlite3
 import threading
+import uuid
 
 import webapp_config
 from repositories.events import EventRepository
@@ -359,6 +361,7 @@ def _badge(row) -> dict:
         "user_id": row["user_id"],
         "awarded_at": row["awarded_at"],
         "winning_record": winning_record(row["wins"], row["losses"]),
+        "manual": str(row["folder"] or "").startswith("manual-foil-"),
     }
 
 
@@ -415,3 +418,132 @@ def failing_awards() -> list[dict]:
         }
         out.append(badge)
     return out
+
+
+# -- Rainbow foils given by hand --------------------------------------------
+# Stored in the same table so profiles and the bot's Rainbow Foil Discord
+# roles treat them like any other badge. Their folder starts with MANUAL_PREFIX,
+# which no Top 8 event folder does, so awarding or undoing an event never
+# touches them. They skip the winning record rule: the admin made the call.
+
+MANUAL_PREFIX = "manual-foil-"
+
+# Fallback avatar names when the card catalog has not synced (same list as
+# discord-bot/utils/avatars.py).
+KNOWN_AVATARS = (
+    "Animist", "Archimago", "Avatar of Air", "Avatar of Earth", "Avatar of Fire",
+    "Avatar of Water", "Battlemage", "Bladedancer", "Corruptor", "Deathspeaker",
+    "Dragonlord", "Druid", "Duplicator", "Elementalist", "Enchantress",
+    "Flamecaller", "Geomancer", "Harbinger", "Imposter", "Interrogator",
+    "Ironclad", "Magician", "Necromancer", "Pathfinder", "Persecutor",
+    "Realm-Eater", "Savior", "Seer", "Sorcerer", "Sparkmage", "Spellslinger",
+    "Templar", "Waveshaper", "Witch",
+)
+
+
+def _avatar_key(name) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(name or "").casefold())
+
+
+def avatar_names() -> list[str]:
+    """Every avatar an admin can pick: card catalog, the known list, and avatars already awarded."""
+    names = {}
+    try:
+        conn = sqlite3.connect(str(webapp_config.ELO_DB_PATH))
+        try:
+            rows = conn.execute(
+                "SELECT name FROM card_catalog WHERE card_type = 'Avatar' COLLATE NOCASE"
+            ).fetchall()
+        finally:
+            conn.close()
+        for (name,) in rows:
+            if name:
+                names.setdefault(_avatar_key(name), name)
+    except sqlite3.Error:
+        pass
+    for name in KNOWN_AVATARS:
+        names.setdefault(_avatar_key(name), name)
+    conn = _conn()
+    try:
+        for (name,) in conn.execute("SELECT DISTINCT avatar FROM event_avatar_badges"):
+            if name:
+                names.setdefault(_avatar_key(name), name)
+    finally:
+        conn.close()
+    return sorted(names.values())
+
+
+def is_manual(folder) -> bool:
+    return str(folder or "").startswith(MANUAL_PREFIX)
+
+
+def add_manual(user_id, avatar: str, event_name: str, event_date: str | None, admin: str) -> dict:
+    """Give one rainbow foil by hand. Raises ValueError on a bad avatar or missing fields."""
+    user_id = pf.bare_id(user_id)
+    event_name = (event_name or "").strip()
+    if not user_id:
+        raise ValueError("Pick a Summit player")
+    if not event_name:
+        raise ValueError("Give the event (or what the foil is for)")
+    spelled = {_avatar_key(n): n for n in avatar_names()}.get(_avatar_key(avatar))
+    if not spelled:
+        raise ValueError("Pick an avatar from the list")
+    event_date = (event_date or "").strip() or None
+    if event_date:
+        try:
+            datetime.date.fromisoformat(event_date)
+        except ValueError:
+            raise ValueError("Date must look like 2026-11-15")
+    folder = f"{MANUAL_PREFIX}{uuid.uuid4().hex[:12]}"
+    with _lock:
+        conn = _conn()
+        try:
+            conn.execute(
+                """INSERT INTO event_avatar_badges (folder, avatar, user_id, event_name, event_date,
+                       awarded_by, awarded_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (folder, spelled, user_id, event_name[:120], event_date, admin, _now()),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM event_avatar_badges WHERE folder = ?", (folder,)).fetchone()
+        finally:
+            conn.close()
+    return _manual_row(row, pf._summit_players())
+
+
+def _manual_row(row, players) -> dict:
+    badge = _badge(row)
+    player = players.get(pf.bare_id(row["user_id"]))
+    badge["manual"] = True
+    badge["awarded_by"] = row["awarded_by"]
+    badge["player"] = {
+        "user_id": pf.bare_id(row["user_id"]),
+        "name": player["name"] if player else f"Player {row['user_id']}",
+    }
+    return badge
+
+
+def list_manual() -> list[dict]:
+    conn = _conn()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM event_avatar_badges WHERE folder LIKE ? ORDER BY awarded_at DESC",
+            (MANUAL_PREFIX + "%",),
+        ).fetchall()
+    finally:
+        conn.close()
+    players = pf._summit_players()
+    return [_manual_row(r, players) for r in rows]
+
+
+def delete_manual(folder: str) -> bool:
+    """Take back one hand-given foil. Never touches an event's badges."""
+    if not is_manual(folder):
+        return False
+    with _lock:
+        conn = _conn()
+        try:
+            cur = conn.execute("DELETE FROM event_avatar_badges WHERE folder = ?", (folder,))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()

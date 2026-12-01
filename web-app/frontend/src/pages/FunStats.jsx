@@ -3,6 +3,7 @@ import { get } from '@/api/client'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import { isNum } from '@/utils/provisional'
+import CardPickList from '@/components/stats/CardPickList'
 
 function StatCard({ title, children }) {
   return (
@@ -248,6 +249,85 @@ function IronmanStreak({ data }) {
   )
 }
 
+function fmtDate(d, withYear = true) {
+  if (!d) return ''
+  const dt = new Date(`${d}T12:00:00`)
+  const opts = withYear ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' }
+  return isNaN(dt) ? d : dt.toLocaleDateString(undefined, opts)
+}
+
+function SnapTile({ label, value, sub }) {
+  return (
+    <div className="bg-bg-raised border border-border rounded-lg px-3 py-3 min-w-0">
+      <div className="text-xs text-text-muted">{label}</div>
+      <div className="text-xl font-semibold text-text-primary truncate">{value ?? '-'}</div>
+      {sub && <div className="text-xs text-text-muted truncate">{sub}</div>}
+    </div>
+  )
+}
+
+/** Headline numbers for the season/event picked in the filter. */
+function SeasonSnapshot({ data, label }) {
+  if (!data) return null
+  const gf = data.going_first || {}
+  return (
+    <div className="lg:col-span-2">
+      <StatCard title={<>Season Snapshot <span className="text-xs text-text-muted font-normal">{label}</span></>}>
+        {gf.win_rate != null && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
+            <div className="text-center sm:text-left sm:pr-6 sm:border-r border-border">
+              <div className="text-3xl font-display text-secondary">{gf.win_rate}%</div>
+              <div className="text-xs text-text-muted">Going first win rate</div>
+            </div>
+            <div className="flex-1">
+              <div className="h-2.5 rounded-full bg-white/5 overflow-hidden relative">
+                <div className="h-full bg-secondary/70 rounded-full" style={{ width: `${gf.win_rate}%` }} />
+                <div className="absolute inset-y-0 left-1/2 w-px bg-text-muted/60" />
+              </div>
+              <div className="mt-1 text-xs text-text-muted">
+                Player going first won {gf.wins.toLocaleString()} of {gf.games.toLocaleString()} games with turn order recorded. 50% would be perfectly even.
+              </div>
+            </div>
+          </div>
+        )}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <SnapTile label="Games" value={data.games?.toLocaleString()} sub={data.first_date ? `${fmtDate(data.first_date, false)} - ${fmtDate(data.last_date)}` : null} />
+          <SnapTile label="Players" value={data.players?.toLocaleString()} />
+          <SnapTile label="Games per day" value={data.games_per_day} />
+          <SnapTile label="Most played Avatar" value={data.top_avatar?.name} sub={data.top_avatar ? `${data.top_avatar.games.toLocaleString()} decks` : null} />
+          <SnapTile label="Mirror matches" value={data.mirror_rate != null ? `${data.mirror_rate}%` : null} sub="Same Avatar both sides" />
+          <SnapTile label="Busiest day" value={data.busiest_day ? fmtDate(data.busiest_day.date) : null} sub={data.busiest_day ? `${data.busiest_day.games} games` : null} />
+        </div>
+      </StatCard>
+    </div>
+  )
+}
+
+/** Public Favorite / Least Favorite card picks from profile showcases. Counts only. */
+function CardPicks() {
+  const [data, setData] = useState(null)
+  useEffect(() => {
+    get('/api/fun-stats/card-picks').then(setData).catch(() => {})
+  }, [])
+  if (!data || (!data.favorite_players && !data.least_favorite_players)) return null
+  return (
+    <section className="space-y-3">
+      <div className="text-center">
+        <h2 className="text-xl font-display text-secondary">Favorite &amp; Least Favorite Cards</h2>
+        <p className="text-xs text-text-muted mt-1">
+          From the cards players pick in their profile showcase. Counts only, never who picked what. All time.
+        </p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <CardPickList title="Favorite" rows={data.favorite || []} players={data.favorite_players || 0}
+          others={data.favorite_others || 0} accent="text-secondary" emptyText="No card picked by more than one player yet." />
+        <CardPickList title="Least Favorite" rows={data.least_favorite || []} players={data.least_favorite_players || 0}
+          others={data.least_favorite_others || 0} accent="text-red-300" emptyText="No card picked by more than one player yet." />
+      </div>
+    </section>
+  )
+}
+
 export default function FunStats() {
   usePageTitle('Fun Stats')
   const [stats, setStats] = useState(null)
@@ -264,7 +344,8 @@ export default function FunStats() {
   useEffect(() => {
     setLoading(true)
     const params = new URLSearchParams()
-    if (eventFilter) params.set('event', eventFilter)
+    // Blank = the "Current" option, so ask for the running season
+    params.set('event', eventFilter || 'current')
     if (sourceFilter) params.set('source', sourceFilter)
     const qs = params.toString()
     get(`/api/fun-stats${qs ? '?' + qs : ''}`)
@@ -272,6 +353,12 @@ export default function FunStats() {
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false))
   }, [eventFilter, sourceFilter])
+
+  const eventLabel = !eventFilter
+    ? 'Current season'
+    : eventFilter === 'all'
+    ? 'All time'
+    : (filters?.events?.find((ev) => String(ev.event_id) === String(eventFilter))?.event_name || '')
 
   return (
     <div className="space-y-6">
@@ -319,6 +406,7 @@ export default function FunStats() {
 
       {stats && !loading && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <SeasonSnapshot data={stats.season_snapshot} label={eventLabel} />
           <WinStreaks data={stats.win_streaks} />
           <MostActive data={stats.most_active} />
           <MatchDuration data={stats.match_duration} />
@@ -329,6 +417,8 @@ export default function FunStats() {
           <IronmanStreak data={stats.ironman_streak} />
         </div>
       )}
+
+      <CardPicks />
     </div>
   )
 }

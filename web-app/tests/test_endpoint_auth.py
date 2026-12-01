@@ -232,6 +232,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Fun stats (public read-only) --
     "api.fun_stats.get_fun_stats_filters",
     "api.fun_stats.get_fun_stats",
+    "api.fun_stats.get_fun_stats_card_picks",
 
     # -- Community / misc (public read-only) --
     "api.misc.community",

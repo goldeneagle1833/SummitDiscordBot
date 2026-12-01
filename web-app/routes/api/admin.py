@@ -1888,26 +1888,14 @@ def favorite_card_picks():
     Counts only, never who picked what. Images are looked up fresh in case
     card art changed on the server.
     """
-    from collections import Counter
-    from utils.card_images import resolve_card_image
+    from services.card_picks import pick_counts, ranked_rows
 
-    counts = {"favorite_card": Counter(), "least_favorite_card": Counter()}
-    for showcase in UserProfileRepository().all_showcases():
-        for field, counter in counts.items():
-            card = showcase.get(field)
-            if isinstance(card, dict) and card.get("name"):
-                counter[card["name"]] += 1
-
-    def rows(counter):
-        return [
-            {"name": name, "count": n, "image": resolve_card_image(name)}
-            for name, n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0].lower()))
-        ]
+    counts = pick_counts()
 
     return jsonify({
         "success": True,
-        "favorite": rows(counts["favorite_card"]),
-        "least_favorite": rows(counts["least_favorite_card"]),
+        "favorite": ranked_rows(counts["favorite_card"]),
+        "least_favorite": ranked_rows(counts["least_favorite_card"]),
         "favorite_players": sum(counts["favorite_card"].values()),
         "least_favorite_players": sum(counts["least_favorite_card"].values()),
     })

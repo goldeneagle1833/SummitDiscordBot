@@ -114,6 +114,17 @@ def rd_at(entry: Rating, at: str) -> float:
     return min(grown, START_RD)
 
 
+def manual_set(entry: Rating, rating, at: str) -> Rating:
+    """``entry`` after an admin sets its rating to ``rating`` at ``at``.
+
+    Only the number moves: the entry keeps the uncertainty it had at that
+    moment (``rd_at``) and its volatility, so its next game swings by the
+    usual amount for its game count. An entry with no games yet keeps the
+    start uncertainty. Inactivity decay counts again from ``at``.
+    """
+    return Rating(float(rating), rd_at(entry, at), entry.vol, at)
+
+
 def decay_owed(entry: Rating, games, until: str | None) -> float:
     """Inactivity points the entry owes at ``until``, counted from its last game.
 
@@ -598,7 +609,7 @@ def _avatar_games(elo_conn, event_id, user_id, avatar) -> int:
 
 
 def add_adjustment(elo_conn, event, user_id, name, rating, avatar=None, at=None) -> None:
-    """An admin spot reset: set an entry's rating, uncertainty back to the start value.
+    """An admin spot reset: set an entry's rating, keeping its uncertainty (``manual_set``).
 
     Stored so a later season rebuild applies it again at the same point.
     Does not commit.
@@ -609,7 +620,10 @@ def add_adjustment(elo_conn, event, user_id, name, rating, avatar=None, at=None)
         "VALUES (?, ?, ?, ?, ?)",
         (event["event_id"], user_id, avatar, float(rating), at),
     )
-    entry = Rating(float(rating), START_RD, START_VOL, at)
+    if avatar:
+        entry = manual_set(load_avatar(elo_conn, event["event_id"], user_id, avatar), rating, at)
+    else:
+        entry = manual_set(load_player(elo_conn, user_id), rating, at)
     if avatar:
         _save_avatar(elo_conn, event["event_id"], user_id, name, avatar, entry, games_delta=0)
     else:
@@ -822,11 +836,11 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
     for at, _, _, kind, item in timeline:
         if kind == "adj":
             user_id, avatar, rating, created_at = item
-            fresh = Rating(float(rating), START_RD, START_VOL, created_at)
             if avatar:
-                avatars[(user_id, avatar)] = fresh
+                key = (user_id, avatar)
+                avatars[key] = manual_set(avatars.get(key, Rating()), rating, created_at)
             else:
-                players[user_id] = fresh
+                players[user_id] = manual_set(players.get(user_id, Rating()), rating, created_at)
             continue
         m = item
         w, l = m["winner_id"], m["losser_id"]
@@ -1158,14 +1172,18 @@ def apply_lifetime_avatar_match(elo_conn, winner_id, winner_name, winner_avatar,
 
 
 def add_lifetime_adjustment(elo_conn, user_id, name, rating, at=None) -> None:
-    """An admin reset of a Glicko-2 lifetime rating, kept so rebuilds apply it again."""
+    """An admin reset of a Glicko-2 lifetime rating, kept so rebuilds apply it again.
+
+    Keeps the player's uncertainty (``manual_set``).
+    """
     at = at or datetime.datetime.now().isoformat()
     ensure_lifetime_schema(elo_conn)
     elo_conn.execute(
         "INSERT INTO lifetime_rating_adjustments (user_id, rating, created_at) VALUES (?, ?, ?)",
         (user_id, float(rating), at),
     )
-    _save_lifetime(elo_conn, user_id, name, Rating(float(rating), START_RD, START_VOL, at), games_delta=0)
+    _save_lifetime(elo_conn, user_id, name, manual_set(load_lifetime(elo_conn, user_id), rating, at),
+                   games_delta=0)
 
 
 def lifetime_matches(match_conn) -> list[dict]:
@@ -1216,7 +1234,7 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
     for _, _, _, kind, item in timeline:
         if kind == "adj":
             user_id, rating, created_at = item
-            players[user_id] = Rating(float(rating), START_RD, START_VOL, created_at)
+            players[user_id] = manual_set(players.get(user_id, Rating()), rating, created_at)
             continue
         m = item
         w, l = m["winner_id"], m["losser_id"]

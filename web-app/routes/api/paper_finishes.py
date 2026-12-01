@@ -411,11 +411,13 @@ def link_sorcery_account():
         return jsonify({"success": False, "error": "Log in to link your Sorcery TCG account"}), 401
     name = _body().get("name")
     try:
-        link = sorcery_accounts.claim(me, name, set_by=str(session.get("username") or me))
+        link = sorcery_accounts.claim(
+            me, name, set_by=str(session.get("username") or me), player_name=session.get("username"),
+        )
     except sorcery_accounts.LinkError as e:
         status = 409 if e.code == "taken" else 400
         return jsonify({"success": False, "error": str(e), "code": e.code}), status
-    logger.info("Player %s linked Sorcery TCG name %r", me, link["sorcery_name"])
+    logger.info("Player %s asked to link Sorcery TCG name %r", me, link["sorcery_name"])
     return jsonify({"success": True, **link}), 200
 
 
@@ -451,11 +453,28 @@ def get_player_paper_events(player_id):
         return jsonify({"success": True, "events": []}), 200
 
 
-@paper_finishes_bp.route("/admin/sorcery-accounts/<name_key>", methods=["DELETE"])
+@paper_finishes_bp.route("/admin/sorcery-accounts/review", methods=["POST"])
 @require_admin
-def admin_unlink_sorcery_account(name_key):
-    row = sorcery_accounts.admin_unlink(name_key)
+def review_sorcery_account():
+    """Approve or turn down a player's Sorcery TCG name.
+
+    {"name_key", "user_id", "action": "approve" | "reject", "note"?}.
+    Rejecting an approved name takes it back off the player.
+    """
+    data = _body()
+    name_key = str(data.get("name_key") or "")
+    user_id = paper_finishes.bare_id(data.get("user_id"))
+    action = data.get("action")
+    note = (data.get("note") or "").strip()[:500]
+    by = str(_admin()[1])
+    if action == "approve":
+        row = sorcery_accounts.approve(name_key, user_id, reviewed_by=by)
+    elif action == "reject":
+        row = sorcery_accounts.reject(name_key, user_id, note=note, reviewed_by=by)
+    else:
+        return jsonify({"success": False, "error": "action must be approve or reject"}), 400
     if not row:
-        return jsonify({"success": False, "error": "No such linked name"}), 404
-    _log("sorcery_account_unlinked", target_id=row["user_id"], target_name=row["sorcery_name"])
-    return jsonify({"success": True}), 200
+        return jsonify({"success": False, "error": "No such request"}), 404
+    _log(f"sorcery_account_{row['status']}", target_id=row["user_id"], target_name=row["sorcery_name"],
+         details=note or None)
+    return jsonify({"success": True, "status": row["status"]}), 200

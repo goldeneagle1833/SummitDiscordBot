@@ -59,6 +59,6 @@ export const getEventLinkStatus = (folder) =>
 // The paper events a player played, newest first
 export const getPlayerPaperEvents = (playerId) =>
   get(`/api/player/${encodeURIComponent(playerId)}/paper-events`)
-// Admin: free a name a player linked
-export const adminUnlinkSorceryName = (nameKey) =>
-  del(`/api/admin/sorcery-accounts/${encodeURIComponent(nameKey)}`)
+// Admin: approve or turn down a player's name ({ action: 'approve' | 'reject', note })
+export const reviewSorceryName = (nameKey, userId, action, note = '') =>
+  post('/api/admin/sorcery-accounts/review', { name_key: nameKey, user_id: userId, action, note })

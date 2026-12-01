@@ -23,13 +23,13 @@ describe('SorceryAccountModal', () => {
     api.previewSorceryName.mockResolvedValue({ events: [] })
   })
 
-  it('links a typed name and reports what it found', async () => {
+  it('sends a typed name for admin approval', async () => {
     const onChanged = vi.fn()
-    api.linkSorceryName.mockResolvedValue({ sorcery_name: 'PeterTheGreat', events: [{ folder: 'a' }, { folder: 'b' }] })
+    api.linkSorceryName.mockResolvedValue({ sorcery_name: 'PeterTheGreat', status: 'pending', conflict: false, events: [{ folder: 'a' }] })
     open({ onChanged })
     fireEvent.change(await screen.findByLabelText('Sorcery TCG name'), { target: { value: 'PeterTheGreat' } })
     fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    expect(await screen.findByText(/2 events added to your profile/)).toBeTruthy()
+    expect(await screen.findByText(/Sent "PeterTheGreat" to an admin for approval/)).toBeTruthy()
     expect(api.linkSorceryName).toHaveBeenCalledWith('PeterTheGreat')
     expect(onChanged).toHaveBeenCalled()
   })
@@ -61,11 +61,31 @@ describe('SorceryAccountModal', () => {
 
   it('stops offering new names at the limit', async () => {
     api.getMySorceryAccount.mockResolvedValue({
-      links: [1, 2, 3].map((i) => ({ name_key: `n${i}`, sorcery_name: `Name ${i}`, events: i })),
+      links: ['approved', 'pending', 'pending'].map((status, i) => ({ name_key: `n${i}`, sorcery_name: `Name ${i}`, status, events: i })),
       max_names: 3,
     })
     open()
     expect(await screen.findByText(/the most allowed/)).toBeTruthy()
     expect(screen.queryByLabelText('Sorcery TCG name')).toBeNull()
+  })
+
+  it('shows waiting, approved and turned-down names, and warns about a taken name', async () => {
+    api.getMySorceryAccount.mockResolvedValue({
+      links: [
+        { name_key: 'a', sorcery_name: 'Alpha', status: 'approved', events: 2 },
+        { name_key: 'b', sorcery_name: 'Beta', status: 'pending', events: 1 },
+        { name_key: 'c', sorcery_name: 'Gamma', status: 'rejected', note: 'Not you', events: 0 },
+      ],
+      max_names: 3,
+    })
+    api.linkSorceryName.mockResolvedValue({ sorcery_name: 'Delta', status: 'pending', conflict: true, events: [] })
+    open()
+    expect(await screen.findByText(/Linked · 2 events/)).toBeTruthy()
+    expect(screen.getByText(/Waiting for admin approval/)).toBeTruthy()
+    expect(screen.getByText('Not approved: Not you')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Withdraw' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Sorcery TCG name'), { target: { value: 'Delta' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    expect(await screen.findByText(/already tied to another Summit profile/)).toBeTruthy()
   })
 })

@@ -7,20 +7,24 @@ results at every event on the Top 8 page, and every badges-only event,
 count as theirs: the ones already imported and the ones still to come.
 Nothing is copied; results are matched when read (services/paper_finishes).
 
-The name is typed, not proven, so:
-- One name belongs to one player. The first player to link it keeps it; a
-  second player who tries is told it is taken and to ask a moderator, who
-  can remove the link from Admin > Paper Tournament Badges > Linked accounts.
-- A name an admin already linked to someone else, or marked "not this
-  player" for this player, cannot be linked.
-- An admin's own calls still come first (a result given to a player, a
-  name linked by an admin), and an organiser who posted several decks in
-  one top cut does not get them all by linking their name.
+The name is typed, not proven, so every link waits for an admin:
+- A request is "pending" until an admin approves or rejects it (Admin >
+  Paper Tournament Badges > Linked accounts). Admins get a Discord DM for
+  each one, and only approved names match results.
+- When the name is already tied to another Summit player (another player
+  linked or asked for it, an admin linked it to someone, or their results
+  already match someone by name), the request is flagged with a warning
+  and the DM says so. Approving it gives the name to the new player; the
+  other player's link is turned down.
+- A name an admin marked "not this player" for this player cannot be asked
+  for. An admin's own calls still come first (a result given to a player),
+  and an organiser who posted several decks in one top cut does not get
+  them all by linking their name.
 
 Names compare ignoring case, accents, spaces and punctuation (paper_finishes
 .name_key), so "Peter The-Great" and "peterthegreat" are the same name. A
-player can link up to MAX_NAMES names, for an account that was renamed, and
-unlinking frees the name at once.
+player can have up to MAX_NAMES names (approved or waiting), for an account
+that was renamed, and unlinking frees the name at once.
 """
 
 import logging
@@ -218,7 +222,7 @@ def player_events(user_id) -> list[dict]:
 
 
 def my_links(user_id) -> list[dict]:
-    """The names this player linked, each with how many events it found."""
+    """This player's names: approved, waiting for an admin, or turned down."""
     user_id = pf.bare_id(user_id)
     out = []
     for row in PaperLinkRepository().get_account_links():
@@ -227,14 +231,65 @@ def my_links(user_id) -> list[dict]:
         out.append({
             "name_key": row["name_key"],
             "sorcery_name": row["sorcery_name"],
+            "status": row["status"],
+            "note": row["note"],
             "set_at": row["set_at"],
             "events": len(preview(row["sorcery_name"])),
         })
     return out
 
 
-def claim(user_id, name: str, set_by: str | None = None) -> dict:
-    """Link a Sorcery TCG name to this player. Raises LinkError when it can't."""
+def conflicts(name_key: str, user_id) -> list[dict]:
+    """Other Summit players this name is already tied to, and how.
+
+    how: "linked" (approved for them), "requested" (they asked too),
+    "admin" (an admin linked the name to them), "results" (event results
+    under this name already match them by name).
+    """
+    user_id = pf.bare_id(user_id)
+    found = {}
+
+    def add(other, how):
+        other = pf.bare_id(other)
+        if other and other != user_id:
+            found.setdefault(other, set()).add(how)
+
+    for row in PaperLinkRepository().get_account_links():
+        if row["name_key"] == name_key and row["status"] != "rejected":
+            add(row["user_id"], "linked" if row["status"] == "approved" else "requested")
+    for link in PaperLinkRepository().get_name_links():
+        if link["name_key"] == name_key and link["status"] == "linked":
+            add(link["user_id"], "admin")
+    resolve = _matcher()
+    for row in all_field_rows():
+        if name_key in (pf.name_key(n) for n in row["names"]):
+            match = resolve(row)
+            if match.get("user_id") and match["status"] in pf.EARNS_BADGE:
+                add(match["user_id"], "results")
+    players = pf._summit_players()
+    order = ("linked", "admin", "results", "requested")
+    return [
+        {"user_id": other,
+         "name": (players.get(other) or {}).get("name") or f"Player {other}",
+         "how": sorted(hows, key=order.index)}
+        for other, hows in found.items()
+    ]
+
+
+HOW_TEXT = {
+    "linked": "already has this name linked",
+    "admin": "was linked to this name by an admin",
+    "results": "already gets these results by name",
+    "requested": "has also asked for this name",
+}
+
+
+def warning_text(found: list[dict]) -> str:
+    return "; ".join(f"{c['name']} {' and '.join(HOW_TEXT[h] for h in c['how'])}" for c in found)
+
+
+def claim(user_id, name: str, set_by: str | None = None, player_name: str | None = None) -> dict:
+    """Ask to link a Sorcery TCG name to this player. Raises LinkError when it can't."""
     user_id = pf.bare_id(user_id)
     name = " ".join(str(name or "").split())
     key = pf.name_key(name)
@@ -244,40 +299,29 @@ def claim(user_id, name: str, set_by: str | None = None) -> dict:
         raise LinkError("too_long", "That name is too long.")
 
     repo = PaperLinkRepository()
-    existing = repo.get_account_link(key)
-    if existing and pf.bare_id(existing["user_id"]) != user_id:
-        raise LinkError(
-            "taken",
-            f'"{existing["sorcery_name"]}" is already linked to another Summit player. '
-            "If it is your account, send us feedback and a moderator will sort it out.",
-        )
+    existing = repo.get_account_link(key, user_id)
+    if existing and existing["status"] in ("approved", "pending"):
+        return {"name_key": key, "sorcery_name": existing["sorcery_name"], "status": existing["status"],
+                "conflict": False, "events": preview(existing["sorcery_name"])}
     for link in repo.get_name_links():
-        if link["name_key"] != key:
-            continue
-        other = pf.bare_id(link["user_id"])
-        if link["status"] == "linked" and other != user_id:
-            raise LinkError(
-                "taken",
-                f'A moderator linked "{name}" to another Summit player. '
-                "If it is your account, send us feedback and a moderator will sort it out.",
-            )
-        if link["status"] != "linked" and other == user_id:
+        if link["name_key"] == key and link["status"] != "linked" and pf.bare_id(link["user_id"]) == user_id:
             raise LinkError(
                 "rejected",
-                f'A moderator marked "{name}" as not you. Send us feedback if that is a mistake.',
+                f'An admin marked "{name}" as not you. Send us feedback if that is a mistake.',
             )
-    if not existing and len(my_links(user_id)) >= MAX_NAMES:
+    active = [l for l in my_links(user_id) if l["status"] != "rejected"]
+    if not existing and len(active) >= MAX_NAMES:
         raise LinkError("too_many", f"You can link up to {MAX_NAMES} names. Unlink one first.")
 
-    if not repo.add_account_link(key, user_id, name, set_by=set_by):
-        # Someone took it between the check and the write
-        raise LinkError("taken", f'"{name}" is already linked to another Summit player.')
-    pf.reset_cache()
-    _forget_players()
-    return {"name_key": key, "sorcery_name": name, "events": preview(name)}
+    found = conflicts(key, user_id)
+    repo.request_account_link(key, user_id, name, set_by=set_by)
+    _notify_admins(name, player_name or set_by or f"Player {user_id}", user_id, found)
+    return {"name_key": key, "sorcery_name": name, "status": "pending",
+            "conflict": bool(found), "events": preview(name)}
 
 
 def unlink(user_id, name_key: str) -> bool:
+    """A player removes one of their names (or withdraws the request)."""
     removed = PaperLinkRepository().remove_account_link(name_key, pf.bare_id(user_id))
     if removed:
         pf.reset_cache()
@@ -285,14 +329,89 @@ def unlink(user_id, name_key: str) -> bool:
     return removed
 
 
-def admin_unlink(name_key: str) -> dict | None:
+def approve(name_key: str, user_id, reviewed_by: str | None = None) -> dict | None:
     repo = PaperLinkRepository()
-    row = repo.get_account_link(name_key)
-    if row and repo.remove_account_link(name_key):
-        pf.reset_cache()
-        _forget_players()
-        return row
-    return None
+    row = repo.get_account_link(name_key, pf.bare_id(user_id))
+    if not row or not repo.approve_account_link(name_key, row["user_id"], reviewed_by=reviewed_by):
+        return None
+    pf.reset_cache()
+    _forget_players()
+    row = repo.get_account_link(name_key, row["user_id"])
+    _notify_player(row)
+    return row
+
+
+def reject(name_key: str, user_id, note: str | None = None, reviewed_by: str | None = None) -> dict | None:
+    """Turn the request down, or take an approved name back."""
+    repo = PaperLinkRepository()
+    row = repo.get_account_link(name_key, pf.bare_id(user_id))
+    if not row or not repo.reject_account_link(name_key, row["user_id"], note=note, reviewed_by=reviewed_by):
+        return None
+    pf.reset_cache()
+    _forget_players()
+    row = repo.get_account_link(name_key, row["user_id"])
+    _notify_player(row)
+    return row
+
+
+def admin_rows(results: list[dict], who) -> list[dict]:
+    """Every request for the admin page: waiting ones first with their warnings, newest first."""
+    out = []
+    for row in PaperLinkRepository().get_account_links():
+        entry = {**row, "player": who(pf.bare_id(row["user_id"]))}
+        entry["results"] = sum(
+            1 for r in results
+            if r["status"] == "claimed" and r["name_key"] == row["name_key"]
+            and r.get("player") and r["player"]["user_id"] == pf.bare_id(row["user_id"])
+        )
+        entry["events"] = len(preview(row["sorcery_name"]))
+        entry["conflicts"] = conflicts(row["name_key"], row["user_id"]) if row["status"] == "pending" else []
+        out.append(entry)
+    out.reverse()
+    out.sort(key=lambda r: r["status"] != "pending")
+    return out
+
+
+# -- Discord DMs (same queue as the Top 8 submissions) ------------------------
+
+REVIEW_PATH = "/admin/paper-badges?tab=accounts"
+
+
+def _notify_admins(name: str, player_name: str, user_id: str, found: list[dict]):
+    from services import event_submission_notifications as dm
+    recipients = dm.reviewer_ids()
+    if not recipients:
+        return
+    if found:
+        subject = "Warning: Sorcery TCG name already tied to a profile"
+        lines = [
+            f"**{player_name}** asked to link the Sorcery TCG name **{name}** to their Summit profile.",
+            "",
+            f"⚠️ {warning_text(found)}.",
+            "Approving gives the name to the new player and turns the other link down.",
+        ]
+    else:
+        subject = "Sorcery TCG account link waiting for approval"
+        lines = [f"**{player_name}** asked to link the Sorcery TCG name **{name}** to their Summit profile."]
+    events = preview(name)
+    lines += ["", f"Events under this name: {len(events)}"]
+    lines += [f"- {e['event']} ({e['label'] or '#' + str(e['place'])})" for e in events[:5]]
+    for rid in recipients:
+        dm._queue(rid, subject, "\n".join(lines), REVIEW_PATH, "reviewer")
+
+
+def _notify_player(row: dict | None):
+    if not row or not str(row["user_id"]).isdigit():
+        return  # only Discord logins can be DMed
+    from services import event_submission_notifications as dm
+    if row["status"] == "approved":
+        body = (f'Your Sorcery TCG name "{row["sorcery_name"]}" was approved. '
+                "Your results under that name now show on your Summit profile.")
+    else:
+        body = f'Your Sorcery TCG name "{row["sorcery_name"]}" was not linked to your Summit profile.'
+        if row.get("note"):
+            body += "\n\nNote from the Summit:\n> " + row["note"].replace("\n", "\n> ")
+    dm._queue(str(row["user_id"]), "Your Sorcery TCG account link", body, "/me/link-sorcery", "author")
 
 
 # -- event pages --------------------------------------------------------------
@@ -309,6 +428,8 @@ def event_link_status(folder: str, user_id=None) -> dict:
     user_id = pf.bare_id(user_id) if user_id else None
     resolve = _matcher()
     claimed = pf._claims()
+    waiting = {r["name_key"] for r in PaperLinkRepository().get_account_links(status="pending")
+               if user_id and pf.bare_id(r["user_id"]) == user_id}
     names, you = [], None
     for row in rows:
         if not row["names"]:
@@ -329,5 +450,6 @@ def event_link_status(folder: str, user_id=None) -> dict:
             "avatar": row["avatar"],
             "taken": taken and not mine,
             "yours": mine,
+            "waiting": any(k in waiting for k in keys),
         })
     return {"available": True, "names": names, "you": you}

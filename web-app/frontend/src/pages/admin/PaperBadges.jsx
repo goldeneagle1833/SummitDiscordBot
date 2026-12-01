@@ -16,7 +16,7 @@ import {
   importBadgeOnlyEvent,
   updateBadgeOnlyEvent,
   deleteBadgeOnlyEvent,
-  adminUnlinkSorceryName,
+  reviewSorceryName,
 } from '@/api/paperFinishes'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 
@@ -46,7 +46,7 @@ const TABS = [
   { id: 'events', label: 'Events' },
   { id: 'manual', label: 'Added by hand' },
   { id: 'nodecks', label: 'No deck lists' },
-  { id: 'accounts', label: 'Linked accounts' },
+  { id: 'accounts', label: 'Linked accounts' },  // count shown = waiting for approval
 ]
 
 const CUTS = [2, 4, 8, 16, 32, 64, 128]
@@ -466,44 +466,112 @@ function NoDeckEvents({ rows, act, busy }) {
 }
 
 /**
- * Sorcery TCG names players linked to their own profile. The name is typed,
- * not proven, so the first player to link a name keeps it; when someone else
- * says it is theirs, remove the link here and they can link it themselves.
+ * Sorcery TCG names players asked to link to their profile. Every one waits
+ * here for an admin. A warning shows when the name is already tied to
+ * another Summit player; approving gives it to the new player and turns the
+ * other link down.
  */
-function LinkedAccounts({ rows, act, busy }) {
+const HOW = {
+  linked: 'already has this name linked',
+  admin: 'was linked to this name by an admin',
+  results: 'already gets these results by name',
+  requested: 'has also asked for this name',
+}
+
+function AccountRow({ row, act }) {
   const btn = 'px-2.5 py-1 rounded-lg border text-sm'
+  const reject = (verb) => {
+    const note = window.prompt(`${verb} "${row.sorcery_name}" for ${row.player.name}? Add a note for them (optional):`, '')
+    if (note !== null) act(() => reviewSorceryName(row.name_key, row.player.user_id, 'reject', note))
+  }
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-text-muted max-w-3xl">
-        Names players linked as their Sorcery TCG account (profile settings, or "Link this event" on an event page). Each
-        name belongs to the first player who linked it. If someone else says a name is theirs, remove it here so they can
-        link it, or link it to them from the results tabs.
-      </p>
-      <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
-        {rows.length === 0 && <li className="px-4 py-6 text-sm text-text-muted">No linked accounts yet.</li>}
-        {rows.map((row) => (
-          <li key={row.name_key} className="grid grid-cols-1 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] gap-x-4 gap-y-1 px-4 py-3 items-center">
-            <div className="font-semibold text-text-primary break-words">{row.sorcery_name}</div>
-            <Link to={`/player/${row.player.user_id}`} className="text-sm font-semibold text-secondary hover:underline">
-              {row.player.name}
-            </Link>
-            <div className="text-xs text-text-muted">
-              {row.results} top cut result{row.results === 1 ? '' : 's'} · {(row.set_at || '').slice(0, 10)}
-            </div>
-            <div>
-              <button
-                type="button"
-                className={`${btn} border-border hover:border-accent-red`}
-                onClick={() => {
-                  if (window.confirm(`Remove "${row.sorcery_name}" from ${row.player.name}?`)) act(() => adminUnlinkSorceryName(row.name_key))
-                }}
-              >
-                Remove
+    <li className="px-4 py-3 space-y-2">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] gap-x-4 gap-y-1 items-center">
+        <div className="font-semibold text-text-primary break-words">{row.sorcery_name}</div>
+        <Link to={`/player/${row.player.user_id}`} className="text-sm font-semibold text-secondary hover:underline">
+          {row.player.name}
+        </Link>
+        <div className="text-xs text-text-muted">
+          {row.status === 'approved'
+            ? `${row.results} top cut result${row.results === 1 ? '' : 's'} · ${row.events} event${row.events === 1 ? '' : 's'}`
+            : `${row.events} event${row.events === 1 ? '' : 's'} under this name`}
+          {' · '}{(row.set_at || '').slice(0, 10)}
+          {row.status === 'rejected' && row.note && <span className="block">Note: {row.note}</span>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {row.status === 'pending' && (
+            <>
+              <button type="button" className={`${btn} bg-secondary text-black border-secondary font-semibold`} onClick={() => act(() => reviewSorceryName(row.name_key, row.player.user_id, 'approve'))}>
+                Approve
               </button>
-            </div>
-          </li>
-        ))}
-      </ul>
+              <button type="button" className={`${btn} border-border hover:border-accent-red`} onClick={() => reject('Turn down')}>
+                Reject
+              </button>
+            </>
+          )}
+          {row.status === 'approved' && (
+            <button type="button" className={`${btn} border-border hover:border-accent-red`} onClick={() => reject('Remove')}>
+              Remove
+            </button>
+          )}
+          {row.status === 'rejected' && (
+            <button type="button" className={`${btn} border-border hover:border-secondary`} onClick={() => act(() => reviewSorceryName(row.name_key, row.player.user_id, 'approve'))}>
+              Approve after all
+            </button>
+          )}
+        </div>
+      </div>
+      {row.conflicts?.length > 0 && (
+        <div role="alert" className="rounded-lg border-2 border-accent-red bg-accent-red/20 px-3 py-2 text-sm text-text-primary">
+          <strong className="text-accent-red">⚠ Already tied to another profile: </strong>
+          {row.conflicts.map((c, i) => (
+            <span key={c.user_id}>
+              {i > 0 && '; '}
+              <Link to={`/player/${c.user_id}`} className="font-semibold text-secondary hover:underline">{c.name}</Link>{' '}
+              {c.how.map((h) => HOW[h] || h).join(' and ')}
+            </span>
+          ))}
+          . Approving gives the name to {row.player.name} and turns the other link down.
+        </div>
+      )}
+    </li>
+  )
+}
+
+function LinkedAccounts({ rows, act, busy }) {
+  const [showDone, setShowDone] = useState(false)
+  const pending = rows.filter((r) => r.status === 'pending')
+  const approved = rows.filter((r) => r.status === 'approved')
+  const rejected = rows.filter((r) => r.status === 'rejected')
+  const list = (items, empty) => (
+    <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
+      {items.length === 0 && <li className="px-4 py-6 text-sm text-text-muted">{empty}</li>}
+      {items.map((row) => <AccountRow key={`${row.name_key}-${row.user_id}`} row={row} act={act} />)}
+    </ul>
+  )
+  return (
+    <div className="space-y-5">
+      <p className="text-sm text-text-muted max-w-3xl">
+        Players ask to link the name they play under on sorcerytcg.com (profile settings, or "Link this event" on an
+        event page). Nothing counts until you approve it. A red warning means the name is already tied to another
+        Summit player. The player gets a Discord DM either way.
+      </p>
+      <section className="space-y-2">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-text-muted">Waiting for approval ({pending.length})</h2>
+        {list(pending, 'Nothing waiting.')}
+      </section>
+      <section className="space-y-2">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-text-muted">Approved ({approved.length})</h2>
+        {list(approved, 'No approved names yet.')}
+      </section>
+      {rejected.length > 0 && (
+        <section className="space-y-2">
+          <button type="button" onClick={() => setShowDone((v) => !v)} className="text-sm font-bold uppercase tracking-wider text-text-muted hover:text-text-primary">
+            {showDone ? '▾' : '▸'} Turned down ({rejected.length})
+          </button>
+          {showDone && list(rejected, '')}
+        </section>
+      )}
     </div>
   )
 }
@@ -512,7 +580,11 @@ export default function PaperBadges() {
   usePageTitle('Paper Tournament Badges')
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
-  const [tab, setTab] = useState('look')
+  // ?tab=accounts (from the link request DM) opens that tab
+  const [tab, setTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return TABS.some((x) => x.id === t) ? t : 'look'
+  })
   const [busy, setBusy] = useState(false)
   const [playerQuery, setPlayerQuery] = useState('')
   const [eventQuery, setEventQuery] = useState('')
@@ -584,6 +656,7 @@ export default function PaperBadges() {
   if (!data) return <p className="text-text-muted">Loading results...</p>
 
   const given = groups.matched.filter((r) => r.earns_badge).length
+  const waitingLinks = (data.accounts || []).filter((a) => a.status === 'pending').length
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
@@ -650,7 +723,9 @@ export default function PaperBadges() {
             className={`px-4 h-10 rounded-lg text-sm font-semibold border ${tab === t.id ? 'bg-secondary text-black border-secondary' : 'border-border text-text-primary hover:border-secondary'}`}
           >
             {t.label}
-            {((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks' && t.id !== 'accounts') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
+            {t.id === 'accounts' ? (
+              waitingLinks > 0 && <span className="ml-1.5 inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full bg-accent-red text-white text-xs">{waitingLinks}</span>
+            ) : ((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
           </button>
         ))}
       </div>

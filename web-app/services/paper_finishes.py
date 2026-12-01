@@ -17,9 +17,8 @@ How a name becomes a Summit player, first rule that applies wins:
 1. An admin gave this one result to a player (or to nobody).
 2. An admin linked the name to a player.
 3. A player linked the name to their own profile as their Sorcery TCG
-   account ("Link Sorcery TCG account" in the profile settings). The name is
-   typed, not proven, so one name belongs to one player (first claim wins)
-   and an admin can remove it; see services/sorcery_accounts.py.
+   account ("Sorcery TCG account" in the profile settings) and an admin
+   approved it; see services/sorcery_accounts.py.
 4. The name, ignoring case, accents, spaces and punctuation, is exactly one
    Summit player's name: their Discord username, Discord display name, the
    name they chose on the site, or their leaderboard name. Names shorter
@@ -388,8 +387,9 @@ def _decisions():
 
 
 def _claims() -> dict:
-    """{name_key: user_id} for the Sorcery TCG names players linked themselves."""
-    return {row["name_key"]: bare_id(row["user_id"]) for row in PaperLinkRepository().get_account_links()}
+    """{name_key: user_id} for the Sorcery TCG names admins approved for players."""
+    return {row["name_key"]: bare_id(row["user_id"])
+            for row in PaperLinkRepository().get_account_links(status="approved")}
 
 
 def _resolve(result: dict, index: dict, linked: dict, rejected: dict, assignments: dict,
@@ -638,12 +638,8 @@ def admin_review() -> dict:
         for row in PaperLinkRepository().get_manual_finishes()
     ]
     manual.sort(key=lambda m: (m["event_date"] or "", m["manual_id"]), reverse=True)
-    accounts = [
-        {**row, "player": who(bare_id(row["user_id"])),
-         "results": sum(1 for r in rows if r["status"] == "claimed" and r["name_key"] == row["name_key"])}
-        for row in PaperLinkRepository().get_account_links()
-    ]
-    accounts.reverse()  # newest first
+    from services import sorcery_accounts
+    accounts = sorcery_accounts.admin_rows(rows, who)
     return {"events": event_rows, "results": rows, "links": links, "manual": manual,
             "badge_only": badge_only, "accounts": accounts}
 

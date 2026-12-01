@@ -98,8 +98,9 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
     try {
       const res = await linkSorceryName(value)
       setName('')
-      const n = res.events?.length || 0
-      setNotice(`Linked "${res.sorcery_name}". ${n ? `${n} event${n === 1 ? '' : 's'} added to your profile.` : 'New events under this name will show on your profile.'}`)
+      setNotice(res.status === 'approved'
+        ? `"${res.sorcery_name}" is already linked to your profile.`
+        : `Sent "${res.sorcery_name}" to an admin for approval. Your results show on your profile once it is approved.${res.conflict ? ' This name is already tied to another Summit profile, so the admin will take a closer look.' : ''}`)
       await loadLinks()
       if (eventFolder) getEventLinkStatus(eventFolder).then(setEventStatus).catch(() => {})
       onChanged?.()
@@ -111,7 +112,7 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
   }
 
   const unlink = async (row) => {
-    if (!window.confirm(`Unlink "${row.sorcery_name}"? Its event results come off your profile.`)) return
+    if (row.status === 'approved' && !window.confirm(`Unlink "${row.sorcery_name}"? Its event results come off your profile.`)) return
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -126,7 +127,8 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
     }
   }
 
-  const full = links && links.length >= maxNames
+  const waitingHere = Boolean(eventStatus?.names?.some((n) => n.waiting))
+  const full = links && links.filter((l) => l.status !== 'rejected').length >= maxNames
   const eventNames = useMemo(() => {
     const q = filter.trim().toLowerCase()
     const rows = eventStatus?.names || []
@@ -145,7 +147,7 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
           <h3 className="text-lg font-semibold text-text-primary">Sorcery TCG account</h3>
           <p className="text-xs text-text-muted mt-1">
             Link the name you play under on sorcerytcg.com. Your results at events we import under that name, old and new,
-            show on your Summit profile. Each name can belong to one Summit player.
+            show on your Summit profile once an admin approves the link. Each name can belong to one Summit player.
           </p>
         </div>
 
@@ -154,15 +156,27 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
             <p className="text-sm text-text-muted">Loading...</p>
           ) : links.length > 0 && (
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">Linked</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">Your names</div>
               <ul className="space-y-1.5">
                 {links.map((row) => (
                   <li key={row.name_key} className="flex items-center gap-3 p-2.5 rounded-lg border border-border bg-bg-raised">
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold text-text-primary truncate">{row.sorcery_name}</span>
-                      <span className="block text-xs text-text-muted">
-                        {row.events} event{row.events === 1 ? '' : 's'} found
-                      </span>
+                      {row.status === 'approved' && (
+                        <span className="block text-xs text-accent-green">
+                          Linked · {row.events} event{row.events === 1 ? '' : 's'}
+                        </span>
+                      )}
+                      {row.status === 'pending' && (
+                        <span className="block text-xs text-secondary">
+                          Waiting for admin approval · {row.events} event{row.events === 1 ? '' : 's'} found
+                        </span>
+                      )}
+                      {row.status === 'rejected' && (
+                        <span className="block text-xs text-accent-red">
+                          Not approved{row.note ? `: ${row.note}` : ''}
+                        </span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -170,7 +184,7 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
                       onClick={() => unlink(row)}
                       className="px-2.5 py-1 rounded-lg border border-border text-sm hover:border-accent-red"
                     >
-                      Unlink
+                      {row.status === 'approved' ? 'Unlink' : row.status === 'pending' ? 'Withdraw' : 'Remove'}
                     </button>
                   </li>
                 ))}
@@ -181,11 +195,15 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
           {eventStatus?.available && !full && (
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
-                {eventStatus.you ? 'You are in this event' : 'Which one is you?'}
+                {eventStatus.you || waitingHere ? 'You are in this event' : 'Which one is you?'}
               </div>
               {eventStatus.you ? (
                 <p className="text-sm text-text-primary">
                   This event is on your profile ({eventLine(eventStatus.you)}).
+                </p>
+              ) : waitingHere ? (
+                <p className="text-sm text-text-primary">
+                  Your name from this event is waiting for admin approval. It shows on your profile once approved.
                 </p>
               ) : (
                 <>
@@ -204,7 +222,7 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
                       <li key={`${r.place}-${r.name}`}>
                         <button
                           type="button"
-                          disabled={busy || r.taken}
+                          disabled={busy || r.taken || r.waiting}
                           onClick={() => link(r.name)}
                           className="w-full flex items-center gap-3 px-2.5 py-2 rounded-lg border border-border bg-bg-raised text-left hover:border-secondary disabled:opacity-50 disabled:hover:border-border"
                         >
@@ -213,7 +231,7 @@ export default function SorceryAccountModal({ eventFolder = null, onClose, onCha
                             <span className="block text-sm font-semibold text-text-primary truncate">{r.display_name}</span>
                             {r.name.toLowerCase() !== r.display_name.toLowerCase() && <span className="block text-xs text-text-muted truncate">{r.name}</span>}
                           </span>
-                          <span className="shrink-0 text-xs text-text-muted">{r.taken ? 'Linked' : r.avatar}</span>
+                          <span className="shrink-0 text-xs text-text-muted">{r.waiting ? 'Waiting for approval' : r.taken ? 'Linked' : r.avatar}</span>
                         </button>
                       </li>
                     ))}

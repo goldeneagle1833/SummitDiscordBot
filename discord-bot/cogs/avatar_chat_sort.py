@@ -266,6 +266,16 @@ class AvatarChatSortCog(commands.Cog):
             return
         await ctx.send(f"Done. Sorted {moved} avatar chats.")
 
+    @sort_avatar_chats.error
+    async def sort_avatar_chats_error(self, ctx, error):
+        """Always answer: other cogs' error listeners swallow errors silently."""
+        if isinstance(error, (commands.MissingPermissions, commands.CheckFailure)):
+            await ctx.send("You need administrator, Bot Admin or Judge to use this command.")
+            return
+        original = getattr(error, "original", error)
+        logger.error("AvatarChatSort: command failed", exc_info=original)
+        await ctx.send(f"Couldn't sort the avatar chats: {type(original).__name__}: {original}"[:1900])
+
     async def _apply(self, guild, home, plan: Plan, mode: str, by_id: dict) -> int:
         reason = "Group avatar chats by set (!sort_avatar_chats)"
         payload = []

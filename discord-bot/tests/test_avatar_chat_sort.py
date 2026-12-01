@@ -198,3 +198,17 @@ async def test_apply_one_category_keeps_everything_in_home():
     (call,) = http.bulk_channel_update.await_args_list
     assert [(p["id"], p["position"], p["parent_id"], p["lock_permissions"]) for p in call.args[1]] == [
         (1, 0, 10, False), (2, 1, 10, False), (3, 2, 10, False)]
+
+
+@pytest.mark.asyncio
+async def test_command_errors_are_reported_in_channel():
+    from discord.ext import commands as dcommands
+    cog = acs.AvatarChatSortCog(MagicMock())
+    ctx = SimpleNamespace(send=AsyncMock())
+    err = dcommands.CommandInvokeError(RuntimeError("boom"))
+    await cog.sort_avatar_chats_error(ctx, err)
+    assert "RuntimeError: boom" in ctx.send.await_args.args[0]
+
+    ctx.send.reset_mock()
+    await cog.sort_avatar_chats_error(ctx, dcommands.MissingPermissions(["administrator"]))
+    assert "administrator" in ctx.send.await_args.args[0]

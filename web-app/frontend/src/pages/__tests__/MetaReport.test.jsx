@@ -131,6 +131,35 @@ describe('MetaReport', () => {
     await waitFor(() => expect(getMetaMapHistory).toHaveBeenLastCalledWith('2026-09-b', 'top'))
   })
 
+  it('switches to the Evenly matched view and keeps it in the link', async () => {
+    getMetaReport.mockResolvedValue({
+      ...REPORT,
+      even: {
+        available: true,
+        definition: { gap: 100, minAvatarGames: 40 },
+        ranked: {
+          ...REPORT.ranked,
+          rankedGames: 517,
+          evenGames: 517,
+          allGames: 1200,
+          archetypes: [{ avatar: 'Seer', elements: '', games: 80, wins: 44, winRate: 55, share: 15, tier: 'A', move: 'new' }],
+          counters: [],
+        },
+      },
+    })
+    renderPage('/meta-report/2026-09-b?view=even')
+    expect(await screen.findByText('Evenly matched view.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Evenly matched' })).toHaveAttribute('aria-pressed', 'true')
+    // No Top players view in this report: only two choices.
+    expect(screen.queryByRole('button', { name: 'Top players' })).toBeNull()
+    expect(screen.getAllByText('Seer').length).toBeGreaterThan(0)
+    expect(screen.getByText(/517 of 1,200 ranked games/)).toBeInTheDocument()
+    expect(screen.getByText('Lightning Bolt')).toBeInTheDocument()
+    await waitFor(() => expect(getMetaMapHistory).toHaveBeenLastCalledWith('2026-09-b', 'even'))
+    await userEvent.click(screen.getByRole('button', { name: 'All players' }))
+    expect(screen.queryByText('Evenly matched view.')).toBeNull()
+  })
+
   it('has no switch when a report has no Top players view', async () => {
     renderPage('/meta-report/2026-09-b?view=top')
     expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()

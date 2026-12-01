@@ -793,3 +793,90 @@ def test_map_history_top_view_uses_saved_top_totals(client, api_repo):
     assert [r["slug"] for r in everyone] == ["2026-11-a", "2026-11-b"]
     assert [r["slug"] for r in top] == ["2026-11-b"]  # no top view for Nov 1-14
     assert top[0]["archetypes"][0]["winRate"] == 61.0
+
+
+# ---------------------------------------------------------------- evenly matched view
+
+def _even_game(conn, ts, w_avatar, l_avatar, w_before, l_before, w_n=10, l_n=10, winner="p1", loser="p2"):
+    conn.execute(
+        """INSERT INTO season_match_records (match_id, timestamp, winner_id, losser_id,
+               winner_display_name, losser_display_name, json_deck_data_winner, json_deck_data_loser,
+               match_type, event_id, rating_system, winner_avatar, loser_avatar,
+               winner_avatar_before, loser_avatar_before, winner_avatar_games, loser_avatar_games)
+           VALUES (?, ?, ?, ?, 'secret winner', 'secret loser', ?, ?, 'ranked', 9, 'glicko2', ?, ?, ?, ?, ?, ?)""",
+        (uuid.uuid4().hex, ts, winner, loser, deck(w_avatar, "Fire"), deck(l_avatar, "Water"),
+         w_avatar, l_avatar, w_before, l_before, w_n, l_n),
+    )
+
+
+@pytest.fixture()
+def even_season(match_db):
+    """Nov 15-30. Necromancer vs Sorcerer: 50 evenly matched games split 25-25
+    (ratings 1500 and 1600, exactly 100 apart), plus 40 Necromancer wins over
+    players rated 101+ below. Druid vs Sorcerer: 44 even games, Druid wins 30.
+    Two even-looking games where one side is still provisional."""
+    conn = _season_db(match_db)
+    for k in range(25):
+        _even_game(conn, f"2026-11-{16 + k % 10}T12:00:00", "Necromancer", "Sorcerer", 1500, 1600)
+        _even_game(conn, f"2026-11-{16 + k % 10}T13:00:00", "Sorcerer", "Necromancer", 1600, 1500)
+    for k in range(40):
+        _even_game(conn, f"2026-11-{16 + k % 10}T14:00:00", "Necromancer", "Sorcerer", 1700, 1599)
+    for k in range(44):
+        if k < 30:
+            _even_game(conn, f"2026-11-{16 + k % 10}T15:00:00", "Druid", "Sorcerer", 1610, 1650)
+        else:
+            _even_game(conn, f"2026-11-{16 + k % 10}T15:00:00", "Sorcerer", "Druid", 1650, 1610)
+    _even_game(conn, "2026-11-20T16:00:00", "Druid", "Sorcerer", 1600, 1600, w_n=3)
+    _even_game(conn, "2026-11-20T17:00:00", "Druid", "Sorcerer", 1600, 1600, l_n=2)
+    conn.commit()
+    conn.close()
+    return match_db
+
+
+def test_evenly_matched_view_keeps_games_within_100_points(even_season, tmp_path):
+    games = meta_report.ranked_games("2026-11-15", "2026-11-30", even_season)
+    even = meta_report.even_ranked_section(games, [], Period(2026, 11, "b"), tmp_path / "none.db")
+    rows = {r["avatar"]: r for r in even["ranked"]["archetypes"]}
+    assert even["available"] is True
+    assert even["ranked"]["evenGames"] == 50 + 44  # the 101-point gaps and provisional games are out
+    assert even["ranked"]["allGames"] == 50 + 40 + 44 + 2
+    assert (rows["Necromancer"]["games"], rows["Necromancer"]["wins"]) == (50, 25)
+    assert (rows["Druid"]["games"], rows["Druid"]["wins"]) == (44, 30)
+    assert rows["Sorcerer"]["games"] == 94
+    assert even["definition"] == {"gap": 100, "minAvatarGames": 40}
+
+
+def test_evenly_matched_view_is_saved_with_the_build_and_names_nobody(even_season, repo, no_events):
+    report = meta_report.build(Period(2026, 11, "b"), repo, db_path=even_season, pso=lambda f, t: None)
+    assert report["payload"]["even"]["available"] is True
+    text = json.dumps(report["payload"]["even"])
+    assert "secret" not in text and '"p1"' not in text and "Fire card" not in text
+    # The All players view still counts every game.
+    rows = {r["avatar"]: r for r in report["payload"]["ranked"]["archetypes"]}
+    assert rows["Necromancer"]["games"] == 90
+
+
+def test_old_reports_get_evenly_matched_view_once(even_season, repo, no_events):
+    meta_report.build(Period(2026, 11, "b"), repo, db_path=even_season, pso=lambda f, t: None)
+    report = repo.get("2026-11-b")
+    report["payload"].pop("even")
+    repo.update_payload("2026-11-b", report["payload"])
+    report = meta_report.with_even_matches(repo.get("2026-11-b"), repo, db_path=even_season)
+    assert report["payload"]["even"]["available"] is True
+    assert repo.get("2026-11-b")["payload"]["even"]["available"] is True
+
+
+def test_map_history_even_view_uses_saved_even_totals(client, api_repo):
+    def arch(avatar, wr):
+        return {"avatar": avatar, "elements": "", "games": 40, "wins": 20, "winRate": wr,
+                "share": 5.0, "score": 1.0, "tier": "B"}
+    api_repo.save_build("2026-11-a", "2026-11-01", "2026-11-14",
+                        {"ranked": {"archetypes": [arch("Druid", 50.0)]}, "even": {"available": False}}, [])
+    api_repo.save_build("2026-11-b", "2026-11-15", "2026-11-30",
+                        {"ranked": {"archetypes": [arch("Druid", 51.0)]},
+                         "even": {"available": True, "ranked": {"archetypes": [arch("Druid", 47.0)]}}}, [])
+    api_repo.publish("2026-11-a", "admin", announce=False)
+    api_repo.publish("2026-11-b", "admin", announce=False)
+    even = client.get("/api/meta-reports/2026-11-b/map-history?view=even").get_json()["reports"]
+    assert [r["slug"] for r in even] == ["2026-11-b"]
+    assert even[0]["archetypes"][0]["winRate"] == 47.0

@@ -46,6 +46,8 @@ from html import escape
 
 import webapp_config
 from repositories.meta_reports import MetaReportRepository
+from services import rating_parity
+from services.elo_gap import current_ratings, pre_match_select, ratings_then
 
 logger = logging.getLogger(__name__)
 
@@ -243,16 +245,18 @@ def ranked_games(period_from: str, period_through: str, db_path=None) -> list[di
             ids = "winner_id, losser_id" if {"winner_id", "losser_id"} <= cols else "NULL, NULL"
             event = "event_id" if "event_id" in cols else "NULL"
             ladder = "winner_avatar, loser_avatar" if {"winner_avatar", "loser_avatar"} <= cols else "NULL, NULL"
+            pre = pre_match_select(cols)  # each side's rating before the game, for the Evenly matched view
             # Periods are UTC days; timestamps are server-local, so widen by a day and convert.
             rows = conn.execute(
                 f"""SELECT {ident}, json_deck_data_winner, json_deck_data_loser,
-                           timestamp, {minutes}, {first}, {ids}, {event}, {ladder}
+                           timestamp, {minutes}, {first}, {ids}, {event}, {ladder}, {pre}
                     FROM {table}
                     WHERE substr(timestamp, 1, 10) BETWEEN ? AND ? {ranked}""",
                 (_shift_day(period_from, -1), _shift_day(period_through, 1)),
             )
             for (match_id, winner_json, loser_json, stamp, mins, went_first,
-                 winner_id, loser_id, event_id, winner_ladder, loser_ladder) in rows:
+                 winner_id, loser_id, event_id, winner_ladder, loser_ladder,
+                 winner_pre, loser_pre, has_snapshot) in rows:
                 day = _utc_day(stamp)
                 if day is None or not period_from <= day <= period_through:
                     continue
@@ -273,7 +277,9 @@ def ranked_games(period_from: str, period_through: str, db_path=None) -> list[di
                               "winnerCost": w_cost, "loserCost": l_cost,
                               # Who played, for the Top players view only; never leaves this module.
                               "winnerId": winner_id, "loserId": loser_id, "event": event_id,
-                              "winnerLadder": winner_ladder, "loserLadder": loser_ladder})
+                              "winnerLadder": winner_ladder, "loserLadder": loser_ladder,
+                              # Ratings before the game, for the Evenly matched view only.
+                              "winnerPre": winner_pre, "loserPre": loser_pre, "snapshot": has_snapshot})
     finally:
         conn.close()
     return games
@@ -817,6 +823,91 @@ def with_top_players(report: dict | None, repo: MetaReportRepository | None = No
 
 
 # ---------------------------------------------------------------------- #
+# Evenly matched view                                                      #
+# ---------------------------------------------------------------------- #
+# The same ranked sections, worked out only from games where the two players'
+# ratings before the game were within rating_parity.EVEN_GAP points (Bruce,
+# 2026-12-01: the actual gap, not the same 100-point bracket). It answers how
+# an Avatar does when skill is equal, so Avatars that mostly beat lower rated
+# players stop looking stronger than they are. Ratings are the ones the Avatar
+# pages use (elo_gap): the stored pre-game rating, today's rating for older
+# games that stored none, and a side still provisional then is left out.
+# Totals only: card names are dropped and player ids never leave this module.
+
+EVEN_MIN_GAMES_SHOWN = 40  # evenly matched games an Avatar needs to be listed
+
+
+def _fallback_ratings(elo_db_path=None) -> dict:
+    path = elo_db_path or webapp_config.ELO_DB_PATH
+    if not os.path.exists(path):
+        return {}
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return current_ratings(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+
+
+def even_games(games: list[dict], fallback: dict) -> list[dict]:
+    """The evenly matched games, card names and player ids dropped."""
+    out = []
+    for g in games:
+        w_now = fallback.get(str(g.get("winnerId"))) if g.get("winnerId") is not None else None
+        l_now = fallback.get(str(g.get("loserId"))) if g.get("loserId") is not None else None
+        w, l = ratings_then(g.get("winnerPre"), g.get("loserPre"), g.get("snapshot") or 0, w_now, l_now)
+        if w is None or l is None or abs(w - l) > rating_parity.EVEN_GAP:
+            continue
+        out.append({**g, "winnerCards": frozenset(), "loserCards": frozenset(),
+                    "winnerId": None, "loserId": None, "winnerPre": None, "loserPre": None})
+    return out
+
+
+def even_ranked_section(games: list[dict], previous_games: list[dict], period: "Period",
+                        elo_db_path=None) -> dict:
+    """The ranked sections again, from evenly matched games. Totals only."""
+    fallback = _fallback_ratings(elo_db_path)
+    cur = even_games(games, fallback)
+    prev = even_games(previous_games, fallback)
+    ranked = archetype_stats(cur, EVEN_MIN_GAMES_SHOWN)
+    _with_moves(ranked["archetypes"], archetype_stats(prev, EVEN_MIN_GAMES_SHOWN)["archetypes"])
+    ranked["evenGames"] = len(cur)
+    ranked["allGames"] = len(games)
+    ranked["matchups"] = matchup_grid(cur, ranked["archetypes"])
+    ranked["counters"] = counter_picks(cur, ranked["archetypes"])
+    ranked["deckTypes"] = deck_type_matchups(cur, ranked["minArchetypeGames"])
+    ranked["elementTrend"] = element_trend(cur, prev, period)
+    return {
+        "available": bool(ranked["archetypes"]),
+        "definition": {"gap": rating_parity.EVEN_GAP, "minAvatarGames": EVEN_MIN_GAMES_SHOWN},
+        "ranked": ranked,
+    }
+
+
+def with_even_matches(report: dict | None, repo: MetaReportRepository | None = None,
+                      db_path=None, elo_db_path=None) -> dict | None:
+    """Reports built before the Evenly matched view get it from our own match
+    records (never PSO) the first time they're opened, and it's saved with the report."""
+    if not report:
+        return report
+    payload = report.get("payload") or {}
+    if "ranked" not in payload or "even" in payload:
+        return report
+    try:
+        period = Period.from_slug(report["slug"])
+        games = ranked_games(report["from"], report["through"], db_path)
+        prev = period.previous()
+        previous_games = ranked_games(prev.start.isoformat(), prev.end.isoformat(), db_path)
+        payload["even"] = even_ranked_section(games, previous_games, period, elo_db_path)
+        (repo or MetaReportRepository()).update_payload(report["slug"], payload)
+    except Exception:
+        logger.exception("Evenly matched backfill failed for %s", report.get("slug"))
+    return report
+
+
+# ---------------------------------------------------------------------- #
 # PSO ranked card data                                                     #
 # ---------------------------------------------------------------------- #
 
@@ -1159,6 +1250,7 @@ def build_payload(period: Period, repo: MetaReportRepository | None = None,
     tournaments = tournament_section(f, t, ranked["archetypes"])
     tournaments["vsLadder"] = tournament_vs_ladder(games, tournaments.pop("top8Avatars", []))
     top = top_ranked_section(games, previous_games, period, db_path)
+    even = even_ranked_section(games, previous_games, period)
     return {
         "period": {"slug": period.slug, "from": f, "through": t, "label": period.label(),
                    "publishDay": period.publish_day.isoformat(), "publishLabel": period.publish_label()},
@@ -1167,6 +1259,7 @@ def build_payload(period: Period, repo: MetaReportRepository | None = None,
         "cards": cards,
         "tournaments": tournaments,
         "top": top,
+        "even": even,
     }
 
 

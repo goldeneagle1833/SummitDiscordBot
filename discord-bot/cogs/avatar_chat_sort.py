@@ -17,6 +17,7 @@ Moving a chat never touches its permission overwrites (lock_permissions is
 always False), so private chats stay exactly as private as they were.
 """
 
+import asyncio
 import logging
 import re
 import sqlite3
@@ -34,6 +35,7 @@ logger = logging.getLogger("discord_bot")
 MODE_SETS = "sets"
 MODE_ONE = "one"
 DEFAULT_MODE = getattr(config, "AVATAR_CHAT_SORT_MODE", MODE_SETS)
+MOVE_PAUSE_SECONDS = 0.5  # between category moves, to stay under Discord rate limits
 
 _TITLE_SUFFIX = re.compile(r"\s*avatar\s+roles?\s*$", re.IGNORECASE)
 
@@ -318,8 +320,24 @@ class AvatarChatSortCog(commands.Cog):
                                 "lock_permissions": False})
             moved = sum(len(chats) for _, chats in plan.groups)
 
+        # Discord allows only one parent (category) change per request, so chats
+        # that change category move one at a time; then one request sets every
+        # position. Chats already in the right category are skipped, so a re-run
+        # after a partial run just finishes the job.
+        for item in payload:
+            current = getattr(by_id.get(item["id"]), "category_id", None)
+            if current == item["parent_id"]:
+                continue
+            await guild._state.http.bulk_channel_update(
+                guild.id,
+                [{"id": item["id"], "parent_id": item["parent_id"], "lock_permissions": False}],
+                reason=reason,
+            )
+            await asyncio.sleep(MOVE_PAUSE_SECONDS)
         if payload:
-            await guild._state.http.bulk_channel_update(guild.id, payload, reason=reason)
+            await guild._state.http.bulk_channel_update(
+                guild.id, [{"id": i["id"], "position": i["position"]} for i in payload], reason=reason
+            )
         logger.info("AvatarChatSort: sorted %d chats (%s)", moved, mode)
         return moved
 

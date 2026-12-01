@@ -368,6 +368,27 @@ def test_public_routes_hide_drafts(client, api_repo):
     assert client.get("/api/meta-reports").get_json()["reports"][0]["label"] == "Sep 1–15, 2026"
 
 
+def test_map_history_published_only_oldest_first(client, api_repo):
+    def arch(avatar, share, wr):
+        return {"avatar": avatar, "elements": "", "games": 40, "wins": 20, "winRate": wr,
+                "share": share, "score": 1.0, "tier": "B"}
+    for slug, frm, thru, rows in (
+        ("2026-10-a", "2026-10-01", "2026-10-14", [arch("Druid", 5.0, 48.0)]),
+        ("2026-10-b", "2026-10-15", "2026-10-31", [arch("Druid", 6.0, 52.0)]),
+        ("2026-11-a", "2026-11-01", "2026-11-14", [arch("Druid", 7.0, 55.0), arch("Witch", 3.0, 45.0)]),
+    ):
+        api_repo.save_build(slug, frm, thru, {"ranked": {"archetypes": rows}}, [])
+    api_repo.publish("2026-10-a", "admin", announce=False)
+    api_repo.publish("2026-11-a", "admin", announce=False)
+    assert client.get("/api/meta-reports/2026-10-b/map-history").status_code == 404
+    body = client.get("/api/meta-reports/2026-11-a/map-history").get_json()
+    assert [r["slug"] for r in body["reports"]] == ["2026-10-a", "2026-11-a"]  # draft skipped
+    assert body["reports"][1]["archetypes"][0] == {"avatar": "Druid", "share": 7.0, "winRate": 55.0,
+                                                   "games": 40, "tier": "B"}
+    # An older report only sees itself and what came before it.
+    assert [r["slug"] for r in client.get("/api/meta-reports/2026-10-a/map-history").get_json()["reports"]] == ["2026-10-a"]
+
+
 def test_admin_routes_need_admin(client, user_session, api_repo):
     assert user_session.get("/api/meta-reports/admin").status_code == 403
     assert user_session.post("/api/meta-reports/admin/build", json={"period": "2026-09-a"}).status_code == 403

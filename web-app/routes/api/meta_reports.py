@@ -3,6 +3,7 @@
 Public:
   GET  /api/meta-reports                    published reports, newest first
   GET  /api/meta-reports/<slug>             one published report
+  GET  /api/meta-reports/<slug>/map-history the meta map dots of this and earlier published reports
   POST /api/meta-reports/subscribe          {email} -> confirmation email
   POST /api/meta-reports/email/confirm      {token}
   POST /api/meta-reports/email/unsubscribe  {token}
@@ -110,6 +111,39 @@ def get_report(slug):
     if not report or report["status"] != "published":
         return jsonify({"error": "Report not found"}), 404
     return jsonify(meta_report.public_report(meta_report.with_deck_types(report, repo)))
+
+
+MAP_HISTORY_LIMIT = 12
+
+
+@meta_reports_bp.route("/meta-reports/<slug>/map-history")
+def get_map_history(slug):
+    """Meta map dots for this report and the published ones before it, oldest first.
+
+    Only the saved Avatar totals (share, win rate, games, tier) from each report:
+    no new queries, nothing from PSO, nothing beyond what the reports already show.
+    """
+    if not _SLUG_RE.match(slug):
+        return jsonify({"error": "Report not found"}), 404
+    repo = MetaReportRepository()
+    report = repo.get(slug)
+    if not report or report["status"] != "published":
+        return jsonify({"error": "Report not found"}), 404
+    earlier = [r for r in repo.reports_before(report["from"], limit=40) if r["status"] == "published"]
+    reports = [report] + earlier[:MAP_HISTORY_LIMIT - 1]
+    items = []
+    for r in reversed(reports):
+        period = meta_report.Period.from_slug(r["slug"])
+        rows = ((r.get("payload") or {}).get("ranked") or {}).get("archetypes") or []
+        items.append({
+            "slug": r["slug"],
+            "label": period.label(),
+            "publishLabel": period.publish_label(),
+            "archetypes": [{"avatar": a.get("avatar"), "share": a.get("share"), "winRate": a.get("winRate"),
+                            "games": a.get("games"), "tier": a.get("tier")}
+                           for a in rows if a.get("avatar")],
+        })
+    return jsonify({"reports": items})
 
 
 @meta_reports_bp.route("/meta-reports/subscribe", methods=["POST"])

@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Route, Routes } from 'react-router-dom'
+import { fireEvent } from '@testing-library/react'
 import { renderWithProviders as renderWithRouter, screen, waitFor, userEvent } from '@/test/test-utils'
 import MetaReport from '@/pages/MetaReport'
-import { getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
+import { getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
 import { getMe } from '@/api/auth'
 
 vi.mock('@/api/metaReports', () => ({
   listMetaReports: vi.fn(),
   getMetaReport: vi.fn(),
+  getMetaMapHistory: vi.fn(),
   getMetaReportDm: vi.fn(),
   setMetaReportDm: vi.fn(),
 }))
@@ -97,6 +99,7 @@ describe('MetaReport', () => {
       { slug: '2026-09-a', label: 'Sep 1–15, 2026', publishLabel: 'Oct 1, 2026' },
     ] })
     getMetaReport.mockResolvedValue(REPORT)
+    getMetaMapHistory.mockResolvedValue({ reports: [] })
     getMe.mockRejectedValue(Object.assign(new Error('not logged in'), { status: 401 }))
   })
 
@@ -110,6 +113,34 @@ describe('MetaReport', () => {
     expect(screen.getAllByText('60%').length).toBeGreaterThan(0)
     expect(screen.getByRole('link', { name: 'Top 8 lists' })).toHaveAttribute('href', '/top-8/explorer-columbus')
     expect(screen.getByRole('button', { name: /share/i })).toBeInTheDocument()
+  })
+
+  it('puts the meta map above the tiers and draws trails from earlier reports', async () => {
+    getMetaMapHistory.mockResolvedValue({ reports: [
+      { slug: '2026-09-a', label: 'Sep 1–15, 2026', publishLabel: 'Oct 1, 2026',
+        archetypes: [{ avatar: 'Sparkmage', share: 10, winRate: 50, games: 120, tier: 'A' }] },
+      { slug: '2026-09-b', label: 'Sep 16–30, 2026', publishLabel: 'Oct 15, 2026',
+        archetypes: [{ avatar: 'Sparkmage', share: 14.2, winRate: 55, games: 180, tier: 'S' },
+                     { avatar: 'Pathfinder', share: 5.2, winRate: 56.3, games: 60, tier: 'A' }] },
+    ] })
+    renderPage()
+    const play = await screen.findByRole('button', { name: 'Play every report' })
+    expect(getMetaMapHistory).toHaveBeenCalledWith('2026-09-b')
+    const headings = screen.getAllByRole('heading').map((h) => h.textContent)
+    expect(headings.indexOf('Meta map')).toBeLessThan(headings.indexOf('Tiers'))
+    expect(document.querySelector('[data-trail="Sparkmage"]')).not.toBeNull()
+    expect(document.querySelector('[data-trail="Pathfinder"]')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Off' }))
+    expect(document.querySelector('[data-trail="Sparkmage"]')).toBeNull()
+    const slider = screen.getByRole('slider', { name: 'Report shown on the map' })
+    expect(slider).toHaveValue('1')
+    fireEvent.change(slider, { target: { value: '0' } })
+    expect(screen.getByText(/Showing Oct 1, 2026 report/)).toBeInTheDocument()
+    const dots = [...document.querySelectorAll('svg circle title')].map((t) => t.textContent.split(':')[0])
+    expect(dots).toEqual(['Sparkmage'])
+    await userEvent.click(screen.getByRole('button', { name: 'Back to this report' }))
+    expect(slider).toHaveValue('1')
+    expect(play).toBeInTheDocument()
   })
 
   it('shows counter picks, the element trend and tournament vs ladder', async () => {

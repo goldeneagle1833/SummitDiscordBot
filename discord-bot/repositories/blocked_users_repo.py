@@ -56,8 +56,8 @@ def get_blocked_user_ids(user_id: int | str) -> set[str]:
         return {row[0] for row in cur.fetchall()}
 
 
-def is_blocked_pair(user_id_a: int | str, user_id_b: int | str) -> bool:
-    """Check if either player has blocked the other (mutual check for matchmaking)."""
+def has_block_between(user_id_a: int | str, user_id_b: int | str) -> bool:
+    """Check if either player has blocked the other (player blocks only)."""
     with _get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
@@ -70,3 +70,19 @@ def is_blocked_pair(user_id_a: int | str, user_id_b: int | str) -> bool:
             (str(user_id_a), str(user_id_b), str(user_id_b), str(user_id_a)),
         )
         return cur.fetchone() is not None
+
+
+def is_blocked_pair(user_id_a: int | str, user_id_b: int | str) -> bool:
+    """Whether matchmaking must keep these two apart (every pairing path checks this).
+
+    True if either player blocked the other, or if either is shadow banned
+    (repositories/shadow_bans_repo.py). A shadow banned player is kept
+    apart from everyone, silently: callers show the same neutral message a
+    block gets, or simply skip the pair.
+    """
+    if has_block_between(user_id_a, user_id_b):
+        return True
+    from repositories.shadow_bans_repo import any_shadow_banned
+
+    with _get_connection() as conn:
+        return any_shadow_banned(conn, user_id_a, user_id_b)

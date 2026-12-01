@@ -174,6 +174,62 @@ class TestActions:
         assert a["action"] == "pairing_block" and a["target_id"] == TARGET
 
 
+class TestShadowBan:
+    """Silent: no DM, no Discord call; the bot just never pairs them."""
+
+    BODY = {"user_id": TARGET, "reason": "Win trading", "confirm": True}
+
+    def test_shadow_ban_is_silent_and_lifts(self, mod_session, match_db, _no_real_dms):
+        with patch("webapp_config.DISCORD_BOT_TOKEN", "tok"), \
+             patch("services.discord_moderation.requests.patch") as rest_patch, \
+             patch("services.discord_moderation.requests.put") as rest_put:
+            r = mod_session.post("/api/mod/action", json=dict(self.BODY, action="shadow_ban"))
+            assert r.status_code == 200, r.get_json()
+            body = r.get_json()
+            assert body["status"]["shadow_ban"]["by_name"] == "ModUser (moderator)"
+            assert body["dm_sent"] is None
+            assert body["moderation"]["action"] == "shadow_ban"
+            _no_real_dms.assert_not_called()
+            rest_patch.assert_not_called()
+            rest_put.assert_not_called()
+
+        conn = sqlite3.connect(match_db)
+        assert conn.execute("SELECT user_id, reason FROM shadow_bans").fetchall() == [(TARGET, "Win trading")]
+        # Nothing left for the bot to follow up (no DM, no queue removal)
+        assert conn.execute(
+            "SELECT bot_done FROM moderation_actions WHERE action = 'shadow_ban'"
+        ).fetchone()[0] == 1
+        conn.close()
+
+        r = mod_session.post("/api/mod/action", json={"action": "lift_shadow_ban", "user_id": TARGET, "confirm": True})
+        assert r.status_code == 200 and r.get_json()["status"]["shadow_ban"] is None
+        _no_real_dms.assert_not_called()
+        r = mod_session.post("/api/mod/action", json={"action": "lift_shadow_ban", "user_id": TARGET, "confirm": True})
+        assert r.status_code == 400
+
+    def test_needs_reason_and_not_self(self, mod_session):
+        r = mod_session.post("/api/mod/action", json=dict(self.BODY, action="shadow_ban", reason=""))
+        assert r.status_code == 400 and "only moderators" in r.get_json()["error"]
+        r = mod_session.post("/api/mod/action", json=dict(self.BODY, action="shadow_ban", user_id=MOD_ID))
+        assert r.status_code == 400
+
+    def test_regular_users_cant_shadow_ban(self, user_session):
+        r = user_session.post("/api/mod/action", json=dict(self.BODY, action="shadow_ban"))
+        assert r.status_code in (401, 403)
+
+    def test_admin_panel_can_shadow_ban(self, admin_session, match_db):
+        r = admin_session.post("/api/admin/moderation", json=dict(self.BODY, action="shadow_ban"))
+        assert r.status_code == 200, r.get_json()
+        assert r.get_json()["status"]["shadow_ban"]
+
+    def test_counts_as_action_taken_on_reports(self, mod_session, match_db):
+        _report(match_db)
+        mod_session.post("/api/mod/action", json=dict(self.BODY, action="shadow_ban"))
+        [e] = mod_session.get("/api/mod/reports?state=actioned").get_json()["entries"]
+        assert e["status"]["shadow_ban"]
+        assert mod_session.get("/api/mod/reports?state=open").get_json()["entries"] == []
+
+
 class TestPlayerSearch:
     def test_search_by_name_and_id(self, mod_session, match_db):
         _report(match_db)

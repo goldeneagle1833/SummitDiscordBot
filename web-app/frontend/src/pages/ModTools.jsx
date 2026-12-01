@@ -53,6 +53,7 @@ function StatusChips({ status }) {
     const until = status.pairing_block.expires_at ? ` until ${formatDate(status.pairing_block.expires_at, true)}` : ' (lifetime)'
     chips.push([`Timed out${until}`, 'bg-amber-500/15 text-amber-400'])
   }
+  if (status.shadow_ban) chips.push(['Shadow banned', 'bg-purple-500/15 text-purple-300'])
   if (!chips.length) return null
   return (
     <div className="flex flex-wrap gap-1">

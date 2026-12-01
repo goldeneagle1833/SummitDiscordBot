@@ -22,6 +22,7 @@ from utils.database import (
     delete_ladder_challenge,
     get_user_event_elo,
     create_ladder_challenge_table,
+    has_block_between,
     is_blocked_pair,
     is_pairing_banned,
 )
@@ -49,8 +50,11 @@ class LadderChallengeJoinButton(discord.ui.View):
         user_id = interaction.user.id
         user_global = interaction.user.global_name or interaction.user.display_name
 
-        # Pairing bans and player blocks (either direction) keep a player out
-        if is_pairing_banned(user_id) or is_blocked_pair(self.challenger_id, user_id):
+        # Pairing bans and player blocks (either direction) keep a player out.
+        # Shadow bans are not checked here on purpose: a shadow banned player
+        # (or challenger) joins as normal and is dropped silently when the
+        # challenge resolves (is_blocked_pair in _resolve_ladder_challenge).
+        if is_pairing_banned(user_id) or has_block_between(self.challenger_id, user_id):
             await interaction.response.send_message(
                 "You can't join this ladder challenge.", ephemeral=True
             )
@@ -536,7 +540,7 @@ async def _resolve_ladder_challenge(bot, challenger_id):
     if not challenge_data:
         return
 
-    # Drop anyone a block or pairing ban now rules out (it may have landed after they joined)
+    # Drop anyone a block, shadow ban or pairing ban now rules out (it may have landed after they joined)
     joiners = [
         j for j in challenge_data["joiners"]
         if not is_pairing_banned(j["user_id"]) and not is_blocked_pair(challenger_id, j["user_id"])

@@ -1367,7 +1367,8 @@ class ModerationAlertsCog(commands.Cog):
         embed.add_field(name="Blocks", value=str(stats["blocks"]), inline=True)
         embed.add_field(name="Repeat flags", value=str(stats["flagged"]), inline=True)
         labels = {"timeout": "Mutes", "ban": "Bans", "pairing_block": "Timeouts",
-                  "remove_timeout": "Mutes lifted", "unban": "Unbans", "lift_pairing_block": "Timeouts lifted"}
+                  "remove_timeout": "Mutes lifted", "unban": "Unbans", "lift_pairing_block": "Timeouts lifted",
+                  "shadow_ban": "Shadow bans", "lift_shadow_ban": "Shadow bans lifted"}
         actions = [f"{labels.get(a['action'], a['action'])}: {a['n']}" for a in stats["actions"]]
         embed.add_field(name="Actions taken", value="\n".join(actions) or "None", inline=False)
         embed.add_field(

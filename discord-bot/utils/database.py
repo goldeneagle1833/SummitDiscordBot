@@ -102,7 +102,14 @@ from repositories.dust_repo import (  # noqa: F401
 from repositories.blocked_users_repo import (  # noqa: F401
     create_blocked_users_table,
     get_blocked_user_ids,
+    has_block_between,
     is_blocked_pair,
+)
+
+# Shadow bans (set from the website's Mod Tools; applied through is_blocked_pair)
+from repositories.shadow_bans_repo import (  # noqa: F401
+    create_shadow_bans_table,
+    is_shadow_banned,
 )
 
 # Community data access functions

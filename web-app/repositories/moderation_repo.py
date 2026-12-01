@@ -157,7 +157,8 @@ class ModerationRepository:
 
         ids = sorted({str(t) for t in target_ids if t})
         now = datetime.now(timezone.utc)
-        status = {i: {"timed_out_until": None, "banned": False, "pairing_block": None} for i in ids}
+        status = {i: {"timed_out_until": None, "banned": False, "pairing_block": None, "shadow_ban": None}
+                  for i in ids}
         for target, actions in self.history(ids).items():
             for a in actions:
                 kind = a["action"]
@@ -177,6 +178,8 @@ class ModerationRepository:
                 s["timed_out_until"] = s["timed_out_until"].isoformat()
         for target, block in active_pairing_blocks(ids, db_path or self._db_path).items():
             status[target]["pairing_block"] = block
+        for target, shadow in active_shadow_bans(ids, db_path or self._db_path).items():
+            status[target]["shadow_ban"] = shadow
         return status
 
 
@@ -232,6 +235,82 @@ def lift_pairing_block(db_path, user_id) -> bool:
         return False
     finally:
         conn.close()
+
+
+# ── shadow bans ──
+# Same table as discord-bot/repositories/shadow_bans_repo.py. A shadow banned
+# player queues as normal but the bot never pairs them. Until lifted; nothing
+# is DMed or shown to the player. Only Mod Tools / the admin panel read it.
+
+SHADOW_BANS_SQL = """
+    CREATE TABLE IF NOT EXISTS shadow_bans (
+        user_id TEXT PRIMARY KEY,
+        user_name TEXT,
+        banned_by_id TEXT,
+        banned_by_name TEXT,
+        reason TEXT,
+        banned_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+"""
+
+
+def set_shadow_ban(db_path, *, user_id, user_name, by_id, by_name, reason) -> None:
+    """Shadow ban a player (or refresh who/why if they already are)."""
+    from datetime import datetime, timezone
+
+    conn = sqlite3.connect(str(db_path or MATCH_RECORDS_DB_PATH))
+    try:
+        conn.execute(SHADOW_BANS_SQL)
+        conn.execute(
+            """
+            INSERT INTO shadow_bans (user_id, user_name, banned_by_id, banned_by_name, reason, banned_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                user_name = excluded.user_name,
+                banned_by_id = excluded.banned_by_id,
+                banned_by_name = excluded.banned_by_name,
+                reason = excluded.reason,
+                banned_at = excluded.banned_at
+            """,
+            (str(user_id), user_name, None if by_id is None else str(by_id), by_name, reason,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def lift_shadow_ban(db_path, user_id) -> bool:
+    """Remove a shadow ban. False if they didn't have one."""
+    conn = sqlite3.connect(str(db_path or MATCH_RECORDS_DB_PATH))
+    try:
+        cur = conn.execute("DELETE FROM shadow_bans WHERE user_id = ?", (str(user_id),))
+        conn.commit()
+        return cur.rowcount > 0
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        conn.close()
+
+
+def active_shadow_bans(user_ids, db_path=None) -> dict[str, dict]:
+    """Shadow bans for ``user_ids``: {user_id: {banned_at, by_name}}."""
+    ids = sorted({str(u) for u in user_ids if u})
+    if not ids:
+        return {}
+    conn = sqlite3.connect(str(db_path or MATCH_RECORDS_DB_PATH))
+    conn.row_factory = sqlite3.Row
+    try:
+        marks = ",".join("?" * len(ids))
+        rows = conn.execute(
+            f"SELECT user_id, banned_by_name, banned_at FROM shadow_bans WHERE user_id IN ({marks})",
+            ids,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}  # no shadow bans yet
+    finally:
+        conn.close()
+    return {r["user_id"]: {"banned_at": r["banned_at"], "by_name": r["banned_by_name"]} for r in rows}
 
 
 class ModeratorsRepository:

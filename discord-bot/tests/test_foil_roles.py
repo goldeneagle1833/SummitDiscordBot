@@ -196,9 +196,9 @@ async def test_sync_creates_role_and_gives_it(db):
     _, (made, added, removed) = await cog.sync(guild)
     assert (made, added, removed) == (1, 1, 0)
     role = guild.create_role.call_args.kwargs
-    assert role["name"] == "Rainbow Foil Druid"
+    assert role["name"] == "🌈 Rainbow Foil Druid"
     assert role["permissions"].value == 0
-    assert [r.name for r in a.roles] == ["Rainbow Foil Druid"]
+    assert [r.name for r in a.roles] == ["🌈 Rainbow Foil Druid"]
     assert b.roles == []
     assert fr.tracked_roles() == {"Druid": 501}
 

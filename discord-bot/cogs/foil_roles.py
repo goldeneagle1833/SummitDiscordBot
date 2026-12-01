@@ -5,7 +5,7 @@ the rows an admin awards from an event's Top 8 page (table
 event_avatar_badges in match_records.db, written by the web app). This cog
 reads that same table, so Discord never disagrees with the site:
 
-- every avatar with at least one foil holder gets a role "Rainbow Foil <avatar>"
+- every avatar with at least one foil holder gets a role "🌈 Rainbow Foil <avatar>"
 - every holder who is in the server gets that avatar's role
 - anyone who has the role but no longer holds a foil for it (the award was
   undone or replaced) loses it
@@ -62,7 +62,7 @@ AVATAR_IMAGES_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "web-app", "templates", "avatar_imgs",
 )
-ROLE_PREFIX = "Rainbow Foil "
+ROLE_PREFIX = "🌈 Rainbow Foil "  # the emoji shows on servers without role icons
 HOLOGRAPHIC = (11127295, 16759788, 16761760)  # Discord's holographic preset
 FOIL_PURPLE = 0xA77BFF  # fallback solid colour (the site's foil purple)
 RAINBOW_EMOJI = "🌈"

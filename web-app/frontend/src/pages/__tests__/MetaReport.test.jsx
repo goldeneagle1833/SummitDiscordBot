@@ -128,6 +128,9 @@ describe('MetaReport', () => {
     expect(getMetaMapHistory).toHaveBeenCalledWith('2026-09-b')
     const headings = screen.getAllByRole('heading').map((h) => h.textContent)
     expect(headings.indexOf('Meta map')).toBeLessThan(headings.indexOf('Tiers'))
+    // Trails start off; Last report turns them on.
+    expect(document.querySelector('[data-trail="Sparkmage"]')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Last report' }))
     expect(document.querySelector('[data-trail="Sparkmage"]')).not.toBeNull()
     expect(document.querySelector('[data-trail="Pathfinder"]')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Off' }))

@@ -86,7 +86,7 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
   const frames = history && history.length >= 2 ? history : null
   const last = frames ? frames.length - 1 : 0
   const [frame, setFrame] = useState(last)
-  const [trails, setTrails] = useState('last')
+  const [trails, setTrails] = useState('off')
   const [playing, setPlaying] = useState(false)
 
   useEffect(() => {

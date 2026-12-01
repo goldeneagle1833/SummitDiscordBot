@@ -561,6 +561,82 @@ def _compute_ironman_streak(rows):
     return result[:10]
 
 
+def _went_first(value):
+    """'y'/'Yes' -> True, 'n'/'No' -> False, anything else -> None."""
+    if value is None:
+        return None
+    v = str(value).strip().lower()
+    if v in ("y", "yes", "true", "1"):
+        return True
+    if v in ("n", "no", "false", "0"):
+        return False
+    return None
+
+
+def _compute_season_snapshot(rows):
+    """Headline numbers for the picked season/event: games, players,
+    going-first win rate, most played Avatar, mirror matches, busiest day."""
+    if not rows:
+        return None
+
+    players = set()
+    first_wins = first_games = 0
+    avatar_games = {}
+    mirrors = games_with_both = 0
+    per_day = {}
+
+    for r in rows:
+        players.add(r["winner_id"])
+        players.add(r["losser_id"])
+
+        winner_first = _went_first(r.get("winner_went_first"))
+        if winner_first is None:
+            loser_first = _went_first(r.get("loser_went_first"))
+            winner_first = None if loser_first is None else not loser_first
+        if winner_first is not None:
+            first_games += 1
+            first_wins += 1 if winner_first else 0
+
+        wa = _extract_avatar(r.get("json_deck_data_winner"))
+        la = _extract_avatar(r.get("json_deck_data_loser"))
+        for a in (wa, la):
+            if a:
+                avatar_games[a] = avatar_games.get(a, 0) + 1
+        if wa and la:
+            games_with_both += 1
+            mirrors += 1 if wa == la else 0
+
+        ts = r.get("timestamp")
+        if ts:
+            per_day[ts[:10]] = per_day.get(ts[:10], 0) + 1
+
+    top_avatar = None
+    if avatar_games:
+        name, n = max(avatar_games.items(), key=lambda kv: (kv[1], kv[0]))
+        top_avatar = {"name": name, "games": n}
+
+    busiest = None
+    if per_day:
+        day, n = max(per_day.items(), key=lambda kv: (kv[1], kv[0]))
+        busiest = {"date": day, "games": n}
+
+    return {
+        "games": len(rows),
+        "players": len(players - {None}),
+        "first_date": min(per_day) if per_day else None,
+        "last_date": max(per_day) if per_day else None,
+        "games_per_day": round(len(rows) / len(per_day), 1) if per_day else None,
+        "going_first": {
+            "games": first_games,
+            "wins": first_wins,
+            "win_rate": round(first_wins / first_games * 100, 1) if first_games else None,
+        },
+        "top_avatar": top_avatar,
+        "mirror_rate": round(mirrors / games_with_both * 100, 1) if games_with_both else None,
+        "busiest_day": busiest,
+    }
+
+
 # ── Main stats endpoint ─────────────────────────────────────────────
 
 
@@ -574,6 +650,7 @@ def get_fun_stats():
         rows = _collect_match_rows(event_filter, source_filter)
 
         stats = {
+            "season_snapshot": _compute_season_snapshot(rows),
             "win_streaks": _compute_win_streaks(rows),
             "most_diverse": _compute_most_diverse(rows),
             "most_active": _compute_most_active(rows),
@@ -588,3 +665,24 @@ def get_fun_stats():
     except Exception as e:
         logger.error(f"Error computing fun stats: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# Cards picked by fewer players than this are grouped into "picked once"
+# so a lone pick isn't singled out on a public page.
+CARD_PICK_MIN = 2
+
+
+@fun_stats_bp.route("/fun-stats/card-picks")
+def get_fun_stats_card_picks():
+    """Public Favorite / Least Favorite card picks. Counts only, never who."""
+    from services.card_picks import pick_counts, ranked_rows
+
+    counts = pick_counts()
+    out = {"success": True}
+    for field, key in (("favorite_card", "favorite"), ("least_favorite_card", "least_favorite")):
+        counter = counts[field]
+        rows = ranked_rows(counter, CARD_PICK_MIN)
+        out[key] = rows
+        out[f"{key}_players"] = sum(counter.values())
+        out[f"{key}_others"] = sum(1 for n in counter.values() if n < CARD_PICK_MIN)
+    return jsonify(out)

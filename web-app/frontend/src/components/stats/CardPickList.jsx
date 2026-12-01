@@ -1,0 +1,45 @@
+import { Link } from 'react-router-dom'
+import { cardImageUrl } from '@/api/articles'
+
+/** One ranked list: card picture, name (links to the card page) and how many picked it. */
+export default function CardPickList({ title, rows, players, accent, others = 0, emptyText = 'Nobody has picked one yet.' }) {
+  const max = Math.max(1, rows[0]?.count || 0)
+  return (
+    <div className="bg-bg-raised border border-border rounded-lg overflow-hidden min-w-0">
+      <div className="flex items-baseline justify-between gap-3 px-4 py-3 border-b border-border">
+        <h3 className={`text-sm font-bold uppercase tracking-wider ${accent}`}>{title}</h3>
+        <span className="text-xs text-text-muted">{players} player{players === 1 ? '' : 's'}</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-text-muted">{emptyText}</p>
+      ) : (
+        <ol className="divide-y divide-border/50 max-h-[32rem] overflow-y-auto">
+          {rows.map((r, i) => (
+            <li key={r.name} className="flex items-center gap-3 px-4 py-2 text-sm">
+              <span className="w-5 text-xs text-text-muted text-right shrink-0">{i + 1}</span>
+              {r.image ? (
+                <img src={cardImageUrl(r.image)} alt="" loading="lazy" className="w-8 h-11 object-cover rounded-sm bg-bg-surface shrink-0" />
+              ) : (
+                <span className="w-8 h-11 rounded-sm bg-bg-surface shrink-0" />
+              )}
+              <div className="flex-1 min-w-0">
+                <Link to={`/card/${encodeURIComponent(r.name)}`} className="block truncate text-text-primary hover:text-secondary">
+                  {r.name}
+                </Link>
+                <div className="mt-1 h-1.5 rounded-full bg-white/5 overflow-hidden">
+                  <div className="h-full bg-secondary/70 rounded-full" style={{ width: `${(r.count / max) * 100}%` }} />
+                </div>
+              </div>
+              <span className="w-8 text-right shrink-0 tabular-nums text-text-primary font-semibold">{r.count}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {others > 0 && (
+        <p className="px-4 py-2 text-xs text-text-muted border-t border-border/50">
+          + {others} more card{others === 1 ? '' : 's'} picked by one player
+        </p>
+      )}
+    </div>
+  )
+}

@@ -19,6 +19,11 @@ from cogs import avatar_chat_sort as acs  # noqa: E402
 from cogs import reaction_roles as rr  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch):
+    monkeypatch.setattr(acs, "MOVE_PAUSE_SECONDS", 0)
+
+
 @pytest.fixture()
 def db(tmp_path, monkeypatch):
     path = str(tmp_path / "match_records.db")
@@ -159,17 +164,25 @@ async def test_apply_sets_never_syncs_permissions():
     plan = acs.plan_layout(groups, [_chat(1, "avatar-roles"), _chat(2, "wave", 20),
                                     _chat(3, "bliss", 30)])
     cog = acs.AvatarChatSortCog(MagicMock())
-    moved = await cog._apply(guild, home, plan, acs.MODE_SETS, {})
+    by_id = {1: SimpleNamespace(category_id=10), 2: SimpleNamespace(category_id=10),
+             3: SimpleNamespace(category_id=10)}
+    moved = await cog._apply(guild, home, plan, acs.MODE_SETS, by_id)
     assert moved == 2
     # Only sets with chats get a category, copying home's category permissions.
     assert [c.name for c, _ in created] == ["-----Alpha/Beta-----", "-----Gothic-----"]
     assert all(ow == home.overwrites for _, ow in created)
 
-    cat_call, chan_call = http.bulk_channel_update.await_args_list
-    assert [p["id"] for p in cat_call.args[1]] == [9, 10, 100, 101, 11]
-    chans = chan_call.args[1]
-    assert all(p["lock_permissions"] is False for p in chans)
-    assert {p["id"]: p["parent_id"] for p in chans} == {1: 10, 2: 100, 3: 101}
+    calls = [c.args[1] for c in http.bulk_channel_update.await_args_list]
+    assert [p["id"] for p in calls[0]] == [9, 10, 100, 101, 11]
+    # Discord allows one parent change per request: each move is its own call.
+    moves = [c for c in calls[1:] if any("parent_id" in p for p in c)]
+    assert moves == [
+        [{"id": 2, "parent_id": 100, "lock_permissions": False}],
+        [{"id": 3, "parent_id": 101, "lock_permissions": False}],
+    ]
+    # #avatar-roles is already home, so it isn't moved; positions go in one request.
+    assert calls[-1] == [{"id": 1, "position": 0}, {"id": 2, "position": 0},
+                         {"id": 3, "position": 0}]
 
 
 @pytest.mark.asyncio
@@ -193,8 +206,43 @@ async def test_apply_one_category_keeps_everything_in_home():
     groups = [acs.Group("A", [20]), acs.Group("G", [30])]
     plan = acs.plan_layout(groups, [_chat(3, "bliss", 30), _chat(1, "avatar-roles"),
                                     _chat(2, "wave", 20)])
-    await acs.AvatarChatSortCog(MagicMock())._apply(guild, home, plan, acs.MODE_ONE, {})
+    by_id = {1: SimpleNamespace(category_id=10), 2: SimpleNamespace(category_id=10),
+             3: SimpleNamespace(category_id=77)}  # bliss sits in a set category
+    await acs.AvatarChatSortCog(MagicMock())._apply(guild, home, plan, acs.MODE_ONE, by_id)
     guild.create_category.assert_not_awaited()
-    (call,) = http.bulk_channel_update.await_args_list
-    assert [(p["id"], p["position"], p["parent_id"], p["lock_permissions"]) for p in call.args[1]] == [
-        (1, 0, 10, False), (2, 1, 10, False), (3, 2, 10, False)]
+    calls = [c.args[1] for c in http.bulk_channel_update.await_args_list]
+    assert calls == [
+        [{"id": 3, "parent_id": 10, "lock_permissions": False}],
+        [{"id": 1, "position": 0}, {"id": 2, "position": 1}, {"id": 3, "position": 2}],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rerun_after_partial_move_only_moves_whats_left():
+    home = _cat(10, "-----Avatar-Chats-----", 1)
+    alpha = _cat(50, "-----Alpha/Beta-----", 2)
+    http = SimpleNamespace(bulk_channel_update=AsyncMock())
+    guild = SimpleNamespace(id=1, categories=[home, alpha], create_category=AsyncMock(),
+                            _state=SimpleNamespace(http=http))
+    plan = acs.plan_layout([acs.Group("Alpha/Beta", [20])],
+                           [_chat(2, "wave", 20), _chat(4, "sparky", 20)])
+    by_id = {2: SimpleNamespace(category_id=50), 4: SimpleNamespace(category_id=10)}
+    await acs.AvatarChatSortCog(MagicMock())._apply(guild, home, plan, acs.MODE_SETS, by_id)
+    guild.create_category.assert_not_awaited()
+    moves = [c.args[1] for c in http.bulk_channel_update.await_args_list
+             if any("parent_id" in p for p in c.args[1])]
+    assert moves == [[{"id": 4, "parent_id": 50, "lock_permissions": False}]]
+
+
+@pytest.mark.asyncio
+async def test_command_errors_are_reported_in_channel():
+    from discord.ext import commands as dcommands
+    cog = acs.AvatarChatSortCog(MagicMock())
+    ctx = SimpleNamespace(send=AsyncMock())
+    err = dcommands.CommandInvokeError(RuntimeError("boom"))
+    await cog.sort_avatar_chats_error(ctx, err)
+    assert "RuntimeError: boom" in ctx.send.await_args.args[0]
+
+    ctx.send.reset_mock()
+    await cog.sort_avatar_chats_error(ctx, dcommands.MissingPermissions(["administrator"]))
+    assert "administrator" in ctx.send.await_args.args[0]

@@ -26,6 +26,13 @@ them.
 Events had different prize rules (older ones gave the prize to the whole
 Top 4), so the admin ticks who gets a badge: the best player per avatar
 starts ticked, and the rest of the top cut is listed unticked.
+
+Winning record rule: a badge (the rainbow foil prize) needs a winning record
+at the event, more wins than losses (draws do not count either way). When an
+avatar's best finisher misses it, nobody gets that avatar's badge: the next
+player on it finished lower, so they did not top it. A player whose record
+was never imported (top cut only events) is not held back. ``failing_awards``
+lists badges saved before this rule that miss it, for an admin to review.
 """
 
 import datetime
@@ -42,6 +49,21 @@ logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _lock_migrate = threading.Lock()
+
+
+# Whether an even record (e.g. 4-4-1) counts as winning. Bruce to confirm.
+EVEN_RECORD_EARNS = False
+
+
+def winning_record(wins, losses) -> bool | None:
+    """True for a winning record, False if not, None when the record is unknown."""
+    if wins is None or losses is None:
+        return None
+    try:
+        wins, losses = int(wins), int(losses)
+    except (TypeError, ValueError):
+        return None
+    return wins > losses or (EVEN_RECORD_EARNS and wins == losses)
 
 
 def _now() -> str:
@@ -219,6 +241,7 @@ def preview(folder: str) -> dict | None:
         )
         user_id = match["user_id"] if match["status"] in pf.EARNS_BADGE else None
         player = players.get(user_id) if user_id else None
+        winning = winning_record(row["wins"], row["losses"])
         return {
             "avatar": row["avatar"],
             "place": row["place"],
@@ -229,6 +252,9 @@ def preview(folder: str) -> dict | None:
             "losses": row["losses"],
             "draws": row["draws"],
             "avatar_players": counts[row["avatar"]],
+            "winning_record": winning,
+            # Missing the winning record rule: shown, but never awarded.
+            "eligible": winning is not False,
             "status": match["status"],
             "player": (
                 {"user_id": user_id, "name": player["name"] if player else f"Player {user_id}"}
@@ -267,12 +293,12 @@ def award(folder: str, admin: str, avatars: list[str] | None = None,
     result = preview(folder)
     if result is None:
         return None
-    winners = [a for a in result["avatars"] if a["player"]]
+    winners = [a for a in result["avatars"] if a["player"] and a["eligible"]]
     if picks is not None:
         chosen = {(str(p.get("avatar")), str(p.get("user_id"))) for p in picks}
         winners = [
             a for a in winners + result["others"]
-            if a["player"] and (a["avatar"], str(a["player"]["user_id"])) in chosen
+            if a["player"] and a["eligible"] and (a["avatar"], str(a["player"]["user_id"])) in chosen
         ]
     elif avatars is not None:
         picked = set(avatars)
@@ -332,6 +358,7 @@ def _badge(row) -> dict:
         "field_size": row["field_size"],
         "user_id": row["user_id"],
         "awarded_at": row["awarded_at"],
+        "winning_record": winning_record(row["wins"], row["losses"]),
     }
 
 
@@ -358,4 +385,33 @@ def get_badges_by_player() -> dict:
         out.setdefault(pf.bare_id(row["user_id"]), []).append(_badge(row))
     for badges in out.values():
         badges.sort(key=lambda b: (b["event_date"] or "", b["avatar"]), reverse=True)
+    return out
+
+
+def failing_awards() -> list[dict]:
+    """Saved badges whose stored record misses the winning record rule.
+
+    For review only: nothing is removed here. Taking a badge back (Undo or
+    award again on the event's Top 8 page) also makes the bot take back the
+    player's Rainbow Foil Discord role.
+    """
+    conn = _conn()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM event_avatar_badges ORDER BY event_date DESC, folder, place, avatar"
+        ).fetchall()
+    finally:
+        conn.close()
+    players = pf._summit_players()
+    out = []
+    for row in rows:
+        badge = _badge(row)
+        if badge["winning_record"] is not False:
+            continue
+        player = players.get(pf.bare_id(row["user_id"]))
+        badge["player"] = {
+            "user_id": pf.bare_id(row["user_id"]),
+            "name": player["name"] if player else f"Player {row['user_id']}",
+        }
+        out.append(badge)
     return out

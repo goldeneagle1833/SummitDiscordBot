@@ -17,6 +17,7 @@ import {
   updateBadgeOnlyEvent,
   deleteBadgeOnlyEvent,
   reviewSorceryName,
+  getAvatarBadgeRecordCheck,
 } from '@/api/paperFinishes'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 
@@ -47,6 +48,7 @@ const TABS = [
   { id: 'manual', label: 'Added by hand' },
   { id: 'nodecks', label: 'No deck lists' },
   { id: 'accounts', label: 'Linked accounts' },  // count shown = waiting for approval
+  { id: 'foils', label: 'Foil record check' },
 ]
 
 const CUTS = [2, 4, 8, 16, 32, 64, 128]
@@ -576,6 +578,66 @@ function LinkedAccounts({ rows, act, busy }) {
   )
 }
 
+// Top avatar (rainbow foil) badges awarded before the winning record rule
+// whose player did not have one. Review only: to take one back, open the
+// event's Top 8 page, Award top avatar badges, and award again.
+function FoilRecordCheck({ eventQuery, playerQuery }) {
+  const [rows, setRows] = useState(null)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    getAvatarBadgeRecordCheck()
+      .then((res) => setRows(res.badges || []))
+      .catch((e) => setError(e.message || 'Could not load the check'))
+  }, [])
+
+  if (error) return <p className="text-accent-red text-sm">{error}</p>
+  if (!rows) return <p className="text-text-muted text-sm">Checking awarded foils...</p>
+
+  const event = eventQuery.trim().toLowerCase()
+  const player = playerQuery.trim().toLowerCase()
+  const shown = rows.filter((b) =>
+    (!event || (b.event || '').toLowerCase().includes(event))
+    && (!player || (b.player?.name || '').toLowerCase().includes(player)))
+  const record = (b) => `${b.wins}-${b.losses}-${b.draws || 0}`
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-text-muted max-w-3xl">
+        Top avatar badges (the rainbow foil prize) now need a winning record at the event: more wins than losses.
+        These were awarded before that rule to players without one. Nothing here is removed automatically. To take
+        one back, open the event, press Award top avatar badges and award again (losing records can no longer be
+        ticked). Taking a badge back also makes the bot remove that player's Rainbow Foil Discord role.
+      </p>
+      <ul className="bg-bg-surface border border-border rounded-xl divide-y divide-border">
+        {shown.length === 0 && (
+          <li className="px-4 py-6 text-sm text-text-muted">
+            {rows.length ? 'Nothing matches your search.' : 'Every awarded foil has a winning record.'}
+          </li>
+        )}
+        {shown.map((b) => (
+          <li key={`${b.folder}|${b.avatar}|${b.user_id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
+            <div className="flex-1 min-w-[12rem]">
+              <Link to={`/player/${b.player.user_id}`} className="font-semibold text-secondary hover:underline">
+                {b.player.name}
+              </Link>
+              <span className="text-text-muted"> · Top {b.avatar}</span>
+            </div>
+            <Link to={`/top-8/${encodeURIComponent(b.folder)}`} className="min-w-[12rem] text-text-primary hover:text-secondary">
+              {b.event}
+              {b.event_date_display && <span className="text-text-muted text-xs"> · {b.event_date_display}</span>}
+            </Link>
+            <span className="tabular-nums text-amber-400 font-semibold">{record(b)}</span>
+            <span className="text-xs text-text-muted tabular-nums">
+              {[b.place && `#${b.place}`, b.avatar_players && `${b.avatar_players} on ${b.avatar}`].filter(Boolean).join(' · ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export default function PaperBadges() {
   usePageTitle('Paper Tournament Badges')
   const [data, setData] = useState(null)
@@ -723,7 +785,7 @@ export default function PaperBadges() {
             className={`px-4 h-10 rounded-lg text-sm font-semibold border ${tab === t.id ? 'bg-secondary text-black border-secondary' : 'border-border text-text-primary hover:border-secondary'}`}
           >
             {t.label}
-            {t.id === 'accounts' ? (
+            {t.id === 'foils' ? null : t.id === 'accounts' ? (
               waitingLinks > 0 && <span className="ml-1.5 inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full bg-accent-red text-white text-xs">{waitingLinks}</span>
             ) : ((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
           </button>
@@ -732,7 +794,9 @@ export default function PaperBadges() {
 
       {error && <p className="text-accent-red text-sm">{error}</p>}
 
-      {!['events', 'manual', 'nodecks', 'accounts'].includes(tab) && (
+      {tab === 'foils' && <FoilRecordCheck eventQuery={eventQuery} playerQuery={playerQuery} />}
+
+      {!['events', 'manual', 'nodecks', 'accounts', 'foils'].includes(tab) && (
         <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
           {filtered[tab].length === 0 && (
             <li className="px-4 py-6 text-sm text-text-muted">{searching ? 'Nothing matches your search.' : 'Nothing here.'}</li>

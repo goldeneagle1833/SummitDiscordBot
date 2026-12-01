@@ -35,6 +35,10 @@ Only roles this cog made are ever touched (tracked in table foil_roles), and
 it only ever adds or removes those roles. Players who signed up on the site
 with Google only have no Discord id, so they are listed and skipped.
 
+    !avatar_emojis         preview: which avatar pictures would be uploaded as
+                           server emojis (:Sparkmage:, :Avatar_of_Air:...)
+    !avatar_emojis go      upload them (skips any name already taken)
+
     !create_role <name> [#hex | holo] [emoji]
                            make any new role (no permissions), e.g.
                            !create_role "Judge in training" #3498db
@@ -365,6 +369,42 @@ def _chunks(text: str, limit: int = 1900):
         yield buf
 
 
+def emoji_name(avatar: str) -> str:
+    """Discord emoji name: letters, digits and _ only, 2-32 long. 'Realm-Eater' -> 'Realm_Eater'."""
+    name = re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_]", "_", avatar or "")).strip("_")[:32]
+    return name if len(name) >= 2 else ""
+
+
+@dataclass
+class EmojiPlan:
+    upload: list[tuple[str, str, str]] = field(default_factory=list)  # (avatar, emoji name, image path)
+    existing: list[str] = field(default_factory=list)                 # emoji names already in the server
+    no_picture: list[str] = field(default_factory=list)
+    over_limit: list[str] = field(default_factory=list)               # avatars past the free slots
+
+
+def plan_emojis(avatars: list[str], taken: set[str], free_slots: int, folder: str | None = None) -> EmojiPlan:
+    plan = EmojiPlan()
+    taken_keys = {t.lower() for t in taken}
+    for avatar in avatars:
+        name = emoji_name(avatar)
+        if not name:
+            continue
+        if name.lower() in taken_keys:
+            plan.existing.append(name)
+            continue
+        path = avatar_image_file(avatar, folder)
+        if not path:
+            plan.no_picture.append(avatar)
+            continue
+        if len(plan.upload) >= free_slots:
+            plan.over_limit.append(avatar)
+            continue
+        plan.upload.append((avatar, name, path))
+        taken_keys.add(name.lower())
+    return plan
+
+
 def parse_colour(text: str):
     """'#a77bff' / 'a77bff' -> int; 'holo' -> HOLOGRAPHIC; else None."""
     t = (text or "").strip().lower()
@@ -571,6 +611,63 @@ class FoilRolesCog(commands.Cog):
         await ctx.send(f"Done. Made {made} roles, gave {added}, took away {removed}. "
                        f"Automatic sync is on (`!foil_roles off` stops it).")
 
+    @commands.command(name="avatar_emojis")
+    @is_bot_admin()
+    async def avatar_emojis(self, ctx, *args: str):
+        """Upload each avatar's picture as a server emoji. Add 'go' to apply."""
+        from utils.avatars import get_avatar_names
+
+        guild = self._guild(ctx)
+        if guild is None:
+            await ctx.send("Run this in the server.")
+            return
+        static_used = sum(1 for e in guild.emojis if not e.animated)
+        free = max(0, guild.emoji_limit - static_used)
+        plan = plan_emojis(get_avatar_names(), {e.name for e in guild.emojis}, free)
+        apply = "go" in {a.lower() for a in args}
+        lines = [("Uploading" if apply else "Preview (nothing changed yet)")
+                 + f": {static_used}/{guild.emoji_limit} emoji slots used, {free} free."]
+        if plan.upload:
+            lines.append(f"**New emojis ({len(plan.upload)}):** " + ", ".join(f":{n}:" for _, n, _ in plan.upload))
+        if plan.existing:
+            lines.append(f"**Already in the server (skipped):** " + ", ".join(f":{n}:" for n in plan.existing))
+        if plan.no_picture:
+            lines.append("**No picture on the site yet:** " + ", ".join(plan.no_picture))
+        if plan.over_limit:
+            lines.append("**Not enough emoji slots for:** " + ", ".join(plan.over_limit))
+        perms = guild.me.guild_permissions
+        can = getattr(perms, "create_expressions", False) or perms.manage_emojis
+        if not can:
+            lines.append("⛔ The bot needs the **Create Expressions** (or Manage Expressions) permission.")
+        if not plan.upload:
+            lines.append("Nothing to upload.")
+        elif not apply:
+            lines.append("Run `!avatar_emojis go` to upload them.")
+        for part in _chunks("\n".join(lines)):
+            await ctx.send(part)
+        if not apply or not plan.upload or not can:
+            return
+        made, failed = [], []
+        for avatar, name, path in plan.upload:
+            data = icon_bytes(path)
+            if not data:
+                failed.append(avatar)
+                continue
+            try:
+                emoji = await guild.create_custom_emoji(name=name, image=data, reason="Avatar emoji (!avatar_emojis)")
+                made.append(str(emoji))
+            except discord.HTTPException as e:
+                logger.warning("FoilRoles: emoji upload failed for %s: %s", avatar, e)
+                failed.append(avatar)
+                if isinstance(e, discord.Forbidden):
+                    break
+            await asyncio.sleep(EDIT_PAUSE_SECONDS)
+        text = f"Done. Uploaded {len(made)}: " + " ".join(made) if made else "Uploaded none."
+        if failed:
+            text += "\nCouldn't upload: " + ", ".join(failed)
+        for part in _chunks(text):
+            await ctx.send(part)
+
     @commands.command(name="create_role")
     @is_bot_admin()
     async def create_role(self, ctx, name: str, colour: str = "", icon: str = ""):
@@ -610,6 +707,7 @@ class FoilRolesCog(commands.Cog):
                        allowed_mentions=discord.AllowedMentions.none())
 
     @foil_roles.error
+    @avatar_emojis.error
     @create_role.error
     async def foil_roles_error(self, ctx, error):
         """Always answer: other cogs' error listeners swallow errors silently."""

@@ -224,3 +224,45 @@ async def test_sync_never_touches_untracked_roles(db):
     cog._lock = asyncio.Lock()
     await cog.sync(guild)
     assert a.roles == [other]
+
+
+def test_emoji_name():
+    assert fr.emoji_name("Sparkmage") == "Sparkmage"
+    assert fr.emoji_name("Avatar of Air") == "Avatar_of_Air"
+    assert fr.emoji_name("Realm-Eater") == "Realm_Eater"
+    assert fr.emoji_name("!") == ""
+
+
+def test_plan_emojis(tmp_path):
+    for f in ("sparkmage.png", "seer.png", "druid.png", "witch.png"):
+        (tmp_path / f).write_bytes(b"x")
+    plan = fr.plan_emojis(["Sparkmage", "Seer", "Templar", "Druid", "Witch"], {"seer"}, 2, str(tmp_path))
+    assert [n for _, n, _ in plan.upload] == ["Sparkmage", "Druid"]
+    assert plan.existing == ["Seer"]
+    assert plan.no_picture == ["Templar"]
+    assert plan.over_limit == ["Witch"]
+
+
+@pytest.mark.asyncio
+async def test_avatar_emojis_preview_then_go(tmp_path, monkeypatch):
+    from PIL import Image
+    Image.new("RGB", (60, 80), "red").save(tmp_path / "sparkmage.png")
+    monkeypatch.setattr(fr, "AVATAR_IMAGES_DIR", str(tmp_path))
+    monkeypatch.setattr(fr, "EDIT_PAUSE_SECONDS", 0)
+    import utils.avatars as av
+    monkeypatch.setattr(av, "get_avatar_names", lambda *a, **k: ["Sparkmage", "Seer"])
+    guild = MagicMock()
+    guild.emojis = []
+    guild.emoji_limit = 50
+    guild.me.guild_permissions = SimpleNamespace(create_expressions=True, manage_emojis=False)
+    guild.create_custom_emoji = AsyncMock(return_value="<:Sparkmage:1>")
+    ctx = SimpleNamespace(guild=guild, send=AsyncMock())
+    cog = fr.FoilRolesCog.__new__(fr.FoilRolesCog)
+    cog.bot = MagicMock()
+    await fr.FoilRolesCog.avatar_emojis.callback(cog, ctx)
+    guild.create_custom_emoji.assert_not_called()
+    assert "Preview" in ctx.send.call_args_list[0].args[0]
+    await fr.FoilRolesCog.avatar_emojis.callback(cog, ctx, "go")
+    kw = guild.create_custom_emoji.call_args.kwargs
+    assert kw["name"] == "Sparkmage" and kw["image"][:4] == b"\x89PNG"
+    assert "Uploaded 1" in ctx.send.call_args_list[-1].args[0]

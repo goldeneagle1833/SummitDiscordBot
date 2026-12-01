@@ -16,6 +16,7 @@ import {
   importBadgeOnlyEvent,
   updateBadgeOnlyEvent,
   deleteBadgeOnlyEvent,
+  reviewSorceryName,
 } from '@/api/paperFinishes'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 
@@ -27,6 +28,7 @@ import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 const STATUS_TEXT = {
   auto: 'Same name',
   linked: 'Linked by admin',
+  claimed: 'Linked by player',
   assigned: 'Given by admin',
   nobody: 'Not a Summit player',
   shared_uploader: 'Deck posted by someone else',
@@ -44,6 +46,7 @@ const TABS = [
   { id: 'events', label: 'Events' },
   { id: 'manual', label: 'Added by hand' },
   { id: 'nodecks', label: 'No deck lists' },
+  { id: 'accounts', label: 'Linked accounts' },  // count shown = waiting for approval
 ]
 
 const CUTS = [2, 4, 8, 16, 32, 64, 128]
@@ -61,7 +64,7 @@ const PLACES = [
 const EMPTY_FORM = { player: null, event: '', event_date: '', place: 1, avatar: '' }
 
 function tabFor(row) {
-  if (['auto', 'linked', 'assigned'].includes(row.status)) return 'matched'
+  if (['auto', 'linked', 'claimed', 'assigned'].includes(row.status)) return 'matched'
   if (NEEDS_LOOK.has(row.status) || (row.status === 'unmatched' && row.candidates.length)) return 'look'
   return 'none'
 }
@@ -128,7 +131,7 @@ function ResultRow({ row, act }) {
         )}
         {!row.player && <span className="text-sm text-text-muted">{STATUS_TEXT[row.status]}</span>}
 
-        {row.status === 'auto' && (
+        {(row.status === 'auto' || row.status === 'claimed') && (
           <button type="button" className={`${btn} border-accent-red/50 hover:border-accent-red`} onClick={() => act(() => rejectPaperName(paperName, row.player.user_id))}>
             Not them
           </button>
@@ -462,11 +465,126 @@ function NoDeckEvents({ rows, act, busy }) {
   )
 }
 
+/**
+ * Sorcery TCG names players asked to link to their profile. Every one waits
+ * here for an admin. A warning shows when the name is already tied to
+ * another Summit player; approving gives it to the new player and turns the
+ * other link down.
+ */
+const HOW = {
+  linked: 'already has this name linked',
+  admin: 'was linked to this name by an admin',
+  results: 'already gets these results by name',
+  requested: 'has also asked for this name',
+}
+
+function AccountRow({ row, act }) {
+  const btn = 'px-2.5 py-1 rounded-lg border text-sm'
+  const reject = (verb) => {
+    const note = window.prompt(`${verb} "${row.sorcery_name}" for ${row.player.name}? Add a note for them (optional):`, '')
+    if (note !== null) act(() => reviewSorceryName(row.name_key, row.player.user_id, 'reject', note))
+  }
+  return (
+    <li className="px-4 py-3 space-y-2">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] gap-x-4 gap-y-1 items-center">
+        <div className="font-semibold text-text-primary break-words">{row.sorcery_name}</div>
+        <Link to={`/player/${row.player.user_id}`} className="text-sm font-semibold text-secondary hover:underline">
+          {row.player.name}
+        </Link>
+        <div className="text-xs text-text-muted">
+          {row.status === 'approved'
+            ? `${row.results} top cut result${row.results === 1 ? '' : 's'} · ${row.events} event${row.events === 1 ? '' : 's'}`
+            : `${row.events} event${row.events === 1 ? '' : 's'} under this name`}
+          {' · '}{(row.set_at || '').slice(0, 10)}
+          {row.status === 'rejected' && row.note && <span className="block">Note: {row.note}</span>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {row.status === 'pending' && (
+            <>
+              <button type="button" className={`${btn} bg-secondary text-black border-secondary font-semibold`} onClick={() => act(() => reviewSorceryName(row.name_key, row.player.user_id, 'approve'))}>
+                Approve
+              </button>
+              <button type="button" className={`${btn} border-border hover:border-accent-red`} onClick={() => reject('Turn down')}>
+                Reject
+              </button>
+            </>
+          )}
+          {row.status === 'approved' && (
+            <button type="button" className={`${btn} border-border hover:border-accent-red`} onClick={() => reject('Remove')}>
+              Remove
+            </button>
+          )}
+          {row.status === 'rejected' && (
+            <button type="button" className={`${btn} border-border hover:border-secondary`} onClick={() => act(() => reviewSorceryName(row.name_key, row.player.user_id, 'approve'))}>
+              Approve after all
+            </button>
+          )}
+        </div>
+      </div>
+      {row.conflicts?.length > 0 && (
+        <div role="alert" className="rounded-lg border-2 border-accent-red bg-accent-red/20 px-3 py-2 text-sm text-text-primary">
+          <strong className="text-accent-red">⚠ Already tied to another profile: </strong>
+          {row.conflicts.map((c, i) => (
+            <span key={c.user_id}>
+              {i > 0 && '; '}
+              <Link to={`/player/${c.user_id}`} className="font-semibold text-secondary hover:underline">{c.name}</Link>{' '}
+              {c.how.map((h) => HOW[h] || h).join(' and ')}
+            </span>
+          ))}
+          . Approving gives the name to {row.player.name} and turns the other link down.
+        </div>
+      )}
+    </li>
+  )
+}
+
+function LinkedAccounts({ rows, act, busy }) {
+  const [showDone, setShowDone] = useState(false)
+  const pending = rows.filter((r) => r.status === 'pending')
+  const approved = rows.filter((r) => r.status === 'approved')
+  const rejected = rows.filter((r) => r.status === 'rejected')
+  const list = (items, empty) => (
+    <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
+      {items.length === 0 && <li className="px-4 py-6 text-sm text-text-muted">{empty}</li>}
+      {items.map((row) => <AccountRow key={`${row.name_key}-${row.user_id}`} row={row} act={act} />)}
+    </ul>
+  )
+  return (
+    <div className="space-y-5">
+      <p className="text-sm text-text-muted max-w-3xl">
+        Players ask to link the name they play under on sorcerytcg.com (profile settings, or "Link this event" on an
+        event page). Nothing counts until you approve it. A red warning means the name is already tied to another
+        Summit player. The player gets a Discord DM either way.
+      </p>
+      <section className="space-y-2">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-text-muted">Waiting for approval ({pending.length})</h2>
+        {list(pending, 'Nothing waiting.')}
+      </section>
+      <section className="space-y-2">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-text-muted">Approved ({approved.length})</h2>
+        {list(approved, 'No approved names yet.')}
+      </section>
+      {rejected.length > 0 && (
+        <section className="space-y-2">
+          <button type="button" onClick={() => setShowDone((v) => !v)} className="text-sm font-bold uppercase tracking-wider text-text-muted hover:text-text-primary">
+            {showDone ? '▾' : '▸'} Turned down ({rejected.length})
+          </button>
+          {showDone && list(rejected, '')}
+        </section>
+      )}
+    </div>
+  )
+}
+
 export default function PaperBadges() {
   usePageTitle('Paper Tournament Badges')
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
-  const [tab, setTab] = useState('look')
+  // ?tab=accounts (from the link request DM) opens that tab
+  const [tab, setTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return TABS.some((x) => x.id === t) ? t : 'look'
+  })
   const [busy, setBusy] = useState(false)
   const [playerQuery, setPlayerQuery] = useState('')
   const [eventQuery, setEventQuery] = useState('')
@@ -524,6 +642,9 @@ export default function PaperBadges() {
       none: keep(groups.none),
       events: (data?.events || []).filter((ev) => eventHit(ev.name)),
       manual: (data?.manual || []).filter((m) => eventHit(m.event) && (!player || (m.player?.name || '').toLowerCase().includes(player))),
+      accounts: (data?.accounts || []).filter(
+        (a) => !player || [a.sorcery_name, a.player?.name].some((n) => (n || '').toLowerCase().includes(player)),
+      ),
       nodecks: (data?.badge_only || []).filter(
         (ev) => eventHit(ev.name) && (!player || ev.top_cut_names.some((n) => (n || '').toLowerCase().includes(player))),
       ),
@@ -535,6 +656,7 @@ export default function PaperBadges() {
   if (!data) return <p className="text-text-muted">Loading results...</p>
 
   const given = groups.matched.filter((r) => r.earns_badge).length
+  const waitingLinks = (data.accounts || []).filter((a) => a.status === 'pending').length
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
@@ -601,14 +723,16 @@ export default function PaperBadges() {
             className={`px-4 h-10 rounded-lg text-sm font-semibold border ${tab === t.id ? 'bg-secondary text-black border-secondary' : 'border-border text-text-primary hover:border-secondary'}`}
           >
             {t.label}
-            {((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
+            {t.id === 'accounts' ? (
+              waitingLinks > 0 && <span className="ml-1.5 inline-flex min-w-5 h-5 px-1.5 items-center justify-center rounded-full bg-accent-red text-white text-xs">{waitingLinks}</span>
+            ) : ((t.id !== 'events' && t.id !== 'manual' && t.id !== 'nodecks') || searching || (t.id !== 'events' && filtered[t.id].length > 0)) && <span className="ml-1.5 opacity-70">{filtered[t.id].length}</span>}
           </button>
         ))}
       </div>
 
       {error && <p className="text-accent-red text-sm">{error}</p>}
 
-      {!['events', 'manual', 'nodecks'].includes(tab) && (
+      {!['events', 'manual', 'nodecks', 'accounts'].includes(tab) && (
         <ul className={`bg-bg-surface border border-border rounded-xl divide-y divide-border ${busy ? 'opacity-60' : ''}`}>
           {filtered[tab].length === 0 && (
             <li className="px-4 py-6 text-sm text-text-muted">{searching ? 'Nothing matches your search.' : 'Nothing here.'}</li>
@@ -622,6 +746,8 @@ export default function PaperBadges() {
       {tab === 'manual' && <ManualResults rows={filtered.manual} act={act} busy={busy} />}
 
       {tab === 'nodecks' && <NoDeckEvents rows={filtered.nodecks} act={act} busy={busy} />}
+
+      {tab === 'accounts' && <LinkedAccounts rows={filtered.accounts} act={act} busy={busy} />}
 
       {tab === 'events' && (
         <ul className="bg-bg-surface border border-border rounded-xl divide-y divide-border">

@@ -175,6 +175,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.paper_finishes.get_paper_finishes",  # Top 8 results matched to profiles; public lists
     "api.paper_finishes.get_event_profiles",  # same, for one event's Top 8 page
     "api.paper_finishes.get_event_avatar_badges",  # awarded event avatar badges; public profile tags
+    "api.paper_finishes.get_event_link_status",  # event page: public player names + viewer's own link
+    "api.paper_finishes.get_player_paper_events",  # public event results on a profile
 
     # -- Events / tournaments (public read-only) --
     "api.events.list_top8_events",

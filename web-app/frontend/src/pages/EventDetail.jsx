@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { getEvent, updateEventMetadata, updateEventDecks, refreshEvent, deleteEvent, pollEventJob, getEventMatchHistory, importMatchHistory } from '@/api/events'
 import { getAvatarImageFiles } from '@/api/cards'
 import { getEventProfiles } from '@/api/paperFinishes'
+import LinkEventBanner from '@/components/events/LinkEventBanner'
 import Top8Profile from '@/components/deck/Top8Profile'
 import ParticipantFilters, { EMPTY_PARTICIPANT_FILTERS, filterParticipants, hasParticipantFilters } from '@/components/events/ParticipantFilters'
 import AwardAvatarBadgesModal from '@/components/admin/AwardAvatarBadgesModal'
@@ -1084,6 +1085,8 @@ export default function EventDetail() {
         {event_date_display && <span>{event_date_display} · </span>}
         {eventFormat || "Constructed"}
       </p>
+
+      <LinkEventBanner folder={folder} />
 
       {refreshResult && (
         <div className="p-3 bg-bg-surface rounded-lg border border-border">

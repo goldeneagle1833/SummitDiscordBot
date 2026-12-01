@@ -99,8 +99,14 @@ def build_message(n: dict) -> tuple[discord.Embed, discord.ui.View | None]:
         url=url,
     )
     # Rows with no article are other site notices sharing this queue
-    # (Top 8 event submissions).
-    footer = "Player Articles" if n.get("article_id") else "Top 8 Events"
+    # (Top 8 event submissions, Sorcery TCG account links).
+    link = n.get("link_path") or ""
+    if n.get("article_id"):
+        footer = "Player Articles"
+    elif "paper-badges" in link or "link-sorcery" in link:
+        footer = "Sorcery TCG Accounts"
+    else:
+        footer = "Top 8 Events"
     embed.set_footer(text=f"Sorcerers Summit · {footer}")
     view = None
     if url:

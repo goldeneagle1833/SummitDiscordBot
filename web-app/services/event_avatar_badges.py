@@ -203,6 +203,7 @@ def preview(folder: str) -> dict | None:
     players = pf._summit_players()
     index = pf._name_index(players)
     linked, rejected, assignments, _ = pf._decisions()
+    claimed = pf._claims()
 
     best, counts = {}, {}
     for row in rows:
@@ -214,7 +215,7 @@ def preview(folder: str) -> dict | None:
 
     def entry(row):
         match = pf._resolve(
-            {"folder": folder, **row}, index, linked, rejected, assignments
+            {"folder": folder, **row}, index, linked, rejected, assignments, claimed
         )
         user_id = match["user_id"] if match["status"] in pf.EARNS_BADGE else None
         player = players.get(user_id) if user_id else None

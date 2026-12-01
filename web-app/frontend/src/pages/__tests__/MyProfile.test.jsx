@@ -53,4 +53,10 @@ describe('MyProfile deep link', () => {
       '/login?next=' + encodeURIComponent('https://sorcererssummit.com/me/block-list'),
     )
   })
+
+  it('opens the Sorcery TCG link modal on an event\'s players', () => {
+    useAuth.mockReturnValue({ user: { user_id: '123' }, loading: false })
+    renderAt('/me/link-sorcery?event=LinCon%202026')
+    expect(screen.getByTestId('where').textContent).toBe('/player/123?open=link-sorcery&event=LinCon%202026')
+  })
 })

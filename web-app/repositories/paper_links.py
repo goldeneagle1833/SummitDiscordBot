@@ -15,6 +15,10 @@ Three small tables in match_records.db:
   badges only. Its players posted no decks, so it is kept here with its
   standings instead of as a folder on the Top 8 page, and nothing that
   lists events (Top 8, Deck Archetypes, Popular Cards, Deck Rec) sees it.
+- sorcery_account_links: a Sorcery TCG (sorcerytcg.com) account name a
+  player asked to link to their own profile: pending until an admin
+  approves it, then approved (or rejected, with a note). Only approved
+  names match results, and one name is approved for one player at a time.
 """
 
 import datetime
@@ -92,6 +96,20 @@ class PaperLinkRepository:
                 standings TEXT NOT NULL,
                 set_by TEXT,
                 set_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sorcery_account_links (
+                name_key TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                sorcery_name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                note TEXT,
+                set_by TEXT,
+                set_at TEXT NOT NULL,
+                reviewed_by TEXT,
+                reviewed_at TEXT,
+                PRIMARY KEY (name_key, user_id)
             )
         """)
         conn.commit()
@@ -312,5 +330,96 @@ class PaperLinkRepository:
             conn.execute("DELETE FROM paper_result_assignments WHERE folder = ?", (folder,))
             conn.execute("DELETE FROM paper_badge_events WHERE folder = ?", (folder,))
         conn.commit()
+        conn.close()
+        return changed
+
+    # -- Sorcery TCG account names players ask to link ------------------
+
+    _ACCOUNT_COLUMNS = ("name_key", "user_id", "sorcery_name", "status", "note",
+                        "set_by", "set_at", "reviewed_by", "reviewed_at")
+
+    def get_account_links(self, status: str | None = None) -> list[dict]:
+        """Every request, oldest first (only one status when given)."""
+        conn = self._get_connection()
+        sql = f"SELECT {', '.join(self._ACCOUNT_COLUMNS)} FROM sorcery_account_links"
+        args = ()
+        if status:
+            sql += " WHERE status = ?"
+            args = (status,)
+        rows = conn.execute(sql + " ORDER BY set_at", args).fetchall()
+        conn.close()
+        return [dict(zip(self._ACCOUNT_COLUMNS, r)) for r in rows]
+
+    def get_account_link(self, name_key: str, user_id: str) -> dict | None:
+        conn = self._get_connection()
+        row = conn.execute(
+            f"SELECT {', '.join(self._ACCOUNT_COLUMNS)} FROM sorcery_account_links"
+            " WHERE name_key = ? AND user_id = ?",
+            (name_key, str(user_id)),
+        ).fetchone()
+        conn.close()
+        return dict(zip(self._ACCOUNT_COLUMNS, row)) if row else None
+
+    def request_account_link(self, name_key: str, user_id: str, sorcery_name: str, set_by: str | None = None):
+        """Ask for the name (again): waits for an admin, whatever it was before."""
+        conn = self._get_connection()
+        conn.execute(
+            """INSERT INTO sorcery_account_links (name_key, user_id, sorcery_name, status, set_by, set_at)
+               VALUES (?, ?, ?, 'pending', ?, ?)
+               ON CONFLICT(name_key, user_id) DO UPDATE SET sorcery_name = excluded.sorcery_name,
+                   status = 'pending', note = NULL, reviewed_by = NULL, reviewed_at = NULL,
+                   set_by = excluded.set_by, set_at = excluded.set_at""",
+            (name_key, str(user_id), sorcery_name, set_by, _now()),
+        )
+        conn.commit()
+        conn.close()
+
+    def approve_account_link(self, name_key: str, user_id: str, reviewed_by: str | None = None) -> bool:
+        """Approve the name for this player. Anyone else holding or asking for it is turned down."""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                """UPDATE sorcery_account_links SET status = 'approved', note = NULL,
+                       reviewed_by = ?, reviewed_at = ? WHERE name_key = ? AND user_id = ?""",
+                (reviewed_by, _now(), name_key, str(user_id)),
+            )
+            if cur.rowcount == 0:
+                return False
+            conn.execute(
+                """UPDATE sorcery_account_links SET status = 'rejected',
+                       note = 'An admin linked this name to another player.', reviewed_by = ?, reviewed_at = ?
+                   WHERE name_key = ? AND user_id != ? AND status != 'rejected'""",
+                (reviewed_by, _now(), name_key, str(user_id)),
+            )
+            # An admin's own link of the name to someone else would still win
+            conn.execute(
+                "DELETE FROM paper_name_links WHERE name_key = ? AND status = 'linked' AND user_id != ?",
+                (name_key, str(user_id)),
+            )
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+    def reject_account_link(self, name_key: str, user_id: str, note: str | None = None,
+                            reviewed_by: str | None = None) -> bool:
+        conn = self._get_connection()
+        cur = conn.execute(
+            """UPDATE sorcery_account_links SET status = 'rejected', note = ?, reviewed_by = ?, reviewed_at = ?
+               WHERE name_key = ? AND user_id = ?""",
+            (note or None, reviewed_by, _now(), name_key, str(user_id)),
+        )
+        conn.commit()
+        changed = cur.rowcount > 0
+        conn.close()
+        return changed
+
+    def remove_account_link(self, name_key: str, user_id: str) -> bool:
+        conn = self._get_connection()
+        cur = conn.execute(
+            "DELETE FROM sorcery_account_links WHERE name_key = ? AND user_id = ?", (name_key, str(user_id))
+        )
+        conn.commit()
+        changed = cur.rowcount > 0
         conn.close()
         return changed

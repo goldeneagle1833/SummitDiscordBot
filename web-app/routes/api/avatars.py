@@ -19,7 +19,7 @@ from repositories.card_catalog import CardCatalogRepository
 from services.data_release import cutoff_timestamp, released_connection
 from services.shared_stats_cache import SharedStatsCache, StatsBuilding
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
-from services import provisional
+from services import provisional, rating_parity
 from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS, AVATAR_IMAGES_DIR
 from utils.formatting import generate_pseudonym
 from utils.auth import is_admin
@@ -1911,6 +1911,8 @@ def get_avatar_elo_matrix(avatar_name):
 
     # {(player_bracket, opponent_bracket): {"wins": n, "losses": n}}
     bracket_data = {}
+    # Evenly matched / vs lower / vs higher rated, on the actual rating gap
+    parity = rating_parity.new_tally()
 
     for row in rows:
         winner_deck_str, loser_deck_str = row[0], row[1]
@@ -1932,6 +1934,7 @@ def get_avatar_elo_matrix(avatar_name):
             if key not in bracket_data:
                 bracket_data[key] = {"wins": 0, "losses": 0}
             bracket_data[key]["wins"] += 1
+            rating_parity.add_game(parity, winner_elo, loser_elo, True)
 
         # Check if the loser used this avatar
         loser_avatar = _extract_avatar_from_deck(loser_deck_str)
@@ -1940,6 +1943,7 @@ def get_avatar_elo_matrix(avatar_name):
             if key not in bracket_data:
                 bracket_data[key] = {"wins": 0, "losses": 0}
             bracket_data[key]["losses"] += 1
+            rating_parity.add_game(parity, loser_elo, winner_elo, False)
 
     if not bracket_data:
         return jsonify({"avatar_name": avatar_name, "brackets": [], "matrix": []})
@@ -1977,7 +1981,79 @@ def get_avatar_elo_matrix(avatar_name):
         "avatar_name": avatar_name,
         "brackets": brackets,
         "matrix": matrix,
+        "parity": rating_parity.summarize(parity),
     })
+
+
+@avatars_bp.route("/avatars/parity")
+@_released_page_cache
+def get_avatars_parity():
+    """Each Avatar's evenly matched win rate next to its overall one.
+
+    Evenly matched = both players' ratings at game time within
+    rating_parity.EVEN_GAP points. Also gives the share of games against
+    lower / higher rated opponents and how far to trust the sample. Only
+    games where both players had a (non-provisional) rating count.
+
+    Query params: ?event=all (default) | current | season_<id> | <event_id>,
+    ?source=discord (default) | all | <source_name>
+    """
+    source = request.args.get("source", "discord")
+    event_filter = request.args.get("event", "all")
+    empty = {"avatars": [], "even_gap": rating_parity.EVEN_GAP}
+
+    if not MATCH_RECORDS_DB_PATH.exists() or not ELO_DB_PATH.exists():
+        return jsonify(empty)
+
+    elo_lookup = _load_current_ratings(source)
+    if elo_lookup is None:
+        return jsonify(empty)
+
+    try:
+        conn = released_connection(MATCH_RECORDS_DB_PATH)
+        cur = conn.cursor()
+        if source in ("all", "discord"):
+            rows, use_new = _collect_discord_rows_with_players(cur, event_filter, play_draw=True, pre_elo=True)
+        else:
+            event_start, event_end = None, None
+            if event_filter not in ("all", "current"):
+                event_start, event_end = _get_event_date_range(event_filter)
+            rows = _collect_external_rows_with_players(cur, source, event_start, event_end)
+            use_new = True
+        conn.close()
+    except sqlite3.OperationalError as e:
+        logger.error(f"Database error in avatars/parity: {e}")
+        return jsonify(empty)
+
+    if not use_new:
+        return jsonify(empty)
+
+    tallies = {}
+    for row in rows:
+        if not row[2] or not row[4]:
+            continue
+        winner_elo, loser_elo = _row_ratings_then(row, elo_lookup)
+        if winner_elo is None or loser_elo is None:
+            continue
+        winner_avatar = _extract_avatar_from_deck(row[0])
+        if winner_avatar:
+            t = tallies.setdefault(winner_avatar, rating_parity.new_tally())
+            rating_parity.add_game(t, winner_elo, loser_elo, True)
+        loser_avatar = _extract_avatar_from_deck(row[1])
+        if loser_avatar:
+            t = tallies.setdefault(loser_avatar, rating_parity.new_tally())
+            rating_parity.add_game(t, loser_elo, winner_elo, False)
+
+    avatars = []
+    for name, t in tallies.items():
+        summary = rating_parity.summarize(t)
+        if summary["even"]["total"] == 0:
+            continue
+        summary["name"] = name
+        avatars.append(summary)
+    avatars.sort(key=lambda a: (-(a["even"]["win_rate"] or 0), a["name"]))
+    return jsonify({"avatars": avatars, "even_gap": rating_parity.EVEN_GAP,
+                    "solid_games": rating_parity.SOLID_GAMES, "rough_games": rating_parity.ROUGH_GAMES})
 
 
 @avatars_bp.route("/avatars/elo-breakdown")

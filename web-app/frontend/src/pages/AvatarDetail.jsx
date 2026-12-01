@@ -11,6 +11,10 @@ import DataReleaseNote from '@/components/ui/DataReleaseNote'
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
+import { ParitySummary } from '@/components/avatar/RatingParity'
+
+// Bracket cells with fewer games than this are faded as too thin to read
+const FEW_GAMES = 20
 
 // ── Helpers ───────────────────────────────────────────────────
 
@@ -160,7 +164,7 @@ function MatchupsSection({ avatarName, source, eventFilter }) {
   )
 }
 
-// ── ELO Win Rate Matrix (admin only) ─────────────────────────
+// ── ELO Win Rate Matrix ──────────────────────────────────────
 
 function EloMatrix({ avatarName, source, eventFilter }) {
   const [data, setData] = useState(null)
@@ -179,9 +183,11 @@ function EloMatrix({ avatarName, source, eventFilter }) {
   if (loading) return <p className="text-text-muted text-sm py-4">Loading rating matrix...</p>
   if (!data || !data.matrix?.length) return <p className="text-text-muted text-sm py-4">Not enough data for rating breakdown.</p>
 
-  const { brackets, matrix } = data
+  const { brackets, matrix, parity } = data
 
   return (
+    <>
+    <ParitySummary parity={parity} getWinRateColor={getWinRateColor} />
     <div className="overflow-x-auto">
       <table className="w-full text-sm border-collapse">
         <thead>
@@ -204,7 +210,8 @@ function EloMatrix({ avatarName, source, eventFilter }) {
                 {row.player_bracket}-{row.player_bracket + 99}
               </td>
               {row.cells.map((cell, i) => (
-                <td key={brackets[i]} className="px-2 py-2 text-center whitespace-nowrap">
+                <td key={brackets[i]}
+                  className={`px-2 py-2 text-center whitespace-nowrap ${brackets[i] === row.player_bracket && cell.total > 0 ? 'bg-secondary/15 ring-1 ring-inset ring-secondary/50' : ''} ${cell.total > 0 && cell.total < FEW_GAMES ? 'opacity-40' : ''}`}>
                   {cell.total > 0 ? (
                     <>
                       <span className="font-bold" style={{ color: getWinRateColor(cell.win_rate) }}>
@@ -234,6 +241,11 @@ function EloMatrix({ avatarName, source, eventFilter }) {
         </tbody>
       </table>
     </div>
+    <div className="flex flex-wrap gap-4 mt-2 text-xs text-text-muted">
+      <span><span className="inline-block w-3 h-3 rounded-sm align-[-2px] mr-1 bg-secondary/30 ring-1 ring-inset ring-secondary/60" />Same rating bracket</span>
+      <span><span className="inline-block w-3 h-3 rounded-sm align-[-2px] mr-1 bg-text-muted opacity-40" />Under {FEW_GAMES} games</span>
+    </div>
+    </>
   )
 }
 
@@ -520,7 +532,7 @@ export default function AvatarDetail() {
         {/* ELO Win Rate Matrix */}
         <div className="p-6 border-t border-border">
           <h3 className="text-lg font-semibold mb-1">Win Rate by Rating Bracket</h3>
-          <p className="text-xs text-text-muted mb-4">How this avatar performs across different rating ranges (using current player ratings)</p>
+          <p className="text-xs text-text-muted mb-4">How this avatar performs across rating ranges, using each player's rating at the time of the game. &quot;Evenly matched&quot; counts games where the two ratings were within 100 points.</p>
           <EloMatrix avatarName={name} source={source} eventFilter={eventFilter} />
         </div>
 

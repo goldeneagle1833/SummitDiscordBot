@@ -240,15 +240,19 @@ def ranked_games(period_from: str, period_through: str, db_path=None) -> list[di
             ident = id_col if id_col in cols else "NULL"
             minutes = "match_time" if "match_time" in cols else "NULL"
             first = "winner_went_first" if "winner_went_first" in cols else "NULL"
+            ids = "winner_id, losser_id" if {"winner_id", "losser_id"} <= cols else "NULL, NULL"
+            event = "event_id" if "event_id" in cols else "NULL"
+            ladder = "winner_avatar, loser_avatar" if {"winner_avatar", "loser_avatar"} <= cols else "NULL, NULL"
             # Periods are UTC days; timestamps are server-local, so widen by a day and convert.
             rows = conn.execute(
                 f"""SELECT {ident}, json_deck_data_winner, json_deck_data_loser,
-                           timestamp, {minutes}, {first}
+                           timestamp, {minutes}, {first}, {ids}, {event}, {ladder}
                     FROM {table}
                     WHERE substr(timestamp, 1, 10) BETWEEN ? AND ? {ranked}""",
                 (_shift_day(period_from, -1), _shift_day(period_through, 1)),
             )
-            for match_id, winner_json, loser_json, stamp, mins, went_first in rows:
+            for (match_id, winner_json, loser_json, stamp, mins, went_first,
+                 winner_id, loser_id, event_id, winner_ladder, loser_ladder) in rows:
                 day = _utc_day(stamp)
                 if day is None or not period_from <= day <= period_through:
                     continue
@@ -266,7 +270,10 @@ def ranked_games(period_from: str, period_through: str, db_path=None) -> list[di
                 games.append({"winner": w, "loser": l, "day": day, "minutes": mins,
                               "winnerFirst": _went_first(went_first),
                               "winnerCards": w_cards, "loserCards": l_cards,
-                              "winnerCost": w_cost, "loserCost": l_cost})
+                              "winnerCost": w_cost, "loserCost": l_cost,
+                              # Who played, for the Top players view only; never leaves this module.
+                              "winnerId": winner_id, "loserId": loser_id, "event": event_id,
+                              "winnerLadder": winner_ladder, "loserLadder": loser_ladder})
     finally:
         conn.close()
     return games
@@ -278,7 +285,7 @@ def _tier_score(wins: int, games: int, share: float) -> float:
     return (adjusted - 0.5) * 100 + math.log2(share * 100 + 1) * 1.5
 
 
-def archetype_stats(games: list[dict]) -> dict:
+def archetype_stats(games: list[dict], floor: int = MIN_ARCHETYPE_GAMES) -> dict:
     # Grouped by Avatar only (Bruce's call): element pairs split the tiers too thin.
     counts: dict[tuple, list[int]] = {}
     for g in games:
@@ -291,7 +298,7 @@ def archetype_stats(games: list[dict]) -> dict:
             c[1] += 1 if won else 0
     deck_games = sum(c[0] for c in counts.values())
     rows = []
-    minimum = max(MIN_ARCHETYPE_GAMES, math.ceil(deck_games * MIN_ARCHETYPE_SHARE))
+    minimum = max(floor, math.ceil(deck_games * MIN_ARCHETYPE_SHARE))
     for (avatar, elements), (n, wins) in counts.items():
         if n < minimum:
             continue
@@ -646,6 +653,170 @@ def _with_moves(current: list[dict], previous: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------- #
+# Top players view                                                         #
+# ---------------------------------------------------------------------- #
+# The same ranked sections, worked out from games played by each Avatar's best
+# players. Bruce's definition (2026-12-01): for each Avatar, its TOP_PLAYERS
+# highest rated players on that Avatar's season ladder who are settled
+# (TOP_MIN_GAMES+ games on it), as of the end of the report period. Their games
+# on that Avatar count against anyone; matchups and counter picks use games
+# where both players are top players. Ratings come from the per-game avatar
+# rating saved on each match row, so a report built late still uses the
+# standings the period ended with. Totals only: player ids never leave this
+# module, card names are dropped, and an Avatar needs TOP_MIN_PLAYERS
+# different top players and TOP_MIN_GAMES_SHOWN games before it appears.
+
+TOP_PLAYERS = 10        # top players per Avatar
+TOP_MIN_GAMES = 8       # games on the Avatar before a player is settled (Glicko-2 provisional)
+TOP_MIN_PLAYERS = 5     # different top players an Avatar needs in the period
+TOP_MIN_GAMES_SHOWN = 40  # top players' games an Avatar needs to be listed
+
+
+def avatar_ladder(period_through: str, db_path=None) -> dict[tuple, dict]:
+    """{(event, player, avatar): {"rating", "games", "at"}} at the end of the period,
+    from each match row's saved avatar rating (Avatar mode seasons only)."""
+    path = db_path or webapp_config.MATCH_RECORDS_DB_PATH
+    if not os.path.exists(path):
+        return {}
+    entries: dict[tuple, dict] = {}
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        for table in ("match_records_archive", "match_records", "season_match_records"):
+            try:
+                cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            except sqlite3.Error:
+                continue
+            need = {"winner_id", "losser_id", "winner_avatar", "loser_avatar",
+                    "winner_avatar_elo_after", "loser_avatar_elo_after", "timestamp"}
+            if not need <= cols:
+                continue
+            event = "event_id" if "event_id" in cols else "NULL"
+            games = ("winner_avatar_games, loser_avatar_games"
+                     if {"winner_avatar_games", "loser_avatar_games"} <= cols else "NULL, NULL")
+            ranked = " AND (match_type = 'ranked' OR match_type IS NULL)" if "match_type" in cols else ""
+            rows = conn.execute(
+                f"""SELECT {event}, timestamp, winner_id, losser_id, winner_avatar, loser_avatar,
+                           winner_avatar_elo_after, loser_avatar_elo_after, {games}
+                    FROM {table}
+                    WHERE winner_avatar_elo_after IS NOT NULL
+                      AND substr(timestamp, 1, 10) <= ? {ranked}""",
+                (_shift_day(period_through, 1),),
+            )
+            for ev, stamp, w_id, l_id, w_av, l_av, w_elo, l_elo, w_n, l_n in rows:
+                day = _utc_day(stamp)
+                if day is None or day > period_through:
+                    continue
+                for pid, av, elo, n in ((w_id, w_av, w_elo, w_n), (l_id, l_av, l_elo, l_n)):
+                    if pid is None or not av or elo is None:
+                        continue
+                    key = (ev, str(pid), av)
+                    rec = entries.setdefault(key, {"rating": elo, "games": 0, "counted": 0, "at": ""})
+                    rec["counted"] += 1
+                    if str(stamp) >= rec["at"]:
+                        rec["at"], rec["rating"] = str(stamp), elo
+                        if n is not None:
+                            rec["games"] = n
+    finally:
+        conn.close()
+    for rec in entries.values():
+        rec["games"] = max(rec["games"], rec.pop("counted"))
+    return entries
+
+
+def top_players(games: list[dict], ladder: dict[tuple, dict]) -> dict[str, set]:
+    """{avatar: {player ids}}: each Avatar's top settled players on the season(s) the games belong to."""
+    events = {g.get("event") for g in games}
+    latest: dict[tuple, dict] = {}
+    for (ev, pid, av), rec in ladder.items():
+        if events - {None} and ev not in events:
+            continue
+        if rec["games"] < TOP_MIN_GAMES:
+            continue
+        cur = latest.get((pid, av))
+        if cur is None or rec["at"] > cur["at"]:
+            latest[(pid, av)] = rec
+    by_avatar: dict[str, list] = {}
+    for (pid, av), rec in latest.items():
+        by_avatar.setdefault(av, []).append((rec["rating"], pid))
+    return {av: {pid for _r, pid in sorted(rows, key=lambda r: (-r[0], r[1]))[:TOP_PLAYERS]}
+            for av, rows in by_avatar.items()}
+
+
+def top_player_games(games: list[dict], top: dict[str, set]) -> tuple[list[dict], dict[str, int]]:
+    """Games with every side that isn't a top player's blanked out, card names dropped.
+
+    Returns (games, {avatar: different top players seen}). Avatars with fewer
+    than TOP_MIN_PLAYERS top players in the period are blanked too.
+    """
+    def is_top(g, side):
+        pid, deck = g.get(f"{side}Id"), g[side]
+        if pid is None or deck is None:
+            return False
+        av = g.get(f"{side}Ladder") or deck[0]
+        return str(pid) in top.get(av, ())
+
+    players: dict[str, set] = {}
+    for g in games:
+        for side in ("winner", "loser"):
+            if is_top(g, side):
+                players.setdefault(g[side][0], set()).add(str(g[f"{side}Id"]))
+    shown = {av for av, ids in players.items() if len(ids) >= TOP_MIN_PLAYERS}
+    out = []
+    for g in games:
+        keep = {side: g[side] if is_top(g, side) and g[side][0] in shown else None
+                for side in ("winner", "loser")}
+        if not (keep["winner"] or keep["loser"]):
+            continue
+        out.append({**g, **keep, "winnerCards": frozenset(), "loserCards": frozenset(),
+                    "winnerId": None, "loserId": None})
+    return out, {av: len(players[av]) for av in sorted(shown)}
+
+
+def top_ranked_section(games: list[dict], previous_games: list[dict], period: "Period", db_path=None) -> dict:
+    """The ranked sections again, from top players' games. Totals only."""
+    ladder = avatar_ladder(period.end.isoformat(), db_path)
+    prev = period.previous()
+    prev_ladder = avatar_ladder(prev.end.isoformat(), db_path)
+    top_games, pilots = top_player_games(games, top_players(games, ladder))
+    prev_games, _ = top_player_games(previous_games, top_players(previous_games, prev_ladder))
+    ranked = archetype_stats(top_games, TOP_MIN_GAMES_SHOWN)
+    for row in ranked["archetypes"]:
+        row["players"] = pilots.get(row["avatar"], 0)
+    _with_moves(ranked["archetypes"], archetype_stats(prev_games, TOP_MIN_GAMES_SHOWN)["archetypes"])
+    ranked["topGames"] = len(top_games)
+    ranked["matchups"] = matchup_grid(top_games, ranked["archetypes"])
+    ranked["counters"] = counter_picks(top_games, ranked["archetypes"])
+    ranked["deckTypes"] = deck_type_matchups(top_games, ranked["minArchetypeGames"])
+    ranked["elementTrend"] = element_trend(top_games, prev_games, period)
+    return {
+        "available": bool(ranked["archetypes"]),
+        "definition": {"perAvatar": TOP_PLAYERS, "minGames": TOP_MIN_GAMES,
+                       "minPlayers": TOP_MIN_PLAYERS, "minAvatarGames": TOP_MIN_GAMES_SHOWN},
+        "ranked": ranked,
+    }
+
+
+def with_top_players(report: dict | None, repo: MetaReportRepository | None = None, db_path=None) -> dict | None:
+    """Reports built before the Top players view get it from our own match records
+    (never PSO) the first time they're opened, and it's saved with the report."""
+    if not report:
+        return report
+    payload = report.get("payload") or {}
+    if "ranked" not in payload or "top" in payload:
+        return report
+    try:
+        period = Period.from_slug(report["slug"])
+        games = ranked_games(report["from"], report["through"], db_path)
+        prev = period.previous()
+        previous_games = ranked_games(prev.start.isoformat(), prev.end.isoformat(), db_path)
+        payload["top"] = top_ranked_section(games, previous_games, period, db_path)
+        (repo or MetaReportRepository()).update_payload(report["slug"], payload)
+    except Exception:
+        logger.exception("Top players backfill failed for %s", report.get("slug"))
+    return report
+
+
+# ---------------------------------------------------------------------- #
 # PSO ranked card data                                                     #
 # ---------------------------------------------------------------------- #
 
@@ -987,6 +1158,7 @@ def build_payload(period: Period, repo: MetaReportRepository | None = None,
     cards = card_section(pso(f, t), prev_cards, history, t)
     tournaments = tournament_section(f, t, ranked["archetypes"])
     tournaments["vsLadder"] = tournament_vs_ladder(games, tournaments.pop("top8Avatars", []))
+    top = top_ranked_section(games, previous_games, period, db_path)
     return {
         "period": {"slug": period.slug, "from": f, "through": t, "label": period.label(),
                    "publishDay": period.publish_day.isoformat(), "publishLabel": period.publish_label()},
@@ -994,6 +1166,7 @@ def build_payload(period: Period, repo: MetaReportRepository | None = None,
         "ranked": ranked,
         "cards": cards,
         "tournaments": tournaments,
+        "top": top,
     }
 
 

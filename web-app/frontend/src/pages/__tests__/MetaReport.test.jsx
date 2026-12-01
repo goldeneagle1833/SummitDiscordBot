@@ -103,6 +103,41 @@ describe('MetaReport', () => {
     getMe.mockRejectedValue(Object.assign(new Error('not logged in'), { status: 401 }))
   })
 
+  it('switches the ranked sections to the Top players view', async () => {
+    getMetaReport.mockResolvedValue({
+      ...REPORT,
+      top: {
+        available: true,
+        definition: { perAvatar: 10, minGames: 8, minPlayers: 5, minAvatarGames: 40 },
+        ranked: {
+          ...REPORT.ranked,
+          rankedGames: 402,
+          archetypes: [{ avatar: 'Witch', elements: '', games: 90, wins: 60, winRate: 66.7, share: 20, tier: 'S', move: 0, players: 9 }],
+          counters: [],
+        },
+      },
+    })
+    renderPage()
+    expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()
+    expect(screen.queryByText('Witch')).toBeNull()
+    expect(screen.getByRole('button', { name: 'All players' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Top players' }))
+    expect(screen.getByRole('button', { name: 'Top players' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Top players view.')).toBeInTheDocument()
+    expect(screen.getByText('9 players')).toBeInTheDocument()
+    expect(screen.getByText('402')).toBeInTheDocument()
+    // Card data is the same in both views.
+    expect(screen.getByText('Lightning Bolt')).toBeInTheDocument()
+    await waitFor(() => expect(getMetaMapHistory).toHaveBeenLastCalledWith('2026-09-b', 'top'))
+  })
+
+  it('has no switch when a report has no Top players view', async () => {
+    renderPage('/meta-report/2026-09-b?view=top')
+    expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Top players' })).toBeNull()
+    expect(screen.queryByText('Top players view.')).toBeNull()
+  })
+
   it('opens the newest report and shows each section', async () => {
     renderPage()
     expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()
@@ -125,7 +160,7 @@ describe('MetaReport', () => {
     ] })
     renderPage()
     const play = await screen.findByRole('button', { name: 'Play every report' })
-    expect(getMetaMapHistory).toHaveBeenCalledWith('2026-09-b')
+    expect(getMetaMapHistory).toHaveBeenCalledWith('2026-09-b', 'all')
     const headings = screen.getAllByRole('heading').map((h) => h.textContent)
     expect(headings.indexOf('Meta map')).toBeLessThan(headings.indexOf('Tiers'))
     // Trails start off; Last report turns them on.

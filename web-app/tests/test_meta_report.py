@@ -674,3 +674,122 @@ def test_fill_banner_art_only_touches_meta_slides_without_images(tmp_path, monke
     ]
     meta_report.fill_banner_art(banners, repo=Repo())
     assert [b["images"] for b in banners] == [["/avatar-images/Imposter.png"], ["/custom.png"], [], []]
+
+
+# ---------------------------------------------------------------- top players view
+
+def _season_db(match_db):
+    """season_match_records in the live layout (avatar columns included)."""
+    from migrations import add_avatar_elo_mode
+    from services import glicko2_season as g2
+    add_avatar_elo_mode.migrate(match_db_path=match_db, elo_db_path=match_db)
+    conn = sqlite3.connect(str(match_db))
+    g2.create_season_match_table(conn)
+    conn.commit()
+    return conn
+
+
+def _season_game(conn, ts, winner, loser, w_avatar, l_avatar, w_elo, l_elo, w_n=10, l_n=10):
+    conn.execute(
+        """INSERT INTO season_match_records (match_id, timestamp, winner_id, losser_id,
+               winner_display_name, losser_display_name, json_deck_data_winner, json_deck_data_loser,
+               match_type, event_id, rating_system, winner_avatar, loser_avatar,
+               winner_avatar_elo_after, loser_avatar_elo_after, winner_avatar_games, loser_avatar_games)
+           VALUES (?, ?, ?, ?, 'secret winner', 'secret loser', ?, ?, 'ranked', 9, 'glicko2', ?, ?, ?, ?, ?, ?)""",
+        (uuid.uuid4().hex, ts, winner, loser, deck(w_avatar, "Fire"), deck(l_avatar, "Water"),
+         w_avatar, l_avatar, w_elo, l_elo, w_n, l_n),
+    )
+
+
+@pytest.fixture()
+def top_season(match_db):
+    """Nov 15-30: 12 Necromancer players (n1 lowest .. n12 highest) play 4 games each
+    against 6 Sorcerer players; 3 Druid players play a few games; one Necromancer
+    plays an unsettled newcomer."""
+    conn = _season_db(match_db)
+    for i in range(1, 13):
+        for k in range(4):
+            s = f"s{(i + k) % 6 + 1}"
+            ts = f"2026-11-{16 + k}T12:00:00"
+            if k % 2:
+                _season_game(conn, ts, f"n{i}", s, "Necromancer", "Sorcerer", 1500 + 10 * i, 1450)
+            else:
+                _season_game(conn, ts, s, f"n{i}", "Sorcerer", "Necromancer", 1460, 1500 + 10 * i)
+    for i in range(1, 4):
+        for k in range(15):
+            _season_game(conn, f"2026-11-2{k % 9}T09:00:00", f"d{i}", f"s{k % 6 + 1}", "Druid", "Sorcerer", 1700, 1450)
+    _season_game(conn, "2026-11-25T09:00:00", "n12", "rookie", "Necromancer", "Sorcerer", 1630, 1400, 11, 3)
+    # After the period: n1 shoots up, but the report uses the standings the period ended with.
+    _season_game(conn, "2026-12-03T09:00:00", "n1", "s1", "Necromancer", "Sorcerer", 2000, 1400, 11, 11)
+    conn.commit()
+    conn.close()
+    return match_db
+
+
+def test_top_players_view_uses_each_avatars_top_ten(top_season):
+    period = Period(2026, 11, "b")
+    games = meta_report.ranked_games("2026-11-15", "2026-11-30", top_season)
+    top = meta_report.top_ranked_section(games, [], period, top_season)
+    rows = {r["avatar"]: r for r in top["ranked"]["archetypes"]}
+    assert top["available"] is True
+    # n1 and n2 are 11th and 12th: their 8 games drop out.
+    assert rows["Necromancer"]["players"] == 10
+    assert rows["Necromancer"]["games"] == 41  # 10 players x 4 + n12 against the newcomer
+    # Six settled Sorcerer players, all top; the unsettled newcomer doesn't count.
+    assert rows["Sorcerer"]["players"] == 6
+    # Only 3 Druid players: hidden however many games they play.
+    assert "Druid" not in rows
+    assert top["definition"] == {"perAvatar": 10, "minGames": 8, "minPlayers": 5, "minAvatarGames": 40}
+
+
+def test_top_players_matchups_need_two_top_players(top_season):
+    games = meta_report.ranked_games("2026-11-15", "2026-11-30", top_season)
+    top = meta_report.top_ranked_section(games, [], Period(2026, 11, "b"), top_season)
+    m = top["ranked"]["matchups"]
+    i, j = (next(k for k, a in enumerate(m["archetypes"]) if a["avatar"] == name)
+            for name in ("Necromancer", "Sorcerer"))
+    assert m["cells"][i][j]["games"] == 40  # n12 vs the newcomer and n1/n2 games left out
+
+
+def test_top_players_view_is_saved_with_the_build_and_names_nobody(top_season, repo, no_events):
+    report = meta_report.build(Period(2026, 11, "b"), repo, db_path=top_season, pso=lambda f, t: None)
+    text = json.dumps(report)
+    assert report["payload"]["top"]["available"] is True
+    assert "secret" not in text and '"n12"' not in text and "rookie" not in text
+    assert "Fire card" not in json.dumps(report["payload"]["top"])
+
+
+def test_old_reports_get_top_players_view_once(top_season, repo, no_events):
+    meta_report.build(Period(2026, 11, "b"), repo, db_path=top_season, pso=lambda f, t: None)
+    report = repo.get("2026-11-b")
+    report["payload"].pop("top")
+    repo.update_payload("2026-11-b", report["payload"])
+    report = meta_report.with_top_players(repo.get("2026-11-b"), repo, db_path=top_season)
+    assert report["payload"]["top"]["available"] is True
+    assert repo.get("2026-11-b")["payload"]["top"]["available"] is True
+
+
+def test_no_avatar_ladder_means_no_top_players_view(match_db):
+    for _ in range(25):
+        add_game(match_db, "2026-09-05", ("Sparkmage", "Air"), ("Geomancer", "Earth"))
+    games = meta_report.ranked_games("2026-09-01", "2026-09-15", match_db)
+    top = meta_report.top_ranked_section(games, [], Period(2026, 9, "a"), match_db)
+    assert top["available"] is False and top["ranked"]["archetypes"] == []
+
+
+def test_map_history_top_view_uses_saved_top_totals(client, api_repo):
+    def arch(avatar, wr):
+        return {"avatar": avatar, "elements": "", "games": 40, "wins": 20, "winRate": wr,
+                "share": 5.0, "score": 1.0, "tier": "B"}
+    api_repo.save_build("2026-11-a", "2026-11-01", "2026-11-14",
+                        {"ranked": {"archetypes": [arch("Druid", 50.0)]}, "top": {"available": False}}, [])
+    api_repo.save_build("2026-11-b", "2026-11-15", "2026-11-30",
+                        {"ranked": {"archetypes": [arch("Druid", 51.0)]},
+                         "top": {"available": True, "ranked": {"archetypes": [arch("Druid", 61.0)]}}}, [])
+    api_repo.publish("2026-11-a", "admin", announce=False)
+    api_repo.publish("2026-11-b", "admin", announce=False)
+    everyone = client.get("/api/meta-reports/2026-11-b/map-history").get_json()["reports"]
+    top = client.get("/api/meta-reports/2026-11-b/map-history?view=top").get_json()["reports"]
+    assert [r["slug"] for r in everyone] == ["2026-11-a", "2026-11-b"]
+    assert [r["slug"] for r in top] == ["2026-11-b"]  # no top view for Nov 1-14
+    assert top[0]["archetypes"][0]["winRate"] == 61.0

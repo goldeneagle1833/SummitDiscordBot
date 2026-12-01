@@ -166,21 +166,28 @@ export function FoilAvatar({ avatar, size = 22, id = 'fa' }) {
 const eventPath = (folder) => `/top-8/${encodeURIComponent(folder)}`
 
 /** Hero card chips: one per badge, each opening its event's Top 8 page. */
+/** One event avatar badge as a hero card chip (rainbow foil). */
+export function EventAvatarBadgeChip({ badge: b }) {
+  return (
+    <Link
+      to={eventPath(b.folder)}
+      title={b.title}
+      className="foil-chip flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full text-xs sm:text-sm"
+    >
+      <FoilAvatar avatar={b.avatar} size={20} id={`chip-${b.folder}-${b.avatar}`} />
+      <strong className="foil-text whitespace-nowrap">{b.label}</strong>
+      <span className="text-text-muted truncate">{b.event}</span>
+    </Link>
+  )
+}
+
 export function EventAvatarBadgeChips({ badges = [] }) {
   if (!badges.length) return null
   return (
     <ul className="flex flex-wrap gap-2" aria-label="Event avatar badges">
       {badges.map((b) => (
         <li key={`${b.folder}-${b.avatar}`} className="min-w-0 max-w-full">
-          <Link
-            to={eventPath(b.folder)}
-            title={b.title}
-            className="foil-chip flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full text-xs sm:text-sm"
-          >
-            <FoilAvatar avatar={b.avatar} size={20} id={`chip-${b.avatar}`} />
-            <strong className="foil-text whitespace-nowrap">{b.label}</strong>
-            <span className="text-text-muted truncate">{b.event}</span>
-          </Link>
+          <EventAvatarBadgeChip badge={b} />
         </li>
       ))}
     </ul>

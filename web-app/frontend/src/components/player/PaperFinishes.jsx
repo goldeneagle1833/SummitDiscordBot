@@ -119,21 +119,28 @@ function FinishLink({ finish, children, ...props }) {
  * opening that event's Top 8 page. Long event names are cut short on the
  * chip; hovering shows the full title.
  */
+/** One paper finish as a hero card chip ("Winner · SCG Con Atlanta"). */
+export function PaperFinishChip({ finish: f }) {
+  return (
+    <FinishLink
+      finish={f}
+      title={[f.title, f.manual && f.event_date_display].filter(Boolean).join(' · ')}
+      className="flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full bg-bg-raised border border-secondary/40 text-xs sm:text-sm hover:border-secondary"
+    >
+      <Trophy label={f.label} size={14} />
+      <strong className={`whitespace-nowrap ${FINISH_COLOURS[f.label] || 'text-text-primary'}`}>{f.label}</strong>
+      <span className="text-text-muted truncate">{f.event}</span>
+    </FinishLink>
+  )
+}
+
 export function PaperFinishChips({ finishes = [] }) {
   if (!finishes.length) return null
   return (
     <ul className="flex flex-wrap gap-2" aria-label="Paper tournament finishes">
       {finishes.map((f) => (
         <li key={f.folder} className="min-w-0 max-w-full">
-          <FinishLink
-            finish={f}
-            title={[f.title, f.manual && f.event_date_display].filter(Boolean).join(' · ')}
-            className="flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full bg-bg-raised border border-secondary/40 text-xs sm:text-sm hover:border-secondary"
-          >
-            <Trophy label={f.label} size={14} />
-            <strong className={`whitespace-nowrap ${FINISH_COLOURS[f.label] || 'text-text-primary'}`}>{f.label}</strong>
-            <span className="text-text-muted truncate">{f.event}</span>
-          </FinishLink>
+          <PaperFinishChip finish={f} />
         </li>
       ))}
     </ul>

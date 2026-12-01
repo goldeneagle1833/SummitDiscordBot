@@ -45,6 +45,8 @@ export const awardEventAvatarBadges = (folder, picks) =>
   post(`/api/admin/event-avatar-badges/${encodeURIComponent(folder)}`, picks ? { picks } : {})
 export const undoEventAvatarBadges = (folder) =>
   del(`/api/admin/event-avatar-badges/${encodeURIComponent(folder)}`)
+// Awarded badges that miss the winning record rule (admin review, removes nothing)
+export const getAvatarBadgeRecordCheck = () => get('/api/admin/event-avatar-badges-record-check')
 
 // Sorcery TCG account names a player links to their own profile. The name is
 // typed (or picked from an event's players), so one name = one player.

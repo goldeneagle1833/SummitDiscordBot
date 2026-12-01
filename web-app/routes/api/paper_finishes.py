@@ -324,6 +324,19 @@ def get_event_avatar_badges():
         return jsonify({"success": True, "badges": {}}), 200
 
 
+@paper_finishes_bp.route("/admin/event-avatar-badges-record-check", methods=["GET"])
+@require_admin
+def event_avatar_badges_record_check():
+    """Awarded badges that miss the winning record rule (review only, removes nothing)."""
+    from services import event_avatar_badges
+
+    return jsonify({
+        "success": True,
+        "even_record_earns": event_avatar_badges.EVEN_RECORD_EARNS,
+        "badges": event_avatar_badges.failing_awards(),
+    }), 200
+
+
 @paper_finishes_bp.route("/admin/event-avatar-badges/<path:folder>", methods=["GET"])
 @require_admin
 def preview_event_avatar_badges(folder):

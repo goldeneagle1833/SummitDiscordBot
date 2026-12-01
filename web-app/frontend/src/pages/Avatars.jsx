@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { ParityTable } from "@/components/avatar/RatingParity";
 import { Link, useNavigate } from "react-router-dom";
 import { get } from "@/api/client";
 import {
@@ -333,6 +334,31 @@ function EloBreakdown({ sourceFilter }) {
   )
 }
 
+function EvenlyMatched({ sourceFilter, eventFilter }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [sort, setSort] = useState({ col: "even", asc: false });
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    const params = new URLSearchParams({ source: sourceFilter });
+    if (eventFilter !== "all") params.set("event", eventFilter);
+    get(`/api/avatars/parity?${params}`)
+      .then((d) => { if (!cancelled) setData(d); })
+      .catch(() => { if (!cancelled) setData(null); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [sourceFilter, eventFilter]);
+
+  const onSort = (col) =>
+    setSort((s) => (s.col === col ? { col, asc: !s.asc } : { col, asc: col === "name" }));
+
+  if (loading) return <p className="text-text-muted text-sm text-center py-4">Loading evenly matched win rates...</p>;
+  if (!data?.avatars?.length) return <p className="text-text-muted text-sm text-center py-4">Not enough rated games for this event yet.</p>;
+  return <ParityTable avatars={data.avatars} getWinRateColor={getWinRateColor} sort={sort} onSort={onSort} />;
+}
+
 export default function Avatars() {
   usePageTitle("Avatar Win Rates");
   const { user } = useAuth();
@@ -655,6 +681,19 @@ export default function Avatars() {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section className="mb-8 max-w-4xl mx-auto">
+            <h2 className="text-lg font-semibold text-center mb-1">
+              Evenly Matched Win Rates
+            </h2>
+            <p className="text-xs text-text-muted text-center mb-4">
+              Win rate in games where both players&apos; ratings were within 100 points of each other at the time.
+              Gap boost is how far the overall rate sits above the evenly matched one: a big plus means the Avatar
+              mostly beats lower rated players. Sample: Solid is 200+ evenly matched games, Rough 80+, faded rows have
+              too few to trust. Only games where both players had a settled rating count.
+            </p>
+            <EvenlyMatched sourceFilter={sourceFilter} eventFilter={eventFilter} />
           </section>
 
           <section className="mb-8">

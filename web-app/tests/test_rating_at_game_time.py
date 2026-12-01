@@ -172,6 +172,52 @@ def test_avatar_elo_matrix_buckets_by_rating_then(client, seasons, match_db):
     assert got == expected
 
 
+def _expected_parity(match_db, sparkmage_side):
+    """{bucket: [wins, losses]} for Sparkmage (player 1) or Geomancer (player 2)."""
+    exp = {"even": [0, 0], "lower": [0, 0], "higher": [0, 0]}
+    # Season 8 archive: 1700 beats 1400 ten times (a 300-point gap)
+    if sparkmage_side:
+        exp["lower"][0] += 10
+    else:
+        exp["higher"][1] += 10
+    for r in _settled(_season_rows(match_db)):
+        p1_won = r["winner_id"] == "1"
+        p1 = r["winner_event_before"] if p1_won else r["loser_event_before"]
+        p2 = r["loser_event_before"] if p1_won else r["winner_event_before"]
+        mine, theirs, won = (p1, p2, p1_won) if sparkmage_side else (p2, p1, not p1_won)
+        gap = theirs - mine
+        bucket = "even" if abs(gap) <= 100 else "lower" if gap < 0 else "higher"
+        exp[bucket][0 if won else 1] += 1
+    return exp
+
+
+def test_avatar_elo_matrix_reports_evenly_matched_on_the_real_gap(client, seasons, match_db):
+    data = client.get("/api/avatar/Sparkmage/elo-matrix?source=discord").get_json()
+    parity = data["parity"]
+    exp = _expected_parity(match_db, True)
+    for k in ("even", "lower", "higher"):
+        assert [parity[k]["wins"], parity[k]["losses"]] == exp[k], k
+    total = sum(sum(v) for v in exp.values())
+    assert parity["overall"]["total"] == total
+    # The matrix and the parity block count the same games
+    assert sum(r["total"]["total"] for r in data["matrix"]) == total
+    assert parity["even_gap"] == 100
+
+
+def test_avatars_parity_lists_each_avatar_from_its_own_side(client, seasons, match_db):
+    data = client.get("/api/avatars/parity?source=discord").get_json()
+    by_name = {a["name"]: a for a in data["avatars"]}
+    for name, side in (("Sparkmage", True), ("Geomancer", False)):
+        exp = _expected_parity(match_db, side)
+        if not sum(exp["even"]):
+            assert name not in by_name  # no evenly matched games: left out
+            continue
+        got = by_name[name]
+        for k in ("even", "lower", "higher"):
+            assert [got[k]["wins"], got[k]["losses"]] == exp[k], (name, k)
+        assert got["sample"] == "thin"
+
+
 def test_avatar_elo_breakdown_buckets_each_side_by_rating_then(client, seasons, match_db):
     resp = client.get("/api/avatars/elo-breakdown?source=discord")
     assert resp.status_code == 200
@@ -371,6 +417,10 @@ def test_avatar_season_chart_for_a_glicko2_season(elo_db, match_db, app):
     "/api/avatar/Sparkmage/elo-matrix?event=9",
     "/api/avatar/Sparkmage/elo-matrix?source=web",
     "/api/avatar/Sparkmage/elo-matrix?source=Tabletop&event=season_1",
+    "/api/avatars/parity",
+    "/api/avatars/parity?event=current",
+    "/api/avatars/parity?source=web",
+    "/api/avatars/parity?source=Tabletop&event=season_1",
     "/api/avatars/elo-breakdown/matches?avatar=Sparkmage&bracket=1500&source=web",
 ])
 def test_rating_views_load_for_every_source_and_event(client, seasons, url):

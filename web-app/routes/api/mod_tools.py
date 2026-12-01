@@ -100,7 +100,7 @@ def mod_reports():
 
     repo = ModerationRepository()
     history = repo.history(e["reported_id"] for e in entries)
-    punitive = ("timeout", "ban", "pairing_block")
+    punitive = ("timeout", "ban", "pairing_block", "shadow_ban")
     for e in entries:
         acted = [a for a in history.get(str(e["reported_id"]), [])
                  if a["action"] in punitive and (a["created_at"] or "") >= (e["created_at"] or "")]
@@ -239,7 +239,7 @@ def mod_action():
     data = request.get_json(silent=True) or {}
     by_id, by_name = _me()
     user_id = str(data.get("user_id") or "").strip()
-    if user_id and str(user_id) == str(by_id) and data.get("action") in ("timeout", "ban", "pairing_block"):
+    if user_id and str(user_id) == str(by_id) and data.get("action") in ("timeout", "ban", "pairing_block", "shadow_ban"):
         return jsonify({"success": False, "error": "You can't moderate yourself."}), 400
     body, status = run_moderation(
         data, by_id=by_id, by_name=by_name,

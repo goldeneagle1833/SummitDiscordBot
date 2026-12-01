@@ -39,14 +39,17 @@ export function customHours(amount, unitHours) {
 // pairing block from Summit games (action 'pairing_block'), matching PSO's
 // mod tools. Action keys stay the same.
 const TITLES = {
-  timeout: 'Mute', ban: 'Ban', pairing_block: 'Time out',
+  timeout: 'Mute', ban: 'Ban', pairing_block: 'Time out', shadow_ban: 'Shadow ban',
   remove_timeout: 'Unmute', unban: 'Unban', lift_pairing_block: 'Lift the timeout for',
+  lift_shadow_ban: 'Lift the shadow ban for',
 }
 const CONFIRM = {
   timeout: 'Confirm mute', ban: 'Confirm ban', pairing_block: 'Confirm timeout',
+  shadow_ban: 'Confirm shadow ban',
   remove_timeout: 'Unmute', unban: 'Unban', lift_pairing_block: 'Lift timeout',
+  lift_shadow_ban: 'Lift shadow ban',
 }
-const UNDO = ['remove_timeout', 'unban', 'lift_pairing_block']
+const UNDO = ['remove_timeout', 'unban', 'lift_pairing_block', 'lift_shadow_ban']
 const BLURBS = {
   timeout: "They can't chat, react or join voice in the Summit Discord until it ends. The bot DMs them the reason.",
   ban: 'This bans them from the Summit Discord. The bot DMs them the reason first.',
@@ -54,6 +57,8 @@ const BLURBS = {
   remove_timeout: 'Their mute ends now. The bot DMs them that it was lifted.',
   unban: 'They can rejoin the Summit Discord with an invite link.',
   lift_pairing_block: 'They can queue again right away. The bot DMs them that it was lifted.',
+  shadow_ban: "Everything looks normal to them: they can join any queue and appear to be searching, but they are never paired. They are not told, and nothing shows on their profile. Lasts until a mod lifts it.",
+  lift_shadow_ban: 'They can be paired again right away. They are not told.',
 }
 
 function durationLabel(minutes) {
@@ -67,12 +72,17 @@ function formatDate(value) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-const UNDONE = { remove_timeout: 'Unmuted', unban: 'Unbanned', lift_pairing_block: 'Timeout lifted' }
+const UNDONE = {
+  remove_timeout: 'Unmuted', unban: 'Unbanned', lift_pairing_block: 'Timeout lifted',
+  lift_shadow_ban: 'Shadow ban lifted',
+}
 
 export function moderationSummary(m) {
   if (!m) return null
   const what = UNDONE[m.action] ?? (m.action === 'ban'
     ? 'Banned'
+    : m.action === 'shadow_ban'
+      ? 'Shadow banned'
     : m.action === 'pairing_block'
       ? `Timed out ${m.duration_label ?? ''}`.trim()
       : `Muted ${durationLabel(m.duration_minutes)}`)
@@ -86,8 +96,9 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
   const [duration, setDuration] = useState('24h')
   const [customAmount, setCustomAmount] = useState('')
   const [customUnit, setCustomUnit] = useState(24)
-  const [reason, setReason] = useState(defaultReason ?? '')
+  const [reason, setReason] = useState(action === 'shadow_ban' ? '' : (defaultReason ?? ''))
   const isPairing = action === 'pairing_block'
+  const isShadow = action === 'shadow_ban'
   const isCustom = isPairing && duration === 'custom'
   const custom = isCustom ? customHours(customAmount, customUnit) : null
   const isUndo = UNDO.includes(action)
@@ -174,12 +185,14 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
 
         {!isUndo && <label className="block space-y-1">
           <span className="text-xs text-text-muted">
-            {isPairing ? 'Reason (sent to the player)' : 'Reason (sent to the player and kept in the Discord audit log)'}
+            {isShadow
+              ? 'Reason (only mods see this; the player is not told)'
+              : isPairing ? 'Reason (sent to the player)' : 'Reason (sent to the player and kept in the Discord audit log)'}
           </span>
           <textarea
             value={reason}
             onChange={e => setReason(e.target.value)}
-            placeholder="Don't name who reported or blocked them."
+            placeholder={isShadow ? 'Why, for the other mods.' : "Don't name who reported or blocked them."}
             maxLength={1000}
             rows={3}
             className="w-full bg-bg-elevated border border-border rounded px-2 py-1.5 text-sm text-text-primary"
@@ -215,7 +228,8 @@ function ConfirmDialog({ action, userName, userId, defaultReason, onCancel, onCo
 }
 
 /**
- * Mute / Ban (Discord) and Timeout (pairing block, !ban) buttons for a blocked or
+ * Mute / Ban (Discord), Timeout (pairing block, !ban) and Shadow ban (silent:
+ * queues as normal, never paired, never told) buttons for a blocked or
  * reported player, each with a confirm dialog and a reason box. The reason is
  * DMed to the player, so it starts from ``playerReason``, which never names
  * who reported or blocked them. Shows the last action taken (from the website
@@ -261,7 +275,8 @@ export default function ModerationActions({
       .then(d => {
         setCurrent(d.moderation ?? { action: pending, duration_minutes: minutes })
         if (d.status) setLive(d.status)
-        if (d.dm_sent === true) setDmNote(UNDO.includes(pending) ? 'They were DMed that it was lifted.' : 'They were DMed the reason.')
+        if (pending === 'shadow_ban' || pending === 'lift_shadow_ban') setDmNote('Silent: the player was not told.')
+        else if (d.dm_sent === true) setDmNote(UNDO.includes(pending) ? 'They were DMed that it was lifted.' : 'They were DMed the reason.')
         else if (d.dm_sent === false) setDmNote("Couldn't DM them (their DMs are closed).")
         setPending(null)
       })
@@ -294,6 +309,14 @@ export default function ModerationActions({
           >
             Timeout
           </button>
+          {!live?.shadow_ban && (
+            <button
+              onClick={() => setPending('shadow_ban')}
+              className="px-2 py-1 text-xs border border-purple-400/60 text-purple-300 rounded hover:bg-purple-400/10 whitespace-nowrap"
+            >
+              Shadow ban
+            </button>
+          )}
           {live?.timed_out_until && (
             <button onClick={() => setPending('remove_timeout')} className={undoCls}>Unmute</button>
           )}
@@ -302,6 +325,9 @@ export default function ModerationActions({
           )}
           {live?.pairing_block && (
             <button onClick={() => setPending('lift_pairing_block')} className={undoCls}>Lift timeout</button>
+          )}
+          {live?.shadow_ban && (
+            <button onClick={() => setPending('lift_shadow_ban')} className={undoCls}>Lift shadow ban</button>
           )}
         </div>
       ) : (

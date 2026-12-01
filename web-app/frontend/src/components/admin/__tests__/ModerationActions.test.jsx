@@ -154,4 +154,32 @@ describe('ModerationActions pairing block', () => {
     expect(screen.getByText('Pick 1 hour up to 365 days.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Confirm timeout' })).toBeDisabled()
   })
+
+  it('shadow ban is silent: reason starts empty, says the player is not told', async () => {
+    post.mockResolvedValue({
+      success: true, dm_sent: null,
+      moderation: { action: 'shadow_ban', by_name: 'Bruce', via: 'web', created_at: '2026-12-01 16:00:00' },
+      status: { shadow_ban: { banned_at: '2026-12-01T16:00:00+00:00', by_name: 'Bruce' } },
+    })
+    const user = userEvent.setup()
+    render(<ModerationActions {...PROPS} />)
+    await user.click(screen.getByRole('button', { name: 'Shadow ban' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('Shadow ban Opponent?')
+    expect(dialog).toHaveTextContent(/never paired/)
+    expect(screen.getByText(/only mods see this/)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    const box = screen.getByRole('textbox')
+    expect(box).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Confirm shadow ban' })).toBeDisabled()
+    await user.type(box, 'Win trading')
+    await user.click(screen.getByRole('button', { name: 'Confirm shadow ban' }))
+    expect(post).toHaveBeenCalledWith('/api/admin/moderation', expect.objectContaining({
+      action: 'shadow_ban', reason: 'Win trading', confirm: true,
+    }))
+    expect(await screen.findByText(/Shadow banned by Bruce/)).toBeInTheDocument()
+    expect(screen.getByText('Silent: the player was not told.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Lift shadow ban' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Shadow ban' })).not.toBeInTheDocument()
+  })
 })

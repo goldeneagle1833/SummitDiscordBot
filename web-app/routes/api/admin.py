@@ -1693,8 +1693,8 @@ def _add_moderation(entries: list[dict], target_key: str):
 def moderate_player():
     """Time out, ban or pairing-block a blocked/reported player (admin only).
 
-    Body: action ("timeout" | "ban" | "pairing_block", or the undo actions
-    "remove_timeout" | "unban" | "lift_pairing_block"), user_id, minutes
+    Body: action ("timeout" | "ban" | "pairing_block" | "shadow_ban", or the undo actions
+    "remove_timeout" | "unban" | "lift_pairing_block" | "lift_shadow_ban"), user_id, minutes
     (timeout), duration ("24h" | "48h" | "72h" | "1w" | "lifetime" | "custom" with
     custom_hours, pairing block),
     reason (required, 3+ characters; the player is DMed it, and for a

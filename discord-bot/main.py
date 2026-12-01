@@ -48,6 +48,7 @@ from cogs.moderation_alerts import (
 from cogs.rating_decay import RatingDecayCog
 from repositories.moderation_repo import create_moderation_tables
 from repositories.pairing_bans_repo import create_pairing_bans_table
+from repositories.shadow_bans_repo import create_shadow_bans_table
 from repositories.voice_only_repo import create_voice_only_table
 from repositories.tag_me_repo import create_tag_me_table
 from repositories.skill_match_repo import create_skill_match_table
@@ -248,6 +249,7 @@ async def main():
         _migrate_match_cards_columns()
         ensure_card_catalog_table()
         create_pairing_bans_table()
+        create_shadow_bans_table()
         create_voice_only_table()
         create_tag_me_table()
         create_skill_match_table()

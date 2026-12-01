@@ -37,6 +37,16 @@ def _text(value, limit=MAX_NAME_LENGTH) -> str:
     return str(value or "").strip()[:limit]
 
 
+def _discord_error(response) -> str:
+    """Discord's OAuth2 error name (invalid_grant, invalid_client, ...), never a secret."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    return _text(error, 60) or "unknown"
+
+
 @partner_discord_activity_bp.route("/partner/discord-activity/token", methods=["POST"])
 @require_integration_api_key
 def exchange_activity_code():
@@ -67,7 +77,23 @@ def exchange_activity_code():
             timeout=DISCORD_TIMEOUT_S,
         )
         if token_response.status_code in (400, 401):
-            return jsonify({"success": False, "error": "Discord did not accept that code"}), 400
+            reason = _discord_error(token_response)
+            logger.warning(
+                "Discord Activity code exchange refused (HTTP %s, %s) for client %s",
+                token_response.status_code, reason, client_id,
+            )
+            if reason == "invalid_client" or token_response.status_code == 401:
+                # Summit's client id/secret is wrong, not the player's code.
+                return jsonify({
+                    "success": False,
+                    "error": "Summit's Discord Activity settings are wrong (Discord: invalid_client)",
+                    "discord_error": "invalid_client",
+                }), 503
+            return jsonify({
+                "success": False,
+                "error": f"Discord did not accept that code ({reason})",
+                "discord_error": reason,
+            }), 400
         token_response.raise_for_status()
         access_token = token_response.json().get("access_token")
         if not access_token:

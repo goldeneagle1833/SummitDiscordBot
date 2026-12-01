@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { removePlayer, removeMatch, resetElo, renamePlayer, deleteAccount } from '@/api/admin'
+import { removePlayer, removeMatch, resetElo, renamePlayer, deleteAccount, recalculateRatings } from '@/api/admin'
+import RatingStatsModal from './RatingStatsModal'
 
 export default function AdminControls({ playerId, playerName, onAction }) {
   const [modal, setModal] = useState(null)
@@ -8,6 +9,8 @@ export default function AdminControls({ playerId, playerName, onAction }) {
   const [newName, setNewName] = useState(playerName || '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  const [statsOpen, setStatsOpen] = useState(false)
+  const [notice, setNotice] = useState(null)
 
   const close = () => { setModal(null); setError(null) }
 
@@ -46,6 +49,18 @@ export default function AdminControls({ playerId, playerName, onAction }) {
     doAction(() => resetElo(playerId, elo))
   }
 
+  const handleRecalculate = async () => {
+    if (!confirm('Recalculate the season and lifetime ratings from every match and admin set? Ratings and per-game +/- can change for any player. Takes a few seconds.')) return
+    setNotice({ text: 'Recalculating...', ok: true })
+    try {
+      const res = await recalculateRatings()
+      setNotice({ text: res.message || 'Recalculated', ok: true })
+      onAction?.()
+    } catch (err) {
+      setNotice({ text: err.message || 'Recalculation failed', ok: false })
+    }
+  }
+
   const handleRename = () => {
     const trimmed = newName.trim()
     if (!trimmed || trimmed.length > 100) { setError('Name must be 1-100 characters.'); return }
@@ -66,6 +81,12 @@ export default function AdminControls({ playerId, playerName, onAction }) {
           <button onClick={() => { setEloValue('1500'); setModal('resetElo') }} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
             Set Rating
           </button>
+          <button onClick={() => setStatsOpen(true)} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
+            Rating Stats
+          </button>
+          <button onClick={handleRecalculate} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
+            Recalculate Season
+          </button>
           <button onClick={() => { setNewName(playerName || ''); setModal('rename') }} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
             Rename Player
           </button>
@@ -73,7 +94,14 @@ export default function AdminControls({ playerId, playerName, onAction }) {
             Delete Account
           </button>
         </div>
+        {notice && (
+          <p className={`text-xs mt-2 ${notice.ok ? 'text-accent-green' : 'text-accent-red'}`}>{notice.text}</p>
+        )}
       </div>
+
+      {statsOpen && (
+        <RatingStatsModal playerId={playerId} onClose={() => setStatsOpen(false)} onChanged={onAction} />
+      )}
 
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={close}>

@@ -1,6 +1,7 @@
 """Service for admin operations on players and matches."""
 
 from utils.match_tables import live_matches
+import datetime
 import logging
 import sqlite3
 
@@ -203,6 +204,198 @@ class AdminService:
         msg = f"Rating updated - {current_bot} -> {new_elo}"
         logger.info(f"Admin set ELO for {user_id}: {msg}")
         return {"success": True, "message": msg}
+
+    # --- Rating stats (every rated number an admin may need to tweak) -------
+
+    def rating_stats(self, user_id: str) -> dict:
+        """Every rating entry the player has, with the numbers an admin can set.
+
+        Season = the active season (player ladder, plus each avatar in Avatar
+        mode); lifetime = the lifetime ladder and its avatar entries. On a
+        Glicko-2 ladder each entry has rating, RD (variability, as of now) and
+        volatility; on an Elo ladder only the rating.
+        """
+        g2 = glicko2_season
+        now = datetime.datetime.now().isoformat()
+        conn = self._elo_repo._get_connection()
+        try:
+            g2.ensure_elo_schema(conn)
+            conn.commit()
+            row = conn.execute(
+                "SELECT user_display_name, online_event_elo, online_event_games, online_elo, "
+                "online_games, legacy_online_elo FROM overall_standings WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if not row:
+                return {"success": False, "error": "Player not found in standings"}
+            event = g2.get_event(conn)
+            season_g2 = g2.is_glicko2(event)
+            lifetime_g2 = g2.lifetime_is_glicko2(conn)
+
+            def entry(label, ladder, avatar, r, games, glicko, elo_value=None, decay=None):
+                out = {"label": label, "ladder": ladder, "avatar": avatar,
+                       "games": games or 0, "system": g2.GLICKO2 if glicko else g2.ELO}
+                if glicko:
+                    has = r.last_at is not None or (games or 0) > 0
+                    out.update({
+                        "rating": round(r.rating, 1),
+                        "rd": round(g2.rd_at(r, now), 1),
+                        "vol": round(r.vol, 4),
+                        "set": has,
+                    })
+                    if decay:
+                        out["decay"] = round(decay, 1)
+                else:
+                    out.update({"rating": elo_value, "rd": None, "vol": None, "set": elo_value is not None})
+                return out
+
+            season, lifetime = [], []
+            if event:
+                season.append(entry("Player ladder", "season", None, g2.load_player(conn, user_id),
+                                    row[2], season_g2, row[1]))
+                if event.get("elo_mode") == "avatar":
+                    decay_col = g2._decay_col(conn)
+                    for avatar, games, elo in conn.execute(
+                        "SELECT avatar, games_played, event_elo FROM event_avatar_standings "
+                        "WHERE event_id = ? AND user_id = ? ORDER BY games_played DESC, avatar",
+                        (event["event_id"], user_id),
+                    ).fetchall():
+                        r = g2.load_avatar(conn, event["event_id"], user_id, avatar)
+                        season.append(entry(avatar, "season", avatar, r, games, season_g2, elo, r.decay))
+            lifetime.append(entry("Player ladder", "lifetime", None, g2.load_lifetime(conn, user_id),
+                                  row[4] if lifetime_g2 else None, lifetime_g2, row[3]))
+            if lifetime_g2:
+                for avatar, games in conn.execute(
+                    "SELECT avatar, games FROM lifetime_avatar_standings WHERE user_id = ? "
+                    "ORDER BY games DESC, avatar",
+                    (user_id,),
+                ).fetchall():
+                    lifetime.append(entry(avatar, "lifetime", avatar,
+                                          g2.load_lifetime_avatar(conn, user_id, avatar), games, True))
+            return {
+                "success": True,
+                "player_name": row[0],
+                "event": {"name": event["event_name"], "mode": event.get("elo_mode"),
+                          "system": event["rating_system"]} if event else None,
+                "season": season,
+                "lifetime": lifetime,
+                "legacy_elo": row[5],
+                "limits": {"rating": [0, 5000], "rd": [g2.RD_MIN, g2.RD_MAX],
+                           "vol": [g2.VOL_MIN, g2.VOL_MAX], "start_rd": g2.START_RD,
+                           "start_vol": g2.START_VOL},
+            }
+        finally:
+            conn.close()
+
+    def set_rating_stats(self, user_id: str, ladder: str, avatar: str | None = None,
+                         rating=None, rd=None, vol=None) -> dict:
+        """Set one rating entry's rating / RD / volatility (any left None stay as they are).
+
+        Glicko-2 sets are stored as adjustments, so a later rebuild (Remove
+        Match, Change Result, Recalculate) applies them again at the same
+        point. Elo ladders take the rating only. Returns before / after.
+        """
+        g2 = glicko2_season
+        if ladder not in ("season", "lifetime"):
+            return {"success": False, "error": "ladder must be season or lifetime"}
+        if rating is None and rd is None and vol is None:
+            return {"success": False, "error": "Nothing to set"}
+        avatar = (avatar or "").strip() or None
+        conn = self._elo_repo._get_connection()
+        try:
+            g2.ensure_elo_schema(conn)
+            row = conn.execute(
+                "SELECT user_display_name FROM overall_standings WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            if not row:
+                return {"success": False, "error": "Player not found in standings"}
+            name = row[0]
+            now = datetime.datetime.now().isoformat()
+
+            def snap(r):
+                return {"rating": round(r.rating, 1), "rd": round(g2.rd_at(r, now), 1), "vol": round(r.vol, 4)}
+
+            if ladder == "season":
+                event = g2.get_event(conn)
+                if not event:
+                    return {"success": False, "error": "No season is running"}
+                if avatar and event.get("elo_mode") != "avatar":
+                    return {"success": False, "error": "This season has no avatar ratings"}
+                if g2.is_glicko2(event):
+                    before = (g2.load_avatar(conn, event["event_id"], user_id, avatar) if avatar
+                              else g2.load_player(conn, user_id))
+                    after = g2.add_adjustment(conn, event, user_id, name, rating, avatar=avatar,
+                                              at=now, rd=rd, vol=vol)
+                    conn.commit()
+                    return {"success": True, "before": snap(before), "after": snap(after)}
+                if rd is not None or vol is not None or rating is None:
+                    return {"success": False, "error": "This season uses Elo: only the rating can be set"}
+                if avatar:
+                    prev = conn.execute(
+                        "SELECT event_elo FROM event_avatar_standings WHERE event_id = ? AND user_id = ? AND avatar = ?",
+                        (event["event_id"], user_id, avatar),
+                    ).fetchone()
+                    if not prev:
+                        return {"success": False, "error": f"No {avatar} rating this season"}
+                    conn.execute(
+                        "UPDATE event_avatar_standings SET event_elo = ? WHERE event_id = ? AND user_id = ? AND avatar = ?",
+                        (int(round(rating)), event["event_id"], user_id, avatar),
+                    )
+                else:
+                    prev = conn.execute(
+                        "SELECT online_event_elo FROM overall_standings WHERE user_id = ?", (user_id,)
+                    ).fetchone()
+                    conn.execute("UPDATE overall_standings SET online_event_elo = ? WHERE user_id = ?",
+                                 (int(round(rating)), user_id))
+                conn.commit()
+                return {"success": True, "before": {"rating": prev[0]}, "after": {"rating": int(round(rating))}}
+
+            # lifetime
+            if g2.lifetime_is_glicko2(conn):
+                before = (g2.load_lifetime_avatar(conn, user_id, avatar) if avatar
+                          else g2.load_lifetime(conn, user_id))
+                after = g2.add_lifetime_adjustment(conn, user_id, name, rating, at=now,
+                                                   avatar=avatar, rd=rd, vol=vol)
+                conn.commit()
+                return {"success": True, "before": snap(before), "after": snap(after)}
+            if avatar or rd is not None or vol is not None or rating is None:
+                return {"success": False, "error": "Lifetime uses Elo: only the player rating can be set"}
+            prev = conn.execute("SELECT online_elo FROM overall_standings WHERE user_id = ?", (user_id,)).fetchone()
+            conn.execute("UPDATE overall_standings SET online_elo = ? WHERE user_id = ?", (int(round(rating)), user_id))
+            conn.commit()
+            return {"success": True, "before": {"rating": prev[0]}, "after": {"rating": int(round(rating))}}
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def recalculate_ratings(self) -> dict:
+        """Replay the running Glicko-2 season and the Glicko-2 lifetime ladder from
+        their matches and admin sets (what Remove Match does after a removal)."""
+        active_event = self._elo_repo.get_active_event()
+        conn = self._elo_repo._get_connection()
+        try:
+            lifetime_g2 = glicko2_season.lifetime_is_glicko2(conn)
+        finally:
+            conn.close()
+        if not glicko2_season.is_glicko2(active_event) and not lifetime_g2:
+            return {"success": False, "error": "Nothing here is rated by Glicko-2. Use !recalculate_event_elo in Discord for an Elo season."}
+        result = self._rebuild_glicko2_season(active_event)
+        season = result.get("season") or {}
+        lifetime = result.get("lifetime") or {}
+        parts = []
+        if season:
+            parts.append(f"season: {season['matches']} matches replayed, {len(season.get('moved') or {})} player ratings moved")
+        if lifetime:
+            parts.append(f"lifetime: {lifetime['matches']} matches replayed")
+        return {
+            "success": True,
+            "message": "Recalculated " + "; ".join(parts),
+            "season_matches": season.get("matches"),
+            "season_players_moved": len(season.get("moved") or {}),
+            "lifetime_matches": lifetime.get("matches"),
+        }
 
     def transfer_history(self, old_user_id: str, new_user_id: str) -> dict:
         """Transfer all history from old_user_id to new_user_id across all tables.

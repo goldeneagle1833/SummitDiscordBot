@@ -19,7 +19,16 @@ from cogs import foil_roles as fr  # noqa: E402
 
 
 @pytest.fixture()
-def db(tmp_path, monkeypatch):
+def avatars(monkeypatch):
+    """The avatar list the cog makes roles for (default: none beyond holders)."""
+    import utils.avatars as av
+    names = []
+    monkeypatch.setattr(av, "get_avatar_names", lambda *a, **k: list(names))
+    return names
+
+
+@pytest.fixture()
+def db(tmp_path, monkeypatch, avatars):
     path = str(tmp_path / "match_records.db")
     monkeypatch.setattr(fr, "DB_PATH", path)
     monkeypatch.setattr(fr, "EDIT_PAUSE_SECONDS", 0)
@@ -266,3 +275,29 @@ async def test_avatar_emojis_preview_then_go(tmp_path, monkeypatch):
     kw = guild.create_custom_emoji.call_args.kwargs
     assert kw["name"] == "Sparkmage" and kw["image"][:4] == b"\x89PNG"
     assert "Uploaded 1" in ctx.send.call_args_list[-1].args[0]
+
+
+def test_plan_makes_every_avatar_role_and_merges_spellings():
+    plan = fr.plan_sync({"Frost Mage": {1}}, {}, {"Seer": 50}, {50: set()}, {1},
+                        all_avatars=["Frostmage", "Seer", "Witch"])
+    assert plan.create == ["Frostmage", "Witch"]
+    assert plan.add == {"Frostmage": [1]}
+    assert plan.stale_roles == []
+    assert set(plan.empty) == {"Seer", "Witch"}
+    text = fr.describe(plan, fr.ServerStyle(False, True, 2, 9), fr.ICON_ART, {})
+    assert "1 of the new roles have no holder yet" in text
+
+
+@pytest.mark.asyncio
+async def test_sync_creates_roles_without_holders(db, avatars):
+    avatars.extend(["Druid", "Witch"])
+    _badge(db, "aotr", "Druid", "1")
+    a = _member(1)
+    guild = _guild([a], [])
+    cog = fr.FoilRolesCog.__new__(fr.FoilRolesCog)
+    import asyncio
+    cog._lock = asyncio.Lock()
+    _, (made, added, removed) = await cog.sync(guild)
+    assert (made, added, removed) == (2, 1, 0)
+    assert set(fr.tracked_roles()) == {"Druid", "Witch"}
+    assert [r.name for r in a.roles] == ["🌈 Rainbow Foil Druid"]

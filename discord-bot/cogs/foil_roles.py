@@ -5,7 +5,8 @@ the rows an admin awards from an event's Top 8 page (table
 event_avatar_badges in match_records.db, written by the web app). This cog
 reads that same table, so Discord never disagrees with the site:
 
-- every avatar with at least one foil holder gets a role "🌈 Rainbow Foil <avatar>"
+- every avatar gets a role "🌈 Rainbow Foil <avatar>", made even before
+  anyone holds its foil
 - every holder who is in the server gets that avatar's role
 - anyone who has the role but no longer holds a foil for it (the award was
   undone or replaced) loses it
@@ -238,23 +239,40 @@ class Plan:
     not_in_server: dict[str, list[int]] = field(default_factory=dict)
     site_only: dict[str, int] = field(default_factory=dict)  # avatar -> Google-only holder count
     stale_roles: list[str] = field(default_factory=list)     # tracked avatars with no holders left
+    empty: list[str] = field(default_factory=list)           # avatars whose role nobody holds yet
+
+
+def _key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (name or "").casefold())
+
+
+def merge_spellings(holders: dict[str, set[int]], all_avatars) -> dict[str, set[int]]:
+    """Use the official avatar spelling ('Frost Mage' -> 'Frostmage') so one
+    avatar never gets two roles."""
+    official = {_key(a): a for a in all_avatars}
+    out: dict[str, set[int]] = {}
+    for avatar, ids in holders.items():
+        out.setdefault(official.get(_key(avatar), avatar), set()).update(ids)
+    return out
 
 
 def plan_sync(holders: dict[str, set[int]], site_only: dict[str, set[str]],
               roles: dict[str, int], role_members: dict[int, set[int]],
-              server_members: set[int]) -> Plan:
+              server_members: set[int], all_avatars=()) -> Plan:
     """What a sync would do.
 
     roles: tracked avatar -> role id that still exists in the server.
     role_members: role id -> member ids who have it now.
+    all_avatars: every avatar gets a role, even before anyone holds its foil.
     """
     plan = Plan()
-    for avatar in sorted(set(holders) | set(roles)):
+    holders = merge_spellings(holders, all_avatars)
+    every = set(all_avatars)
+    for avatar in sorted(set(holders) | set(roles) | every):
         want = holders.get(avatar, set())
         role_id = roles.get(avatar)
         if role_id is None:
-            if want:
-                plan.create.append(avatar)
+            plan.create.append(avatar)
             have = set()
         else:
             have = role_members.get(role_id, set())
@@ -267,8 +285,10 @@ def plan_sync(holders: dict[str, set[int]], site_only: dict[str, set[str]],
             plan.remove[avatar] = losing
         if missing:
             plan.not_in_server[avatar] = missing
-        if role_id is not None and not want:
+        if role_id is not None and not want and avatar not in every:
             plan.stale_roles.append(avatar)
+        if not want:
+            plan.empty.append(avatar)
     for avatar, ids in site_only.items():
         if ids:
             plan.site_only[avatar] = len(ids)
@@ -344,6 +364,10 @@ def describe(plan: Plan, style: ServerStyle, icon_mode: str, names: dict[int, st
     if plan.site_only:
         n = sum(plan.site_only.values())
         lines.append(f"**Site-only accounts ({n}):** signed up with Google, no Discord link, skipped.")
+    waiting = [a for a in plan.empty if a in plan.create]
+    if waiting:
+        lines.append(f"({len(waiting)} of the new roles have no holder yet; they're made now and handed out "
+                     "as soon as someone earns that foil.)")
     if plan.stale_roles:
         lines.append("\n**Roles with no holders left (kept, now empty):** "
                      + ", ".join(role_name(a) for a in plan.stale_roles))
@@ -439,7 +463,8 @@ class FoilRolesCog(commands.Cog):
                 untrack_role(avatar)  # deleted by hand: make it again
         role_members = {rid: {m.id for m in guild.get_role(rid).members} for rid in roles.values()}
         server_members = {m.id for m in guild.members}
-        plan = plan_sync(holders, site_only, roles, role_members, server_members)
+        from utils.avatars import get_avatar_names
+        plan = plan_sync(holders, site_only, roles, role_members, server_members, get_avatar_names())
         return plan, roles
 
     def _problems(self, guild, roles: dict[str, int]) -> list[str]:
@@ -532,7 +557,9 @@ class FoilRolesCog(commands.Cog):
     async def on_member_join(self, member: discord.Member):
         if member.bot or not auto_sync_on():
             return
+        from utils.avatars import get_avatar_names
         holders, _ = load_holders()
+        holders = merge_spellings(holders, get_avatar_names())
         roles = tracked_roles()
         give = [member.guild.get_role(roles[a]) for a, ids in holders.items() if member.id in ids and a in roles]
         give = [r for r in give if r is not None]

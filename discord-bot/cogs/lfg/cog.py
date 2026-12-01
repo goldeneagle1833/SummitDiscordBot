@@ -2364,7 +2364,8 @@ class LFGCog(commands.Cog):
                 "`!add_youtube Name | channel_id | channel_url`\n"
                 "`!add_website Name | url | description`\n"
                 "`!remove_community discord|youtube|website <id>`\n"
-                "`!list_community` - List all community entries with IDs"
+                "`!list_community` - List all community entries with IDs\n"
+                "`!sort_avatar_chats` - Preview grouping avatar chats by set (add `go` to apply)"
             ),
             inline=False,
         )

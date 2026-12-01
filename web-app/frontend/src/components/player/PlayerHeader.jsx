@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { DecayTag } from '@/components/common/DecayTag'
 import PostseasonName, { useBracketMarks } from '@/components/player/BracketMarks'
 import { AvatarHonourBadge, useAvatarHonours } from '@/components/player/AvatarHonours'
-import { PaperFinishChips, usePaperFinishes } from '@/components/player/PaperFinishes'
-import { EventAvatarBadgeChips, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
+import { PaperFinishChip, usePaperFinishes } from '@/components/player/PaperFinishes'
+import { EventAvatarBadgeChip, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
 import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { provisionalOf } from '@/utils/provisional'
@@ -215,7 +215,6 @@ export default function PlayerHeader({
     marks, honours, paperFinishes: allPaperFinishes, eventBadges: allEventBadges,
   })
   const visible = heroBadgeKeys(allBadges, shownBadges, hiddenBadges)
-  const shows = (key) => visible.has(key)
   const moreCount = allBadges.length - visible.size
   const moreButton = (
     <button
@@ -227,10 +226,24 @@ export default function PlayerHeader({
       +{moreCount} more
     </button>
   )
-  const paperFinishes = allPaperFinishes.filter((f) => shows(paperBadgeKey(f)))
-  const eventBadges = allEventBadges.filter((b) => shows(eventBadgeKey(b)))
-  // The "+N more" button follows the last row of chips
-  const chipRows = eventBadges.length > 0 || paperFinishes.length > 0
+  // Best badge first, whatever kind it is: the best one sits next to the
+  // name, the rest follow on their own row in rank order.
+  const [topBadge, ...restBadges] = allBadges.filter((b) => visible.has(b.key))
+  const renderBadge = (b) => {
+    if (b.kind === 'postseason') {
+      return <PostseasonBadge label={b.label} entries={marks?.entries} onClick={onPostseason} />
+    }
+    if (b.kind === 'honour') return <AvatarHonourBadge honours={honours} onClick={onPostseason} />
+    if (b.kind === 'event') {
+      const badge = allEventBadges.find((e) => eventBadgeKey(e) === b.key)
+      return badge ? <EventAvatarBadgeChip badge={badge} /> : null
+    }
+    if (b.kind === 'paper') {
+      const finish = allPaperFinishes.find((f) => paperBadgeKey(f) === b.key)
+      return finish ? <PaperFinishChip finish={finish} /> : null
+    }
+    return null
+  }
   const wins = data.wins ?? 0
   const losses = data.losses ?? 0
 
@@ -257,45 +270,21 @@ export default function PlayerHeader({
           </h1>
           <ElementChips elements={elements} />
           <div className="flex flex-wrap gap-2 empty:hidden">
-            {marks?.best_label && shows('postseason') && (
-              <PostseasonBadge label={marks.best_label} entries={marks.entries} onClick={onPostseason} />
-            )}
-            {marks?.limited_best_label && shows('postseason_limited') && (
-              <PostseasonBadge
-                label={marks.limited_best_label}
-                entries={marks.entries}
-                onClick={onPostseason}
-              />
-            )}
-            {marks?.underdog_best_label && shows('postseason_underdog') && (
-              <PostseasonBadge
-                label={marks.underdog_best_label}
-                entries={marks.entries}
-                onClick={onPostseason}
-              />
-            )}
-            {shows('avatar_honours') && <AvatarHonourBadge honours={honours} onClick={onPostseason} />}
-            {moreCount > 0 && !chipRows && moreButton}
+            {topBadge && <span className="min-w-0 max-w-full">{renderBadge(topBadge)}</span>}
+            {moreCount > 0 && restBadges.length === 0 && moreButton}
           </div>
           {bio}
           {themePrompt}
         </div>
       </div>
 
-      {eventBadges.length > 0 && (
-        <div className="basis-full -mt-2 lg:order-last">
-          <EventAvatarBadgeChips badges={eventBadges} />
-        </div>
-      )}
-
-      {paperFinishes.length > 0 && (
-        <div className="basis-full -mt-2 lg:order-last">
-          <PaperFinishChips finishes={paperFinishes} />
-        </div>
-      )}
-
-      {moreCount > 0 && chipRows && (
-        <div className="basis-full -mt-2 lg:order-last">{moreButton}</div>
+      {restBadges.length > 0 && (
+        <ul className="basis-full -mt-2 lg:order-last flex flex-wrap items-center gap-2" aria-label="More badges">
+          {restBadges.map((b) => (
+            <li key={b.key} className="min-w-0 max-w-full">{renderBadge(b)}</li>
+          ))}
+          {moreCount > 0 && <li>{moreButton}</li>}
+        </ul>
       )}
 
       {avatarEntries.length > 0 && (

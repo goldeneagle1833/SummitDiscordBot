@@ -6,7 +6,7 @@ import logging
 import sqlite3
 from datetime import datetime, timedelta
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session
 
 from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS
 from utils.auth import is_admin
@@ -308,19 +308,21 @@ def _compute_win_streaks(rows):
         current = s["current"] if s["type"] == "W" else 0
         if s["best"] >= 3:
             best.append({
+                "_pid": pid,
                 "name": name,
                 "best_streak": s["best"],
                 "current_streak": current,
             })
         if current >= 2:
             active.append({
+                "_pid": pid,
                 "name": name,
                 "current_streak": current,
             })
 
     best.sort(key=lambda x: x["best_streak"], reverse=True)
     active.sort(key=lambda x: x["current_streak"], reverse=True)
-    return {"best": best[:10], "active": active[:10]}
+    return {"best": best, "active": active}
 
 
 def _extract_avatar(deck_str):
@@ -353,15 +355,16 @@ def _compute_most_diverse(rows):
 
     result = [
         {
+            "_pid": pid,
             "name": p["name"],
             "unique_avatars": len(p["avatars"]),
             "avatars": sorted(p["avatars"]),
         }
-        for p in players.values()
+        for pid, p in players.items()
         if len(p["avatars"]) > 1
     ]
     result.sort(key=lambda x: x["unique_avatars"], reverse=True)
-    return result[:10]
+    return result
 
 
 def _compute_most_active(rows):
@@ -380,15 +383,16 @@ def _compute_most_active(rows):
 
     result = [
         {
+            "_pid": pid,
             "name": p["name"],
             "wins": p["wins"],
             "losses": p["losses"],
             "games": p["wins"] + p["losses"],
         }
-        for p in players.values()
+        for pid, p in players.items()
     ]
     result.sort(key=lambda x: x["games"], reverse=True)
-    return result[:10]
+    return result
 
 
 def _compute_biggest_upsets(rows):
@@ -398,12 +402,13 @@ def _compute_biggest_upsets(rows):
         elo = r["winner_elo_change"]
         if elo and elo > 0:
             candidates.append({
+                "_pid": r["winner_id"],
                 "winner_name": r["winner_display_name"] or "Unknown",
                 "elo_change": elo,
                 "timestamp": r["timestamp"] or "",
             })
     candidates.sort(key=lambda x: x["elo_change"], reverse=True)
-    return candidates[:5]
+    return candidates
 
 
 def _compute_nemesis_pairs(rows):
@@ -513,12 +518,12 @@ def _compute_most_improved(rows):
             players[lid]["change"] += l_change
 
     result = [
-        {"name": p["name"], "elo_change": p["change"]}
-        for p in players.values()
+        {"_pid": pid, "name": p["name"], "elo_change": p["change"]}
+        for pid, p in players.items()
         if p["change"] > 0
     ]
     result.sort(key=lambda x: x["elo_change"], reverse=True)
-    return result[:5]
+    return result
 
 
 def _compute_ironman_streak(rows):
@@ -555,10 +560,166 @@ def _compute_ironman_streak(rows):
             except ValueError:
                 current = 1
         if best >= 2:
-            result.append({"name": p["name"], "consecutive_days": best})
+            result.append({"_pid": pid, "name": p["name"], "consecutive_days": best})
 
     result.sort(key=lambda x: x["consecutive_days"], reverse=True)
-    return result[:10]
+    return result
+
+
+def _went_first(value):
+    """'y'/'Yes' -> True, 'n'/'No' -> False, anything else -> None."""
+    if value is None:
+        return None
+    v = str(value).strip().lower()
+    if v in ("y", "yes", "true", "1"):
+        return True
+    if v in ("n", "no", "false", "0"):
+        return False
+    return None
+
+
+def _compute_season_snapshot(rows):
+    """Headline numbers for the picked season/event: games, players,
+    going-first win rate, most played Avatar, mirror matches, busiest day."""
+    if not rows:
+        return None
+
+    players = set()
+    first_wins = first_games = 0
+    avatar_games = {}
+    mirrors = games_with_both = 0
+    per_day = {}
+
+    for r in rows:
+        players.add(r["winner_id"])
+        players.add(r["losser_id"])
+
+        winner_first = _went_first(r.get("winner_went_first"))
+        if winner_first is None:
+            loser_first = _went_first(r.get("loser_went_first"))
+            winner_first = None if loser_first is None else not loser_first
+        if winner_first is not None:
+            first_games += 1
+            first_wins += 1 if winner_first else 0
+
+        wa = _extract_avatar(r.get("json_deck_data_winner"))
+        la = _extract_avatar(r.get("json_deck_data_loser"))
+        for a in (wa, la):
+            if a:
+                avatar_games[a] = avatar_games.get(a, 0) + 1
+        if wa and la:
+            games_with_both += 1
+            mirrors += 1 if wa == la else 0
+
+        ts = r.get("timestamp")
+        if ts:
+            per_day[ts[:10]] = per_day.get(ts[:10], 0) + 1
+
+    top_avatar = None
+    if avatar_games:
+        name, n = max(avatar_games.items(), key=lambda kv: (kv[1], kv[0]))
+        top_avatar = {"name": name, "games": n}
+
+    busiest = None
+    if per_day:
+        day, n = max(per_day.items(), key=lambda kv: (kv[1], kv[0]))
+        busiest = {"date": day, "games": n}
+
+    return {
+        "games": len(rows),
+        "players": len(players - {None}),
+        "first_date": min(per_day) if per_day else None,
+        "last_date": max(per_day) if per_day else None,
+        "games_per_day": round(len(rows) / len(per_day), 1) if per_day else None,
+        "going_first": {
+            "games": first_games,
+            "wins": first_wins,
+            "win_rate": round(first_wins / first_games * 100, 1) if first_games else None,
+        },
+        "top_avatar": top_avatar,
+        "mirror_rate": round(mirrors / games_with_both * 100, 1) if games_with_both else None,
+        "busiest_day": busiest,
+    }
+
+
+# ── Logged-in player's own spot on each tile ────────────────────────
+
+
+def _same_player(pid, viewer):
+    return viewer is not None and pid is not None and str(pid) == viewer
+
+
+def _public(entries, limit):
+    """Top `limit` entries without the internal player id."""
+    return [{k: v for k, v in e.items() if k != "_pid"} for e in entries[:limit]]
+
+
+def _my_spot(entries, viewer):
+    """The viewer's first entry in a full sorted list, with its rank."""
+    for i, e in enumerate(entries, 1):
+        if _same_player(e.get("_pid"), viewer):
+            return {"rank": i, **{k: v for k, v in e.items() if k != "_pid"}}
+    return None
+
+
+def _my_rival(rows, viewer):
+    """The viewer's most played opponent and their head-to-head."""
+    opp = {}
+    for r in rows:
+        wid, lid = r["winner_id"], r["losser_id"]
+        if _same_player(wid, viewer):
+            o = opp.setdefault(lid, {"name": r["losser_display_name"] or str(lid), "wins": 0, "losses": 0})
+            o["wins"] += 1
+        elif _same_player(lid, viewer):
+            o = opp.setdefault(wid, {"name": r["winner_display_name"] or str(wid), "wins": 0, "losses": 0})
+            o["losses"] += 1
+    if not opp:
+        return None
+    o = max(opp.values(), key=lambda x: (x["wins"] + x["losses"], x["wins"]))
+    return {"opponent_name": o["name"], "encounters": o["wins"] + o["losses"], "wins": o["wins"], "losses": o["losses"]}
+
+
+def _my_match_time(rows, viewer):
+    times = [
+        r["match_time"] for r in rows
+        if r["match_time"] and 4 <= r["match_time"] <= 180
+        and (_same_player(r["winner_id"], viewer) or _same_player(r["losser_id"], viewer))
+    ]
+    if not times:
+        return None
+    return {"average_minutes": round(sum(times) / len(times), 1), "total_with_data": len(times)}
+
+
+def _with_viewer(rows, viewer):
+    """Build the public stats plus a `me` block for the logged-in player."""
+    streaks = _compute_win_streaks(rows)
+    diverse = _compute_most_diverse(rows)
+    active = _compute_most_active(rows)
+    upsets = _compute_biggest_upsets(rows)
+    improved = _compute_most_improved(rows)
+    ironman = _compute_ironman_streak(rows)
+
+    stats = {
+        "win_streaks": {"best": _public(streaks["best"], 10), "active": _public(streaks["active"], 10)},
+        "most_diverse": _public(diverse, 10),
+        "most_active": _public(active, 10),
+        "biggest_upsets": _public(upsets, 5),
+        "most_improved": _public(improved, 5),
+        "ironman_streak": _public(ironman, 10),
+    }
+    if viewer:
+        stats["me"] = {
+            "win_streak_best": _my_spot(streaks["best"], viewer),
+            "win_streak_active": _my_spot(streaks["active"], viewer),
+            "most_diverse": _my_spot(diverse, viewer),
+            "most_active": _my_spot(active, viewer),
+            "biggest_upset": _my_spot(upsets, viewer),
+            "most_improved": _my_spot(improved, viewer),
+            "ironman_streak": _my_spot(ironman, viewer),
+            "rival": _my_rival(rows, viewer),
+            "match_duration": _my_match_time(rows, viewer),
+        }
+    return stats
 
 
 # ── Main stats endpoint ─────────────────────────────────────────────
@@ -573,18 +734,40 @@ def get_fun_stats():
 
         rows = _collect_match_rows(event_filter, source_filter)
 
+        viewer = str(session.get("user_id") or "") or None
         stats = {
-            "win_streaks": _compute_win_streaks(rows),
-            "most_diverse": _compute_most_diverse(rows),
-            "most_active": _compute_most_active(rows),
-            "biggest_upsets": _compute_biggest_upsets(rows),
+            "season_snapshot": _compute_season_snapshot(rows),
             "nemesis_pairs": _compute_nemesis_pairs(rows),
             "match_duration": _compute_match_duration(rows),
-            "most_improved": _compute_most_improved(rows),
-            "ironman_streak": _compute_ironman_streak(rows),
+            **_with_viewer(rows, viewer),
         }
 
-        return jsonify({"success": True, "stats": stats})
+        response = jsonify({"success": True, "stats": stats})
+        if viewer:
+            # Holds the viewer's own numbers, so never shared from a cache
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
     except Exception as e:
         logger.error(f"Error computing fun stats: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# Cards picked by fewer players than this are grouped into "picked once"
+# so a lone pick isn't singled out on a public page.
+CARD_PICK_MIN = 2
+
+
+@fun_stats_bp.route("/fun-stats/card-picks")
+def get_fun_stats_card_picks():
+    """Public Favorite / Least Favorite card picks. Counts only, never who."""
+    from services.card_picks import pick_counts, ranked_rows
+
+    counts = pick_counts()
+    out = {"success": True}
+    for field, key in (("favorite_card", "favorite"), ("least_favorite_card", "least_favorite")):
+        counter = counts[field]
+        rows = ranked_rows(counter, CARD_PICK_MIN)
+        out[key] = rows
+        out[f"{key}_players"] = sum(counter.values())
+        out[f"{key}_others"] = sum(1 for n in counter.values() if n < CARD_PICK_MIN)
+    return jsonify(out)

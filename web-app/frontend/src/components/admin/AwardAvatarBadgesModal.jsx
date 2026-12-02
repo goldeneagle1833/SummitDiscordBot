@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  assignPaperResult,
   awardEventAvatarBadges,
+  clearPaperResult,
   previewEventAvatarBadges,
   undoEventAvatarBadges,
 } from '@/api/paperFinishes'
 import { resetEventAvatarBadgesCache, FoilCard } from '@/components/player/EventAvatarBadges'
+import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
+import PlayerPicker from '@/components/admin/PlayerPicker'
 
 const NO_ACCOUNT = {
   unmatched: 'No Summit account found',
@@ -15,8 +19,16 @@ const NO_ACCOUNT = {
   nobody: 'Set to nobody',
 }
 
+// Missing the winning record rule: listed, never ticked or awarded.
+const losing = (a) => a.eligible === false
+const canGet = (a) => !!a.player && !losing(a)
+
 // One tickable row: an avatar plus the player holding it there.
 const rowKey = (a) => `${a.avatar}|${a.player?.user_id ?? ''}`
+const eligibleOf = (res) => [...(res?.avatars || []), ...(res?.others || [])].filter(canGet)
+const wasAwarded = (res, a) => (res?.awarded || []).some(
+  (b) => b.avatar === a.avatar && String(b.user_id) === String(a.player?.user_id),
+)
 
 function record(a) {
   if (a.wins == null) return null
@@ -38,8 +50,8 @@ export default function AwardAvatarBadgesModal({ folder, onClose }) {
   const [picked, setPicked] = useState(new Set())
 
   const resetPicked = (res) => {
-    const best = (res?.avatars || []).filter((a) => a.player)
-    const everyone = [...best, ...(res?.others || []).filter((a) => a.player)]
+    const best = (res?.avatars || []).filter(canGet)
+    const everyone = [...best, ...(res?.others || []).filter(canGet)]
     const current = res?.awarded || []
     setPicked(new Set(
       current.length
@@ -90,10 +102,52 @@ export default function AwardAvatarBadgesModal({ folder, onClose }) {
     }
   }
 
-  const winners = data?.avatars?.filter((a) => a.player) || []
+  // Change which Summit profile a result belongs to (the same per-result pick
+  // as Set profile on the Top 8 table). A badge already awarded on that row
+  // moves with it straight away, and the Discord foil role follows.
+  const changeProfile = async (a, player) => {
+    setBusy(true)
+    setError(null)
+    setDone(null)
+    try {
+      const moving = wasAwarded(data, a)
+      const keep = picked.has(rowKey(a))
+      if (player === null) await clearPaperResult(folder, a.deck_id)
+      else await assignPaperResult(folder, a.deck_id, player.user_id)
+      resetPaperFinishesCache()
+      const res = await previewEventAvatarBadges(folder)
+      const row = [...res.avatars, ...(res.others || [])].find((x) => x.deck_id === a.deck_id && x.avatar === a.avatar)
+      const next = new Set(picked)
+      next.delete(rowKey(a))
+      if (row && canGet(row) && (keep || moving)) next.add(rowKey(row))
+      const name = row?.player?.name || player?.display_name || 'automatic match'
+      if (moving) {
+        const saved = await awardEventAvatarBadges(
+          folder,
+          eligibleOf(res).filter((x) => next.has(rowKey(x))).map((x) => ({ avatar: x.avatar, user_id: x.player.user_id })),
+        )
+        resetEventAvatarBadgesCache()
+        setData(saved)
+        resetPicked(saved)
+        setDone(row && canGet(row)
+          ? `${a.avatar} badge moved to ${name}.`
+          : `${a.avatar} badge taken back: ${row?.player ? `${name} has no winning record` : 'no Summit profile on that result now'}.`)
+      } else {
+        setData(res)
+        setPicked(next)
+        setDone(`${a.avatar} result now goes to ${name}.${row && canGet(row) ? ' Tick it and press Award to give the badge.' : ''}`)
+      }
+    } catch (err) {
+      setError(err.message || 'Could not change the profile')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const winners = data?.avatars?.filter(canGet) || []
   const awarded = data?.awarded || []
   const others = data?.others || []
-  const eligible = [...winners, ...others.filter((a) => a.player)]
+  const eligible = [...winners, ...others.filter(canGet)]
   const chosen = eligible.filter((a) => picked.has(rowKey(a)))
   const toggle = (key) => setPicked((prev) => {
     const next = new Set(prev)
@@ -108,12 +162,12 @@ export default function AwardAvatarBadgesModal({ folder, onClose }) {
     const key = rowKey(a)
     return (
       <li key={`${key}|${a.place}`} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 text-sm">
-        <label className={`flex items-center gap-2 min-w-[8rem] ${a.player ? 'cursor-pointer' : 'opacity-60'}`}>
+        <label className={`flex items-center gap-2 min-w-[8rem] ${canGet(a) ? 'cursor-pointer' : 'opacity-60'}`}>
           <input
             type="checkbox"
             className="h-4 w-4 accent-secondary"
-            checked={!!a.player && picked.has(key)}
-            disabled={!a.player || busy}
+            checked={canGet(a) && picked.has(key)}
+            disabled={!canGet(a) || busy}
             onChange={() => toggle(key)}
             aria-label={label}
           />
@@ -129,7 +183,32 @@ export default function AwardAvatarBadgesModal({ folder, onClose }) {
               {a.paper_name || 'Unknown'} · {NO_ACCOUNT[a.status] || 'No Summit account'}
             </span>
           )}
-          {isAwarded && <span className="ml-2 text-xs text-green-400">awarded</span>}
+          {isAwarded && !losing(a) && <span className="ml-2 text-xs text-green-400">awarded</span>}
+          {a.deck_id && (
+            <span className="ml-2 inline-flex items-center gap-2 align-middle">
+              <PlayerPicker
+                label={a.player ? 'Change' : 'Set profile'}
+                buttonClassName="text-xs !py-0.5"
+                onPick={(p) => changeProfile(a, p)}
+              />
+              {['assigned', 'nobody'].includes(a.status) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => changeProfile(a, null)}
+                  className="text-xs text-text-muted hover:text-text-primary underline"
+                  title="Remove the admin pick and go back to matching by name"
+                >
+                  Use name match
+                </button>
+              )}
+            </span>
+          )}
+          {losing(a) && (
+            <span className="block text-xs text-amber-400">
+              No winning record, so no badge{isAwarded ? ' (awarded before this rule: award again to take it back)' : ''}
+            </span>
+          )}
         </span>
         <span className="text-xs text-text-muted tabular-nums">
           {[`#${a.place}`, a.finish, record(a), `${a.avatar_players} on it`].filter(Boolean).join(' · ')}
@@ -152,7 +231,8 @@ export default function AwardAvatarBadgesModal({ folder, onClose }) {
           </h3>
           <p className="text-xs text-text-muted mt-1">
             The best finisher on each avatar earns <strong className="text-text-secondary">Top &lt;avatar&gt; · {data?.event || 'this event'}</strong> on
-            their Summit profile. Players without a Summit account get nothing, and nobody else moves up to take their avatar.
+            their Summit profile, if they had a winning record (more wins than losses). Players without a Summit account or a
+            winning record get nothing, and nobody else moves up to take their avatar.
           </p>
         </div>
 
@@ -200,7 +280,7 @@ export default function AwardAvatarBadgesModal({ folder, onClose }) {
               )}
               {[...data.avatars, ...others].some((a) => !a.player) && (
                 <p className="text-xs text-text-muted">
-                  To give a badge to someone listed without an account, link their name to their profile (Admin &gt; Paper Tournament Badges, or Set profile on a Top 8 row), then award again.
+                  To give a badge to someone listed without an account, press Set profile on their row and pick their Summit profile.
                 </p>
               )}
             </>

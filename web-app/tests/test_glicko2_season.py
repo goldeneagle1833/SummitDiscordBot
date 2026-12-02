@@ -118,3 +118,186 @@ def test_elo_seasons_have_no_minimum(client, elo_db):
     conn.commit()
     conn.close()
     assert client.get("/api/leaderboard/event").get_json()["top_cut_min_games"] == 0
+
+
+# --- Admin Rating Stats + Recalculate ---------------------------------------
+
+
+def _player(elo_db, uid):
+    conn = sqlite3.connect(str(elo_db))
+    try:
+        return g2.load_player(conn, uid)
+    finally:
+        conn.close()
+
+
+def _prod_id_types(match_db):
+    """Production's match_records stores player ids as INTEGER (the test fixture uses
+    TEXT), the same type event_rating_adjustments uses, so rebuilds see one player."""
+    conn = sqlite3.connect(str(match_db))
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'match_records'").fetchone()[0]
+    sql = sql.replace("winner_id TEXT", "winner_id INTEGER").replace("losser_id TEXT", "losser_id INTEGER")
+    conn.execute("ALTER TABLE match_records RENAME TO match_records_text_ids")
+    conn.execute(sql)
+    conn.execute("INSERT INTO match_records SELECT * FROM match_records_text_ids")
+    conn.execute("DROP TABLE match_records_text_ids")
+    conn.commit()
+    conn.close()
+
+
+# Admin sets are stamped with the real time, so these games are in the past
+def _three_games(elo_db, match_db):
+    _prod_id_types(match_db)
+    _start_glicko_event(elo_db)
+    seed_elo_data(elo_db, [{"user_id": u, "name": f"P{u}"} for u in ("1", "2", "3")])
+    ids = [
+        _seed_match(match_db, "1", "2", "2026-01-02T10:00:00"),
+        _seed_match(match_db, "2", "3", "2026-01-02T11:00:00"),
+        _seed_match(match_db, "3", "1", "2026-01-02T12:00:00"),
+    ]
+    _rebuild(elo_db, match_db)
+    return ids
+
+
+def test_rating_stats_lists_the_season_entry(admin_session, elo_db, match_db):
+    _three_games(elo_db, match_db)
+    resp = admin_session.get("/api/admin/rating-stats/1")
+    assert resp.status_code == 200, resp.get_json()
+    data = resp.get_json()
+    season = data["season"][0]
+    assert season["ladder"] == "season" and season["system"] == "glicko2"
+    assert season["games"] == 2 and season["rd"] and season["vol"]
+    assert data["limits"]["rd"] == [g2.RD_MIN, g2.RD_MAX]
+
+
+def test_rating_stats_needs_an_admin(client, elo_db):
+    assert client.get("/api/admin/rating-stats/1").status_code in (401, 403)
+    assert client.post("/api/admin/recalculate-ratings").status_code in (401, 403)
+
+
+def test_set_rd_and_volatility_survive_a_rebuild_and_are_audited(admin_session, elo_db, match_db, app):
+    _three_games(elo_db, match_db)
+    before = _player(elo_db, "1")
+    resp = admin_session.post("/api/admin/rating-stats/1",
+                              json={"ladder": "season", "rd": 120, "vol": 0.05})
+    assert resp.status_code == 200, resp.get_json()
+    after = _player(elo_db, "1")
+    assert round(after.rd) == 120 and after.vol == 0.05
+    assert after.rating == before.rating  # rating left alone
+
+    _rebuild(elo_db, match_db)
+    rebuilt = _player(elo_db, "1")
+    assert round(rebuilt.rd) == 120 and rebuilt.vol == 0.05
+    assert round(rebuilt.rating, 6) == round(before.rating, 6)
+
+    logs = admin_session.get("/api/admin/audit-log").get_json()
+    entries = logs["entries"]
+    assert any(e.get("action") == "web_set_rating_stats" for e in entries), logs
+
+
+def test_rd_only_set_keeps_the_replayed_rating_after_a_match_is_removed(admin_session, elo_db, match_db):
+    ids = _three_games(elo_db, match_db)
+    admin_session.post("/api/admin/rating-stats/1", json={"ladder": "season", "rd": 150})
+    # Removing the first game changes P1's rating; the RD-only set must not pin
+    # the old rating back on
+    resp = admin_session.delete(f"/api/admin/remove-match/{ids[0]}")
+    assert resp.status_code == 200, resp.get_json()
+    p2, p3 = g2.play(g2.Rating(), g2.Rating(), "2026-01-02T11:00:00")
+    p3, p1 = g2.play(p3, g2.Rating(), "2026-01-02T12:00:00")
+    entry = _player(elo_db, "1")
+    assert entry.display == p1.display and round(entry.rd) == 150
+
+
+def test_set_rating_and_rd_together(admin_session, elo_db, match_db):
+    _three_games(elo_db, match_db)
+    resp = admin_session.post("/api/admin/rating-stats/2",
+                              json={"ladder": "season", "rating": 1700, "rd": 90})
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert body["after"]["rating"] == 1700 and round(body["after"]["rd"]) == 90
+    _rebuild(elo_db, match_db)
+    entry = _player(elo_db, "2")
+    assert entry.display == 1700 and round(entry.rd) == 90
+
+
+def test_set_rating_stats_rejects_out_of_range_values(admin_session, elo_db, match_db):
+    _three_games(elo_db, match_db)
+    for body in ({"rd": 20}, {"rd": 400}, {"vol": 0.9}, {"rating": -5}, {"rating": "abc"}, {}):
+        resp = admin_session.post("/api/admin/rating-stats/1", json={"ladder": "season", **body})
+        assert resp.status_code == 400, body
+
+
+def test_set_avatar_entry_in_an_avatar_season(admin_session, elo_db, match_db):
+    _prod_id_types(match_db)
+    _start_glicko_event(elo_db, mode="avatar")
+    seed_elo_data(elo_db, [{"user_id": u, "name": f"P{u}"} for u in ("1", "2")])
+    conn = sqlite3.connect(str(match_db))
+    _seed_match(match_db, "1", "2", "2026-01-02T10:00:00")
+    conn.execute("UPDATE match_records SET winner_avatar = 'Sorcerer', loser_avatar = 'Druid'")
+    conn.commit()
+    conn.close()
+    _rebuild(elo_db, match_db)
+
+    resp = admin_session.post("/api/admin/rating-stats/1",
+                              json={"ladder": "season", "avatar": "Sorcerer", "rating": 1650, "rd": 100})
+    assert resp.status_code == 200, resp.get_json()
+    _rebuild(elo_db, match_db)
+    conn = sqlite3.connect(str(elo_db))
+    entry = g2.load_avatar(conn, EVENT_ID, "1", "Sorcerer")
+    conn.close()
+    assert entry.display == 1650 and round(entry.rd) == 100
+    stats = admin_session.get("/api/admin/rating-stats/1").get_json()
+    assert [e["avatar"] for e in stats["season"]] == [None, "Sorcerer"]
+
+
+def test_lifetime_avatar_set_survives_a_lifetime_rebuild(admin_session, elo_db, match_db):
+    _start_glicko_event(elo_db)
+    seed_elo_data(elo_db, [{"user_id": "1", "name": "P1"}])
+    conn = sqlite3.connect(str(elo_db))
+    g2.freeze_lifetime(conn)
+    conn.commit()
+    conn.close()
+    resp = admin_session.post("/api/admin/rating-stats/1",
+                              json={"ladder": "lifetime", "avatar": "Sorcerer", "rating": 1600, "vol": 0.04})
+    assert resp.status_code == 200, resp.get_json()
+    elo_conn, match_conn = sqlite3.connect(str(elo_db)), sqlite3.connect(str(match_db))
+    g2.ensure_match_schema(match_conn)
+    g2.rebuild_lifetime(elo_conn, match_conn)
+    entry = g2.load_lifetime_avatar(elo_conn, "1", "Sorcerer")
+    elo_conn.close()
+    match_conn.close()
+    assert entry.display == 1600 and entry.vol == 0.04
+
+
+def test_recalculate_ratings_replays_the_season(admin_session, elo_db, match_db):
+    _three_games(elo_db, match_db)
+    expected = _event_elos(elo_db)
+    conn = sqlite3.connect(str(elo_db))
+    conn.execute("UPDATE overall_standings SET online_event_elo = 1999, online_event_rating = 1999 WHERE user_id = '1'")
+    conn.commit()
+    conn.close()
+    resp = admin_session.post("/api/admin/recalculate-ratings", json={})
+    assert resp.status_code == 200, resp.get_json()
+    assert "Recalculated" in resp.get_json()["message"]
+    assert _event_elos(elo_db) == expected
+
+
+def test_recalculate_ratings_refuses_when_nothing_is_glicko2(admin_session, elo_db):
+    seed_elo_data(elo_db, [{"user_id": "1", "name": "P1"}])
+    resp = admin_session.post("/api/admin/recalculate-ratings", json={})
+    assert resp.status_code == 400
+
+
+def test_old_spot_resets_still_replay(app, elo_db, match_db):
+    """Adjustments saved before the rd/vol/keep_rating columns still rebuild as rating sets."""
+    _three_games(elo_db, match_db)
+    conn = sqlite3.connect(str(elo_db))
+    conn.execute(
+        "INSERT INTO event_rating_adjustments (event_id, user_id, avatar, rating, created_at) "
+        "VALUES (?, '3', NULL, 1800, '2026-01-02T13:00:00')",
+        (EVENT_ID,),
+    )
+    conn.commit()
+    conn.close()
+    _rebuild(elo_db, match_db)
+    assert _event_elos(elo_db)["3"] == 1800

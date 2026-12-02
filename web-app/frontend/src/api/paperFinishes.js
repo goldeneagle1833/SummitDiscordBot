@@ -45,3 +45,26 @@ export const awardEventAvatarBadges = (folder, picks) =>
   post(`/api/admin/event-avatar-badges/${encodeURIComponent(folder)}`, picks ? { picks } : {})
 export const undoEventAvatarBadges = (folder) =>
   del(`/api/admin/event-avatar-badges/${encodeURIComponent(folder)}`)
+// Rainbow foils given by hand ({ user_id, avatar, event, event_date? }); GET also lists avatar names
+export const getManualFoils = () => get('/api/admin/manual-foils')
+export const addManualFoil = (foil) => post('/api/admin/manual-foils', foil)
+export const deleteManualFoil = (folder) => del(`/api/admin/manual-foils/${encodeURIComponent(folder)}`)
+// Awarded badges that miss the winning record rule (admin review, removes nothing)
+export const getAvatarBadgeRecordCheck = () => get('/api/admin/event-avatar-badges-record-check')
+
+// Sorcery TCG account names a player links to their own profile. The name is
+// typed (or picked from an event's players), so one name = one player.
+export const getMySorceryAccount = () => get('/api/sorcery-account')
+export const previewSorceryName = (name) =>
+  get(`/api/sorcery-account/preview?name=${encodeURIComponent(name)}`)
+export const linkSorceryName = (name) => post('/api/sorcery-account', { name })
+export const unlinkSorceryName = (nameKey) => del(`/api/sorcery-account/${encodeURIComponent(nameKey)}`)
+// One event page: its player names and whether the viewer is already in it
+export const getEventLinkStatus = (folder) =>
+  get(`/api/sorcery-account/event/${encodeURIComponent(folder)}`)
+// The paper events a player played, newest first
+export const getPlayerPaperEvents = (playerId) =>
+  get(`/api/player/${encodeURIComponent(playerId)}/paper-events`)
+// Admin: approve or turn down a player's name ({ action: 'approve' | 'reject', note })
+export const reviewSorceryName = (nameKey, userId, action, note = '') =>
+  post('/api/admin/sorcery-accounts/review', { name_key: nameKey, user_id: userId, action, note })

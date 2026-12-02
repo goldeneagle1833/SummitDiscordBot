@@ -7,6 +7,14 @@ export const removeMatch = (matchId) => del(`/api/admin/remove-match/${matchId}`
 export const resetElo = (userId, newElo) =>
   post(`/api/admin/reset-elo/${userId}`, { new_elo: newElo })
 
+// Every rating entry (season, avatars, lifetime) with rating, RD and volatility
+export const getRatingStats = (userId) => get(`/api/admin/rating-stats/${userId}`)
+
+// { ladder: 'season'|'lifetime', avatar, rating, rd, vol } (leave one out to keep it)
+export const setRatingStats = (userId, body) => post(`/api/admin/rating-stats/${userId}`, body)
+
+export const recalculateRatings = () => post('/api/admin/recalculate-ratings', {})
+
 export const renamePlayer = (userId, newName) =>
   post(`/api/admin/rename-player/${userId}`, { new_name: newName })
 

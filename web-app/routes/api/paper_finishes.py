@@ -13,8 +13,8 @@ from flask import Blueprint, jsonify, request, session
 
 from repositories.audit import AuditRepository
 from repositories.paper_links import PaperLinkRepository
-from services import paper_finishes
-from utils.auth import require_admin
+from services import paper_finishes, sorcery_accounts
+from utils.auth import require_admin, require_auth
 
 logger = logging.getLogger(__name__)
 
@@ -324,6 +324,64 @@ def get_event_avatar_badges():
         return jsonify({"success": True, "badges": {}}), 200
 
 
+@paper_finishes_bp.route("/admin/event-avatar-badges-record-check", methods=["GET"])
+@require_admin
+def event_avatar_badges_record_check():
+    """Awarded badges that miss the winning record rule (review only, removes nothing)."""
+    from services import event_avatar_badges
+
+    return jsonify({
+        "success": True,
+        "even_record_earns": event_avatar_badges.EVEN_RECORD_EARNS,
+        "badges": event_avatar_badges.failing_awards(),
+    }), 200
+
+
+@paper_finishes_bp.route("/admin/manual-foils", methods=["GET"])
+@require_admin
+def list_manual_foils():
+    """Rainbow foils given by hand, plus the avatar names to pick from."""
+    from services import event_avatar_badges
+
+    return jsonify({
+        "success": True,
+        "foils": event_avatar_badges.list_manual(),
+        "avatars": event_avatar_badges.avatar_names(),
+        "events": event_avatar_badges.top8_events(),
+    }), 200
+
+
+@paper_finishes_bp.route("/admin/manual-foils", methods=["POST"])
+@require_admin
+def add_manual_foil():
+    """Give one rainbow foil by hand: {user_id, avatar, event?, event_date?, event_folder?}."""
+    from services import event_avatar_badges
+
+    data = _body()
+    try:
+        foil = event_avatar_badges.add_manual(
+            data.get("user_id"), data.get("avatar"), data.get("event"), data.get("event_date"),
+            admin=str(_admin()[1]), event_folder=data.get("event_folder"),
+        )
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    _log("manual_foil_added", target_id=foil["player"]["user_id"],
+         target_name=f"Top {foil['avatar']} · {foil['event']}")
+    return jsonify({"success": True, "foil": foil}), 200
+
+
+@paper_finishes_bp.route("/admin/manual-foils/<path:folder>", methods=["DELETE"])
+@require_admin
+def delete_manual_foil(folder):
+    """Take back one hand-given rainbow foil."""
+    from services import event_avatar_badges
+
+    if not event_avatar_badges.delete_manual(folder):
+        return jsonify({"success": False, "error": "That foil is not here any more"}), 404
+    _log("manual_foil_removed", target_name=folder)
+    return jsonify({"success": True}), 200
+
+
 @paper_finishes_bp.route("/admin/event-avatar-badges/<path:folder>", methods=["GET"])
 @require_admin
 def preview_event_avatar_badges(folder):
@@ -372,3 +430,109 @@ def undo_event_avatar_badges(folder):
     removed = event_avatar_badges.undo(folder)
     _log("event_avatar_badges_removed", target_name=folder, details=f"{removed} badges")
     return jsonify({"success": True, "removed": removed}), 200
+
+
+# -- Sorcery TCG accounts players link themselves (services/sorcery_accounts.py)
+
+def _me():
+    """The logged-in player's id, or None (an API key alone has no player)."""
+    user_id = session.get("user_id")
+    return paper_finishes.bare_id(user_id) if user_id else None
+
+
+@paper_finishes_bp.route("/sorcery-account", methods=["GET"])
+@require_auth
+def get_my_sorcery_account():
+    me = _me()
+    if not me:
+        return jsonify({"success": False, "error": "Log in to link your Sorcery TCG account"}), 401
+    return jsonify({
+        "success": True,
+        "links": sorcery_accounts.my_links(me),
+        "max_names": sorcery_accounts.MAX_NAMES,
+    }), 200
+
+
+@paper_finishes_bp.route("/sorcery-account/preview", methods=["GET"])
+@require_auth
+def preview_sorcery_account():
+    """Events where someone played under this name, before the player links it."""
+    name = (request.args.get("name") or "").strip()[: sorcery_accounts.MAX_NAME_LENGTH]
+    return jsonify({"success": True, "events": sorcery_accounts.preview(name)}), 200
+
+
+@paper_finishes_bp.route("/sorcery-account", methods=["POST"])
+@require_auth
+def link_sorcery_account():
+    me = _me()
+    if not me:
+        return jsonify({"success": False, "error": "Log in to link your Sorcery TCG account"}), 401
+    name = _body().get("name")
+    try:
+        link = sorcery_accounts.claim(
+            me, name, set_by=str(session.get("username") or me), player_name=session.get("username"),
+        )
+    except sorcery_accounts.LinkError as e:
+        status = 409 if e.code == "taken" else 400
+        return jsonify({"success": False, "error": str(e), "code": e.code}), status
+    logger.info("Player %s asked to link Sorcery TCG name %r", me, link["sorcery_name"])
+    return jsonify({"success": True, **link}), 200
+
+
+@paper_finishes_bp.route("/sorcery-account/<name_key>", methods=["DELETE"])
+@require_auth
+def unlink_sorcery_account(name_key):
+    me = _me()
+    if not me:
+        return jsonify({"success": False, "error": "Log in first"}), 401
+    if not sorcery_accounts.unlink(me, name_key):
+        return jsonify({"success": False, "error": "That name is not linked to you"}), 404
+    return jsonify({"success": True}), 200
+
+
+@paper_finishes_bp.route("/sorcery-account/event/<path:folder>", methods=["GET"])
+def get_event_link_status(folder):
+    """For an event page: its player names, and whether the viewer is already in it."""
+    try:
+        me = _me()
+        return jsonify({"success": True, "logged_in": bool(me), **sorcery_accounts.event_link_status(folder, me)}), 200
+    except Exception as e:
+        logger.error("Failed to load link status for %s: %s", folder, e, exc_info=True)
+        return jsonify({"success": True, "available": False, "names": [], "you": None}), 200
+
+
+@paper_finishes_bp.route("/player/<player_id>/paper-events", methods=["GET"])
+def get_player_paper_events(player_id):
+    """The paper events a player played (from linked names and admin calls), newest first."""
+    try:
+        return jsonify({"success": True, "events": sorcery_accounts.player_events(player_id)}), 200
+    except Exception as e:
+        logger.error("Failed to load paper events for %s: %s", player_id, e, exc_info=True)
+        return jsonify({"success": True, "events": []}), 200
+
+
+@paper_finishes_bp.route("/admin/sorcery-accounts/review", methods=["POST"])
+@require_admin
+def review_sorcery_account():
+    """Approve or turn down a player's Sorcery TCG name.
+
+    {"name_key", "user_id", "action": "approve" | "reject", "note"?}.
+    Rejecting an approved name takes it back off the player.
+    """
+    data = _body()
+    name_key = str(data.get("name_key") or "")
+    user_id = paper_finishes.bare_id(data.get("user_id"))
+    action = data.get("action")
+    note = (data.get("note") or "").strip()[:500]
+    by = str(_admin()[1])
+    if action == "approve":
+        row = sorcery_accounts.approve(name_key, user_id, reviewed_by=by)
+    elif action == "reject":
+        row = sorcery_accounts.reject(name_key, user_id, note=note, reviewed_by=by)
+    else:
+        return jsonify({"success": False, "error": "action must be approve or reject"}), 400
+    if not row:
+        return jsonify({"success": False, "error": "No such request"}), 404
+    _log(f"sorcery_account_{row['status']}", target_id=row["user_id"], target_name=row["sorcery_name"],
+         details=note or None)
+    return jsonify({"success": True, "status": row["status"]}), 200

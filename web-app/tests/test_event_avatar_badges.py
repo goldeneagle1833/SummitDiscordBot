@@ -290,3 +290,134 @@ def test_badge_prefs_list_only_players_who_chose(client, match_db, monkeypatch):
         "81": {"shown": ["paper:A"], "hidden": []},
         "82": {"shown": None, "hidden": ["avatar_honours"]},
     }
+
+
+def _losing_seer(root):
+    """Seer's best finisher (Catherine, 9th) went 4-5; Danielle (10th, 3-2) is lower."""
+    top8 = [_deck("d1", "x", "Sparkmage")]
+    full = [_deck("d9", "c", "Seer"), _deck("d10", "d", "Seer")]
+    history = [_reg("d1", "Annabel", 1, 5, 0), _reg("d9", "Catherine", 9, 4, 5),
+               _reg("d10", "Danielle", 10, 3, 2)]
+    _event(root, EVENT, top8, full, history)
+
+
+def test_winning_record():
+    from services.event_avatar_badges import winning_record
+
+    assert winning_record(5, 4) is True
+    assert winning_record(4, 5) is False
+    assert winning_record(4, 4) is False        # even record (pending Bruce's call)
+    assert winning_record(None, None) is None   # top cut only events
+
+
+def test_losing_record_best_finisher_gets_no_badge(setup, elo_db):
+    from services.event_avatar_badges import award, preview
+
+    for uid, name in (("1", "Annabel"), ("3", "Catherine"), ("4", "Danielle")):
+        _player(elo_db, uid, name)
+    _losing_seer(setup)
+
+    by_avatar = {a["avatar"]: a for a in preview(EVENT)["avatars"]}
+    seer = by_avatar["Seer"]
+    assert seer["player"]["user_id"] == "3" and seer["winning_record"] is False
+    assert seer["eligible"] is False
+    assert by_avatar["Sparkmage"]["eligible"] is True
+
+    # Default award and an explicit pick both skip her; nobody moves up.
+    assert {b["avatar"] for b in award(EVENT, admin="A")["awarded"]} == {"Sparkmage"}
+    done = award(EVENT, admin="A", picks=[{"avatar": "Seer", "user_id": "3"},
+                                          {"avatar": "Seer", "user_id": "4"}])
+    assert done["awarded"] == []
+
+
+def test_unknown_record_still_earns(setup, elo_db):
+    from services.event_avatar_badges import award
+
+    _player(elo_db, "1", "PeterTheGreat")
+    _event(setup, "Store Champs", [_deck("a", "PeterTheGreat", "Pathfinder")])
+    assert [b["avatar"] for b in award("Store Champs", admin="A")["awarded"]] == ["Pathfinder"]
+
+
+def test_failing_awards_lists_old_losing_badges(setup, elo_db, match_db):
+    from services.event_avatar_badges import _conn, failing_awards
+
+    _player(elo_db, "3", "Catherine")
+    c = _conn()
+    c.executemany(
+        "INSERT INTO event_avatar_badges (folder, avatar, user_id, event_name, event_date, place,"
+        " wins, losses, draws, awarded_at) VALUES (?, ?, ?, 'E', '2026-11-15', ?, ?, ?, 0, 'now')",
+        [("E", "Seer", "3", 147, 4, 5), ("E", "Druid", "5", 3, 6, 1), ("E", "Geomancer", "6", 1, None, None)],
+    )
+    c.commit()
+    c.close()
+    rows = failing_awards()
+    assert [(r["avatar"], r["player"]["name"]) for r in rows] == [("Seer", "Catherine")]
+    assert (rows[0]["wins"], rows[0]["losses"]) == (4, 5)
+
+
+def test_manual_foil_add_list_delete(setup, elo_db):
+    from services import event_avatar_badges as eab
+
+    _player(elo_db, "5", "Hand Given")
+    foil = eab.add_manual("5", "flamecaller", "Organiser prize", "2026-11-15", admin="A")
+    assert foil["avatar"] == "Flamecaller" and foil["manual"] is True
+    assert foil["player"]["name"] == "Hand Given"
+
+    badges = eab.get_badges_by_player()["5"]
+    assert badges[0]["label"] == "Top Flamecaller" and badges[0]["manual"] is True
+    assert eab.failing_awards() == []            # no record: never flagged
+    assert [f["folder"] for f in eab.list_manual()] == [foil["folder"]]
+
+    # Awarding or undoing a real event leaves it alone
+    _realm(setup)
+    eab.award(EVENT, admin="A")
+    eab.undo(EVENT)
+    assert eab.list_manual()
+
+    assert eab.delete_manual(EVENT) is False      # not a hand-given folder
+    assert eab.delete_manual(foil["folder"]) is True
+    assert "5" not in eab.get_badges_by_player()
+
+
+def test_manual_foil_rejects_bad_input(setup):
+    from services import event_avatar_badges as eab
+
+    for args in (("", "Druid", "E", None), ("5", "Not An Avatar", "E", None),
+                 ("5", "Druid", " ", None), ("5", "Druid", "E", "15/11/2026")):
+        with pytest.raises(ValueError):
+            eab.add_manual(*args, admin="A")
+
+
+def test_manual_foil_routes(setup, elo_db, admin_session, monkeypatch):
+    import webapp_config
+
+    monkeypatch.setattr(webapp_config, "ADMIN_USER_IDS", ["admin_user_1"], raising=False)
+    resp = admin_session.get("/api/admin/manual-foils")
+    if resp.status_code == 403:
+        pytest.skip("admin session fixture is not an admin in this config")
+    assert "Druid" in resp.get_json()["avatars"]
+    bad = admin_session.post("/api/admin/manual-foils", json={"user_id": "5", "avatar": "Nope", "event": "E"})
+    assert bad.status_code == 400
+    ok = admin_session.post("/api/admin/manual-foils", json={"user_id": "5", "avatar": "Druid", "event": "E"})
+    folder = ok.get_json()["foil"]["folder"]
+    assert admin_session.delete(f"/api/admin/manual-foils/{folder}").status_code == 200
+    assert admin_session.delete(f"/api/admin/manual-foils/{folder}").status_code == 404
+
+
+def test_manual_foil_tied_to_top8_event(setup, elo_db):
+    from services import event_avatar_badges as eab
+
+    _player(elo_db, "5", "Hand Given")
+    _realm(setup)
+    assert EVENT in [e["folder"] for e in eab.top8_events()]
+
+    foil = eab.add_manual("5", "Druid", "", None, admin="A", event_folder=EVENT)
+    assert foil["event_folder"] == EVENT
+    assert foil["event"]                        # filled from the event
+    assert eab.get_badges_by_player()["5"][0]["event_folder"] == EVENT
+
+    eab.undo(EVENT)                             # the event's own Undo keeps it
+    assert eab.list_manual()[0]["event_folder"] == EVENT
+
+    with pytest.raises(ValueError):
+        eab.add_manual("5", "Druid", "", None, admin="A", event_folder="No Such Event")

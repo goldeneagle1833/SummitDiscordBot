@@ -31,6 +31,13 @@ vi.mock('@/api/paperFinishes', () => ({
     manual: [
       { manual_id: 7, folder: 'manual-7', manual: true, event: 'Store Champs', event_date: '2026-10-04', event_date_display: 'Oct 4, 2026', place: 2, label: 'Finalist', avatar: '', player: { user_id: '2', name: 'Avaloneer' }, set_by: 'Bruce' },
     ],
+    accounts: [
+      { name_key: 'aria', user_id: '5', sorcery_name: 'Aria', status: 'pending', set_at: '2026-12-01T10:00:00', events: 2, results: 0,
+        player: { user_id: '5', name: 'NewPlayer' },
+        conflicts: [{ user_id: '1', name: 'PeterTheGreat', how: ['results'] }] },
+      { name_key: 'zed', user_id: '6', sorcery_name: 'Zed', status: 'approved', set_at: '2026-11-30T10:00:00', events: 1, results: 1,
+        player: { user_id: '6', name: 'Zed Player' }, conflicts: [] },
+    ],
     badge_only: [
       { event_id: 'cmt1', folder: 'sorcery-cmt1', name: 'Columbus Store Champs', event_url: 'https://sorcerytcg.com/events/cmt1', event_date: '2026-10-25', event_date_display: 'Oct 25, 2026', top_cut: 4, players: 12, top_cut_names: ['Avaloneer', 'Kevin F', 'Ptg', 'Sam'] },
     ],
@@ -44,7 +51,17 @@ vi.mock('@/api/paperFinishes', () => ({
   importBadgeOnlyEvent: vi.fn(() => Promise.resolve({ success: true, name: 'Dayton Locals', players: 9, top_cut: 8, updated: false })),
   updateBadgeOnlyEvent: vi.fn(() => Promise.resolve({ success: true })),
   deleteBadgeOnlyEvent: vi.fn(() => Promise.resolve({ success: true })),
+  reviewSorceryName: vi.fn(() => Promise.resolve({ success: true })),
+  getAvatarBadgeRecordCheck: vi.fn(() => Promise.resolve({ badges: [] })),
+  getManualFoils: vi.fn(() => Promise.resolve({
+    avatars: ['Druid', 'Flamecaller'],
+    events: [{ folder: 'SCG Con Atlanta', name: 'SCG Con Atlanta', event_date: '2026-11-15' }],
+    foils: [{ folder: 'manual-foil-abc', avatar: 'Druid', event: 'Organiser prize', event_date_display: 'Nov 15, 2026', manual: true, player: { user_id: '2', name: 'Avaloneer' } }],
+  })),
+  addManualFoil: vi.fn(() => Promise.resolve({ success: true, foil: { avatar: 'Flamecaller', event: 'Store Champs', player: { user_id: '9', name: 'Geoffrey' } } })),
+  deleteManualFoil: vi.fn(() => Promise.resolve({ success: true })),
 }))
+vi.mock('@/api/cards', () => ({ getAvatarImageFiles: vi.fn(() => Promise.resolve([])) }))
 
 describe('PaperBadges search', () => {
   it('filters results by player name and by event name', async () => {
@@ -125,5 +142,44 @@ describe('PaperBadges manual results', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(api.deleteBadgeOnlyEvent).toHaveBeenCalledWith('cmt1'))
+  })
+})
+
+describe('PaperBadges linked accounts', () => {
+  it('lists waiting links with a warning and approves one', async () => {
+    renderWithRouter(<PaperBadges />)
+    const tab = await screen.findByRole('tab', { name: /Linked accounts/ })
+    expect(tab.textContent).toContain('1')  // one waiting
+    fireEvent.click(tab)
+    expect(screen.getByText('Waiting for approval (1)')).toBeInTheDocument()
+    expect(screen.getByRole('alert').textContent).toMatch(/PeterTheGreat already gets these results by name/)
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(api.reviewSorceryName).toHaveBeenCalledWith('aria', '5', 'approve'))
+    expect(screen.getByText('Approved (1)')).toBeInTheDocument()
+  })
+})
+
+describe('PaperBadges foils by hand', () => {
+  it('gives a foil to a picked player and takes one back', async () => {
+    renderWithRouter(<PaperBadges />)
+    fireEvent.click(await screen.findByRole('button', { name: '+ Give a rainbow foil' }))
+    expect(await screen.findByText('Organiser prize · Nov 15, 2026 · given by hand')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pick player' }))
+    fireEvent.change(screen.getByPlaceholderText('Search Summit players...'), { target: { value: 'Geo' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Geoffrey' }))
+    fireEvent.change(screen.getByLabelText('Avatar'), { target: { value: 'Flamecaller' } })
+    fireEvent.change(screen.getByLabelText('Top 8 event'), { target: { value: 'SCG Con Atlanta' } })
+    expect(screen.getByLabelText('Event')).toHaveValue('SCG Con Atlanta')
+    fireEvent.change(screen.getByLabelText('Event'), { target: { value: 'Store Champs' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Give foil' }))
+    await waitFor(() => expect(api.addManualFoil).toHaveBeenCalledWith({
+      user_id: '9', avatar: 'Flamecaller', event: 'Store Champs', event_date: '2026-11-15', event_folder: 'SCG Con Atlanta',
+    }))
+    expect(await screen.findByText('Gave Geoffrey Top Flamecaller · Store Champs.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Take back' }))
+    await waitFor(() => expect(api.deleteManualFoil).toHaveBeenCalledWith('manual-foil-abc'))
   })
 })

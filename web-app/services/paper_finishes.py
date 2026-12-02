@@ -16,7 +16,10 @@ Whose name a result carries:
 How a name becomes a Summit player, first rule that applies wins:
 1. An admin gave this one result to a player (or to nobody).
 2. An admin linked the name to a player.
-3. The name, ignoring case, accents, spaces and punctuation, is exactly one
+3. A player linked the name to their own profile as their Sorcery TCG
+   account ("Sorcery TCG account" in the profile settings) and an admin
+   approved it; see services/sorcery_accounts.py.
+4. The name, ignoring case, accents, spaces and punctuation, is exactly one
    Summit player's name: their Discord username, Discord display name, the
    name they chose on the site, or their leaderboard name. Names shorter
    than four letters never link on their own; neither does a name two
@@ -383,11 +386,18 @@ def _decisions():
     return linked, rejected, repo.get_assignments(), repo.get_event_settings()
 
 
-def _resolve(result: dict, index: dict, linked: dict, rejected: dict, assignments: dict) -> dict:
+def _claims() -> dict:
+    """{name_key: user_id} for the Sorcery TCG names admins approved for players."""
+    return {row["name_key"]: bare_id(row["user_id"])
+            for row in PaperLinkRepository().get_account_links(status="approved")}
+
+
+def _resolve(result: dict, index: dict, linked: dict, rejected: dict, assignments: dict,
+             claimed: dict | None = None) -> dict:
     """How this result maps to a Summit player.
 
-    status is one of: assigned, linked, auto (these earn the badge), nobody,
-    shared_uploader, ambiguous, short_name, unmatched.
+    status is one of: assigned, linked, claimed, auto (these earn the badge),
+    nobody, shared_uploader, ambiguous, short_name, unmatched.
     """
     assigned = assignments.get((result["folder"], result["deck_id"]))
     if assigned is not None:
@@ -404,6 +414,11 @@ def _resolve(result: dict, index: dict, linked: dict, rejected: dict, assignment
         return {"status": "shared_uploader", "user_id": None}
 
     for key in keys:
+        user_id = (claimed or {}).get(key)
+        if user_id and user_id not in rejected.get(key, set()):
+            return {"status": "claimed", "user_id": user_id, "name_key": key}
+
+    for key in keys:
         candidates = index.get(key, set()) - rejected.get(key, set())
         if len(candidates) > 1:
             return {"status": "ambiguous", "user_id": None, "name_key": key, "candidates": sorted(candidates)}
@@ -415,7 +430,7 @@ def _resolve(result: dict, index: dict, linked: dict, rejected: dict, assignment
     return {"status": "unmatched", "user_id": None, "name_key": keys[0] if keys else ""}
 
 
-EARNS_BADGE = {"assigned", "linked", "auto"}
+EARNS_BADGE = {"assigned", "linked", "claimed", "auto"}
 
 # Placements an admin can pick for a hand-entered result.
 MANUAL_PLACES = (1, 2, 4, 8, 16, 32, 64)
@@ -462,13 +477,14 @@ def get_finishes_by_player() -> dict:
     players = _summit_players()
     index = _name_index(players)
     linked, rejected, assignments, settings = _decisions()
+    claimed = _claims()
     on = _awards_on(settings, events)
 
     by_player = {}
     for result in results:
         if result["folder"] not in on:
             continue
-        match = _resolve(result, index, linked, rejected, assignments)
+        match = _resolve(result, index, linked, rejected, assignments, claimed)
         if match["status"] not in EARNS_BADGE:
             continue
         finishes = by_player.setdefault(match["user_id"], {})
@@ -524,9 +540,10 @@ def event_profiles(folder: str) -> list[dict]:
     players = _summit_players()
     index = _name_index(players)
     linked, rejected, assignments, _ = _decisions()
+    claimed = _claims()
     out = []
     for result in rows:
-        match = _resolve(result, index, linked, rejected, assignments)
+        match = _resolve(result, index, linked, rejected, assignments, claimed)
         user_id = match["user_id"] if match["status"] in EARNS_BADGE else None
         entry = players.get(user_id) if user_id else None
         out.append(
@@ -563,6 +580,7 @@ def admin_review() -> dict:
     players = _summit_players()
     index = _name_index(players)
     linked, rejected, assignments, settings = _decisions()
+    claimed = _claims()
     on = _awards_on(settings, events)
 
     def who(user_id):
@@ -571,7 +589,7 @@ def admin_review() -> dict:
 
     rows = []
     for result in results:
-        match = _resolve(result, index, linked, rejected, assignments)
+        match = _resolve(result, index, linked, rejected, assignments, claimed)
         row = {**result, "status": match["status"], "name_key": match.get("name_key", "")}
         row["player"] = who(match["user_id"]) if match.get("user_id") else None
         candidates = match.get("candidates") or []
@@ -620,7 +638,10 @@ def admin_review() -> dict:
         for row in PaperLinkRepository().get_manual_finishes()
     ]
     manual.sort(key=lambda m: (m["event_date"] or "", m["manual_id"]), reverse=True)
-    return {"events": event_rows, "results": rows, "links": links, "manual": manual, "badge_only": badge_only}
+    from services import sorcery_accounts
+    accounts = sorcery_accounts.admin_rows(rows, who)
+    return {"events": event_rows, "results": rows, "links": links, "manual": manual,
+            "badge_only": badge_only, "accounts": accounts}
 
 
 def reset_cache():

@@ -321,6 +321,45 @@ async def test_spot_reset_survives_a_rebuild():
 
 
 @pytest.mark.asyncio
+async def test_spot_reset_moves_only_the_number_not_the_uncertainty():
+    """A manual set keeps the entry's uncertainty, so its next game swings normally."""
+    event = start_new_event("Season 9", elo_mode="avatar", rating_system="glicko2")
+    for _ in range(10):
+        await _record(A, C, winner_avatar="Seer", loser_avatar="Druid")
+        await _record(D, A, winner_avatar="Witch", loser_avatar="Seer")
+    seer = lambda: [r for r in _rows(  # noqa: E731
+        "SELECT * FROM event_avatar_standings WHERE user_id = ? AND avatar = 'Seer'", (A,), db="elo.db")][0]
+    settled_rd, games = seer()["rd"], seer()["games_played"]
+    player_rd = _standings()[A]["online_event_rd"]
+    assert settled_rd < 150 and player_rd < 150
+
+    set_avatar_event_elo(event["event_id"], A, "PA", "Seer", 1750)
+    set_player_event_elo(A, "PA", 1750)
+
+    after = seer()
+    assert after["event_elo"] == 1750 and after["games_played"] == games
+    assert after["rd"] == pytest.approx(settled_rd, abs=1)
+    assert _standings()[A]["online_event_rd"] == pytest.approx(player_rd, abs=1)
+
+    # The next loss costs what a settled entry loses, not a brand-new entry's swing
+    match_id = await _record(D, A, winner_avatar="Witch", loser_avatar="Seer")
+    row = _rows("SELECT * FROM season_match_records WHERE match_id = ?", (match_id,))[0]
+    assert -60 < row["loser_avatar_elo_change"] < 0
+    assert -60 < row["loser_elo_change"] < 0
+
+    before = _season_snapshot()
+    _rebuild()
+    assert _season_snapshot() == before
+
+
+def test_spot_reset_on_a_new_entry_starts_at_the_start_uncertainty():
+    event = start_new_event("Season 9", elo_mode="avatar", rating_system="glicko2")
+    set_avatar_event_elo(event["event_id"], B, "PB", "Witch", 1600)
+    row = _rows("SELECT * FROM event_avatar_standings WHERE user_id = ?", (B,), db="elo.db")[0]
+    assert (row["event_elo"], row["rd"], row["games_played"]) == (1600, g2.START_RD, 0)
+
+
+@pytest.mark.asyncio
 async def test_match_elo_snapshot_uses_the_stored_glicko2_change():
     start_new_event("Season 9", rating_system="glicko2")
     await _record(A, B)
@@ -573,6 +612,28 @@ def _rebuild_lifetime():
 
 
 @pytest.mark.asyncio
+async def test_lifetime_reset_keeps_the_uncertainty_and_survives_rebuilds():
+    start_new_event("Season 9", rating_system="glicko2")
+    for _ in range(10):
+        await _record(A, B)
+        await _record(C, A)
+    conn = sqlite3.connect("elo.db")
+    try:
+        rd = g2.load_lifetime(conn, A).rd
+        g2.add_lifetime_adjustment(conn, A, "PA", 1700)
+        conn.commit()
+        entry = g2.load_lifetime(conn, A)
+    finally:
+        conn.close()
+    assert rd < 150
+    assert entry.display == 1700 and entry.rd == pytest.approx(rd, abs=1)
+    await _record(C, A)
+    before = _lifetime_snapshot()
+    _rebuild_lifetime()
+    assert _lifetime_snapshot() == before
+
+
+@pytest.mark.asyncio
 async def test_top_cut_report_moves_glicko2_lifetime_only_and_survives_rebuilds():
     from services.elo_service import rate_top_cut_lifetime
 
@@ -690,3 +751,15 @@ async def test_removing_a_match_rebuilds_lifetime_avatar_elo():
     bad = await _record(A, B, winner_avatar="Seer", loser_avatar="Witch")
     remove_match_record(bad)
     assert _avatar_lifetime()[(A, "Seer")][1] == 1
+
+
+def test_manual_set_can_set_rd_and_volatility_or_keep_the_rating():
+    entry = g2.Rating(1600.0, 110.0, 0.06, "2027-01-01T00:00:00")
+    out = g2.manual_set(entry, None, "2027-01-01T00:00:00", rd=95, vol=0.05)
+    assert (out.rating, out.rd, out.vol) == (1600.0, 95.0, 0.05)
+    # Clamped to what the system can hold
+    out = g2.manual_set(entry, 1700, "2027-01-01T00:00:00", rd=500, vol=0.0001)
+    assert (out.rating, out.rd, out.vol) == (1700.0, g2.RD_MAX, g2.VOL_MIN)
+    # Old call shape unchanged: rating only, RD as of that moment
+    out = g2.manual_set(entry, 1550, "2027-01-01T00:00:00")
+    assert (out.rating, out.rd, out.vol) == (1550.0, 110.0, 0.06)

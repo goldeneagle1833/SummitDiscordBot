@@ -1139,3 +1139,88 @@ async def test_shadow_ban_button_offers_lift_when_already_shadow_banned(_no_shad
 
     assert _shadow_rows() == []
     assert "Lifted the shadow ban" in press.response.edit_message.await_args.kwargs["content"]
+
+# --- Last match together (match id + replay link on report/block alerts) ---
+
+REPLAY_URL = "https://playsorceryonline.com/replay/lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G"
+
+
+async def _record_game(winner, loser, pairing_id=None):
+    from services.elo_service import record_match
+    with patch("services.elo_service.scrape_Curosa", return_value="{}"), \
+         patch("services.elo_service.get_active_event", return_value=None):
+        result = await record_match(winner, winner, "W", loser, "L", "y", 20, "", None, None,
+                                    "y", "n", pairing_id=pairing_id)
+    return result[0]
+
+
+def _field(embed, name):
+    return next(f.value for f in embed.fields if f.name == name)
+
+
+@pytest.mark.asyncio
+async def test_report_alert_shows_last_match_and_replay():
+    from repositories.elo_repo import save_pairing, set_pairing_replay
+    a, b = 910000000000000001, 910000000000000002
+    await _record_game(a, b)
+    pairing_id = save_pairing(1, a, b, "", "", "ranked")
+    set_pairing_replay(pairing_id, REPLAY_URL)
+    newest = await _record_game(b, a, pairing_id=pairing_id)
+    await _record_game(a, 910000000000000099)  # a game with someone else doesn't count
+
+    report = {"id": 1, "reporter_id": str(a), "reported_id": str(b), "reasons": ["toxic"],
+              "pairing_id": pairing_id, "match_type": "ranked", "source": "discord"}
+    embed = await mod.build_report_embed(MagicMock(), report)
+    value = _field(embed, "Last match together")
+    assert f"Match #{newest}" in value
+    assert f"[▶ Watch replay]({REPLAY_URL})" in value
+    assert "Reported game" not in value  # same game, not shown twice
+    # Existing fields are still there
+    names = [f.name for f in embed.fields]
+    assert names.index("Match") < names.index("Last match together") < names.index("History")
+
+
+@pytest.mark.asyncio
+async def test_report_alert_without_replay_or_games():
+    a, b, c = 920000000000000001, 920000000000000002, 920000000000000003
+    match_id = await _record_game(a, b)
+    embed = await mod.build_report_embed(MagicMock(), {
+        "id": 2, "reporter_id": str(a), "reported_id": str(b), "reasons": [], "source": "discord"})
+    value = _field(embed, "Last match together")
+    assert f"Match #{match_id}" in value and "No replay saved for this game." in value
+
+    embed = await mod.build_report_embed(MagicMock(), {
+        "id": 3, "reporter_id": str(a), "reported_id": str(c), "reasons": [], "source": "discord"})
+    assert _field(embed, "Last match together") == "No recorded games between these two."
+
+
+@pytest.mark.asyncio
+async def test_report_from_unrecorded_pairing_shows_that_replay_too():
+    from repositories.elo_repo import save_pairing, set_pairing_replay
+    a, b = 930000000000000001, 930000000000000002
+    old = await _record_game(a, b)
+    pairing_id = save_pairing(1, a, b, "", "", "ranked")
+    set_pairing_replay(pairing_id, REPLAY_URL)  # result not reported yet
+    embed = await mod.build_report_embed(MagicMock(), {
+        "id": 4, "reporter_id": str(b), "reported_id": str(a), "reasons": [],
+        "pairing_id": pairing_id, "match_type": "ranked", "source": "discord"})
+    value = _field(embed, "Last match together")
+    assert f"Match #{old}" in value
+    assert f"Reported game (pairing {pairing_id}): [▶ Watch replay]({REPLAY_URL})" in value
+
+
+@pytest.mark.asyncio
+async def test_block_alert_shows_last_match():
+    a, b = 940000000000000001, 940000000000000002
+    match_id = await _record_game(b, a)
+    embed = await mod.build_block_embed(MagicMock(), {
+        "user_id": str(a), "blocked_user_id": str(b), "reason": "rude", "created_at": "2026-12-01"})
+    assert f"Match #{match_id}" in _field(embed, "Last match together")
+
+
+def test_last_match_lookup_needs_two_different_players():
+    from repositories.moderation_repo import get_last_match_between
+    a, b = 950000000000000001, 950000000000000002
+    assert get_last_match_between(a, a) is None
+    assert get_last_match_between(a, None) is None
+    assert get_last_match_between(a, b) is None

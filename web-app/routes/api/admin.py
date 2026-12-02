@@ -160,6 +160,88 @@ def reset_elo(user_id):
     return jsonify(result), status
 
 
+@admin_bp.route("/admin/rating-stats/<path:user_id>", methods=["GET"])
+@require_admin
+def rating_stats(user_id):
+    """Every rating entry a player has (season, avatars, lifetime) with rating, RD and volatility."""
+    result = AdminService().rating_stats(user_id)
+    return jsonify(result), (200 if result.get("success") else 404)
+
+
+def _optional_number(data, key):
+    value = data.get(key)
+    if value is None or value == "":
+        return None
+    return float(value)
+
+
+@admin_bp.route("/admin/rating-stats/<path:user_id>", methods=["POST"])
+@require_admin
+def set_rating_stats(user_id):
+    """Set one rating entry's rating / RD (variability) / volatility (admin only).
+
+    Body: {"ladder": "season"|"lifetime", "avatar": optional, "rating", "rd", "vol"}
+    (leave a number out to keep it). Kept through rebuilds and audit logged.
+    """
+    from services import glicko2_season
+
+    data = request.get_json(silent=True) or {}
+    try:
+        rating = _optional_number(data, "rating")
+        rd = _optional_number(data, "rd")
+        vol = _optional_number(data, "vol")
+    except (ValueError, TypeError):
+        return jsonify({"success": False, "error": "Rating, RD and volatility must be numbers"}), 400
+    if rating is not None and not 0 <= rating <= 5000:
+        return jsonify({"success": False, "error": "Rating must be between 0 and 5000"}), 400
+    if rd is not None and not glicko2_season.RD_MIN <= rd <= glicko2_season.RD_MAX:
+        return jsonify({"success": False, "error":
+                        f"RD must be between {glicko2_season.RD_MIN:g} and {glicko2_season.RD_MAX:g}"}), 400
+    if vol is not None and not glicko2_season.VOL_MIN <= vol <= glicko2_season.VOL_MAX:
+        return jsonify({"success": False, "error":
+                        f"Volatility must be between {glicko2_season.VOL_MIN:g} and {glicko2_season.VOL_MAX:g}"}), 400
+    ladder = str(data.get("ladder") or "season")
+    avatar = data.get("avatar") or None
+
+    result = AdminService().set_rating_stats(user_id, ladder, avatar, rating, rd, vol)
+    if result.get("success"):
+        admin_id, admin_name = _get_admin_info()
+        what = f"{ladder} {avatar or 'player'} rating"
+        changed = ", ".join(
+            f"{k} {result['before'].get(k)} -> {result['after'].get(k)}"
+            for k in ("rating", "rd", "vol")
+            if k in result["after"] and result["before"].get(k) != result["after"].get(k)
+        ) or "no change"
+        AuditRepository().log_action(
+            admin_id, admin_name, "web_set_rating_stats",
+            target_id=str(user_id),
+            previous_state={"ladder": ladder, "avatar": avatar, **result["before"]},
+            new_state={"ladder": ladder, "avatar": avatar, **result["after"]},
+            details=f"Set {what} for player {user_id}: {changed}",
+        )
+        result["message"] = f"Saved {what}: {changed}"
+    return jsonify(result), (200 if result.get("success") else 400)
+
+
+@admin_bp.route("/admin/recalculate-ratings", methods=["POST"])
+@require_admin
+def recalculate_ratings():
+    """Replay the Glicko-2 season and lifetime ladders from their matches and admin sets."""
+    try:
+        result = AdminService().recalculate_ratings()
+    except Exception as e:
+        logger.exception("Recalculate ratings failed")
+        return jsonify({"success": False, "error": f"Recalculation failed: {e}"}), 500
+    if result.get("success"):
+        admin_id, admin_name = _get_admin_info()
+        AuditRepository().log_action(
+            admin_id, admin_name, "web_recalculate_ratings",
+            new_state={k: v for k, v in result.items() if k not in ("success", "message")},
+            details=result["message"],
+        )
+    return jsonify(result), (200 if result.get("success") else 400)
+
+
 @admin_bp.route("/admin/rename-player/<path:user_id>", methods=["POST"])
 @require_admin
 def rename_player(user_id):
@@ -1888,26 +1970,14 @@ def favorite_card_picks():
     Counts only, never who picked what. Images are looked up fresh in case
     card art changed on the server.
     """
-    from collections import Counter
-    from utils.card_images import resolve_card_image
+    from services.card_picks import pick_counts, ranked_rows
 
-    counts = {"favorite_card": Counter(), "least_favorite_card": Counter()}
-    for showcase in UserProfileRepository().all_showcases():
-        for field, counter in counts.items():
-            card = showcase.get(field)
-            if isinstance(card, dict) and card.get("name"):
-                counter[card["name"]] += 1
-
-    def rows(counter):
-        return [
-            {"name": name, "count": n, "image": resolve_card_image(name)}
-            for name, n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0].lower()))
-        ]
+    counts = pick_counts()
 
     return jsonify({
         "success": True,
-        "favorite": rows(counts["favorite_card"]),
-        "least_favorite": rows(counts["least_favorite_card"]),
+        "favorite": ranked_rows(counts["favorite_card"]),
+        "least_favorite": ranked_rows(counts["least_favorite_card"]),
         "favorite_players": sum(counts["favorite_card"].values()),
         "least_favorite_players": sum(counts["least_favorite_card"].values()),
     })

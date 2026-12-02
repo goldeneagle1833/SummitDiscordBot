@@ -318,6 +318,37 @@ def get_profile_name(user_id) -> str | None:
         return row["display_name"] if row and row["display_name"] else None
 
 
+def get_last_match_between(player_a, player_b) -> dict | None:
+    """The newest recorded game between two players, or None.
+
+    Reads the live match table and, once the Glicko-2 season table exists,
+    the Seasons 1-8 table too (match ids carry on across the two, so the
+    highest id is the newest game).
+    """
+    a, b = str(player_a or ""), str(player_b or "")
+    if not a or not b or a == b:
+        return None
+    best = None
+    with _get_connection() as conn:
+        for table in ("season_match_records", "match_records"):
+            if not _table_exists(conn, table):
+                continue
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            pick = ["match_id", "timestamp", "winner_id", "losser_id",
+                    "winner_display_name", "losser_display_name"]
+            pick += [c for c in ("match_type", "replay_url", "pairing_id") if c in cols]
+            row = conn.execute(
+                f"SELECT {', '.join(pick)} FROM {table} "
+                "WHERE (CAST(winner_id AS TEXT) = ? AND CAST(losser_id AS TEXT) = ?) "
+                "   OR (CAST(winner_id AS TEXT) = ? AND CAST(losser_id AS TEXT) = ?) "
+                "ORDER BY match_id DESC LIMIT 1",
+                (a, b, b, a),
+            ).fetchone()
+            if row and (best is None or row["match_id"] > best["match_id"]):
+                best = dict(row)
+    return best
+
+
 def get_history_counts(target_id) -> dict:
     """How many reports and blocks a player has against them in total."""
     target_id = str(target_id)

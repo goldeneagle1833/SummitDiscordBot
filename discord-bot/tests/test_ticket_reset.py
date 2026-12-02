@@ -172,3 +172,76 @@ async def test_this_seasons_ticket_role_triggers_the_reset():
         assert get_avatar_event_elo(event["event_id"], PLAYER, "Imposter") == 1620
         await cog.on_member_update(_member([]), _member([season_role]))
     assert get_avatar_event_elo(event["event_id"], PLAYER, "Imposter") == 1500
+
+
+def _give_ticket_setup(season_role=9010):
+    from repositories.ticket_roles_repo import activate_role_now, create_ticket_roles_table
+
+    event = _avatar_event(days_in=10)
+    _avatar_entry(event["event_id"], PLAYER, "Imposter", 1620, 5)
+    create_ticket_roles_table()
+    activate_role_now(season_role, "Gothic season 9", event_id=event["event_id"])
+    role = SimpleNamespace(id=season_role, name="Gothic season 9", mention="@Gothic season 9")
+    guild = SimpleNamespace(get_role=lambda rid: role if rid == season_role else None)
+    bot = MagicMock()
+    bot.get_cog.return_value = SimpleNamespace(update_leaderboard=AsyncMock())
+    ctx = SimpleNamespace(guild=guild, send=AsyncMock(),
+                          author=SimpleNamespace(id=5, display_name="Bruce"))
+    member = _member([])
+    member.mention = "@P111"
+
+    async def add_roles(r, reason=None):
+        member.roles.append(r)
+    member.add_roles = add_roles
+    return event, role, TicketResetCog(bot), ctx, member
+
+
+@pytest.mark.asyncio
+async def test_give_ticket_adds_the_role_and_keeps_ratings():
+    event, role, cog, ctx, member = _give_ticket_setup()
+    await cog.give_ticket.callback(cog, ctx, member)
+    assert role in member.roles
+    assert "weren't touched" in ctx.send.await_args.args[0]
+
+    # Discord then reports the role being added: the listener must leave them alone
+    with patch("cogs.ticket_reset.config", SimpleNamespace(TICKET_HOLDER_ROLE_IDS=set(), GUILD_ID=1)):
+        await cog.on_member_update(_member([]), _member([role.id]))
+    assert get_avatar_event_elo(event["event_id"], PLAYER, "Imposter") == 1620
+    assert plan_ticket_reset(event, PLAYER).reason == "already_reset"
+    member.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_give_ticket_writes_no_rating_adjustment():
+    """Nothing for a season recalculation to replay."""
+    event, role, cog, ctx, member = _give_ticket_setup()
+    conn = sqlite3.connect("elo.db")
+    has = conn.execute("SELECT 1 FROM sqlite_master WHERE name='event_rating_adjustments'").fetchone()
+    before = conn.execute("SELECT COUNT(*) FROM event_rating_adjustments").fetchone()[0] if has else 0
+    conn.close()
+    await cog.give_ticket.callback(cog, ctx, member)
+    conn = sqlite3.connect("elo.db")
+    has = conn.execute("SELECT 1 FROM sqlite_master WHERE name='event_rating_adjustments'").fetchone()
+    after = conn.execute("SELECT COUNT(*) FROM event_rating_adjustments").fetchone()[0] if has else 0
+    conn.close()
+    assert after == before
+
+
+@pytest.mark.asyncio
+async def test_give_ticket_mentions_an_earlier_cap():
+    event, role, cog, ctx, member = _give_ticket_setup()
+    apply_ticket_reset(event, PLAYER, "P111", plan_ticket_reset(event, PLAYER))
+    await cog.give_ticket.callback(cog, ctx, member)
+    assert role in member.roles
+    assert "already capped earlier" in ctx.send.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_give_ticket_needs_a_season_role():
+    _avatar_event(days_in=10)
+    cog = TicketResetCog(MagicMock())
+    ctx = SimpleNamespace(guild=SimpleNamespace(get_role=lambda rid: None), send=AsyncMock(),
+                          author=SimpleNamespace(id=5, display_name="Bruce"))
+    member = _member([])
+    await cog.give_ticket.callback(cog, ctx, member)
+    assert "no ticket role" in ctx.send.await_args.args[0]

@@ -326,13 +326,34 @@ class AskBotCog(commands.Cog):
             username=message.author.display_name,
             user_id=message.author.id,
         )
-        reply = (
-            "Thanks! That's on the feedback board now. 📝"
-            if item_id else
-            "I couldn't save that just now. Please use the Feedback link on sorcererssummit.com."
-        )
+        if item_id:
+            reply = "Thanks! That's on the feedback board now. 📝"
+        elif await self._forward_unsaved_feedback(message, body):
+            reply = ("The feedback board didn't answer just now, so I sent this straight "
+                     "to the admins instead. Thanks! 📝")
+        else:
+            reply = "I couldn't save that just now. Please use the Feedback link on sorcererssummit.com."
         await message.reply(reply, mention_author=False,
                             allowed_mentions=discord.AllowedMentions.none())
+
+    async def _forward_unsaved_feedback(self, message: discord.Message, body: str) -> bool:
+        """DM the feedback alert recipients when the board couldn't save it, so it isn't lost."""
+        from cogs.feedback_admin_alerts import alert_recipient_ids
+
+        text = (
+            f"⚠️ Feedback from **{message.author.display_name}** (<@{message.author.id}>) "
+            f"couldn't be saved to the board, so here it is:\n"
+            f"> {body[:1500]}\n{message.jump_url}"
+        )
+        sent = False
+        for user_id in alert_recipient_ids():
+            try:
+                user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
+                await user.send(text, allowed_mentions=discord.AllowedMentions.none())
+                sent = True
+            except Exception as exc:
+                logger.warning(f"AskBotCog: could not DM unsaved feedback to {user_id}: {exc!r}")
+        return sent
 
     async def _answer(self, history: list) -> str:
         """Run Claude with the read-only code tools until it gives a text answer."""

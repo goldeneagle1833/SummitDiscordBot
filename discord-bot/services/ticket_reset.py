@@ -70,6 +70,46 @@ def already_reset(event_id: int, user_id: int) -> bool:
         conn.close()
 
 
+KEPT_PREFIX = "Kept stats"
+
+
+def ticket_reset_details(event_id: int, user_id: int) -> str | None:
+    """The logged line for this player this season (a reset, or a kept-stats mark), or None."""
+    conn = sqlite3.connect("elo.db")
+    try:
+        _ensure_table(conn)
+        row = conn.execute(
+            "SELECT details FROM ticket_resets WHERE event_id = ? AND user_id = ?",
+            (event_id, user_id),
+        ).fetchone()
+        return (row[0] or "") if row else None
+    finally:
+        conn.close()
+
+
+def mark_ticket_keeps_stats(event_id: int, user_id: int, by: str) -> bool:
+    """Exempt this player from the late-ticket reset for this season.
+
+    Used before an admin gives the ticket role by hand (!give_ticket): the
+    role listener then sees the player as already handled and leaves every
+    rating alone. Nothing is written to the rating adjustments, so a season
+    rebuild has nothing to replay for them. Returns False when the player
+    already has a row (an earlier reset or mark), which is left as it was.
+    """
+    conn = sqlite3.connect("elo.db")
+    try:
+        _ensure_table(conn)
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO ticket_resets (event_id, user_id, reset_at, details) VALUES (?, ?, ?, ?)",
+            (event_id, user_id, datetime.datetime.now().isoformat(),
+             f"{KEPT_PREFIX}: ticket given by {by}"),
+        )
+        conn.commit()
+        return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
 def grace_ends(event: dict) -> datetime.datetime:
     return event["start_date"] + datetime.timedelta(days=GRACE_DAYS)
 

@@ -242,6 +242,37 @@ def recalculate_ratings():
     return jsonify(result), (200 if result.get("success") else 400)
 
 
+@admin_bp.route("/admin/season-ticket/<path:user_id>", methods=["GET"])
+@require_admin
+def season_ticket_status(user_id):
+    """Whether the player has this season's ticket role (for the Give season ticket box)."""
+    from services.admin_ticket import TicketGiveError, ticket_status
+    try:
+        return jsonify({"success": True, **ticket_status(user_id)})
+    except TicketGiveError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+
+
+@admin_bp.route("/admin/season-ticket/<path:user_id>", methods=["POST"])
+@require_admin
+def give_season_ticket(user_id):
+    """Give this season's ticket role without the late-ticket 1500 cap (admin only)."""
+    from services.admin_ticket import TicketGiveError, give_ticket
+    admin_id, admin_name = _get_admin_info()
+    try:
+        result = give_ticket(user_id, admin_name)
+    except TicketGiveError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    if not result.get("already"):
+        AuditRepository().log_action(
+            admin_id, admin_name, "web_give_ticket_kept_stats",
+            target_id=str(user_id),
+            new_state={"role": result.get("role_name")},
+            details=f"Gave {result.get('role_name')} to player {user_id}; late-ticket reset skipped",
+        )
+    return jsonify(result)
+
+
 @admin_bp.route("/admin/rename-player/<path:user_id>", methods=["POST"])
 @require_admin
 def rename_player(user_id):

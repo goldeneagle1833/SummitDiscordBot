@@ -8,6 +8,10 @@ export const getDeckInfo = (deckId) =>
 export const getDeckRecommendations = (deckId) =>
   get(`/api/deck-rec/${encodeURIComponent(deckId)}/recommendations`)
 
+// Counts one visit to a deck page (once per visitor per day, on the server)
+export const recordDeckRecView = (deckId, name) =>
+  post(`/api/deck-rec/${encodeURIComponent(deckId)}/view`, { name: name || '' })
+
 // Opens a Play Sorcery Online table with this deck preloaded — returns { game_url }
 export const createPsoTable = (deckId) =>
   post(`/api/deck-rec/${encodeURIComponent(deckId)}/pso-table`, {})

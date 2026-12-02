@@ -43,6 +43,8 @@ from services.sorcery_online_table import (
     release_slot,
 )
 from utils.auth import is_admin, require_admin
+from utils.view_counting import current_visitor_key
+from repositories.item_views import ItemViewsRepository
 from utils.formatting import normalize_card_name
 from repositories.card_catalog import CardCatalogRepository
 from repositories.events import EventRepository
@@ -597,6 +599,34 @@ def _fetch_curiosa_deck_info(deck_id: str):
     except Exception as e:
         logger.warning("Could not fetch Curiosa deck %s: %s", deck_id, e)
         return jsonify({"error": f"Deck '{deck_id}' not found"}), 404
+
+
+_DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@deck_rec_bp.route("/<deck_id>/view", methods=["POST"])
+def record_deck_view(deck_id: str):
+    """Count a visit to a deck rec page (once per visitor per day, bots skipped).
+
+    The page sends the deck name it shows; it is kept only for decks that are
+    not seeds (event decks), so the admin View Counts page can name them.
+    """
+    if not _DECK_ID_RE.match(deck_id or ""):
+        return "", 204
+    key = current_visitor_key()
+    if not key:
+        return "", 204
+    label = None
+    try:
+        _repo, seeds = _load_seeds()
+        is_seed = any(d.deck_id == deck_id for d in seeds)
+    except Exception:
+        is_seed = False
+    if not is_seed:
+        data = request.get_json(silent=True) or {}
+        label = " ".join(str(data.get("name") or "").split())[:120] or None
+    ItemViewsRepository().record("deck_rec", deck_id, key, label=label)
+    return "", 204
 
 
 @deck_rec_bp.route("/<deck_id>/recommendations")

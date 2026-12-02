@@ -23,9 +23,11 @@ from werkzeug.utils import secure_filename
 
 import webapp_config
 from repositories.articles import ArticleRepository
+from repositories.item_views import ItemViewsRepository
 from services import article_content as content
 from services import link_previews
 from utils.auth import is_admin, require_admin
+from utils.view_counting import current_visitor_key
 
 logger = logging.getLogger(__name__)
 
@@ -375,6 +377,10 @@ def get_article(article_id):
         if article_id not in viewed:
             repo.add_view(article_id)
             session["viewed_articles"] = (viewed + [article_id])[-50:]
+        # Daily count for the admin View Counts page (once per visitor per day)
+        key = current_visitor_key()
+        if key:
+            ItemViewsRepository().record("article", article_id, key)
     return jsonify(out)
 
 

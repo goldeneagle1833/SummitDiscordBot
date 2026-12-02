@@ -334,10 +334,65 @@ class TestArticlePreviews:
         repo, aid = article
         repo.set_status(aid, "approved", "admin")
         html = client.get(f"/articles/{aid}-frog-tempo", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
-        assert 'content="Frog &lt;Tempo&gt; — by Kate"' in html
-        assert "Deck Guide · 3 min read. How to pilot frogs." in html
+        assert '<meta property="og:title" content="Frog &lt;Tempo&gt;" />' in html
+        assert "by Kate · Deck Guide · 3 min read. How to pilot frogs." in html
         assert f"https://sorcererssummit.com/articles/{aid}-frog-tempo" in html
-        assert "cdn.discordapp.com/avatars/1/abc.png" in html
+        # Wide share banner, sized, so Reddit/X/Discord show it full width
+        assert f"https://sorcererssummit.com/img/og/article/{aid}.png?v=" in html
+        assert '<meta property="og:image:width" content="1200" />' in html
+        assert '<meta property="og:image:height" content="630" />' in html
+        assert '<meta name="twitter:card" content="summary_large_image" />' in html
+        assert '<meta property="og:type" content="article" />' in html
+
+    @pytest.mark.parametrize("ua", [
+        BROWSER_UA,  # Reddit's post composer and many apps fetch like a browser
+        "Mozilla/5.0 (compatible; redditbot/1.0; +http://www.reddit.com/feedback)",
+    ])
+    def test_reddit_and_browser_fetchers_get_article_card(self, client, article, ua):
+        repo, aid = article
+        repo.set_status(aid, "approved", "admin")
+        html = client.get(f"/articles/{aid}-frog-tempo", headers={"User-Agent": ua}).get_data(as_text=True)
+        assert '<meta property="og:title" content="Frog &lt;Tempo&gt;" />' in html
+        assert f"/img/og/article/{aid}.png?v=" in html
+        assert "<title>Frog &lt;Tempo&gt;</title>" in html
+
+    def test_browser_still_gets_the_app_with_card(self, client, article):
+        repo, aid = article
+        repo.set_status(aid, "approved", "admin")
+        html = client.get(f"/articles/{aid}-frog-tempo", headers={"User-Agent": BROWSER_UA}).get_data(as_text=True)
+        assert '<div id="root">' in html
+        assert "http-equiv=\"refresh\"" not in html
+        assert html.count('property="og:title"') == 1  # generic site card replaced, not duplicated
+
+    def test_browser_draft_gets_plain_app(self, client, article):
+        repo, aid = article
+        html = client.get(f"/articles/{aid}-frog-tempo", headers={"User-Agent": BROWSER_UA}).get_data(as_text=True)
+        assert '<div id="root">' in html and "Frog" not in html
+
+    def test_share_image_is_wide_png(self, client, article, tmp_path, monkeypatch):
+        import io
+        from PIL import Image
+        from services import article_share_card
+        monkeypatch.setattr(article_share_card, "CACHE_DIR", tmp_path / "og-cache")
+        repo, aid = article
+        assert client.get(f"/img/og/article/{aid}.png").status_code == 404  # draft
+        repo.set_status(aid, "approved", "admin")
+        resp = client.get(f"/img/og/article/{aid}.png")
+        assert resp.status_code == 200 and resp.mimetype == "image/png"
+        assert Image.open(io.BytesIO(resp.data)).size == (1200, 630)
+        assert list((tmp_path / "og-cache").glob("*.png"))  # cached for repeat crawler hits
+        assert client.get("/img/og/article/99999.png").status_code == 404
+
+    def test_share_image_url_changes_when_title_changes(self, article):
+        from services.article_share_card import card_key
+        repo, aid = article
+        a = repo.get(aid)
+        assert card_key(a) != card_key({**a, "title": "New title"})
+
+    def test_share_image_ignores_header_path_escape(self, article):
+        from services.article_share_card import _header_card
+        repo, aid = article
+        assert _header_card({**repo.get(aid), "header_image": "../../webapp_config.py"}) is None
 
     def test_draft_gets_generic_card(self, client, article):
         repo, aid = article

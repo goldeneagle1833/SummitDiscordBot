@@ -592,7 +592,12 @@ class TestHeaderCard:
         assert listing["header_image"] == "bet-pudge_butcher-b-s.webp"
         html = client.get(f"/articles/{aid}-frog-tempo-primer",
                           headers={"User-Agent": "Discordbot/2.0"}).get_data(as_text=True)
-        assert "/card-images/bet-pudge_butcher-b-s.webp" in html
+        # The header card is drawn into the wide share banner (og:image)
+        from repositories.articles import ArticleRepository
+        from services.article_share_card import card_key
+        art = ArticleRepository().get(aid)
+        assert f"/img/og/article/{aid}.png?v={card_key(art)}" in html
+        assert card_key(art) != card_key({**art, "header_image": None})
 
     def test_unknown_card_refused_and_edit_clears(self, client, articles, card_art):
         _login(client)

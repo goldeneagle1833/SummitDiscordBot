@@ -311,6 +311,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.og_articles_list",
     "og_preview.og_article_detail",
     "og_preview.articles_subpage",
+    "og_preview.article_share_image",  # public share banner for published articles
     "og_preview.spa_subpage",
 
     # -- Sign-in for AI apps (OAuth 2.1; each endpoint checks its own client/code/token) --

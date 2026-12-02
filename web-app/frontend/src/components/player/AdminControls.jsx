@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { removePlayer, removeMatch, resetElo, renamePlayer, deleteAccount, recalculateRatings } from '@/api/admin'
+import { removePlayer, removeMatch, resetElo, renamePlayer, deleteAccount, recalculateRatings, getSeasonTicket, giveSeasonTicket } from '@/api/admin'
 import RatingStatsModal from './RatingStatsModal'
 
 export default function AdminControls({ playerId, playerName, onAction }) {
@@ -11,6 +11,7 @@ export default function AdminControls({ playerId, playerName, onAction }) {
   const [error, setError] = useState(null)
   const [statsOpen, setStatsOpen] = useState(false)
   const [notice, setNotice] = useState(null)
+  const [ticket, setTicket] = useState(null)
 
   const close = () => { setModal(null); setError(null) }
 
@@ -61,6 +62,30 @@ export default function AdminControls({ playerId, playerName, onAction }) {
     }
   }
 
+  const openTicket = async () => {
+    setTicket(null); setError(null); setModal('ticket')
+    try {
+      setTicket(await getSeasonTicket(playerId))
+    } catch (err) {
+      setTicket({ failed: true })
+      setError(err.message || 'Could not check the ticket role')
+    }
+  }
+
+  const handleGiveTicket = async () => {
+    setSaving(true); setError(null)
+    try {
+      const res = await giveSeasonTicket(playerId)
+      close()
+      setNotice({ text: res.message || 'Ticket given', ok: true })
+      onAction?.()
+    } catch (err) {
+      setError(err.message || 'Could not give the ticket')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleRename = () => {
     const trimmed = newName.trim()
     if (!trimmed || trimmed.length > 100) { setError('Name must be 1-100 characters.'); return }
@@ -83,6 +108,9 @@ export default function AdminControls({ playerId, playerName, onAction }) {
           </button>
           <button onClick={() => setStatsOpen(true)} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
             Rating Stats
+          </button>
+          <button onClick={openTicket} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
+            Give Season Ticket
           </button>
           <button onClick={handleRecalculate} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
             Recalculate Season
@@ -133,6 +161,29 @@ export default function AdminControls({ playerId, playerName, onAction }) {
                 />
               </>
             )}
+            {modal === 'ticket' && (
+              <>
+                <h3 className="text-lg font-semibold text-text-primary mb-2">Give Season Ticket</h3>
+                {!ticket && <p className="text-sm text-text-muted mb-4">Checking Discord...</p>}
+                {ticket && !ticket.failed && (
+                  <div className="text-sm text-text-secondary mb-4 space-y-2">
+                    {ticket.has_ticket ? (
+                      <p><span className="font-semibold text-text-primary">{playerName}</span> already has <span className="font-semibold text-text-primary">{ticket.role_name}</span>.</p>
+                    ) : !ticket.in_server ? (
+                      <p className="text-accent-red">{playerName} isn't in the Summit Discord server, so the role can't be given.</p>
+                    ) : (
+                      <>
+                        <p>Gives <span className="font-semibold text-text-primary">{playerName}</span> the <span className="font-semibold text-text-primary">{ticket.role_name}</span> role.</p>
+                        <p className="text-text-muted">Their rating, RD and record stay exactly as they are. The late-ticket 1500 cap is skipped, now and on any Recalculate Season.</p>
+                      </>
+                    )}
+                    {ticket.capped_earlier && (
+                      <p className="text-yellow-400 text-xs">They were already capped earlier this season ({ticket.earlier_details}). That earlier change stays.</p>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
             {modal === 'rename' && (
               <>
                 <h3 className="text-lg font-semibold text-text-primary mb-4">Rename Player</h3>
@@ -150,13 +201,13 @@ export default function AdminControls({ playerId, playerName, onAction }) {
             <div className="flex justify-end gap-2">
               <button onClick={close} className="px-3 py-1.5 text-sm bg-bg-raised border border-border rounded hover:border-secondary">Cancel</button>
               <button
-                onClick={modal === 'removeMatch' ? handleRemoveMatch : modal === 'resetElo' ? handleResetElo : handleRename}
-                disabled={saving}
+                onClick={modal === 'removeMatch' ? handleRemoveMatch : modal === 'resetElo' ? handleResetElo : modal === 'ticket' ? handleGiveTicket : handleRename}
+                disabled={saving || (modal === 'ticket' && (!ticket || ticket.failed || ticket.has_ticket || !ticket.in_server))}
                 className={`px-3 py-1.5 text-sm rounded hover:opacity-90 disabled:opacity-40 ${
                   modal === 'removeMatch' ? 'bg-accent-red text-white' : 'bg-secondary text-black'
                 }`}
               >
-                {saving ? 'Processing...' : 'Confirm'}
+                {saving ? 'Processing...' : modal === 'ticket' ? 'Give ticket' : 'Confirm'}
               </button>
             </div>
           </div>

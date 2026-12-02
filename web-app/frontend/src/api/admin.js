@@ -13,6 +13,10 @@ export const getRatingStats = (userId) => get(`/api/admin/rating-stats/${userId}
 // { ladder: 'season'|'lifetime', avatar, rating, rd, vol } (leave one out to keep it)
 export const setRatingStats = (userId, body) => post(`/api/admin/rating-stats/${userId}`, body)
 
+// This season's ticket role without the late-ticket 1500 cap
+export const getSeasonTicket = (userId) => get(`/api/admin/season-ticket/${userId}`)
+export const giveSeasonTicket = (userId) => post(`/api/admin/season-ticket/${userId}`, {})
+
 export const recalculateRatings = () => post('/api/admin/recalculate-ratings', {})
 
 export const renamePlayer = (userId, newName) =>

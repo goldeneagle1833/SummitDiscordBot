@@ -63,6 +63,7 @@ from repositories.moderation_repo import (
     close_group_chat,
     get_group_chat_by_channel,
     get_history_counts,
+    get_last_match_between,
     get_new_ban_targets,
     get_open_group_chat,
     get_pending_match_flips,
@@ -88,6 +89,7 @@ from repositories.moderation_repo import (
     save_group_chat,
     weekly_sent,
 )
+from repositories.elo_repo import get_pairing_replay
 from repositories.pairing_bans_repo import get_pairing_ban
 
 logger = logging.getLogger("discord_bot")
@@ -1034,6 +1036,43 @@ def _history_line(target_id) -> str:
     return f"{counts['reports']} report(s) and {counts['blocks']} block(s) against them in total"
 
 
+def last_match_field(player_a, player_b, names: dict, *, report_pairing_id=None, report_match_type=None) -> str:
+    """The newest game two players played together: its id and replay link.
+
+    When the report came from a queue pairing whose result isn't recorded
+    yet (or is a different game), that pairing's replay is shown too.
+    """
+    lines = []
+    match = None
+    try:
+        match = get_last_match_between(player_a, player_b)
+    except Exception as e:
+        logger.warning(f"Last-match lookup failed for {player_a}/{player_b}: {e}")
+    if match:
+        kind = str(match.get("match_type") or "ranked").capitalize()
+        winner_id = str(match.get("winner_id"))
+        winner = names.get(winner_id) or match.get("winner_display_name") or winner_id
+        lines.append(f"**Match #{match['match_id']}** · {kind} · {_short_date(match.get('timestamp'))}")
+        lines.append(f"Winner: {winner}")
+        if match.get("replay_url"):
+            lines.append(f"[▶ Watch replay]({match['replay_url']})")
+        else:
+            lines.append("No replay saved for this game.")
+    else:
+        lines.append("No recorded games between these two.")
+
+    pairing_id = report_pairing_id
+    if (pairing_id and str(report_match_type or "ranked").lower() != "limited"
+            and not (match and str(match.get("pairing_id") or "") == str(pairing_id))):
+        try:
+            replay = get_pairing_replay(int(pairing_id))
+        except Exception:
+            replay = None
+        if replay and not (match and match.get("replay_url") == replay):
+            lines.append(f"Reported game (pairing {pairing_id}): [▶ Watch replay]({replay})")
+    return "\n".join(lines)[:1024]
+
+
 async def build_report_embed(client, report: dict) -> discord.Embed:
     reported = await resolve_name(client, report["reported_id"], report.get("reported_name"))
     reporter = await resolve_name(client, report["reporter_id"], report.get("reporter_name"))
@@ -1054,6 +1093,15 @@ async def build_report_embed(client, report: dict) -> discord.Embed:
         match_bits.append(f"pairing {report['pairing_id']}")
     match_bits.append(f"via {SOURCE_LABELS.get(report.get('source'), 'Discord')}")
     embed.add_field(name="Match", value=", ".join(match_bits), inline=False)
+    embed.add_field(
+        name="Last match together",
+        value=last_match_field(
+            report["reporter_id"], report["reported_id"],
+            {str(report["reported_id"]): reported, str(report["reporter_id"]): reporter},
+            report_pairing_id=report.get("pairing_id"), report_match_type=report.get("match_type"),
+        ),
+        inline=False,
+    )
     embed.add_field(name="History", value=_history_line(report["reported_id"]), inline=False)
     embed.set_footer(text=f"Filed {report.get('created_at') or ''} UTC")
     return embed
@@ -1066,6 +1114,14 @@ async def build_block_embed(client, block: dict) -> discord.Embed:
     embed.add_field(name="Blocked player", value=_who(blocked, block["blocked_user_id"]), inline=True)
     embed.add_field(name="Blocked by", value=_who(blocker, block["user_id"]), inline=True)
     embed.add_field(name="Reason", value=(block.get("reason") or "-")[:1024], inline=False)
+    embed.add_field(
+        name="Last match together",
+        value=last_match_field(
+            block["user_id"], block["blocked_user_id"],
+            {str(block["blocked_user_id"]): blocked, str(block["user_id"]): blocker},
+        ),
+        inline=False,
+    )
     embed.add_field(name="History", value=_history_line(block["blocked_user_id"]), inline=False)
     embed.set_footer(text=f"Blocked {block.get('created_at') or ''} UTC")
     return embed

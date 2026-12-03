@@ -148,6 +148,24 @@ class TestOGPreviewRoutes:
         assert "TestPlayer" in html
 
     @patch("routes.og_preview.DeckRecRepository")
+    def test_deck_detail_browser_gets_app_with_deck_card(self, mock_repo_cls, client):
+        """Browser-style fetchers (Reddit composer, chat apps) get the app with the deck's tags."""
+        mock_seed = MagicMock()
+        mock_seed.deck_id = "abc123"
+        mock_seed.deck_name = "Fire Aggro"
+        mock_seed.avatar_name = ""
+        mock_seed.player_name = "TestPlayer"
+        mock_seed.event_name = ""
+        mock_seed.primer = ""
+        mock_repo_cls.return_value.load_seed_decks.return_value = [mock_seed]
+
+        html = client.get("/deck-rec/abc123", headers={"User-Agent": BROWSER_UA}).get_data(as_text=True)
+        assert '<div id="root">' in html
+        assert 'property="og:title" content="Fire Aggro — Sorcerers Summit"' in html
+        assert "<title>Fire Aggro — Sorcerers Summit</title>" in html
+        assert "http-equiv=\"refresh\"" not in html
+
+    @patch("routes.og_preview.DeckRecRepository")
     def test_deck_detail_with_primer(self, mock_repo_cls, client):
         """Primer text is used as OG description when available."""
         mock_seed = MagicMock()

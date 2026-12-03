@@ -11,6 +11,7 @@ import useNewContent from '@/hooks/useNewContent'
 import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 import { dismissArrival, pageKeyForPath } from '@/utils/newContent'
 import WhatsNewBar from '@/components/layout/WhatsNewBar'
+import NewFeatureBar from '@/components/layout/NewFeatureBar'
 
 // Discord, Patreon and Reddit live in SocialLinks as icons, and the logo is
 // the Home link, so none of them are text options here.
@@ -749,6 +750,7 @@ export default function Nav() {
         </div>
       </nav>
 
+      <NewFeatureBar user={user} pathname={location.pathname} />
       <WhatsNewBar pageKey={currentKey} pathname={location.pathname} />
 
       {/* Sidebar */}

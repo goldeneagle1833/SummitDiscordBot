@@ -57,6 +57,7 @@ from routes.api.mcp_account import mcp_account_bp
 from routes.api.paper_finishes import paper_finishes_bp
 from routes.api.articles import articles_bp
 from routes.api.nav import nav_bp
+from routes.api.site_features import site_features_bp
 from routes.api.event_finder import event_finder_bp
 from routes.api.precon import precon_bp
 from routes.api.standings_hub import standings_hub_bp
@@ -112,6 +113,7 @@ api_bp.register_blueprint(mcp_account_bp)
 api_bp.register_blueprint(paper_finishes_bp)
 api_bp.register_blueprint(articles_bp, url_prefix="/articles")
 api_bp.register_blueprint(nav_bp)
+api_bp.register_blueprint(site_features_bp)
 api_bp.register_blueprint(event_finder_bp)
 api_bp.register_blueprint(precon_bp)
 api_bp.register_blueprint(site_search_bp)

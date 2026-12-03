@@ -1,0 +1,86 @@
+"""New feature announcements: bar, seen tracking, admin editor."""
+
+from datetime import datetime, timedelta, timezone
+
+from repositories.site_features import SiteFeaturesRepository, clean_link
+
+
+def _post(client, **body):
+    return client.post("/api/admin/features", json={"title": "Share buttons", **body})
+
+
+class TestCleanLink:
+    def test_site_paths_and_https_only(self):
+        assert clean_link("/deck-rec") == "/deck-rec"
+        assert clean_link("https://example.com/x") == "https://example.com/x"
+        assert clean_link("//evil.com") is None
+        assert clean_link("javascript:alert(1)") is None
+        assert clean_link("http://example.com") is None
+        assert clean_link("") is None
+
+
+class TestAdmin:
+    def test_non_admin_cannot_post(self, user_session):
+        assert _post(user_session).status_code == 403
+
+    def test_post_edit_hide_delete(self, admin_session):
+        res = _post(admin_session, body="Copy a link to any deck.", link="/deck-rec")
+        assert res.status_code == 201
+        feature = res.get_json()["feature"]
+        assert feature["title"] == "Share buttons" and feature["link"] == "/deck-rec"
+
+        res = admin_session.put(f"/api/admin/features/{feature['id']}", json={"title": "Share deck links"})
+        assert res.get_json()["feature"]["title"] == "Share deck links"
+        assert res.get_json()["feature"]["body"] == "Copy a link to any deck."
+
+        admin_session.put(f"/api/admin/features/{feature['id']}", json={"hidden": True})
+        assert admin_session.get("/api/features/bar").get_json()["features"] == []
+        assert admin_session.get("/api/features").get_json()["features"] == []
+        assert admin_session.get("/api/admin/features").get_json()["features"][0]["hidden"] is True
+
+        assert admin_session.delete(f"/api/admin/features/{feature['id']}").status_code == 200
+        assert admin_session.get("/api/admin/features").get_json()["features"] == []
+
+    def test_validation(self, admin_session):
+        assert admin_session.post("/api/admin/features", json={"title": "  "}).status_code == 400
+        assert _post(admin_session, title="x" * 81).status_code == 400
+        assert _post(admin_session, link="javascript:alert(1)").status_code == 400
+        assert admin_session.put("/api/admin/features/999", json={"title": "x"}).status_code == 404
+
+    def test_posting_is_in_audit_log(self, admin_session):
+        _post(admin_session)
+        entries = admin_session.get("/api/admin/audit-log").get_json()["entries"]
+        assert entries[0]["action"] == "web_feature_posted"
+
+
+class TestBar:
+    def test_newest_first_and_seen_for_logged_in(self, admin_session):
+        first = _post(admin_session, title="One").get_json()["feature"]["id"]
+        second = _post(admin_session, title="Two").get_json()["feature"]["id"]
+        data = admin_session.get("/api/features/bar").get_json()
+        assert [f["title"] for f in data["features"]] == ["Two", "One"]
+        assert data["seen_id"] == 0
+
+        res = admin_session.post("/api/features/seen", json={"id": second})
+        assert res.get_json()["seen_id"] == second
+        # Never moves backwards
+        admin_session.post("/api/features/seen", json={"id": first})
+        assert admin_session.get("/api/features/bar").get_json()["seen_id"] == second
+
+    def test_logged_out_gets_features_without_seen(self, client, app):
+        SiteFeaturesRepository().create("Hello", "", None, "1")
+        data = client.get("/api/features/bar").get_json()
+        assert data["features"][0]["title"] == "Hello"
+        assert data["seen_id"] is None
+        assert client.post("/api/features/seen", json={"id": 1}).status_code == 401
+
+    def test_bad_seen_id(self, user_session):
+        assert user_session.post("/api/features/seen", json={"id": "x"}).status_code == 400
+        assert user_session.post("/api/features/seen", json={}).status_code == 400
+
+    def test_old_features_leave_the_bar_but_stay_listed(self, client, app):
+        repo = SiteFeaturesRepository()
+        repo.create("Old", "", None, "1")
+        later = datetime.now(timezone.utc) + timedelta(days=31)
+        assert repo.bar_features(now=later) == []
+        assert client.get("/api/features").get_json()["features"][0]["title"] == "Old"

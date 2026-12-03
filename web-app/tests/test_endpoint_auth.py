@@ -119,6 +119,9 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.get_nav_prefs",
     "api.nav.get_new_content",
     "api.nav.mark_seen",
+    "api.site_features.features_bar",
+    "api.site_features.list_features",
+    "api.site_features.mark_features_seen",
     # Find a player at an event: a person's page by private link, and the
     # opt-in list of people at an event (spots hidden outside event hours)
     "api.event_finder.list_maps",

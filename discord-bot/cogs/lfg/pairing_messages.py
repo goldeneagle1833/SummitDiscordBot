@@ -21,6 +21,7 @@ from cogs.lfg.helpers import (
 )
 from cogs.lfg.persistent_confirm import update_match_card_message_ref
 from cogs.lfg.player_kudos import kudos_button
+from cogs.lfg.replay_forum import replay_post_button
 from cogs.lfg.player_report import report_player_button
 from utils.database import (
     delete_pairing_announcement,
@@ -297,6 +298,7 @@ def _report_player_view(other, reporter, pairing_id, match_type, view=None):
     view = view or discord.ui.View(timeout=None)
     view.add_item(report_player_button(other.user_id, reporter.user_id, pairing_id, match_type))
     view.add_item(kudos_button(other.user_id, reporter.user_id, pairing_id))
+    view.add_item(replay_post_button(other.user_id, reporter.user_id, pairing_id))
     return view
 
 
@@ -447,6 +449,7 @@ async def send_pairing_messages(
         report_player_button(reporter.user_id, other.user_id, pairing_id, match_type)
     )
     match_card_view.add_item(kudos_button(reporter.user_id, other.user_id, pairing_id))
+    match_card_view.add_item(replay_post_button(reporter.user_id, other.user_id, pairing_id))
 
     reporter_fell_back = await _send_reporter(
         bot,

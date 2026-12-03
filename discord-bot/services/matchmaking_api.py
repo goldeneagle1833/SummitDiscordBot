@@ -565,6 +565,40 @@ async def start_matchmaking_api(bot):
         result.pop("correction_id", None)
         return web.json_response(result)
 
+    async def replay_forum_post(request):
+        """Post a match's replay in the replay forum for one of its players
+        (the web app's partner endpoint for Play Sorcery Online)."""
+        from cogs.lfg.replay_forum import request_replay_post
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Request body must be JSON")
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="Request body must be a JSON object")
+
+        def _int(key):
+            value = payload.get(key)
+            if value in (None, ""):
+                return None
+            return int(value)
+
+        try:
+            match_id = _int("match_id")
+            pairing_id = _int("pairing_id")
+        except (TypeError, ValueError):
+            return web.json_response({"status": "bad_request",
+                                      "message": "match_id and pairing_id must be whole numbers"}, status=400)
+        requester_id = str(payload.get("requester_id") or "").strip()
+        if not requester_id or not (match_id or pairing_id):
+            return web.json_response({"status": "bad_request",
+                                      "message": "requester_id and match_id or pairing_id are required"}, status=400)
+        source = str(payload.get("source") or "website")[:40]
+        result = await request_replay_post(
+            bot, requester_id=requester_id, match_id=match_id, pairing_id=pairing_id, source=source,
+        )
+        return web.json_response(result)
+
     async def pso_match_notify(request):
         """Send a Discord DM to the loser with confirm/dispute buttons for a PSO ranked match."""
         from cogs.lfg.persistent_confirm import PersistentPSOMatchView
@@ -843,6 +877,7 @@ async def start_matchmaking_api(bot):
     app.router.add_get("/voice", voice)
     app.router.add_post("/pso-match-notify", pso_match_notify)
     app.router.add_post("/match-correction-request", match_correction_request)
+    app.router.add_post("/replay-forum-post", replay_forum_post)
     app.router.add_post("/bracket-match-notify", bracket_match_notify)
     app.router.add_post("/meta-report-notify", meta_report_notify)
     app.router.add_post("/meta-report-dm", meta_report_dm)

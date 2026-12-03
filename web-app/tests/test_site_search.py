@@ -530,3 +530,53 @@ def test_player_finder_endpoint(client, monkeypatch):
     assert body["players"][0]["page"] == "/player/2"
     assert search_history.get_history().summary()["recent"][0]["kind"] == "players"
     route._hits.clear()
+
+
+# --------------------------------------------------------------------------- #
+# Caches refresh in the background                                             #
+# --------------------------------------------------------------------------- #
+
+import threading as _threading
+import time as _time
+
+
+def test_stale_index_refreshes_in_background(monkeypatch):
+    decks = [AGGRO]
+    f = _finder(monkeypatch, decks=decks)
+    f._loader = lambda: list(decks)
+    f._ensure_index()
+    assert [p.deck_id for p in f._profiles] == ["a1"]
+    gate = _threading.Event()
+    real_build = f._build
+
+    def slow_build():
+        gate.wait(5)
+        real_build()
+    f._build = slow_build
+    decks.append(BIG)
+    f._built_at = 0  # stale
+    started = _time.time()
+    res = f.search("aggressive flyers")  # served from the old index, no waiting
+    assert _time.time() - started < 1
+    assert [d["deck_id"] for d in res["decks"]] == ["a1"]
+    gate.set()
+    for _ in range(50):
+        if len(f._profiles) == 2:
+            break
+        _time.sleep(0.05)
+    assert sorted(p.deck_id for p in f._profiles) == ["a1", "b1"]
+
+
+def test_warm_search_caches_runs_each_step(monkeypatch):
+    import services.search_warm as warm
+    import services.site_search as site_search
+    calls = []
+    monkeypatch.setattr(site_search._names, "ensure", lambda: calls.append("names"))
+    fake_finder = SimpleNamespace(_ensure_index=lambda: calls.append("index"))
+    monkeypatch.setattr("services.deck_finder.get_finder", lambda: fake_finder)
+    monkeypatch.setattr("services.player_affinity.get_affinity",
+                        lambda: SimpleNamespace(ensure=lambda: (_ for _ in ()).throw(RuntimeError("boom"))))
+    monkeypatch.setattr("services.player_finder.get_player_finder",
+                        lambda: SimpleNamespace(_card_profiles=lambda f, a: calls.append("profiles")))
+    warm.warm_search_caches()  # one failing step doesn't stop the rest
+    assert calls == ["names", "index", "profiles"]

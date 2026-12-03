@@ -72,8 +72,20 @@ class _NameCache:
     def ensure(self):
         if self._at and time.time() - self._at < NAMES_TTL_SECONDS:
             return
+        if self._at:  # refresh in the background, keep serving the old names
+            if self._lock.acquire(blocking=False):
+                def run():
+                    try:
+                        self._refresh()
+                    except Exception:
+                        logger.warning("site search: name refresh failed", exc_info=True)
+                        self._at = time.time()
+                    finally:
+                        self._lock.release()
+                threading.Thread(target=run, name="site-search-names", daemon=True).start()
+            return
         with self._lock:
-            if self._at and time.time() - self._at < NAMES_TTL_SECONDS:
+            if self._at:
                 return
             self._refresh()
 

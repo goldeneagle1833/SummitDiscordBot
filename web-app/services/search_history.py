@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 HISTORY_PATH = Path(__file__).resolve().parent.parent / "data" / "search_history.db"
 KEEP_DAYS = 365
-KINDS = ("site", "decks")
+KINDS = ("site", "decks", "players")
 
 
 def normalize(query: str) -> str:

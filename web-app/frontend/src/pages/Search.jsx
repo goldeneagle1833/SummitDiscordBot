@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { findDecks, searchSite } from '@/api/search'
+import { findDecks, findPlayers, searchSite } from '@/api/search'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import {
-  DECK_EXAMPLES, ElementIcons, GROUPS, playerPicture, resultKey, resultLink, resultSubtitle, resultTitle,
+  DECK_EXAMPLES, ElementIcons, GROUPS, PLAYER_EXAMPLES, PLAYER_QUESTION, playerPicture, resultKey, resultLink, resultSubtitle, resultTitle,
 } from '@/components/search/searchBits'
 
 const TABS = [
   { key: 'all', label: 'Everything' },
   { key: 'decks', label: 'Find a deck' },
+  { key: 'players', label: 'Find a player' },
 ]
 
 function TabBar({ tab, onChange }) {
@@ -49,8 +50,9 @@ function AllResults({ q }) {
   if (!shown.length) {
     return (
       <p className="text-text-muted text-sm">
-        Nothing matched “{q}”. Looking for a deck by how it plays? Try{' '}
-        <Link to={`/search?tab=decks&q=${encodeURIComponent(q)}`} className="text-secondary hover:underline">Find a deck</Link>.
+        Nothing matched “{q}”. Looking for a deck or a player by how they play? Try{' '}
+        <Link to={`/search?tab=decks&q=${encodeURIComponent(q)}`} className="text-secondary hover:underline">Find a deck</Link> or{' '}
+        <Link to={`/search?tab=players&q=${encodeURIComponent(q)}`} className="text-secondary hover:underline">Find a player</Link>.
       </p>
     )
   }
@@ -235,10 +237,110 @@ function DeckFinder({ q, onSearch }) {
   )
 }
 
+function PlayerCard({ player }) {
+  return (
+    <Link
+      to={player.page}
+      className="min-w-0 block bg-bg-surface border border-border rounded-soft p-3 hover:border-secondary/60 transition-colors"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="font-semibold text-text truncate">{player.display_name}</span>
+        <ElementIcons elements={player.elements} />
+      </div>
+      {player.avatars?.length > 0 && (
+        <div className="text-xs text-text-muted truncate mt-0.5">Plays {player.avatars.join(', ')}</div>
+      )}
+      <div className="flex flex-wrap gap-1 mt-2">
+        {player.reasons.map((r) => (
+          <span key={r} className="text-[11px] px-2 py-0.5 rounded-full bg-secondary/15 text-secondary">{r}</span>
+        ))}
+      </div>
+      {player.styles?.length > 0 && (
+        <div className="text-[11px] text-text-muted mt-1.5 truncate">Usually: {player.styles.join(' · ')}</div>
+      )}
+    </Link>
+  )
+}
+
+function PlayerFinder({ q, onSearch }) {
+  const [text, setText] = useState(q)
+  const [state, setState] = useState({ loading: false, players: [], error: '', understood: null })
+
+  useEffect(() => { setText(q) }, [q])
+
+  useEffect(() => {
+    if (q.length < 3) { setState({ loading: false, players: [], error: '' }); return }
+    let alive = true
+    setState((s) => ({ ...s, loading: true, error: '' }))
+    findPlayers(q, 12)
+      .then((d) => { if (alive) setState({ loading: false, players: d.players || [], error: '', understood: d.mode === 'claude' ? d.understood : null }) })
+      .catch((err) => {
+        if (!alive) return
+        const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
+        setState({ loading: false, players: [], error: msg })
+      })
+    return () => { alive = false }
+  }, [q])
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={(e) => { e.preventDefault(); onSearch(text.trim()) }} className="space-y-2">
+        <label htmlFor="player-finder-input" className="block text-sm text-text/80">
+          Describe the kind of player you&apos;re looking for. Mention an Avatar, elements, cards or a style.
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            id="player-finder-input"
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={300}
+            placeholder="e.g. a player who plays aggressive Water flyers"
+            className="flex-1 bg-bg-surface border border-border rounded-soft px-4 py-2 text-sm focus:outline-none focus:border-primary/60 placeholder:text-text-muted"
+          />
+          <button
+            type="submit"
+            disabled={text.trim().length < 3}
+            className="h-10 px-5 rounded-soft bg-secondary hover:bg-secondary-light text-bg-dark font-bold disabled:opacity-50"
+          >
+            Find players
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {PLAYER_EXAMPLES.map((ex) => (
+            <button
+              key={ex}
+              type="button"
+              onClick={() => onSearch(ex)}
+              className="text-xs px-3 py-1 rounded-full border border-border text-text-muted hover:text-text hover:border-secondary/60"
+            >
+              {ex}
+            </button>
+          ))}
+        </div>
+      </form>
+      <p className="text-xs text-text-muted">
+        Uses only what players show publicly: their Avatars section and Card Stats when they made them public, and their featured deck.
+      </p>
+      {state.loading && <div className="py-10 flex justify-center"><Spinner /></div>}
+      {!state.loading && <Understood spec={state.understood} />}
+      {state.error && <p className="text-sm text-accent-red">{state.error}</p>}
+      {!state.loading && !state.error && q.length >= 3 && state.players.length === 0 && (
+        <p className="text-sm text-text-muted">No players matched. Try different words.</p>
+      )}
+      {!state.loading && state.players.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {state.players.map((p) => <PlayerCard key={p.user_id} player={p} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Search() {
   usePageTitle('Search')
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') === 'decks' ? 'decks' : 'all'
+  const tab = ['decks', 'players'].includes(params.get('tab')) ? params.get('tab') : 'all'
   const q = (params.get('q') || '').trim()
   const [text, setText] = useState(q)
 
@@ -248,7 +350,7 @@ export default function Search() {
     const p = {}
     const nextTab = next.tab ?? tab
     const nextQ = next.q ?? q
-    if (nextTab === 'decks') p.tab = 'decks'
+    if (nextTab !== 'all') p.tab = nextTab
     if (nextQ) p.q = nextQ
     setParams(p)
   }
@@ -269,10 +371,20 @@ export default function Search() {
               className="w-full bg-bg-surface border border-border rounded-soft px-4 py-2 text-sm focus:outline-none focus:border-primary/60 placeholder:text-text-muted"
             />
           </form>
+          {PLAYER_QUESTION.test(q) && q.length >= 3 && (
+            <Link
+              to={`/search?tab=players&q=${encodeURIComponent(q)}`}
+              className="block bg-secondary/10 border border-secondary/40 rounded-soft px-4 py-2 text-sm text-secondary hover:bg-secondary/15"
+            >
+              Looking for a player who plays like this? Find players for “{q}” &rarr;
+            </Link>
+          )}
           <AllResults q={q} />
         </div>
-      ) : (
+      ) : tab === 'decks' ? (
         <DeckFinder q={q} onSearch={(text) => update({ q: text })} />
+      ) : (
+        <PlayerFinder q={q} onSearch={(text) => update({ q: text })} />
       )}
     </div>
   )

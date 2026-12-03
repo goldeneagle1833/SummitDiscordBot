@@ -89,6 +89,29 @@ def deck_finder():
         return jsonify({"query": q, "mode": "error", "decks": []}), 500
 
 
+@site_search_bp.route("/search/players", methods=["GET"])
+def player_finder():
+    """GET /api/search/players?q=<plain words>&limit=10
+
+    "A player who plays aggro Water" or "someone who plays Pathfinder":
+    players scored from public profile data only (public Avatars section,
+    public Card Stats, featured deck). Never ranked deck lists.
+    """
+    q = request.args.get("q", "").strip()
+    limit = max(1, min(request.args.get("limit", 10, type=int) or 10, 24))
+    if len(q) < 3:
+        return jsonify({"query": q, "mode": "none", "players": []})
+    if not _allow(_visitor(), DECK_FINDER_PER_MINUTE):
+        return jsonify({"error": "Too many searches, try again in a minute."}), 429
+    try:
+        from services.player_finder import get_player_finder
+        result = get_player_finder().search(q, limit)
+        get_history().record("players", q, len(result.get("players", [])), result.get("mode"))
+        return jsonify(result)
+    except Exception:
+        logger.exception("player finder failed")
+        return jsonify({"query": q, "mode": "error", "players": []}), 500
+
 @site_search_bp.route("/admin/searches", methods=["GET"])
 @require_admin
 def search_history_summary():

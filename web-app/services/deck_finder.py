@@ -442,8 +442,8 @@ QUERY_SCHEMA = {
 }
 
 SYSTEM_PROMPT = (
-    "You turn a player's description of the Sorcery: Contested Realm deck they want "
-    "into search filters. Fill only what the description asks for and leave the rest "
+    "You turn a description of a Sorcery: Contested Realm deck someone wants, or of "
+    "how a player they are looking for plays, into search filters. Fill only what the description asks for and leave the rest "
     "empty. avatars: Avatar names they mention. cards: card names they mention, "
     "spelled as printed. elements: elements they want; avoid_elements: ones they "
     "don't. styles: aggro = fast, cheap, early pressure; midrange = balanced; "
@@ -698,7 +698,10 @@ class DeckFinder:
                 profiles.append(p)
         self._profiles = profiles
         self._matrix = self._embed_profiles(profiles)
-        self._avatars = {p.avatar.casefold(): p.avatar for p in profiles if p.avatar}
+        # Every Avatar in the card list, so a question can name one no deck uses yet
+        # (the player finder needs them too).
+        self._avatars = {f.name.casefold(): f.name for f in facts.values() if f.card_type == "Avatar"}
+        self._avatars.update({p.avatar.casefold(): p.avatar for p in profiles if p.avatar})
         self._card_names = {
             f.name.casefold(): f.name for f in facts.values()
             if f.card_type != "Avatar" and len(f.name) >= 4

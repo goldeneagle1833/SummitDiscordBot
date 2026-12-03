@@ -54,6 +54,16 @@ export function playerPicture(player) {
   return null
 }
 
+/** Questions about a person rather than a deck: "a player who plays ...", "someone who ...". */
+export const PLAYER_QUESTION = /\b(players?|someone|somebody|people|anyone|who plays|opponent)\b/i
+
+export const PLAYER_EXAMPLES = [
+  'a player who plays aggressive Fire',
+  'someone who plays Pathfinder',
+  'control players who use lots of removal',
+  'who plays flyers in Air',
+]
+
 export const DECK_EXAMPLES = [
   'Fast fire deck with lots of flyers',
   'Slow water control with removal',

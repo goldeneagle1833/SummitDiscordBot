@@ -16,7 +16,8 @@ from services.match import MatchService
 from services.replays import own_backfilled_replays, viewable_replays
 from repositories.external_matches import ExternalMatchRepository
 from repositories.user_profiles import UserProfileRepository
-from repositories.profile_views import ProfileViewsRepository, visitor_key
+from repositories.profile_views import ProfileViewsRepository
+from utils.view_counting import current_visitor_key, viewer_id
 from repositories.blocked_users_repo import BlockedUsersRepository
 from repositories.voice_only_repo import VoiceOnlyRepository
 from repositories.tag_me_repo import TagMeRepository
@@ -3931,27 +3932,16 @@ def get_showcase(player_id):
 # Profile view counts. The page posts one view when someone opens a
 # profile; the same visitor counts once a day and the owner never counts.
 # Only the owner (and admins) can read the number.
-_BOT_AGENT = re.compile(r"bot|crawl|spider|slurp|preview|headless|lighthouse", re.I)
-
-
 @players_bp.route("/player/<player_id>/view", methods=["POST"])
 def record_profile_view(player_id):
     """Count a visit to this profile (not the owner's own, once per visitor per day)."""
     profile_id = bot_player_id(player_id)
     if not profile_id or len(str(profile_id)) > 64:
         return "", 204
-    agent = request.headers.get("User-Agent") or ""
-    if _BOT_AGENT.search(agent):
-        return "", 204
-    viewer = bot_player_id(session.get("user_id") or "") or None
+    viewer = viewer_id()
     if viewer and str(viewer) == str(profile_id):
         return "", 204
-    ip = (
-        request.headers.get("CF-Connecting-IP")
-        or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        or request.remote_addr
-    )
-    key = visitor_key(viewer, ip, agent)
+    key = current_visitor_key()
     if key:
         ProfileViewsRepository().record(profile_id, key)
     return "", 204

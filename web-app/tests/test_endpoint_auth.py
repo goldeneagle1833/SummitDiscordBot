@@ -197,6 +197,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Deck recommendations (public read-only) --
     "api.deck_rec.get_decks",
     "api.deck_rec.get_deck_info",
+    "api.deck_rec.record_deck_view",  # counts a visit; returns nothing
     "api.deck_rec.get_recommendations",
     "api.deck_rec.staff_pick",
     # Public: opens a Play Sorcery Online table with a public deck preloaded.

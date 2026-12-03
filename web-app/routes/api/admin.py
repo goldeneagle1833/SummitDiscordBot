@@ -2227,3 +2227,101 @@ def data_exports_summary():
         "top_players": sorted(per_player.values(), key=lambda p: (-p["downloads"], -p["bytes"]))[:10],
         "entries": entries[:limit],
     }), 200
+
+
+_VIEW_KIND_LABELS = {"profile": "Profiles", "article": "Articles", "deck_rec": "Deck Rec"}
+
+
+@admin_bp.route("/admin/view-counts", methods=["GET"])
+@require_admin
+def view_counts():
+    """Most viewed profiles, articles and deck rec pages (admin only).
+
+    ?days=7|30|0 (0 = all time). A view is one visitor opening the page on one
+    day. Articles' all-time numbers are the "reads" shown on the article,
+    which go back further than the daily counts.
+    """
+    from repositories.articles import ArticleRepository
+    from repositories.item_views import ItemViewsRepository
+
+    try:
+        days = int(request.args.get("days", 7))
+    except ValueError:
+        days = 7
+    if days not in (0, 1, 7, 30, 90):
+        days = 7
+    limit = 25
+    views = ItemViewsRepository()
+    data = views.summary(days or None)
+
+    # Articles: titles + links for approved ones; all time uses the reads column
+    articles = {}
+    try:
+        conn = ArticleRepository()._conn()
+        try:
+            for row in conn.execute(
+                "SELECT id, slug, title, author_name, view_count FROM articles WHERE status = 'approved'"
+            ).fetchall():
+                articles[str(row["id"])] = dict(row)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("View counts: could not read articles: %s", e)
+    art = data["article"]
+    art["items"] = {k: v for k, v in art["items"].items() if k in articles}
+    if not days:
+        art["items"] = {aid: max(a["view_count"] or 0, art["items"].get(aid, 0))
+                        for aid, a in articles.items() if (a["view_count"] or 0) or aid in art["items"]}
+    art["views"] = sum(art["items"].values())
+
+    def top_ids(kind):
+        items = data[kind]["items"]
+        return sorted(items, key=lambda i: (-items[i], i))[:limit]
+
+    # Profiles: current display names
+    profile_ids = top_ids("profile")
+    names = EloRepository().get_display_names(profile_ids)
+    names.update({k: v for k, v in UserProfileRepository().get_custom_display_names(profile_ids).items() if v})
+
+    # Deck rec: seed names, else the name saved with the view
+    deck_ids = top_ids("deck_rec")
+    deck_names = views.labels("deck_rec", deck_ids)
+    try:
+        from routes.api.deck_recommendations import _load_seeds
+        _repo, seeds = _load_seeds()
+        wanted = set(deck_ids)
+        for seed in seeds:
+            if seed.deck_id in wanted and seed.deck_name:
+                deck_names[seed.deck_id] = seed.deck_name
+    except Exception as e:
+        logger.warning("View counts: could not load deck rec names: %s", e)
+
+    def row(kind, item_id):
+        views_n = data[kind]["items"][item_id]
+        if kind == "profile":
+            return {"kind": kind, "id": item_id, "name": names.get(item_id) or f"Player {item_id}",
+                    "url": f"/player/{item_id}", "views": views_n}
+        if kind == "article":
+            a = articles[item_id]
+            return {"kind": kind, "id": item_id, "name": a["title"] or "Untitled",
+                    "sub": a["author_name"] or "", "url": f"/articles/{a['slug']}",
+                    "views": views_n, "reads": a["view_count"] or 0}
+        return {"kind": kind, "id": item_id, "name": deck_names.get(item_id) or f"Deck {item_id}",
+                "url": f"/deck-rec/{item_id}", "views": views_n}
+
+    kinds = []
+    overall = []
+    for kind in ("profile", "article", "deck_rec"):
+        rows = [row(kind, i) for i in top_ids(kind)]
+        overall.extend(rows)
+        kinds.append({
+            "kind": kind,
+            "label": _VIEW_KIND_LABELS[kind],
+            "views": data[kind]["views"],
+            "visitors": data[kind]["visitors"],
+            "pages": len(data[kind]["items"]),
+            "since": data[kind]["since"],
+            "rows": rows,
+        })
+    overall.sort(key=lambda r: (-r["views"], r["name"].lower()))
+    return jsonify({"success": True, "days": days, "kinds": kinds, "top": overall[:15]})

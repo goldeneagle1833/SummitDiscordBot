@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { getDeckInfo, getDeckRecommendations } from '@/api/decks'
+import { getDeckInfo, getDeckRecommendations, recordDeckRecView } from '@/api/decks'
 import { getAvatarImageFiles } from '@/api/cards'
 import Spinner from '@/components/ui/Spinner'
 import CardImagePopup from '@/components/deck/CardImagePopup'
@@ -230,6 +230,7 @@ export default function DeckDetail() {
       .then(([infoData, imgs]) => {
         setInfo(infoData)
         setImageFiles(imgs || [])
+        recordDeckRecView(deckId, infoData?.seed?.deck_name).catch(() => {})
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false))

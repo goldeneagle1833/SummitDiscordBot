@@ -15,8 +15,15 @@ const KIND_STYLE = {
   profile: 'bg-sky-500/15 text-sky-300',
   article: 'bg-amber-500/15 text-amber-300',
   deck_rec: 'bg-green-500/15 text-green-300',
+  top8_event: 'bg-purple-500/15 text-purple-300',
+  card: 'bg-rose-500/15 text-rose-300',
+  avatar: 'bg-teal-500/15 text-teal-300',
+  meta_report: 'bg-orange-500/15 text-orange-300',
 }
-const KIND_NAME = { profile: 'Profile', article: 'Article', deck_rec: 'Deck Rec' }
+const KIND_NAME = {
+  profile: 'Profile', article: 'Article', deck_rec: 'Deck Rec',
+  top8_event: 'Top 8 Event', card: 'Card', avatar: 'Avatar', meta_report: 'Meta Report',
+}
 
 const fmt = (n) => (n ?? 0).toLocaleString('en-US')
 
@@ -89,8 +96,8 @@ export default function ViewCounts() {
         <Link to="/admin" className="text-sm text-text-muted hover:text-secondary">&larr; Admin</Link>
         <h1 className="text-2xl font-display text-secondary mt-1">View Counts</h1>
         <p className="text-sm text-text-muted mt-1">
-          How many people opened each profile, article and Deck Rec page. One person counts once a day per page; bots and
-          players opening their own profile or article don&apos;t count.
+          How many people opened each profile, article, Deck Rec page, Top 8 event, card, Avatar and Meta Report. One person counts once a day per page; bots and
+          players opening their own profile or article don&apos;t count. The same counts show on each page.
         </p>
       </div>
 
@@ -115,7 +122,7 @@ export default function ViewCounts() {
 
       {data && (
         <>
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
             {kinds.map((k) => (
               <button
                 key={k.kind}

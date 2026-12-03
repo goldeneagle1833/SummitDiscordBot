@@ -1,0 +1,6 @@
+import { post } from './client'
+
+// Counts one visit to a page (once per visitor per day, on the server) and
+// returns { views } with the page's all-time count.
+// kind: top8_event | card | avatar | meta_report
+export const recordView = (kind, id) => post(`/api/views/${kind}`, { id })

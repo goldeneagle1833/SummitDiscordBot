@@ -32,6 +32,7 @@ from routes.api.limited import limited_bp
 from routes.api.fun_stats import fun_stats_bp
 from routes.api.events import events_bp
 from routes.api.analytics import analytics_bp
+from routes.api.views import views_bp
 from routes.api.deck_recommendations import deck_rec_bp
 from routes.api.deck_archetypes import deck_archetypes_bp
 from routes.api.meta_reports import meta_reports_bp
@@ -82,6 +83,7 @@ api_bp.register_blueprint(limited_bp, url_prefix="/limited")
 api_bp.register_blueprint(fun_stats_bp)
 api_bp.register_blueprint(events_bp)
 api_bp.register_blueprint(analytics_bp)
+api_bp.register_blueprint(views_bp)
 api_bp.register_blueprint(deck_rec_bp, url_prefix="/deck-rec")
 api_bp.register_blueprint(deck_archetypes_bp)
 api_bp.register_blueprint(meta_reports_bp)

@@ -132,3 +132,53 @@ def test_all_time_articles_use_reads(client, articles):
     assert art["rows"][0]["views"] == 5
     week = client.get(URL + "?days=7").get_json()
     assert next(k for k in week["kinds"] if k["kind"] == "article")["rows"] == []
+
+
+# ---------------------------------------------------------------------------
+# Top 8 events, cards, Avatars, Meta Reports (POST /api/views/<kind>)
+
+
+@pytest.fixture()
+def fake_targets(monkeypatch):
+    import routes.api.views as views
+    real = {("card", "Pudge Butcher"), ("avatar", "Druid"), ("top8_event", "scg_con_2025"), ("meta_report", "2026-12-01")}
+    monkeypatch.setattr(views, "resolve", lambda kind, raw: raw if (kind, raw) in real else None)
+
+
+def test_generic_view_counts_and_returns_total(client, fake_targets):
+    _login(client, "200")
+    for _ in range(2):
+        r = client.post("/api/views/card", json={"id": "Pudge Butcher"}, headers=BROWSER)
+        assert r.get_json() == {"views": 1}
+    _login(client, "300")
+    assert client.post("/api/views/card", json={"id": "Pudge Butcher"}, headers=BROWSER).get_json() == {"views": 2}
+    # Not a real page: not counted
+    assert client.post("/api/views/card", json={"id": "Made Up Card"}, headers=BROWSER).get_json() == {"views": 0}
+    assert client.post("/api/views/store", json={"id": "x"}, headers=BROWSER).status_code == 404
+    # Bots read the number but don't add to it
+    assert client.post("/api/views/card", json={"id": "Pudge Butcher"},
+                       headers={"User-Agent": "Googlebot/2.1"}).get_json() == {"views": 2}
+    assert ItemViewsRepository().summary(7)["card"]["items"] == {"Pudge Butcher": 2}
+
+
+def test_admin_page_lists_new_kinds(client, fake_targets, monkeypatch):
+    import services.view_targets as vt
+    _login(client, "200")
+    client.post("/api/views/avatar", json={"id": "Druid"}, headers=BROWSER)
+    client.post("/api/views/top8_event", json={"id": "scg_con_2025"}, headers=BROWSER)
+    client.post("/api/views/meta_report", json={"id": "2026-12-01"}, headers=BROWSER)
+    monkeypatch.setattr(vt, "describe", lambda kind, ids: {i: {"name": f"{kind}:{i}", "url": f"/x/{i}"} for i in ids})
+    _login(client, "admin_user_1")
+    body = client.get(URL).get_json()
+    by_kind = {k["kind"]: k for k in body["kinds"]}
+    assert set(by_kind) == {"profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report"}
+    assert by_kind["avatar"]["label"] == "Avatars"
+    assert by_kind["top8_event"]["rows"][0]["name"] == "top8_event:scg_con_2025"
+    assert by_kind["meta_report"]["views"] == 1
+
+
+def test_resolve_rejects_bad_ids():
+    from services.view_targets import resolve
+    assert resolve("top8_event", "../etc") is None
+    assert resolve("card", "x" * 200) is None
+    assert resolve("meta_report", "") is None

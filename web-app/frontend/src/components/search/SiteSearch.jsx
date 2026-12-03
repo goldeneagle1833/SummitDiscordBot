@@ -39,6 +39,13 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
     if (PLAYER_QUESTION.test(q)) flat.push(playerAction, deckAction)
     else flat.push(deckAction, playerAction)
     flat.push({ type: 'action', label: 'See all results', to: `/search?q=${encodeURIComponent(q)}` })
+  } else {
+    // Clicked in but nothing typed yet: ways in to the search page
+    flat.push(
+      { type: 'action', label: 'Open the search page', to: '/search' },
+      { type: 'action', label: 'Find a deck by how it plays', to: '/search?tab=decks' },
+      { type: 'action', label: 'Find a player by how they play', to: '/search?tab=players' },
+    )
   }
 
   const search = useCallback(async (text) => {
@@ -63,7 +70,6 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
     clearTimeout(timerRef.current)
     if (val.trim().length < MIN_CHARS) {
       requestSeqRef.current++ // invalidate in-flight requests
-      setOpen(false)
       setGroups({})
       setActiveIdx(-1)
       setLoading(false)
@@ -129,7 +135,8 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
         value={query}
         onChange={handleInput}
         onKeyDown={handleKeyDown}
-        onFocus={() => { if (q.length >= MIN_CHARS) setOpen(true) }}
+        onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
         placeholder="Search players, cards, decks, articles..."
         autoComplete="off"
         spellCheck={false}
@@ -141,7 +148,11 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
           role="listbox"
           className="absolute z-50 w-full mt-1 bg-bg-surface border border-border rounded-soft shadow-lg overflow-y-auto max-h-[70vh]"
         >
-          {resultCount === 0 && (
+          {q.length < MIN_CHARS ? (
+            <div className="px-3 pt-2 pb-1 text-xs text-text-muted">
+              Type a player, card, Avatar, deck or event, or describe how a deck or player plays.
+            </div>
+          ) : resultCount === 0 && (
             <div className="px-4 py-2 text-sm text-text-muted">{loading ? 'Searching...' : 'No matches'}</div>
           )}
           {GROUPS.map((g) => {
@@ -180,8 +191,8 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
               </div>
             )
           })}
-          {q.length >= MIN_CHARS && (
-            <div className="border-t border-border mt-1">
+          {flat.length > resultCount && (
+            <div className={q.length >= MIN_CHARS ? 'border-t border-border mt-1' : ''}>
               {flat.slice(resultCount).map((entry, j) => {
                 const i = resultCount + j
                 return (

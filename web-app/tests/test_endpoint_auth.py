@@ -107,7 +107,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.get_showcase",  # bio / favorite card / rival the player chose to show
     "api.players.set_showcase",  # owner/admin, checked in the handler
     "api.players.record_profile_view",  # counts a visit; returns nothing
-    "api.players.get_profile_views",  # owner/admin, checked in the handler
+    "api.players.get_profile_views",  # view count shown on every profile
     "api.players.get_rival_options",  # owner/admin, checked in the handler
     "api.misc.deck_link_previews",  # deck-site links only
     "api.players.reset_own_profile",
@@ -197,7 +197,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Deck recommendations (public read-only) --
     "api.deck_rec.get_decks",
     "api.deck_rec.get_deck_info",
-    "api.deck_rec.record_deck_view",  # counts a visit; returns nothing
+    "api.deck_rec.record_deck_view",  # counts a visit; returns the view count
     "api.deck_rec.get_recommendations",
     "api.deck_rec.staff_pick",
     # Public: opens a Play Sorcery Online table with a public deck preloaded.

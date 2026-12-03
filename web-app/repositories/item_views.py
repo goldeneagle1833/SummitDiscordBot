@@ -84,6 +84,21 @@ class ItemViewsRepository:
             logger.warning("Could not record %s view for %s: %s", kind, item_id, e)
             return False
 
+    def total(self, kind: str, item_id: str) -> int:
+        """All-time views for one item (0 on error)."""
+        try:
+            conn = self._connect()
+            try:
+                n, = conn.execute(
+                    "SELECT COUNT(*) FROM item_views WHERE kind = ? AND item_id = ?", (kind, str(item_id)),
+                ).fetchone()
+                return n
+            finally:
+                conn.close()
+        except sqlite3.Error as e:
+            logger.warning("Could not read %s views for %s: %s", kind, item_id, e)
+            return 0
+
     def labels(self, kind: str, item_ids) -> dict:
         ids = [str(i) for i in item_ids]
         if not ids:

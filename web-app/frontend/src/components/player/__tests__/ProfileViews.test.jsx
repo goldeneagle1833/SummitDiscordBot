@@ -18,7 +18,12 @@ describe('Profile view count', () => {
     expect(screen.getByText('1,234')).toBeInTheDocument()
     expect(screen.getByText(/profile views/)).toBeInTheDocument()
     expect(screen.getByText('56')).toBeInTheDocument()
-    expect(screen.getByText('Only you can see this.')).toBeInTheDocument()
+  })
+
+  it('shows the count to visitors too', () => {
+    renderWithRouter(<PlayerHeader {...base} onReport={undefined} views={{ total: 42, last_7_days: 3 }} viewsAreOwn={false} />)
+    expect(screen.getByText('42')).toBeInTheDocument()
+    expect(screen.queryByText('Report a game')).toBeNull()
   })
 
   it('reads "1 profile view" and leaves out the week at zero', () => {
@@ -30,7 +35,7 @@ describe('Profile view count', () => {
     expect(none.container.textContent).not.toContain('this week')
   })
 
-  it('shows nothing without counts (visitors)', () => {
+  it('shows nothing before the count loads', () => {
     renderWithRouter(<PlayerHeader {...base} />)
     expect(screen.queryByText(/profile view/)).toBeNull()
   })

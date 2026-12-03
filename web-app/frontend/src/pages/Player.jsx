@@ -100,17 +100,18 @@ export default function Player() {
   const [showcaseKey, setShowcaseKey] = useState(0)
   const showcase = useShowcase(playerId, showcaseKey)
   // Profile views: every open counts a visit (the server skips the owner and
-  // repeat visits the same day); only the owner sees the number
+  // repeat visits the same day), then the count shows on the profile for everyone
   const [profileViews, setProfileViews] = useState(null)
   useEffect(() => {
-    recordProfileView(playerId).catch(() => {})
-  }, [playerId])
-  const ownsPage = Boolean(data?.is_owner)
-  useEffect(() => {
+    let active = true
     setProfileViews(null)
-    if (!ownsPage) return
-    getProfileViews(playerId).then(setProfileViews).catch(() => {})
-  }, [playerId, ownsPage])
+    recordProfileView(playerId)
+      .catch(() => {})
+      .then(() => getProfileViews(playerId))
+      .then((v) => active && setProfileViews(v))
+      .catch(() => {})
+    return () => { active = false }
+  }, [playerId])
 
   // Profile tab, kept in the URL so a tab can be linked to
   const [searchParams, setSearchParams] = useSearchParams()
@@ -322,7 +323,7 @@ export default function Player() {
         onEventChange={(val) => refetch(val, 1, undefined, 1)}
         canSeeLifetime={canSeeLifetime}
         onReport={data.is_owner ? () => setShowReportModal(true) : undefined}
-        views={data.is_owner ? profileViews : null}
+        views={profileViews}
         viewsAreOwn={isSelf}
         settingsItems={data.is_owner ? settingsItems : []}
         onEditPicture={data.is_owner ? () => setShowPictureModal(true) : undefined}

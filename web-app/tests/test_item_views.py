@@ -53,11 +53,13 @@ def _approved_article(client, title="Frog Tempo Primer"):
 def test_deck_rec_view_counts_once_a_day_and_skips_bots(client):
     _login(client, "200")
     for _ in range(3):
-        assert client.post("/api/deck-rec/abc123/view", json={"name": "Frog Tempo"}, headers=BROWSER).status_code == 204
+        r = client.post("/api/deck-rec/abc123/view", json={"name": "Frog Tempo"}, headers=BROWSER)
+        assert r.status_code == 200 and r.get_json() == {"views": 1}
     _logout(client)
     client.post("/api/deck-rec/abc123/view", headers={"User-Agent": "Googlebot/2.1"})
-    client.post("/api/deck-rec/abc123/view", headers=BROWSER, environ_base={"REMOTE_ADDR": "1.2.3.4"})
-    client.post("/api/deck-rec/bad id!/view", headers=BROWSER)
+    r = client.post("/api/deck-rec/abc123/view", headers=BROWSER, environ_base={"REMOTE_ADDR": "1.2.3.4"})
+    assert r.get_json() == {"views": 2}
+    assert client.post("/api/deck-rec/bad id!/view", headers=BROWSER).get_json() == {"views": 0}
     data = ItemViewsRepository().summary(7)["deck_rec"]
     assert data["items"] == {"abc123": 2}
     assert ItemViewsRepository().labels("deck_rec", ["abc123"]) == {"abc123": "Frog Tempo"}

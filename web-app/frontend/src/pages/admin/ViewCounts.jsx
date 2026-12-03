@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
-import { get } from '@/api/client'
+import { get, post } from '@/api/client'
 
 const RANGES = [
   { days: 1, label: 'Today' },
@@ -71,12 +71,86 @@ function Rows({ rows, showKind = false, empty }) {
   )
 }
 
+function fmtDay(day) {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** Fill in views from before counting started, from the site's page tracking. */
+function BackfillPanel({ onDone }) {
+  const [state, setState] = useState('idle') // idle | checking | preview | saving | done
+  const [result, setResult] = useState(null)
+  const [error, setError] = useState(null)
+
+  const run = (write) => {
+    setError(null)
+    setState(write ? 'saving' : 'checking')
+    post('/api/admin/view-counts/backfill', { write })
+      .then((r) => {
+        setResult(r)
+        setState(write ? 'done' : 'preview')
+        if (write) onDone()
+      })
+      .catch((e) => { setError(e.message || 'Something went wrong'); setState(result ? 'preview' : 'idle') })
+  }
+
+  const kinds = Object.entries(result?.kinds || {})
+  const total = kinds.reduce((n, [, k]) => n + k.views, 0)
+
+  return (
+    <div className="bg-bg-surface border border-border rounded-soft p-3 sm:p-4 space-y-3">
+      <div>
+        <h2 className="font-semibold text-text-primary">Fill in past views</h2>
+        <p className="text-sm text-text-muted mt-0.5">
+          Uses the site&apos;s page tracking to count views from before counting started, with the same once-a-day rule.
+          Only days before each page type started counting are added, so nothing counts twice.
+        </p>
+      </div>
+      {state === 'idle' && (
+        <button type="button" onClick={() => run(false)} className="px-4 py-2 rounded-lg border border-secondary text-secondary text-sm font-semibold hover:bg-secondary/10">
+          Check past views
+        </button>
+      )}
+      {(state === 'checking' || state === 'saving') && <Spinner className="py-2" />}
+      {(state === 'preview' || state === 'done') && (
+        <>
+          {kinds.length === 0 ? (
+            <p className="text-sm text-text-muted">No past views to add.</p>
+          ) : (
+            <ul className="text-sm divide-y divide-border">
+              {kinds.map(([kind, k]) => (
+                <li key={kind} className="py-1.5 flex items-center gap-2">
+                  <KindChip kind={kind} />
+                  <span className="flex-1 text-text-muted">{fmtDay(k.from)} to {fmtDay(k.to)}</span>
+                  <span className="font-semibold text-text-primary tabular-nums">{fmt(k.views)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {state === 'preview' && kinds.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => run(true)} className="px-4 py-2 rounded-lg bg-secondary text-black text-sm font-semibold hover:opacity-90">
+                Add {fmt(total)} past views
+              </button>
+              <button type="button" onClick={() => { setState('idle'); setResult(null) }} className="px-4 py-2 rounded-lg border border-border text-text-muted text-sm hover:text-text-primary">
+                Cancel
+              </button>
+            </div>
+          )}
+          {state === 'done' && <p className="text-sm text-accent-green">Added. The counts above now include them.</p>}
+        </>
+      )}
+      {error && <p className="text-sm text-accent-red">{error}</p>}
+    </div>
+  )
+}
+
 export default function ViewCounts() {
   usePageTitle('View Counts')
   const [days, setDays] = useState(7)
   const [tab, setTab] = useState('top')
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
+  const [reload, setReload] = useState(0)
 
   useEffect(() => {
     setData(null)
@@ -84,7 +158,7 @@ export default function ViewCounts() {
     get(`/api/admin/view-counts?days=${days}`)
       .then(setData)
       .catch((e) => setError(e.message || 'Could not load view counts'))
-  }, [days])
+  }, [days, reload])
 
   const kinds = data?.kinds || []
   const current = kinds.find((k) => k.kind === tab)
@@ -175,6 +249,8 @@ export default function ViewCounts() {
           </div>
         </>
       )}
+
+      <BackfillPanel onDone={() => setReload((n) => n + 1)} />
     </div>
   )
 }

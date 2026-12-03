@@ -2337,3 +2337,30 @@ def view_counts():
         })
     overall.sort(key=lambda r: (-r["views"], r["name"].lower()))
     return jsonify({"success": True, "days": days, "kinds": kinds, "top": overall[:15]})
+
+
+@admin_bp.route("/admin/view-counts/backfill", methods=["POST"])
+@require_admin
+def view_counts_backfill():
+    """Fill in views from before counting started, from the site's page tracking (admin only).
+
+    {"write": false} previews what would be added; {"write": true} saves it.
+    Running it again adds nothing new.
+    """
+    from services.view_backfill import backfill
+
+    write = bool((request.get_json(silent=True) or {}).get("write"))
+    try:
+        result = backfill(write=write)
+    except Exception as e:
+        logger.exception("View count backfill failed")
+        return jsonify({"success": False, "error": str(e)}), 500
+    if write:
+        try:
+            AuditRepository().log_action(
+                session.get("user_id"), session.get("username"), "view_counts_backfill",
+                details=str({k: v["views"] for k, v in result["kinds"].items()}),
+            )
+        except Exception:
+            pass
+    return jsonify({"success": True, **result})

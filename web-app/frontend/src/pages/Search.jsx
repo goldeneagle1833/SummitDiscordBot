@@ -31,8 +31,23 @@ function TabBar({ tab, onChange }) {
   )
 }
 
+function FinderSection({ title, link, loading, children, count }) {
+  if (!loading && !count) return null
+  return (
+    <section className="min-w-0 bg-bg-surface border border-border rounded-soft p-3 md:col-span-2">
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <h2 className="text-xs uppercase tracking-wide text-text-muted">{title}</h2>
+        {!loading && <Link to={link} className="text-xs text-secondary hover:underline shrink-0">See more &rarr;</Link>}
+      </div>
+      {loading ? <div className="py-6 flex justify-center"><Spinner /></div> : children}
+    </section>
+  )
+}
+
 function AllResults({ q }) {
   const [state, setState] = useState({ loading: false, groups: {} })
+  const [decks, setDecks] = useState({ loading: false, items: [] })
+  const [players, setPlayers] = useState({ loading: false, items: [] })
 
   useEffect(() => {
     if (q.length < 2) { setState({ loading: false, groups: {} }); return }
@@ -44,20 +59,54 @@ function AllResults({ q }) {
     return () => { alive = false }
   }, [q])
 
+  // Everything also asks the deck finder and the player finder.
+  useEffect(() => {
+    if (q.length < 3) { setDecks({ loading: false, items: [] }); setPlayers({ loading: false, items: [] }); return }
+    let alive = true
+    setDecks({ loading: true, items: [] })
+    setPlayers({ loading: true, items: [] })
+    findDecks(q, 6)
+      .then((d) => { if (alive) setDecks({ loading: false, items: d.decks || [] }) })
+      .catch(() => { if (alive) setDecks({ loading: false, items: [] }) })
+    findPlayers(q, 6)
+      .then((d) => { if (alive) setPlayers({ loading: false, items: d.players || [] }) })
+      .catch(() => { if (alive) setPlayers({ loading: false, items: [] }) })
+    return () => { alive = false }
+  }, [q])
+
   if (q.length < 2) return <p className="text-text-muted text-sm">Type at least 2 letters.</p>
   if (state.loading) return <div className="py-10 flex justify-center"><Spinner /></div>
   const shown = GROUPS.filter((g) => (state.groups[g.key] || []).length)
-  if (!shown.length) {
+  const finding = decks.loading || players.loading
+  if (!shown.length && !finding && !decks.items.length && !players.items.length) {
     return (
       <p className="text-text-muted text-sm">
-        Nothing matched “{q}”. Looking for a deck or a player by how they play? Try{' '}
-        <Link to={`/search?tab=decks&q=${encodeURIComponent(q)}`} className="text-secondary hover:underline">Find a deck</Link> or{' '}
-        <Link to={`/search?tab=players&q=${encodeURIComponent(q)}`} className="text-secondary hover:underline">Find a player</Link>.
+        Nothing matched “{q}”. Try describing how a deck or player plays, like “aggressive fire flyers”.
       </p>
     )
   }
+  const enc = encodeURIComponent(q)
+  const deckSection = (
+    <FinderSection key="deck-finder" title="Decks that play like this" link={`/search?tab=decks&q=${enc}`}
+      loading={decks.loading} count={decks.items.length}>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {decks.items.map((d) => <DeckCard key={d.deck_id} deck={d} />)}
+      </div>
+    </FinderSection>
+  )
+  const playerSection = (
+    <FinderSection key="player-finder" title="Players who play like this" link={`/search?tab=players&q=${enc}`}
+      loading={players.loading} count={players.items.length}>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {players.items.map((p) => <PlayerCard key={p.user_id} player={p} />)}
+      </div>
+    </FinderSection>
+  )
+  // "a player who plays ..." shows the player finder first
+  const finders = PLAYER_QUESTION.test(q) ? [playerSection, deckSection] : [deckSection, playerSection]
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {PLAYER_QUESTION.test(q) && finders}
       {shown.map((g) => (
         <section key={g.key} className="min-w-0 bg-bg-surface border border-border rounded-soft p-3">
           <h2 className="text-xs uppercase tracking-wide text-text-muted mb-2">{g.label}</h2>
@@ -84,6 +133,7 @@ function AllResults({ q }) {
           </ul>
         </section>
       ))}
+      {!PLAYER_QUESTION.test(q) && finders}
     </div>
   )
 }
@@ -371,14 +421,6 @@ export default function Search() {
               className="w-full bg-bg-surface border border-border rounded-soft px-4 py-2 text-sm focus:outline-none focus:border-primary/60 placeholder:text-text-muted"
             />
           </form>
-          {PLAYER_QUESTION.test(q) && q.length >= 3 && (
-            <Link
-              to={`/search?tab=players&q=${encodeURIComponent(q)}`}
-              className="block bg-secondary/10 border border-secondary/40 rounded-soft px-4 py-2 text-sm text-secondary hover:bg-secondary/15"
-            >
-              Looking for a player who plays like this? Find players for “{q}” &rarr;
-            </Link>
-          )}
           <AllResults q={q} />
         </div>
       ) : tab === 'decks' ? (

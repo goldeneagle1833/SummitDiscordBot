@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 site_search_bp = Blueprint("site_search", __name__)
 
-# Deck finder calls cost an embedding each (cached per query); keep one
+# Each new deck finder question costs one small Claude call (repeats are cached); keep one
 # visitor from hammering it. Per worker, which is plenty for a soft limit.
 DECK_FINDER_PER_MINUTE = 20
 _hits: dict[str, deque] = defaultdict(deque)

@@ -127,9 +127,37 @@ function DeckCard({ deck }) {
   )
 }
 
+const STYLE_LABELS = {
+  aggro: 'Fast', midrange: 'Midrange', control: 'Control', big: 'Big late game', swarm: 'Lots of minions',
+  spells: 'Spell heavy', burn: 'Burn', removal: 'Removal', draw: 'Card draw', artifacts: 'Artifacts',
+  auras: 'Auras', undead: 'Undead', sites: 'Sites',
+}
+
+/** What the finder took from the question, so people can see why decks matched. */
+function Understood({ spec }) {
+  if (!spec) return null
+  const bits = [
+    ...(spec.avatars || []),
+    ...(spec.elements || []),
+    ...(spec.avoid_elements || []).map((e) => `No ${e}`),
+    ...(spec.styles || []).map((s) => STYLE_LABELS[s] || s),
+    ...(spec.keywords || []),
+    ...(spec.cards || []),
+  ]
+  if (!bits.length) return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-text-muted">Looking for:</span>
+      {bits.map((b) => (
+        <span key={b} className="px-2 py-0.5 rounded-full bg-secondary/15 border border-secondary/30 text-secondary">{b}</span>
+      ))}
+    </div>
+  )
+}
+
 function DeckFinder({ q, onSearch }) {
   const [text, setText] = useState(q)
-  const [state, setState] = useState({ loading: false, decks: [], error: '' })
+  const [state, setState] = useState({ loading: false, decks: [], error: '', understood: null })
 
   useEffect(() => { setText(q) }, [q])
 
@@ -138,7 +166,7 @@ function DeckFinder({ q, onSearch }) {
     let alive = true
     setState((s) => ({ ...s, loading: true, error: '' }))
     findDecks(q, 12)
-      .then((d) => { if (alive) setState({ loading: false, decks: d.decks || [], error: '' }) })
+      .then((d) => { if (alive) setState({ loading: false, decks: d.decks || [], error: '', understood: d.mode === 'claude' ? d.understood : null }) })
       .catch((err) => {
         if (!alive) return
         const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
@@ -193,6 +221,7 @@ function DeckFinder({ q, onSearch }) {
         Suggestions come only from public tournament decks, staff picks and the featured decks players show on their profiles.
       </p>
       {state.loading && <div className="py-10 flex justify-center"><Spinner /></div>}
+      {!state.loading && <Understood spec={state.understood} />}
       {state.error && <p className="text-sm text-accent-red">{state.error}</p>}
       {!state.loading && !state.error && q.length >= 3 && state.decks.length === 0 && (
         <p className="text-sm text-text-muted">No decks matched. Try different words.</p>

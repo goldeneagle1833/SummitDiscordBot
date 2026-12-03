@@ -37,10 +37,10 @@ BIG = _deck("b1", "Big Earth", "Geomancer", {"Earth"},
             [("Titan", 10), ("Giant", 10), ("Wall", 10), ("Pudge Butcher", 4)], player="Bo", staff=True)
 
 
-def _finder(monkeypatch, tmp_path, decks=(AGGRO, BIG)):
-    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "", raising=False)
+def _finder(monkeypatch, tmp_path=None, decks=(AGGRO, BIG), parser=None):
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "", raising=False)
     return DeckFinder(loader=lambda: list(decks), facts_loader=lambda: dict(FACTS),
-                      cache=deck_finder._EmbeddingCache(tmp_path / "emb.db"))
+                      parser=parser or (lambda q: None))
 
 
 def test_profile_describes_playstyle():
@@ -91,50 +91,84 @@ def test_finder_only_loads_event_decks_and_staff_picks(monkeypatch, tmp_path):
 
     import repositories.deck_rec_repo as repo_mod
     monkeypatch.setattr(repo_mod, "DeckRecRepository", FakeRepo)
-    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "", raising=False)
-    f = DeckFinder(facts_loader=lambda: dict(FACTS),
-                   cache=deck_finder._EmbeddingCache(tmp_path / "emb.db"))
+    f = DeckFinder(facts_loader=lambda: dict(FACTS), parser=lambda q: None)
     assert f.search("fast flyers")["decks"][0]["deck_id"] == "a1"
     assert calls == ["seed"]
 
 
-def test_vector_mode_uses_cached_embeddings(monkeypatch, tmp_path):
-    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "k", raising=False)
+def test_claude_spec_drives_ranking(monkeypatch):
     calls = []
 
-    def fake_embed(texts):
-        calls.append(len(texts))
-        out = []
-        for t in texts:
-            v = np.zeros(deck_finder.EMBED_DIMS, dtype=np.float32)
-            v[0 if ("Airborne" in t or "flyers" in t) else 1] = 1.0
-            out.append(v)
-        return np.vstack(out)
+    def parser(q):
+        calls.append(q)
+        return {"avatars": ["geomancer", "Made Up"], "elements": ["Earth"], "avoid_elements": ["Fire"],
+                "styles": ["big"], "keywords": [], "cards": ["pudge butcher", "Not A Card"]}
 
-    monkeypatch.setattr(deck_finder, "_embed", fake_embed)
-    cache = deck_finder._EmbeddingCache(tmp_path / "emb.db")
-    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS), cache=cache)
-    res = f.search("lots of flyers")
-    assert res["mode"] == "vector"
-    assert res["decks"][0]["deck_id"] == "a1"
-    assert calls == [2, 1]  # both decks embedded once, then the question
-    f.search("lots of flyers")
-    assert calls == [2, 1]  # repeat question served from the query cache
-
-    # A rebuilt index reads deck vectors from disk instead of paying again
-    f2 = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS), cache=cache)
-    f2.search("something big")
-    assert calls == [2, 1, 1]
+    f = _finder(monkeypatch, parser=parser)
+    res = f.search("something heavy and earthy")
+    assert res["mode"] == "claude"
+    assert res["decks"][0]["deck_id"] == "b1"
+    assert res["understood"]["avatars"] == ["Geomancer"]       # unknown names dropped
+    assert res["understood"]["cards"] == ["Pudge Butcher"]
+    assert res["decks"][0]["matched_cards"] == ["Pudge Butcher"]
+    f.search("Something heavy and earthy ")
+    assert len(calls) == 1  # same question answered from the cache
 
 
-def test_embedding_failure_falls_back_to_keywords(monkeypatch, tmp_path):
-    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "k", raising=False)
-    monkeypatch.setattr(deck_finder, "_embed", lambda texts: None)
-    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS),
-                   cache=deck_finder._EmbeddingCache(tmp_path / "emb.db"))
+def test_claude_failure_falls_back_to_keywords(monkeypatch):
+    f = _finder(monkeypatch, parser=lambda q: None)
     res = f.search("aggressive flyers")
     assert res["mode"] == "keywords"
     assert res["decks"][0]["deck_id"] == "a1"
+
+
+def test_parse_query_without_key_is_none(monkeypatch):
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "", raising=False)
+    assert deck_finder.parse_query("fast fire") is None
+
+
+def test_parse_query_request_shape(monkeypatch):
+    """One small strict-schema request; the deck list is never sent."""
+    sent = {}
+
+    class Resp:
+        stop_reason = "end_turn"
+        content = [SimpleNamespace(type="text", text=_json.dumps(
+            {"avatars": [], "elements": ["Fire"], "avoid_elements": [], "styles": ["aggro"],
+             "keywords": ["Airborne"], "cards": []}))]
+        usage = SimpleNamespace(input_tokens=300, output_tokens=40)
+
+    class Beta:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                sent.update(kw)
+                return Resp()
+
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "k", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "DECK_FINDER_MODEL", "", raising=False)
+    monkeypatch.setattr(deck_finder, "_client", SimpleNamespace(beta=Beta))
+    spec = deck_finder.parse_query("fast fire flyers")
+    assert spec["styles"] == ["aggro"] and spec["keywords"] == ["Airborne"]
+    assert sent["model"] == "claude-opus-5-5"
+    assert sent["output_config"]["format"]["schema"]["additionalProperties"] is False
+    assert sent["output_config"]["effort"] == "low"
+    assert sent["messages"] == [{"role": "user", "content": "fast fire flyers"}]
+    assert sent["fallbacks"] == "default"
+
+
+def test_parse_query_refusal_is_none(monkeypatch):
+    class Resp:
+        stop_reason = "refusal"
+        content = []
+
+    class Beta:
+        class messages:
+            create = staticmethod(lambda **kw: Resp())
+
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "k", raising=False)
+    monkeypatch.setattr(deck_finder, "_client", SimpleNamespace(beta=Beta))
+    assert deck_finder.parse_query("x y z") is None
 
 
 def test_match_score_order():

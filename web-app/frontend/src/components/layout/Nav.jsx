@@ -51,6 +51,7 @@ export const ALL_NAV_OPTIONS = [
   { to: ES_BASE, label: 'Explorer Series' },
   { to: '/life-counter', label: 'Life Counter' },
   { to: '/help', label: 'Help' },
+  { to: '/new-features', label: 'New Features' },
   { to: '/feedback', label: 'Feedback' },
   { to: '/community', label: 'Community' },
 ]
@@ -877,6 +878,7 @@ export default function Nav() {
           <SidebarHeading label="Tools" />
           <SidebarLink to="/life-counter" dot={isNew('/life-counter')} label="Life Counter" location={location} onClick={close} />
           <SidebarLink to="/help" dot={isNew('/help')} label="Help" location={location} onClick={close} match={['/help', '/about', '/summit-format']} />
+          <SidebarLink to="/new-features" dot={isNew('/new-features')} label="New Features" location={location} onClick={close} />
 
           <SidebarHeading label="Community" />
           <SidebarLink to="/community" dot={isNew('/community')} label="Community Links" location={location} onClick={close} />

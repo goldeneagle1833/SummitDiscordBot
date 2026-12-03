@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
 import {
-  adminListFeatures, createFeature, deleteFeature, updateFeature,
+  adminListFeatures, createFeature, deleteFeature, setUpdateHidden, updateFeature,
 } from '@/api/siteFeatures'
-import { featureDate } from '@/pages/NewFeatures'
+import { featureDate, updateTime } from '@/pages/NewFeatures'
 
 const TITLE_MAX = 80
 const BODY_MAX = 280
@@ -162,17 +162,60 @@ function FeatureRow({ feature, onChanged, onDeleted }) {
   )
 }
 
+// Merged PRs listed on /new-features automatically; hide any that shouldn't show
+function RecentUpdates({ updates, hours, onToggle }) {
+  return (
+    <section>
+      <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-1">Recent updates (automatic)</h2>
+      <p className="text-sm text-text-muted mb-2">
+        Every pull request merged in the last {hours} hours is listed on the New Features page by itself. These never
+        show in the bar. Hide any you don't want players to see.
+      </p>
+      {updates.length === 0 ? (
+        <p className="text-sm text-text-muted">Nothing merged in the last {hours} hours.</p>
+      ) : (
+        <ul className="bg-bg-surface border border-border rounded-soft divide-y divide-border">
+          {updates.map((u) => (
+            <li key={u.number} className={`px-4 py-2.5 flex items-center gap-3 text-sm ${u.hidden ? 'opacity-60' : ''}`}>
+              <span className="flex-1 min-w-0">
+                <span className="text-text-primary">{u.title}</span>
+                {u.hidden && <span className="ml-2 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-bg-raised text-text-muted">Hidden</span>}
+                <span className="block text-xs text-text-muted">PR #{u.number} · {updateTime(u.merged_at)}</span>
+              </span>
+              <button type="button" onClick={() => onToggle(u)}
+                className="text-xs px-2.5 py-1 rounded border border-border hover:border-secondary/60 shrink-0">
+                {u.hidden ? 'Show' : 'Hide'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 // Post the "New feature" bar that shows under the menu for everyone
 export default function NewFeaturesAdmin() {
   usePageTitle('New Features')
   const [features, setFeatures] = useState(null)
+  const [updates, setUpdates] = useState([])
+  const [updateHours, setUpdateHours] = useState(96)
   const [error, setError] = useState('')
 
   useEffect(() => {
     adminListFeatures()
-      .then((data) => setFeatures(data.features || []))
+      .then((data) => {
+        setFeatures(data.features || [])
+        setUpdates(data.updates || [])
+        if (data.update_hours) setUpdateHours(data.update_hours)
+      })
       .catch((err) => setError(err.message || 'Could not load'))
   }, [])
+
+  const toggleUpdate = async (u) => {
+    const data = await setUpdateHidden(u.number, !u.hidden)
+    setUpdates((all) => all.map((x) => (x.number === u.number ? { ...x, hidden: data.hidden } : x)))
+  }
 
   const replace = (f) => setFeatures((all) => all.map((x) => (x.id === f.id ? f : x)))
 
@@ -184,7 +227,8 @@ export default function NewFeaturesAdmin() {
         <p className="text-sm text-text-muted mt-1">
           Post a new feature and it shows in a bar under the menu on every page, for everyone, until they close it.
           Only the newest one shows; the rest are on the <Link to="/new-features" className="text-secondary hover:underline">New Features</Link> page.
-          The bar stops showing after 30 days.
+          The bar stops showing after 30 days. Use it for big features only; merged updates are listed on that page
+          automatically and never pop up in the bar.
         </p>
       </div>
 
@@ -198,6 +242,8 @@ export default function NewFeaturesAdmin() {
           }}
         />
       </section>
+
+      <RecentUpdates updates={updates} hours={updateHours} onToggle={toggleUpdate} />
 
       <section>
         <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2">Posted</h2>

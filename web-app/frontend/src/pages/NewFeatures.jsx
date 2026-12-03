@@ -5,6 +5,12 @@ import Spinner from '@/components/ui/Spinner'
 import { listFeatures } from '@/api/siteFeatures'
 import { isSiteLink } from '@/utils/siteFeatures'
 
+export function updateTime(iso) {
+  const d = iso ? new Date(iso) : null
+  if (!d || Number.isNaN(d.getTime())) return ''
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
 export function featureDate(iso) {
   const d = iso ? new Date(iso) : null
   if (!d || Number.isNaN(d.getTime())) return ''
@@ -15,11 +21,17 @@ export function featureDate(iso) {
 export default function NewFeatures() {
   usePageTitle('New Features')
   const [features, setFeatures] = useState(null)
+  const [updates, setUpdates] = useState([])
+  const [updateHours, setUpdateHours] = useState(96)
   const [error, setError] = useState(false)
 
   useEffect(() => {
     listFeatures()
-      .then((data) => setFeatures(data.features || []))
+      .then((data) => {
+        setFeatures(data.features || [])
+        setUpdates(data.updates || [])
+        if (data.update_hours) setUpdateHours(data.update_hours)
+      })
       .catch(() => setError(true))
   }, [])
 
@@ -32,8 +44,27 @@ export default function NewFeatures() {
 
       {error && <p className="text-sm text-red-400">Couldn't load new features. Try again in a moment.</p>}
       {!error && features === null && <Spinner />}
-      {features && features.length === 0 && (
-        <p className="text-sm text-text-muted">Nothing announced yet.</p>
+      {features && updates.length > 0 && (
+        <section>
+          <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2">
+            Recent updates <span className="normal-case font-normal tracking-normal">· last {updateHours} hours</span>
+          </h2>
+          <ul className="bg-bg-surface border border-border rounded-soft divide-y divide-border">
+            {updates.map((u) => (
+              <li key={u.number} className="px-4 py-2.5 flex items-baseline justify-between gap-3 text-sm">
+                <span className="text-text-primary">{u.title}</span>
+                <span className="text-xs text-text-muted whitespace-nowrap">{updateTime(u.merged_at)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {features && features.length > 0 && (
+        <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider -mb-3">Big new features</h2>
+      )}
+      {features && features.length === 0 && updates.length === 0 && (
+        <p className="text-sm text-text-muted">Nothing new yet.</p>
       )}
       {features && features.length > 0 && (
         <ol className="space-y-3">

@@ -9,6 +9,7 @@ from repositories.audit import AuditRepository
 from repositories.site_features import (
     BODY_MAX, TITLE_MAX, SiteFeaturesRepository, clean_link,
 )
+from services.merged_prs import WINDOW_HOURS, get_merged_prs
 from utils.auth import require_admin
 
 site_features_bp = Blueprint("site_features", __name__)
@@ -32,10 +33,28 @@ def features_bar():
     return jsonify({"features": features, "seen_id": seen_id})
 
 
+def _updates(repo: SiteFeaturesRepository, include_hidden: bool) -> list[dict]:
+    """PRs merged in the last 96 hours (never in the bar), minus ones an admin hid."""
+    try:
+        prs = get_merged_prs()
+        hidden = repo.hidden_prs()
+    except Exception:
+        logger.warning("recent updates failed", exc_info=True)
+        return []
+    out = [{**pr, "hidden": pr["number"] in hidden} for pr in prs]
+    return out if include_hidden else [pr for pr in out if not pr["hidden"]]
+
+
 @site_features_bp.route("/features", methods=["GET"])
 def list_features():
-    """Every visible feature announcement, newest first (the /new-features page)."""
-    return jsonify({"features": SiteFeaturesRepository().list_features()})
+    """Every visible feature announcement, newest first, plus recently merged
+    updates (the /new-features page)."""
+    repo = SiteFeaturesRepository()
+    return jsonify({
+        "features": repo.list_features(),
+        "updates": _updates(repo, include_hidden=False),
+        "update_hours": WINDOW_HOURS,
+    })
 
 
 @site_features_bp.route("/features/seen", methods=["POST"])
@@ -97,7 +116,29 @@ def _audit(action: str, feature: dict, details: str):
 @site_features_bp.route("/admin/features", methods=["GET"])
 @require_admin
 def admin_list_features():
-    return jsonify({"features": SiteFeaturesRepository().list_features(include_hidden=True, limit=500)})
+    repo = SiteFeaturesRepository()
+    return jsonify({
+        "features": repo.list_features(include_hidden=True, limit=500),
+        "updates": _updates(repo, include_hidden=True),
+        "update_hours": WINDOW_HOURS,
+    })
+
+
+@site_features_bp.route("/admin/features/updates/<int:pr_number>", methods=["PUT"])
+@require_admin
+def admin_hide_update(pr_number):
+    """Hide (or show again) one merged PR in the Recent updates list."""
+    hidden = bool((request.get_json(silent=True) or {}).get("hidden"))
+    SiteFeaturesRepository().set_pr_hidden(pr_number, hidden)
+    try:
+        AuditRepository().log_action(
+            session.get("user_id", 0), session.get("username", "API/localhost"),
+            "web_feature_update_hidden" if hidden else "web_feature_update_shown",
+            target_id=str(pr_number), details=f"{'Hid' if hidden else 'Showed'} PR #{pr_number} on New Features",
+        )
+    except Exception:
+        logger.warning("feature audit log failed", exc_info=True)
+    return jsonify({"success": True, "number": pr_number, "hidden": hidden})
 
 
 @site_features_bp.route("/admin/features", methods=["POST"])

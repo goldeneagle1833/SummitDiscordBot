@@ -84,3 +84,46 @@ class TestBar:
         later = datetime.now(timezone.utc) + timedelta(days=31)
         assert repo.bar_features(now=later) == []
         assert client.get("/api/features").get_json()["features"][0]["title"] == "Old"
+
+
+class TestRecentUpdates:
+    def test_parse_squash_and_merge_commits(self):
+        from services.merged_prs import parse_log
+        out = (
+            "aaaaaaaa\x1f2026-12-03T20:41:56+00:00\x1fAdd Share button (#343)\x1f\x1e\n"
+            "bbbbbbbb\x1f2026-12-03T19:00:00+00:00\x1fMerge pull request #300 from x/y\x1fShadow ban tools\n\nmore\x1e\n"
+            "cccccccc\x1f2026-12-03T18:00:00+00:00\x1fDirect push with no PR\x1f\x1e\n"
+            "dddddddd\x1f2026-12-03T17:00:00+00:00\x1fRevert thing (#343)\x1f\x1e\n"
+        )
+        prs = parse_log(out)
+        assert [(p["number"], p["title"]) for p in prs] == [(343, "Add Share button"), (300, "Shadow ban tools")]
+
+    def test_reads_real_git_checkout(self):
+        from services.merged_prs import compute_merged_prs
+        assert isinstance(compute_merged_prs(24 * 365 * 20), list)
+
+    def test_bad_repo_gives_empty_list(self, tmp_path):
+        from services.merged_prs import compute_merged_prs
+        assert compute_merged_prs(96, repo_root=tmp_path) == []
+
+    def test_page_lists_updates_and_admin_can_hide(self, admin_session, monkeypatch):
+        import routes.api.site_features as mod
+        prs = [{"number": 343, "title": "Add Share button", "merged_at": "2026-12-03T16:53:27+00:00", "sha": "d11592d"},
+               {"number": 316, "title": "Shadow ban", "merged_at": "2026-12-03T10:00:00+00:00", "sha": "e19ba50"}]
+        monkeypatch.setattr(mod, "get_merged_prs", lambda: prs)
+        data = admin_session.get("/api/features").get_json()
+        assert [u["number"] for u in data["updates"]] == [343, 316]
+        assert data["update_hours"] == 96
+
+        assert admin_session.put("/api/admin/features/updates/316", json={"hidden": True}).status_code == 200
+        assert [u["number"] for u in admin_session.get("/api/features").get_json()["updates"]] == [343]
+        admin = admin_session.get("/api/admin/features").get_json()["updates"]
+        assert [(u["number"], u["hidden"]) for u in admin] == [(343, False), (316, True)]
+        # Never in the bar
+        assert admin_session.get("/api/features/bar").get_json()["features"] == []
+
+        admin_session.put("/api/admin/features/updates/316", json={"hidden": False})
+        assert len(admin_session.get("/api/features").get_json()["updates"]) == 2
+
+    def test_non_admin_cannot_hide(self, user_session):
+        assert user_session.put("/api/admin/features/updates/1", json={"hidden": True}).status_code == 403

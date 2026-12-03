@@ -66,7 +66,36 @@ class SiteFeaturesRepository:
                    seen_at TEXT NOT NULL
                )"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS site_features_hidden_prs (
+                   pr_number INTEGER PRIMARY KEY,
+                   hidden_at TEXT NOT NULL
+               )"""
+        )
         return conn
+
+    # -- Merged PRs hidden from the "Recent updates" list -------------------
+
+    def hidden_prs(self) -> set[int]:
+        conn = self._conn()
+        try:
+            return {r["pr_number"] for r in conn.execute("SELECT pr_number FROM site_features_hidden_prs")}
+        finally:
+            conn.close()
+
+    def set_pr_hidden(self, pr_number: int, hidden: bool) -> None:
+        conn = self._conn()
+        try:
+            if hidden:
+                conn.execute(
+                    "INSERT OR REPLACE INTO site_features_hidden_prs (pr_number, hidden_at) VALUES (?, ?)",
+                    (int(pr_number), _now()),
+                )
+            else:
+                conn.execute("DELETE FROM site_features_hidden_prs WHERE pr_number = ?", (int(pr_number),))
+            conn.commit()
+        finally:
+            conn.close()
 
     @staticmethod
     def _out(row) -> dict:

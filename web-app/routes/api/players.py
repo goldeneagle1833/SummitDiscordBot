@@ -3931,7 +3931,7 @@ def get_showcase(player_id):
 
 # Profile view counts. The page posts one view when someone opens a
 # profile; the same visitor counts once a day and the owner never counts.
-# Only the owner (and admins) can read the number.
+# Everyone can see the number on the profile.
 @players_bp.route("/player/<player_id>/view", methods=["POST"])
 def record_profile_view(player_id):
     """Count a visit to this profile (not the owner's own, once per visitor per day)."""
@@ -3949,14 +3949,14 @@ def record_profile_view(player_id):
 
 @players_bp.route("/player/<player_id>/views", methods=["GET"])
 def get_profile_views(player_id):
-    """How many visitors opened this profile: total, last 7 days and since when (owner or admin)."""
-    player_id_normalized, error = _owner_or_admin(player_id)
-    if error:
-        return error
+    """How many visitors opened this profile: total, last 7 days and since when (shown to everyone)."""
+    profile_id = bot_player_id(player_id)
+    if not profile_id or len(str(profile_id)) > 64:
+        return jsonify({"error": "Player not found"}), 404
     try:
-        return jsonify(ProfileViewsRepository().counts(player_id_normalized))
+        return jsonify(ProfileViewsRepository().counts(profile_id))
     except Exception as e:
-        logger.warning("Could not load profile views for %s: %s", player_id_normalized, e)
+        logger.warning("Could not load profile views for %s: %s", profile_id, e)
         return jsonify({"total": 0, "last_7_days": 0, "since": None})
 
 

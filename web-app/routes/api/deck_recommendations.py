@@ -608,25 +608,26 @@ _DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 def record_deck_view(deck_id: str):
     """Count a visit to a deck rec page (once per visitor per day, bots skipped).
 
-    The page sends the deck name it shows; it is kept only for decks that are
-    not seeds (event decks), so the admin View Counts page can name them.
+    Returns {"views": all-time views} so the page can show its count. The page
+    sends the deck name it shows; it is kept only for decks that are not seeds
+    (event decks), so the admin View Counts page can name them.
     """
     if not _DECK_ID_RE.match(deck_id or ""):
-        return "", 204
+        return jsonify({"views": 0})
+    repo = ItemViewsRepository()
     key = current_visitor_key()
-    if not key:
-        return "", 204
-    label = None
-    try:
-        _repo, seeds = _load_seeds()
-        is_seed = any(d.deck_id == deck_id for d in seeds)
-    except Exception:
-        is_seed = False
-    if not is_seed:
-        data = request.get_json(silent=True) or {}
-        label = " ".join(str(data.get("name") or "").split())[:120] or None
-    ItemViewsRepository().record("deck_rec", deck_id, key, label=label)
-    return "", 204
+    if key:
+        label = None
+        try:
+            _repo, seeds = _load_seeds()
+            is_seed = any(d.deck_id == deck_id for d in seeds)
+        except Exception:
+            is_seed = False
+        if not is_seed:
+            data = request.get_json(silent=True) or {}
+            label = " ".join(str(data.get("name") or "").split())[:120] or None
+        repo.record("deck_rec", deck_id, key, label=label)
+    return jsonify({"views": repo.total("deck_rec", deck_id)})
 
 
 @deck_rec_bp.route("/<deck_id>/recommendations")

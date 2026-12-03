@@ -12,6 +12,7 @@ import DataExportsSection from '@/components/admin/DataExportsSection'
 import ApiUsageSection from '@/components/admin/ApiUsageSection'
 import McpUsageSection from '@/components/admin/McpUsageSection'
 import QueueSettingsSection from '@/components/admin/QueueSettingsSection'
+import QueueVoiceChoicesSection from '@/components/admin/QueueVoiceChoicesSection'
 import NavPicksSection from '@/components/admin/NavPicksSection'
 import FavoriteCardPicksSection from '@/components/admin/FavoriteCardPicksSection'
 import CardPointsSection from '@/components/admin/CardPointsSection'
@@ -83,6 +84,9 @@ export default function AuditLog() {
       </AdminCollapsible>
       <AdminCollapsible title="Queue Settings" subtitle="How many players have Voice-only, Tag me and Skill matching on or off">
         <QueueSettingsSection />
+      </AdminCollapsible>
+      <AdminCollapsible title="Queue Voice Choices" subtitle="Which voice boxes players tick when they join a queue (both boxes count for both)">
+        <QueueVoiceChoicesSection />
       </AdminCollapsible>
       <AdminCollapsible title="Data Exports" subtitle="Who downloaded their own data from Export my data, and how much">
         <DataExportsSection />

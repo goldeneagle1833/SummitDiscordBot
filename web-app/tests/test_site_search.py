@@ -139,8 +139,10 @@ def test_vectors_add_to_claude_filters(monkeypatch, tmp_path):
     cache = deck_finder._EmbeddingCache(tmp_path / "emb.db")
     f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS),
                    parser=lambda q: dict(empty), cache=cache)
+    f._ensure_index()
+    f._fill_thread.join(5)  # deck vectors are filled in the background
     res = f.search("something that rules the sky")  # no filter words: vectors decide
-    assert res["vectors"] is True and res["mode"] == "claude"
+    assert res["vectors"] is True and res["mode"] == "claude" and res["vector_status"] == "on"
     assert res["decks"][0]["deck_id"] == "a1"
     assert calls == [("document", 2), ("query", 1)]
     f.search("something that rules the sky")
@@ -183,6 +185,8 @@ def test_voyage_request_shape(monkeypatch):
         return R()
 
     monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "v", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_URL", "", raising=False)
+    monkeypatch.setattr(deck_finder, "_voyage_url", None)
     monkeypatch.setattr(deck_finder.requests, "post", post)
     v = deck_finder._embed(["fast fire"], "query")
     assert v.shape == (1, deck_finder.EMBED_DIMS)
@@ -580,3 +584,69 @@ def test_warm_search_caches_runs_each_step(monkeypatch):
                         lambda: SimpleNamespace(_card_profiles=lambda f, a: calls.append("profiles")))
     warm.warm_search_caches()  # one failing step doesn't stop the rest
     assert calls == ["names", "index", "profiles"]
+
+
+
+def test_vector_fill_waits_out_rate_limits(monkeypatch, tmp_path):
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "v", raising=False)
+    monkeypatch.setattr(deck_finder, "EMBED_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(deck_finder, "EMBED_BATCH", 1)
+    calls = []
+    ok = _fake_embed(calls)
+    state = {"n": 0}
+
+    def flaky(texts, kind="document"):
+        state["n"] += 1
+        if state["n"] == 1:
+            deck_finder.last_embed_status = "rate_limited"
+            return None
+        return ok(texts, kind)
+    monkeypatch.setattr(deck_finder, "_embed", flaky)
+    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS),
+                   parser=lambda q: None, cache=deck_finder._EmbeddingCache(tmp_path / "e.db"))
+    started = _time.time()
+    f._ensure_index()
+    assert _time.time() - started < 1  # the build never waits for embeddings
+    f._fill_thread.join(5)
+    assert f.vector_status == "on" and f._matrix is not None and len(f._matrix) == 2
+    assert calls == [("document", 1), ("document", 1)]  # one deck per call after the 429
+
+
+def test_voyage_tries_mongodb_host_on_auth_error(monkeypatch):
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "al-key", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_URL", "", raising=False)
+    monkeypatch.setattr(deck_finder, "_voyage_url", None)
+    hosts = []
+
+    class R:
+        def __init__(self, code, n=1):
+            self.status_code = code
+            self._n = n
+
+        def json(self):
+            return {"data": [{"index": i, "embedding": [1.0] + [0.0] * (deck_finder.EMBED_DIMS - 1)}
+                             for i in range(self._n)]}
+
+    def post(url, key, body):
+        hosts.append(url)
+        return R(401) if "voyageai" in url else R(200, len(body["input"]))
+    monkeypatch.setattr(deck_finder, "_post_embeddings", post)
+    assert deck_finder._embed(["a"], "query") is not None
+    assert hosts == list(deck_finder._VOYAGE_URLS)
+    hosts.clear()
+    deck_finder._embed(["b"], "query")
+    assert hosts == ["https://ai.mongodb.com/v1/embeddings"]  # remembered
+
+
+def test_vector_status_reports_auth_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "v", raising=False)
+
+    def bad(texts, kind="document"):
+        deck_finder.last_embed_status = "auth"
+        return None
+    monkeypatch.setattr(deck_finder, "_embed", bad)
+    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS),
+                   parser=lambda q: None, cache=deck_finder._EmbeddingCache(tmp_path / "e.db"))
+    f._ensure_index()
+    f._fill_thread.join(5)
+    assert f.search("flyers")["vector_status"].startswith("off (embedding auth")

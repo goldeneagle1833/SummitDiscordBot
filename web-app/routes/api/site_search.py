@@ -14,7 +14,9 @@ from collections import defaultdict, deque
 from flask import Blueprint, jsonify, request
 
 from services.deck_finder import get_finder
+from services.search_history import KINDS, get_history
 from services.site_search import TYPES, search_site
+from utils.auth import require_admin
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +56,12 @@ def site_search():
     q = request.args.get("q", "")
     types = {t for t in request.args.get("types", "").split(",") if t in TYPES} or None
     limit = max(1, min(request.args.get("limit", 5, type=int) or 5, 20))
-    return jsonify(search_site(q, types, limit))
+    result = search_site(q, types, limit)
+    # save=1 is sent for finished searches (the /search page), not for each
+    # keystroke in the home box.
+    if request.args.get("save") == "1":
+        get_history().record("site", q, sum(len(g) for g in result["groups"].values()), "site")
+    return jsonify(result)
 
 
 @site_search_bp.route("/search/decks", methods=["GET"])
@@ -71,7 +78,25 @@ def deck_finder():
     if not _allow(_visitor(), DECK_FINDER_PER_MINUTE):
         return jsonify({"error": "Too many searches, try again in a minute."}), 429
     try:
-        return jsonify(get_finder().search(q, limit))
+        result = get_finder().search(q, limit)
+        mode = result.get("mode")
+        if result.get("vectors"):
+            mode = f"{mode}+vectors"
+        get_history().record("decks", q, len(result.get("decks", [])), mode)
+        return jsonify(result)
     except Exception:
         logger.exception("deck finder failed")
         return jsonify({"query": q, "mode": "error", "decks": []}), 500
+
+
+@site_search_bp.route("/admin/searches", methods=["GET"])
+@require_admin
+def search_history_summary():
+    """GET /api/admin/searches?days=30&kind=site|decks&limit=50
+
+    Saved searches: most searched, searches that found nothing, newest.
+    """
+    days = max(1, min(request.args.get("days", 30, type=int) or 30, 365))
+    kind = request.args.get("kind")
+    limit = max(1, min(request.args.get("limit", 50, type=int) or 50, 200))
+    return jsonify(get_history().summary(days, kind if kind in KINDS else None, limit))

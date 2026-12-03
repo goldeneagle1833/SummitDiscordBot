@@ -37,7 +37,7 @@ function AllResults({ q }) {
     if (q.length < 2) { setState({ loading: false, groups: {} }); return }
     let alive = true
     setState((s) => ({ ...s, loading: true }))
-    searchSite(q, { limit: 10 })
+    searchSite(q, { limit: 10, save: true })
       .then((d) => { if (alive) setState({ loading: false, groups: d.groups || {} }) })
       .catch(() => { if (alive) setState({ loading: false, groups: {} }) })
     return () => { alive = false }

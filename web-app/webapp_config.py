@@ -259,6 +259,8 @@ OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 # deck finder sends each typed question to Claude to read it.
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 DECK_FINDER_MODEL = os.environ.get("DECK_FINDER_MODEL", "")
+# Voyage AI key for the deck finder's vector search (falls back to OPENAI_API_KEY).
+VOYAGE_API_KEY = os.environ.get("VOYAGE_API_KEY", "")
 
 # Event star ratings (1-3 stars)
 # Event types an admin can tag a Top 8 event with (shown as a badge and used

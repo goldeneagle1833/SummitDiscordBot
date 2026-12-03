@@ -117,6 +117,8 @@ const ChartDetail = lazyPage(() => import('@/pages/admin/ChartDetail'))
 const Monitoring = lazyPage(() => import('@/pages/admin/Monitoring'))
 const BotTraffic = lazyPage(() => import('@/pages/admin/BotTraffic'))
 const ViewCounts = lazyPage(() => import('@/pages/admin/ViewCounts'))
+const NewFeaturesAdmin = lazyPage(() => import('@/pages/admin/NewFeaturesAdmin'))
+const NewFeatures = lazyPage(() => import('@/pages/NewFeatures'))
 const SavedSearches = lazyPage(() => import('@/pages/admin/SavedSearches'))
 const BracketsAdmin = lazyPage(() => import('@/pages/admin/BracketsAdmin'))
 const UserProfiles = lazyPage(() => import('@/pages/admin/UserProfiles'))
@@ -301,6 +303,7 @@ const router = createBrowserRouter([
       { path: '/about', element: <About /> },
       { path: '/summit-format', element: <SummitFormat /> },
       { path: '/help', element: <Help /> },
+      { path: '/new-features', element: <NewFeatures /> },
       { path: '/privacy', element: <Privacy /> },
       { path: '/terms', element: <Terms /> },
       { path: '/data-terms', element: <DataTerms /> },
@@ -356,6 +359,7 @@ const router = createBrowserRouter([
       { path: '/admin/monitoring', element: <AdminGuard><Monitoring /></AdminGuard> },
       { path: '/admin/bots', element: <AdminGuard><BotTraffic /></AdminGuard> },
       { path: '/admin/views', element: <AdminGuard><ViewCounts /></AdminGuard> },
+      { path: '/admin/new-features', element: <AdminGuard><NewFeaturesAdmin /></AdminGuard> },
       { path: '/admin/searches', element: <AdminGuard><SavedSearches /></AdminGuard> },
       { path: '/admin/events', element: <AdminGuard><EventsAdmin /></AdminGuard> },
       { path: '/admin/brackets', element: <AdminGuard><BracketsAdmin /></AdminGuard> },

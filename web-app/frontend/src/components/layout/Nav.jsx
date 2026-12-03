@@ -11,6 +11,7 @@ import useNewContent from '@/hooks/useNewContent'
 import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 import { dismissArrival, pageKeyForPath } from '@/utils/newContent'
 import WhatsNewBar from '@/components/layout/WhatsNewBar'
+import NewFeatureBar from '@/components/layout/NewFeatureBar'
 
 // Discord, Patreon and Reddit live in SocialLinks as icons, and the logo is
 // the Home link, so none of them are text options here.
@@ -50,6 +51,7 @@ export const ALL_NAV_OPTIONS = [
   { to: ES_BASE, label: 'Explorer Series' },
   { to: '/life-counter', label: 'Life Counter' },
   { to: '/help', label: 'Help' },
+  { to: '/new-features', label: 'New Features' },
   { to: '/feedback', label: 'Feedback' },
   { to: '/community', label: 'Community' },
 ]
@@ -749,6 +751,7 @@ export default function Nav() {
         </div>
       </nav>
 
+      <NewFeatureBar user={user} pathname={location.pathname} />
       <WhatsNewBar pageKey={currentKey} pathname={location.pathname} />
 
       {/* Sidebar */}
@@ -875,6 +878,7 @@ export default function Nav() {
           <SidebarHeading label="Tools" />
           <SidebarLink to="/life-counter" dot={isNew('/life-counter')} label="Life Counter" location={location} onClick={close} />
           <SidebarLink to="/help" dot={isNew('/help')} label="Help" location={location} onClick={close} match={['/help', '/about', '/summit-format']} />
+          <SidebarLink to="/new-features" dot={isNew('/new-features')} label="New Features" location={location} onClick={close} />
 
           <SidebarHeading label="Community" />
           <SidebarLink to="/community" dot={isNew('/community')} label="Community Links" location={location} onClick={close} />

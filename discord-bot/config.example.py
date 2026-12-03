@@ -74,6 +74,8 @@ LIMITED_TOP_CUT_ROLE_ID = None  # Optional: a role handed to the Limited top 8 w
 # Forum channel where each published player article gets a discussion thread
 # (0 = use the forum named 'player-articles'; the bot creates it if missing)
 ARTICLES_FORUM_CHANNEL_ID = 000000000000000000
+# Forum channel for the Post Replay button on match messages (0 = the Summit replays forum)
+REPLAY_FORUM_CHANNEL_ID = 1578101008305885207
 CONTENT_CHANNEL_ID = 000000000000000000  # sorcery-content: shared links become home page banners; new Meta Reports post here
 MAGE_ROLE_ID = 000000000000000000
 BOT_ADMIN_ROLE_ID = 000000000000000000

@@ -57,6 +57,8 @@ from repositories.skill_match_repo import create_skill_match_table
 from repositories.player_reports_repo import create_player_reports_table
 from repositories.player_kudos_repo import create_player_kudos_table
 from cogs.lfg.player_kudos import PersistentKudosButton
+from cogs.lfg.replay_forum import PersistentReplayPostButton
+from repositories.replay_posts_repo import create_replay_post_tables
 from cogs.lfg.player_report import PersistentReportPlayerButton
 from cogs.lfg.persistent_confirm import (
     PersistentConfirmButton,
@@ -259,6 +261,7 @@ async def main():
         create_skill_match_table()
         create_player_reports_table()
         create_player_kudos_table()
+        create_replay_post_tables()
         create_moderation_tables()
         # Register DynamicItem buttons so Confirm/Dispute survive bot restarts
         bot.add_dynamic_items(
@@ -269,7 +272,7 @@ async def main():
             PersistentPSOConfirmButton, PersistentPSODisputeButton,
             PersistentReportPlayerButton, PersistentModerationButton,
             PersistentGroupChatButton, PersistentCloseChatButton, PersistentNoteButton,
-            PersistentKudosButton,
+            PersistentKudosButton, PersistentReplayPostButton,
         )
         await setup_cogs()
         matchmaking_runner = await start_matchmaking_api(bot)

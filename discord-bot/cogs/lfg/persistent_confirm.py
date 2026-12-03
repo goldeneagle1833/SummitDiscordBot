@@ -40,6 +40,7 @@ from services import provisional
 from utils.deck_checker import clean_deck_url
 from utils.player_ids import is_summit_player_number
 from cogs.lfg.player_kudos import kudos_button
+from cogs.lfg.replay_forum import replay_post_button
 from cogs.lfg.player_report import is_player_feedback_item, report_player_button, report_player_only_view
 
 logger = logging.getLogger("discord_bot")
@@ -880,6 +881,7 @@ async def reset_report_after_dispute(bot, data: dict) -> bool:
         )
         view.add_item(report_player_button(player_id, other_id, pairing_id, match_type))
         view.add_item(kudos_button(player_id, other_id, pairing_id))
+        view.add_item(replay_post_button(player_id, other_id, pairing_id))
 
         message_kwargs = dict(
             is_disputer=is_disputer,

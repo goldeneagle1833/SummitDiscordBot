@@ -1,0 +1,38 @@
+[Unit]
+Description=Summit Web site search pool (/api/search, capped so it never slows pairing)
+After=network.target
+
+[Service]
+Type=notify
+User=root
+Group=root
+WorkingDirectory=/root/Summit/SummitDiscordBot/web-app
+
+EnvironmentFile=/root/Summit/SummitDiscordBot/discord-bot/.env
+Environment="PATH=/usr/local/bin:/usr/bin:/bin"
+
+ExecStart=/root/Summit/SummitDiscordBot/web-app/venv/bin/gunicorn --config gunicorn_search_config.py app:app
+Restart=always
+RestartSec=5
+
+# Keep search in its lane: the bot's pairing and the main site come first.
+# Hard memory cap (the kernel stops this pool, not the bot, if it is hit),
+# lowest CPU and disk priority, and first in line for the OOM killer.
+MemoryHigh=300M
+MemoryMax=400M
+MemorySwapMax=0
+CPUWeight=10
+CPUQuota=50%
+Nice=15
+IOSchedulingClass=idle
+OOMScoreAdjust=800
+
+LimitNOFILE=4096
+TimeoutStopSec=30
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=summit-web-search
+
+[Install]
+WantedBy=multi-user.target

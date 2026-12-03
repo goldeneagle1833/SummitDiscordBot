@@ -45,6 +45,12 @@ jobs:
             sudo systemctl enable summit-web-priority
             sudo systemctl restart summit-web-priority
 
+            # Site search pool (/api/search); one capped, low-priority worker
+            sudo cp web-app/systemd/summit-web-search.service /etc/systemd/system/summit-web-search.service
+            sudo systemctl daemon-reload
+            sudo systemctl enable summit-web-search
+            sudo systemctl restart summit-web-search
+
             # Summit MCP server: own venv + service (sorcererssummit.com/mcp)
             cd web-app
             [ -x mcp_server/venv/bin/python ] || python3 -m venv mcp_server/venv

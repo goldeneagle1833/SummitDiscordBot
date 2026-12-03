@@ -21,6 +21,7 @@ export { articleSlide } from '@/utils/promoSlides'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { isProvisional, provisionalOf } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
+import SiteSearch from '@/components/search/SiteSearch'
 
 // A player article published this recently gets a slide in the carousel
 
@@ -29,145 +30,6 @@ const DISCORD_URL = 'https://discord.gg/ZDqHSK9VGx'
 const HERO_LOGO = '/static/images/summit-logo-hero.png'
 // Anchor for shareable links straight to the leaderboard (e.g. /#leaderboard)
 const LEADERBOARD_ANCHOR = 'leaderboard'
-
-// ── Player Search ─────────────────────────────────────────────
-
-function PlayerSearch() {
-  const [query, setQuery] = useState('')
-  const [results, setResults] = useState([])
-  const [open, setOpen] = useState(false)
-  const [activeIdx, setActiveIdx] = useState(-1)
-  const timerRef = useRef(null)
-  const requestSeqRef = useRef(0)
-  const containerRef = useRef(null)
-  const navigate = useNavigate()
-
-  const MIN_CHARS = 2
-
-  const search = useCallback(async (q) => {
-    if (q.length < MIN_CHARS) { setOpen(false); return }
-    const seq = ++requestSeqRef.current
-    try {
-      const data = await get(`/api/players/search?q=${encodeURIComponent(q)}&limit=8`)
-      // Ignore stale responses that resolve after a newer request
-      if (seq !== requestSeqRef.current) return
-      setResults(data.players || [])
-      setActiveIdx(-1)
-      setOpen(true)
-    } catch {
-      if (seq === requestSeqRef.current) setOpen(false)
-    }
-  }, [])
-
-  const handleInput = (e) => {
-    const val = e.target.value
-    setQuery(val)
-    clearTimeout(timerRef.current)
-    if (val.trim().length < MIN_CHARS) {
-      requestSeqRef.current++ // invalidate in-flight requests
-      setOpen(false)
-      setResults([])
-      setActiveIdx(-1)
-      return
-    }
-    timerRef.current = setTimeout(() => search(val.trim()), 200)
-  }
-
-  const getAvatarUrl = (player) => {
-    if (player.picture_url) return player.picture_url
-    if (player.provider === 'discord' && player.avatar)
-      return `https://cdn.discordapp.com/avatars/${player.user_id}/${player.avatar}.png?size=32`
-    if (player.provider === 'google' && player.avatar) return player.avatar
-    return null
-  }
-
-  const goToPlayer = (player) => {
-    setOpen(false)
-    setQuery('')
-    navigate(`/player/${encodeURIComponent(player.user_id)}`)
-  }
-
-  const handleKeyDown = (e) => {
-    if (!open) return
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      setActiveIdx((i) => Math.min(i + 1, results.length - 1))
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      setActiveIdx((i) => Math.max(i - 1, 0))
-    } else if (e.key === 'Enter') {
-      if (activeIdx >= 0 && results[activeIdx]) goToPlayer(results[activeIdx])
-      else if (results.length > 0) goToPlayer(results[0])
-    } else if (e.key === 'Escape') {
-      setOpen(false)
-    }
-  }
-
-  useEffect(() => {
-    const handler = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => {
-      document.removeEventListener('mousedown', handler)
-      clearTimeout(timerRef.current)
-      requestSeqRef.current++ // drop any in-flight response after unmount
-    }
-  }, [])
-
-  return (
-    <div ref={containerRef} className="relative w-full max-w-md">
-      <input
-        type="text"
-        role="combobox"
-        aria-expanded={open}
-        aria-controls="player-search-listbox"
-        aria-activedescendant={activeIdx >= 0 && results[activeIdx] ? `player-option-${results[activeIdx].user_id}` : undefined}
-        aria-autocomplete="list"
-        aria-label="Search players"
-        value={query}
-        onChange={handleInput}
-        onKeyDown={handleKeyDown}
-        placeholder="Search players..."
-        autoComplete="off"
-        spellCheck={false}
-        className="w-full bg-bg-surface border border-border rounded-soft px-4 py-2 text-sm focus:outline-none focus:border-primary/60 placeholder:text-text-muted"
-      />
-      {open && (
-        <div
-          id="player-search-listbox"
-          role="listbox"
-          className="absolute z-50 w-full mt-1 bg-bg-surface border border-border rounded-soft shadow-lg overflow-hidden"
-        >
-          {results.length === 0 ? (
-            <div className="px-4 py-2 text-sm text-text-muted">No players found</div>
-          ) : (
-            results.map((player, i) => {
-              const avatarUrl = getAvatarUrl(player)
-              return (
-                <button
-                  key={player.user_id}
-                  id={`player-option-${player.user_id}`}
-                  role="option"
-                  aria-selected={i === activeIdx}
-                  onClick={() => goToPlayer(player)}
-                  className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-bg-elevated transition-colors ${i === activeIdx ? 'bg-bg-elevated' : ''}`}
-                >
-                  {avatarUrl ? (
-                    <img src={avatarUrl} alt="" className="w-6 h-6 rounded-full object-cover" onError={(e) => { e.target.style.visibility = 'hidden' }} />
-                  ) : (
-                    <span className="w-6 h-6 rounded-full bg-border/40 inline-block" />
-                  )}
-                  <span>{player.display_name}</span>
-                </button>
-              )
-            })
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
 
 // ── Promo Carousel ────────────────────────────────────────────
 
@@ -878,7 +740,7 @@ export default function Home() {
               Join the Discord
             </a>
           </div>
-          <PlayerSearch />
+          <SiteSearch />
         </div>
         <img
           src={HERO_LOGO}

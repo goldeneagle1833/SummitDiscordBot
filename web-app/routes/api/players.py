@@ -1293,6 +1293,11 @@ def search_players():
     if len(query) < 2:
         return jsonify({"players": []})
     limit = min(request.args.get("limit", 8, type=int), 20)
+    return jsonify({"players": find_players(query, limit)})
+
+
+def find_players(query: str, limit: int = 8) -> list[dict]:
+    """Players whose name matches query (shared by player search and site search)."""
     try:
         repo = UserProfileRepository()
         results = repo.search_users(query, limit=limit)
@@ -1325,10 +1330,10 @@ def search_players():
                     {"user_id": uid, "display_name": r["display_name"], "avatar": None, "provider": "discord"}
                 )
 
-        return jsonify({"players": players[:limit]})
+        return players[:limit]
     except Exception as e:
         logger.error(f"Player search error: {e}")
-        return jsonify({"players": []})
+        return []
 
 
 def _discord_picture_url(profile):

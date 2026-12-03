@@ -45,6 +45,7 @@ const DeckSnapshot = lazyPage(() => import('@/pages/DeckSnapshot'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
+const Search = lazyPage(() => import('@/pages/Search'))
 const Brackets = lazyPage(() => import('@/pages/Brackets'))
 const Bracket = lazyPage(() => import('@/pages/Bracket'))
 const MyBrackets = lazyPage(() => import('@/pages/MyBrackets'))
@@ -271,6 +272,7 @@ const router = createBrowserRouter([
       { path: '/brackets', element: <Brackets /> },
       { path: '/brackets/manage', element: <MyBrackets /> },
       { path: '/brackets/:slug', element: <Bracket /> },
+      { path: '/search', element: <Search /> },
       { path: '/top-8', element: <Events /> },
       { path: '/top-8/compare', element: <EventCompare /> },
       { path: '/top-8/:folder', element: <EventDetail /> },

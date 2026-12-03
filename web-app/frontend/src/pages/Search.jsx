@@ -1,0 +1,250 @@
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { findDecks, searchSite } from '@/api/search'
+import Spinner from '@/components/ui/Spinner'
+import usePageTitle from '@/hooks/usePageTitle'
+import {
+  DECK_EXAMPLES, ElementIcons, GROUPS, playerPicture, resultKey, resultLink, resultSubtitle, resultTitle,
+} from '@/components/search/searchBits'
+
+const TABS = [
+  { key: 'all', label: 'Everything' },
+  { key: 'decks', label: 'Find a deck' },
+]
+
+function TabBar({ tab, onChange }) {
+  return (
+    <div className="flex gap-1 border-b border-border" role="tablist">
+      {TABS.map((t) => (
+        <button
+          key={t.key}
+          role="tab"
+          aria-selected={tab === t.key}
+          onClick={() => onChange(t.key)}
+          className={`px-4 py-2 text-sm font-semibold -mb-px border-b-2 transition-colors ${tab === t.key ? 'border-secondary text-text' : 'border-transparent text-text-muted hover:text-text'}`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function AllResults({ q }) {
+  const [state, setState] = useState({ loading: false, groups: {} })
+
+  useEffect(() => {
+    if (q.length < 2) { setState({ loading: false, groups: {} }); return }
+    let alive = true
+    setState((s) => ({ ...s, loading: true }))
+    searchSite(q, { limit: 10 })
+      .then((d) => { if (alive) setState({ loading: false, groups: d.groups || {} }) })
+      .catch(() => { if (alive) setState({ loading: false, groups: {} }) })
+    return () => { alive = false }
+  }, [q])
+
+  if (q.length < 2) return <p className="text-text-muted text-sm">Type at least 2 letters.</p>
+  if (state.loading) return <div className="py-10 flex justify-center"><Spinner /></div>
+  const shown = GROUPS.filter((g) => (state.groups[g.key] || []).length)
+  if (!shown.length) {
+    return (
+      <p className="text-text-muted text-sm">
+        Nothing matched “{q}”. Looking for a deck by how it plays? Try{' '}
+        <Link to={`/search?tab=decks&q=${encodeURIComponent(q)}`} className="text-secondary hover:underline">Find a deck</Link>.
+      </p>
+    )
+  }
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {shown.map((g) => (
+        <section key={g.key} className="min-w-0 bg-bg-surface border border-border rounded-soft p-3">
+          <h2 className="text-xs uppercase tracking-wide text-text-muted mb-2">{g.label}</h2>
+          <ul className="divide-y divide-border/60">
+            {state.groups[g.key].map((item) => {
+              const pic = g.key === 'players' ? playerPicture(item) : null
+              const sub = resultSubtitle(g.key, item)
+              return (
+                <li key={resultKey(g.key, item)}>
+                  <Link to={resultLink(g.key, item)} className="flex items-center gap-2 py-2 hover:text-secondary">
+                    {g.key === 'players' && (pic
+                      ? <img src={pic} alt="" className="w-7 h-7 rounded-full object-cover shrink-0" />
+                      : <span className="w-7 h-7 rounded-full bg-border/40 inline-block shrink-0" />)}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm">{resultTitle(g.key, item)}</span>
+                      {sub && <span className="block truncate text-xs text-text-muted">{sub}</span>}
+                    </span>
+                    {g.key === 'decks' && item.staff_pick && <StaffPick />}
+                    {g.key === 'decks' && <ElementIcons elements={item.elements} />}
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function StaffPick() {
+  return <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/30 shrink-0">Staff pick</span>
+}
+
+function DeckCard({ deck }) {
+  return (
+    <Link
+      to={resultLink('decks', deck)}
+      className="block min-w-0 overflow-hidden bg-bg-surface border border-border rounded-soft p-3 hover:border-secondary/60 transition-colors"
+    >
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold truncate">{deck.deck_name}</div>
+          <div className="text-xs text-text-muted truncate">
+            {deck.avatar} · {deck.player}
+          </div>
+          <div className="text-xs text-text-muted truncate">{deck.featured ? `${deck.player}'s featured deck` : deck.event}</div>
+        </div>
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <ElementIcons elements={deck.elements} size="w-5 h-5" />
+          {deck.staff_pick && <StaffPick />}
+        </div>
+      </div>
+      {deck.highlights?.length > 0 && (
+        <div className="flex flex-wrap gap-1 mt-2">
+          {deck.highlights.map((h) => (
+            <span key={h} className="text-[11px] px-2 py-0.5 rounded-full bg-bg-elevated border border-border text-text/80">{h}</span>
+          ))}
+        </div>
+      )}
+      {(deck.matched_cards?.length > 0 || deck.key_cards?.length > 0) && (
+        <div className="text-xs text-text-muted mt-2 truncate">
+          {deck.matched_cards?.length > 0
+            ? <>Plays <span className="text-text">{deck.matched_cards.join(', ')}</span></>
+            : <>Key cards: {deck.key_cards.join(', ')}</>}
+        </div>
+      )}
+    </Link>
+  )
+}
+
+function DeckFinder({ q, onSearch }) {
+  const [text, setText] = useState(q)
+  const [state, setState] = useState({ loading: false, decks: [], error: '' })
+
+  useEffect(() => { setText(q) }, [q])
+
+  useEffect(() => {
+    if (q.length < 3) { setState({ loading: false, decks: [], error: '' }); return }
+    let alive = true
+    setState((s) => ({ ...s, loading: true, error: '' }))
+    findDecks(q, 12)
+      .then((d) => { if (alive) setState({ loading: false, decks: d.decks || [], error: '' }) })
+      .catch((err) => {
+        if (!alive) return
+        const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
+        setState({ loading: false, decks: [], error: msg })
+      })
+    return () => { alive = false }
+  }, [q])
+
+  const submit = (e) => {
+    e.preventDefault()
+    onSearch(text.trim())
+  }
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={submit} className="space-y-2">
+        <label htmlFor="deck-finder-input" className="block text-sm text-text/80">
+          Describe how you want the deck to play. Mention an Avatar, elements, cards or a style.
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            id="deck-finder-input"
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={300}
+            placeholder="e.g. aggressive fire deck with lots of flyers"
+            className="flex-1 bg-bg-surface border border-border rounded-soft px-4 py-2 text-sm focus:outline-none focus:border-primary/60 placeholder:text-text-muted"
+          />
+          <button
+            type="submit"
+            disabled={text.trim().length < 3}
+            className="h-10 px-5 rounded-soft bg-secondary hover:bg-secondary-light text-bg-dark font-bold disabled:opacity-50"
+          >
+            Find decks
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {DECK_EXAMPLES.map((ex) => (
+            <button
+              key={ex}
+              type="button"
+              onClick={() => onSearch(ex)}
+              className="text-xs px-3 py-1 rounded-full border border-border text-text-muted hover:text-text hover:border-secondary/60"
+            >
+              {ex}
+            </button>
+          ))}
+        </div>
+      </form>
+      <p className="text-xs text-text-muted">
+        Suggestions come only from public tournament decks, staff picks and the featured decks players show on their profiles.
+      </p>
+      {state.loading && <div className="py-10 flex justify-center"><Spinner /></div>}
+      {state.error && <p className="text-sm text-accent-red">{state.error}</p>}
+      {!state.loading && !state.error && q.length >= 3 && state.decks.length === 0 && (
+        <p className="text-sm text-text-muted">No decks matched. Try different words.</p>
+      )}
+      {!state.loading && state.decks.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {state.decks.map((d) => <DeckCard key={d.deck_id} deck={d} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function Search() {
+  usePageTitle('Search')
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'decks' ? 'decks' : 'all'
+  const q = (params.get('q') || '').trim()
+  const [text, setText] = useState(q)
+
+  useEffect(() => { setText(q) }, [q])
+
+  const update = (next) => {
+    const p = {}
+    const nextTab = next.tab ?? tab
+    const nextQ = next.q ?? q
+    if (nextTab === 'decks') p.tab = 'decks'
+    if (nextQ) p.q = nextQ
+    setParams(p)
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-6 space-y-4">
+      <h1 className="text-2xl font-bold">Search</h1>
+      <TabBar tab={tab} onChange={(t) => update({ tab: t })} />
+      {tab === 'all' ? (
+        <div className="space-y-4">
+          <form onSubmit={(e) => { e.preventDefault(); update({ q: text.trim() }) }}>
+            <input
+              type="search"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              aria-label="Search the site"
+              placeholder="Search players, cards, Avatars, decks, events, articles..."
+              className="w-full bg-bg-surface border border-border rounded-soft px-4 py-2 text-sm focus:outline-none focus:border-primary/60 placeholder:text-text-muted"
+            />
+          </form>
+          <AllResults q={q} />
+        </div>
+      ) : (
+        <DeckFinder q={q} onSearch={(text) => update({ q: text })} />
+      )}
+    </div>
+  )
+}

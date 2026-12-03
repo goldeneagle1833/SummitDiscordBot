@@ -125,3 +125,4 @@ web-app/private_uploads/
 
 # Players' profile pictures (uploaded on the live site)
 web-app/static/uploads/profile-pictures/
+web-app/data/deck_finder_embeddings.cache.db

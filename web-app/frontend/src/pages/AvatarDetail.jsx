@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
+import useViewCount from '@/hooks/useViewCount'
+import ViewCount from '@/components/ui/ViewCount'
 import { useParams, Link } from 'react-router-dom'
 import { get } from '@/api/client'
 import { getAvatarFilters, getAvatarImageFiles } from '@/api/cards'
@@ -361,6 +363,7 @@ function TopPlayerBadge({ topPlayers }) {
 
 export default function AvatarDetail() {
   const { name } = useParams()
+  const views = useViewCount('avatar', name)
   usePageTitle(`${decodeURIComponent(name)} - Avatar Profile`)
   const { user } = useAuth()
   const isAdmin = user?.is_admin === true
@@ -470,6 +473,7 @@ export default function AvatarDetail() {
             <div>
               <h1 className="text-2xl sm:text-3xl font-semibold capitalize">{avatar.name}</h1>
               <div className="text-text-muted">{avatar.total_matches} matches played</div>
+              {views != null && <ViewCount count={views} className="mt-1" title="Each visitor counts once a day." />}
               <DataReleaseNote className="mt-1" />
               {isAdmin && imgSrc && (
                 <AvatarImageAdmin

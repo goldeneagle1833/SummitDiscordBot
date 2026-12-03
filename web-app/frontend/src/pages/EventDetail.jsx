@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
+import useViewCount from '@/hooks/useViewCount'
+import ViewCount from '@/components/ui/ViewCount'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { getEvent, updateEventMetadata, updateEventDecks, refreshEvent, deleteEvent, pollEventJob, getEventMatchHistory, importMatchHistory } from '@/api/events'
 import { getAvatarImageFiles } from '@/api/cards'
@@ -778,6 +780,7 @@ function CardStatsTable({ cardData, top8CardData }) {
 /* ---- Main Page ---- */
 export default function EventDetail() {
   const { folder } = useParams()
+  const views = useViewCount('top8_event', folder)
   const navigate = useNavigate()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -1024,6 +1027,7 @@ export default function EventDetail() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-display text-text-primary">{event_name}</h1>
+          {views != null && <ViewCount count={views} title="Each visitor counts once a day." />}
           <ShareLinkButton
             path={`/top-8/${encodeURIComponent(folder)}`}
             className="text-xs bg-bg-raised text-text-muted px-3 py-1.5 border border-border hover:text-primary"

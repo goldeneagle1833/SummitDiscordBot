@@ -2309,14 +2309,26 @@ def view_counts():
         return {"kind": kind, "id": item_id, "name": deck_names.get(item_id) or f"Deck {item_id}",
                 "url": f"/deck-rec/{item_id}", "views": views_n}
 
+    from services.view_targets import GENERIC_KINDS, describe
+
+    described = {kind: describe(kind, top_ids(kind)) for kind in GENERIC_KINDS}
+
+    def generic_row(kind, item_id):
+        info = described[kind].get(item_id) or {"name": item_id, "url": "/"}
+        return {"kind": kind, "id": item_id, "name": info["name"], "url": info["url"],
+                "views": data[kind]["items"][item_id]}
+
     kinds = []
     overall = []
-    for kind in ("profile", "article", "deck_rec"):
-        rows = [row(kind, i) for i in top_ids(kind)]
+    for kind in ("profile", "article", "deck_rec", *GENERIC_KINDS):
+        if kind in GENERIC_KINDS:
+            rows = [generic_row(kind, i) for i in top_ids(kind)]
+        else:
+            rows = [row(kind, i) for i in top_ids(kind)]
         overall.extend(rows)
         kinds.append({
             "kind": kind,
-            "label": _VIEW_KIND_LABELS[kind],
+            "label": _VIEW_KIND_LABELS.get(kind) or GENERIC_KINDS[kind],
             "views": data[kind]["views"],
             "visitors": data[kind]["visitors"],
             "pages": len(data[kind]["items"]),

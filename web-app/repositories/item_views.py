@@ -14,7 +14,7 @@ import webapp_config
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("profile", "article", "deck_rec")
+KINDS = ("profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report")
 _ready_paths: set[str] = set()
 
 

@@ -677,10 +677,24 @@ class DeckFinder:
         return decks + load_featured_decks()
 
     def _ensure_index(self) -> None:
+        """Build the index on first use; after that refresh it in the background
+        so no visitor waits for a rebuild (they get the previous index meanwhile)."""
         if self._profiles and time.time() - self._built_at < INDEX_TTL_SECONDS:
             return
+        if self._profiles:
+            if self._lock.acquire(blocking=False):
+                def run():
+                    try:
+                        self._build()
+                    except Exception:
+                        logger.warning("deck finder: background rebuild failed", exc_info=True)
+                        self._built_at = time.time()  # try again next TTL, keep old index
+                    finally:
+                        self._lock.release()
+                threading.Thread(target=run, name="deck-finder-refresh", daemon=True).start()
+            return
         with self._lock:
-            if self._profiles and time.time() - self._built_at < INDEX_TTL_SECONDS:
+            if self._profiles:
                 return
             self._build()
 
@@ -696,8 +710,9 @@ class DeckFinder:
                 continue
             if p:
                 profiles.append(p)
-        self._profiles = profiles
-        self._matrix = self._embed_profiles(profiles)
+        matrix = self._embed_profiles(profiles)
+        # Swap both together so a search never sees profiles and vectors that don't match.
+        self._profiles, self._matrix = profiles, matrix
         # Every Avatar in the card list, so a question can name one no deck uses yet
         # (the player finder needs them too).
         self._avatars = {f.name.casefold(): f.name for f in facts.values() if f.card_type == "Avatar"}

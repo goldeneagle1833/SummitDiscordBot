@@ -52,17 +52,31 @@ class PlayerAffinity:
         # public-only sources as above.
         self.players: dict[str, dict] = {}
 
+    def _locked_build(self):
+        try:
+            self._build()
+        except Exception:
+            logger.warning("player affinity build failed", exc_info=True)
+        self._at = time.time()
+
     def ensure(self):
+        """Build on first use; later refreshes run in the background so a
+        search never waits for one (the previous data is used meanwhile)."""
         if self._at and time.time() - self._at < TTL_SECONDS:
             return
+        if self._at:
+            if self._lock.acquire(blocking=False):
+                def run():
+                    try:
+                        self._locked_build()
+                    finally:
+                        self._lock.release()
+                threading.Thread(target=run, name="player-affinity-refresh", daemon=True).start()
+            return
         with self._lock:
-            if self._at and time.time() - self._at < TTL_SECONDS:
+            if self._at:
                 return
-            try:
-                self._build()
-            except Exception:
-                logger.warning("player affinity build failed", exc_info=True)
-            self._at = time.time()
+            self._locked_build()
 
     # -- build --------------------------------------------------------------- #
 

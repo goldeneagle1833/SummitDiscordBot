@@ -9,11 +9,31 @@ bot's pairing or the main site. If it is down, nginx falls back to the main
 pool.
 
 Like the matchmaking pool it skips the main pool's cache warming and Meta
-Report scheduler; the search index is built on the first search and refreshed
-hourly.
+Report scheduler. Instead it warms only the search caches (deck index, player
+data, names) in the background as soon as the worker starts, so the first
+visitor after a deploy or worker recycle doesn't wait for them; after that they
+refresh in the background too.
 """
 
 from gunicorn_config import worker_abort, worker_exit  # noqa: F401  (gunicorn hooks)
+
+
+
+def post_worker_init(worker):
+    import threading
+
+    def warm():
+        import time
+        started = time.time()
+        try:
+            from services.search_warm import warm_search_caches
+            warm_search_caches()
+            worker.log.info("search caches warmed in %.1fs", time.time() - started)
+        except Exception:
+            worker.log.exception("search cache warm-up failed")
+
+    threading.Thread(target=warm, name="search-warm", daemon=True).start()
+
 
 bind = "unix:/tmp/summit-web-search.sock"
 backlog = 256

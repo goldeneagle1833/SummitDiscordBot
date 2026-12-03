@@ -64,3 +64,15 @@ def test_gifs_are_sent_unchanged(client, sources):
 ])
 def test_bad_requests_404(client, sources, url):
     assert client.get(url).status_code == 404
+
+
+def test_card_images_get_small_copies(client, tmp_path, monkeypatch):
+    """Deck Builder grid: /img/200/cards/<file> from the card image folder."""
+    cards = tmp_path / "card_images"
+    cards.mkdir()
+    Image.new("RGB", (744, 1039), (30, 30, 200)).save(cards / "art-blaze-b-s.webp", "WEBP")
+    monkeypatch.setitem(resized_images.SOURCES, "cards", cards)
+    monkeypatch.setattr(resized_images, "CACHE_DIR", tmp_path / "cache")
+    resp = client.get("/img/200/cards/art-blaze-b-s.webp")
+    assert resp.status_code == 200
+    assert _image(resp).size == (200, 279)

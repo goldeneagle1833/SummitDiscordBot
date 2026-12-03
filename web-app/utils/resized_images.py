@@ -1,6 +1,6 @@
 """Web-sized copies of site images.
 
-Avatar art and store photos are stored at full size (avatar PNGs up to
+Avatar art, store photos and card images are stored at full size (avatar PNGs up to
 1.9 MB, store photos up to 7 MB). Pages show them in small boxes, so
 /img/<width>/<source>/<file> serves a WEBP copy no wider than <width>.
 Each copy is made once and kept on disk; Cloudflare caches the response,
@@ -28,6 +28,8 @@ ALLOWED_WIDTHS = (96, 200, 400, 800, 1200)
 SOURCES = {
     "avatar": webapp_config.AVATAR_IMAGES_DIR,
     "uploads": webapp_config.STATIC_DIR / "uploads",
+    # Card images (~90 KB each): the Deck Builder grid shows small copies
+    "cards": webapp_config.CARD_IMAGES_DIR,
 }
 
 # Kept as-is: animations and vector art would break if converted

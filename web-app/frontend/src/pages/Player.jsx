@@ -45,6 +45,8 @@ import CardStats from '@/components/player/CardStats'
 import { useBracketMarks } from '@/components/player/BracketMarks'
 import { useAuth } from '@/context/AuthContext'
 import { provisionalOf } from '@/utils/provisional'
+import ProfileBuilderDecks from '@/components/player/ProfileBuilderDecks'
+import { fetchBuilderPilot, fetchPlayerBuilderDecks } from '@/api/deckBuilder'
 
 const PER_PAGE_OPTIONS = [15, 25, 50]
 
@@ -140,6 +142,19 @@ export default function Player() {
   const eventAvatarBadges = useEventAvatarBadges(playerId)
   const paperEvents = usePaperEvents(playerId, paperEventsKey)
   const precon = usePreconPlayer(playerId)
+  // Decks tab (deck_builder pilot): decks built in the Deck Builder
+  const [builderDecks, setBuilderDecks] = useState(null)
+  useEffect(() => {
+    let live = true
+    setBuilderDecks(null)
+    fetchBuilderPilot().then((on) => {
+      if (!on || !live) return
+      fetchPlayerBuilderDecks(playerId)
+        .then((res) => { if (live) setBuilderDecks(res) })
+        .catch(() => {})
+    })
+    return () => { live = false }
+  }, [playerId, authUser?.user_id])
   const bracketMarks = useBracketMarks(playerId)
   const hasPostseason =
     Boolean(bracketMarks?.entries?.length) || avatarHonours.length > 0 || paperFinishes.length > 0
@@ -254,6 +269,7 @@ export default function Player() {
     data.limited?.has_data && { id: 'limited', label: 'Limited' },
     precon?.seasons?.length > 0 && { id: 'precon', label: 'LM / FM' },
     { id: 'matches', label: 'Matches' },
+    builderDecks && (builderDecks.is_owner || builderDecks.decks.length > 0) && { id: 'decks', label: 'Decks' },
     hasPostseason && { id: 'postseason', label: 'Postseason' },
   ].filter(Boolean)
   const activeTab = tabs.some((t) => t.id === tab) ? tab : 'matches'
@@ -531,6 +547,14 @@ export default function Player() {
 
           {sectionVisible('recorded_games') && <RecordedGames games={data.recorded_games} />}
         </div>
+      )}
+
+      {activeTab === 'decks' && builderDecks && (
+        <ProfileBuilderDecks
+          decks={builderDecks.decks}
+          isOwner={builderDecks.is_owner}
+          onChange={(decks) => setBuilderDecks((b) => ({ ...b, decks }))}
+        />
       )}
 
       {activeTab === 'postseason' && (

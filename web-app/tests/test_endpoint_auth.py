@@ -290,6 +290,10 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Deck Builder (public tool) --
     "api.deck_builder.all_cards",
     "api.deck_builder.fetch_deck",
+    "api.deck_builder.builder_pilot",  # pilot status only
+    "api.deck_builder.get_shared_deck",  # owner-shared decks by unguessable token
+    "api.deck_builder.deck_suggestions",  # aggregate of public Top 8 lists
+    "api.deck_builder.player_builder_decks",  # visitors: only decks the owner shows
 
     # -- Store (public catalog + Stripe webhook verified by signature) --
     "api.store.list_products",

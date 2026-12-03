@@ -7,6 +7,14 @@ Endpoints:
   GET  /api/deck-builder/my-decks — list user's saved decks (auth required)
   GET  /api/deck-builder/<id>   — load a saved deck (auth required)
   DELETE /api/deck-builder/<id> — delete a saved deck (auth required)
+
+deck_builder pilot (``!pilot_on deck_builder``; site admins always have it):
+  GET  /api/deck-builder/pilot          — is the new builder on for this visitor
+  POST /api/deck-builder/<id>/share     — turn a saved deck's share link on/off
+  GET  /api/deck-builder/shared/<token> — open a shared deck (no login)
+  POST /api/deck-builder/suggestions    — cards similar Top 8 decks play
+  POST /api/deck-builder/<id>/profile   — show/hide a saved deck on the owner's profile
+  GET  /api/deck-builder/player/<id>/decks — a profile's Decks tab
 """
 
 import json
@@ -17,7 +25,8 @@ from flask import Blueprint, jsonify, request, session
 
 from repositories.deck_builder_repo import DeckBuilderRepository
 from services.curiosa import CuriosaService
-from utils.auth import require_auth
+from utils.auth import is_admin, require_auth
+from services.pilots import is_pilot_active
 from utils.formatting import normalize_card_name
 from repositories.card_catalog import CardCatalogRepository
 from utils.card_images import resolve_card_image
@@ -180,7 +189,11 @@ def all_cards():
     if _all_cards_enriched is None:
         names = _get_all_card_names()
         _all_cards_enriched = [_enrich_card({"name": n, "quantity": 1}) for n in names]
-    return jsonify(_all_cards_enriched)
+    resp = jsonify(_all_cards_enriched)
+    # Same for everyone and only changes when the card list syncs: let the
+    # browser keep it for an hour so the Deck Builder opens instantly
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    return resp
 
 
 @deck_builder_bp.route("/fetch", methods=["POST"])
@@ -316,3 +329,105 @@ def delete_saved_deck(deck_id):
     if not deleted:
         return jsonify({"error": "Deck not found"}), 404
     return jsonify({"message": "Deck deleted"})
+
+
+# ---------------------------------------------------------------------------
+# deck_builder pilot: new builder, share links
+# ---------------------------------------------------------------------------
+
+PILOT_NAME = "deck_builder"
+
+
+def _pilot_on() -> bool:
+    """Admins always get the new builder so they can try it before launch."""
+    return is_admin() or is_pilot_active(PILOT_NAME)
+
+
+@deck_builder_bp.route("/pilot", methods=["GET"])
+def builder_pilot():
+    """Whether this visitor gets the new Deck Builder (else the old Visualizer)."""
+    return jsonify({"enabled": _pilot_on()})
+
+
+@deck_builder_bp.route("/<int:deck_id>/share", methods=["POST"])
+@require_auth
+def share_deck(deck_id):
+    """Turn a saved deck's share link on ({"enabled": true}) or off."""
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    user_id = str(session["user_id"])
+    data = request.get_json(silent=True) or {}
+    result = _repo.set_share_token(deck_id, user_id, bool(data.get("enabled", True)))
+    if result is False:
+        return jsonify({"error": "Deck not found"}), 404
+    return jsonify({"share_token": result})
+
+
+@deck_builder_bp.route("/shared/<token>", methods=["GET"])
+def get_shared_deck(token):
+    """Open a deck someone shared. Only decks whose owner turned sharing on."""
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    deck = _repo.get_shared_deck(token[:64])
+    if not deck:
+        return jsonify({"error": "This share link is not valid any more."}), 404
+    return jsonify(deck)
+
+
+@deck_builder_bp.route("/suggestions", methods=["POST"])
+def deck_suggestions():
+    """Cards that similar public Top 8 decks play, for the deck being built.
+
+    Body: {"avatar": "Sparkmage", "cards": ["Blaze", ...], "limit": 24}
+    """
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    from services import deck_suggestions as suggestions_service
+
+    data = request.get_json(silent=True) or {}
+    avatar = data.get("avatar")
+    avatar = avatar.strip()[:80] if isinstance(avatar, str) else None
+    cards = [c[:120] for c in (data.get("cards") or []) if isinstance(c, str)][:200]
+    limit = data.get("limit", suggestions_service.DEFAULT_LIMIT)
+    if not isinstance(limit, int):
+        limit = suggestions_service.DEFAULT_LIMIT
+    result = suggestions_service.suggest(avatar, cards, limit=limit)
+    for row in result["suggestions"]:
+        row["image"] = _resolve_card_image(row["name"])
+    return jsonify(result)
+
+
+
+def _bare_id(value) -> str:
+    return str(value or "").removeprefix("google_")
+
+
+@deck_builder_bp.route("/<int:deck_id>/profile", methods=["POST"])
+@require_auth
+def show_deck_on_profile(deck_id):
+    """Show ({"enabled": true}) or hide a saved deck on the owner's profile."""
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    data = request.get_json(silent=True) or {}
+    result = _repo.set_show_on_profile(deck_id, str(session["user_id"]), bool(data.get("enabled", True)))
+    if result is False:
+        return jsonify({"error": "Deck not found"}), 404
+    return jsonify(result)
+
+
+@deck_builder_bp.route("/player/<player_id>/decks", methods=["GET"])
+def player_builder_decks(player_id):
+    """A player's Deck Builder decks for their profile's Decks tab.
+
+    The owner sees every deck they saved; visitors only the ones the owner
+    chose to show on their profile. These are decks people build here by
+    hand, never ranked match decks.
+    """
+    if not _pilot_on():
+        return jsonify({"error": "Not available"}), 404
+    bare = _bare_id(player_id)[:64]
+    if not bare:
+        return jsonify({"decks": [], "is_owner": False})
+    is_owner = bool(session.get("user_id")) and _bare_id(session.get("user_id")) == bare
+    decks = _repo.list_profile_decks([bare, f"google_{bare}"], include_hidden=is_owner)
+    return jsonify({"decks": decks, "is_owner": is_owner})

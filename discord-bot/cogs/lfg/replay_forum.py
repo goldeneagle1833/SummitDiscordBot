@@ -36,7 +36,7 @@ from repositories import replay_posts_repo as repo
 logger = logging.getLogger("discord_bot")
 
 REPLAY_PREFIX = "rpf:"
-DEFAULT_REPLAY_FORUM_CHANNEL_ID = 1578101008305885207
+DEFAULT_REPLAY_FORUM_CHANNEL_ID = 1578129194263519304
 
 MAX_FORUM_TAGS = 20  # Discord's limit per forum channel
 MAX_POST_TAGS = 5  # Discord's limit per post

@@ -7,16 +7,22 @@ are ever suggested -- never ranked decks (DeckRecRepository.load_seed_decks()
 leaves match-record decks out).
 
 How it works:
-  1. Each deck gets a short written playstyle profile built from its card list
-     and the card catalog (curve, minion share, keywords such as Airborne,
-     removal, card draw, key cards). Built once per index refresh.
-  2. With an OpenAI key, each profile is turned into an embedding (a list of
-     numbers) once and cached on disk by its text, so only new decks cost
-     anything. A search embeds the typed question (about 20 tokens, a tiny
-     fraction of a cent) and ranks decks by cosine similarity.
-  3. Without a key, or if the embedding call fails, a keyword match over the
-     same profiles answers instead, so the finder never goes dark.
-  4. Named Avatars, elements and cards in the question boost matching decks.
+  1. Each deck gets a playstyle profile built from its card list and the card
+     catalog (curve, minion share, keywords such as Airborne, burn, removal,
+     card draw, key cards). Built in memory once an hour; no AI involved.
+  2. A search sends only the typed question (a few dozen tokens) to Claude,
+     using the same Anthropic key as the bot, and gets back a small, strictly
+     typed request: Avatars, elements, styles and keywords from fixed lists,
+     plus card names. The deck list is never sent, so each search costs a
+     tiny, fixed number of tokens, and repeat questions are cached.
+  3. Vector search on top: each deck profile is turned into an embedding (a
+     list of numbers) once and cached on disk, so only new decks cost
+     anything; the question is embedded per search and decks closest in
+     meaning score higher. Uses Voyage AI (VOYAGE_API_KEY, Anthropic's
+     recommended embeddings partner) or else OpenAI (OPENAI_API_KEY).
+  4. Decks are scored on the filters plus vector closeness. Any part that
+     is missing or down is skipped; with nothing configured, plain keyword
+     matching answers, so the finder never goes dark.
 
 Memory stays small: ~800 decks x 512 float32s is under 2 MB.
 """
@@ -41,9 +47,10 @@ import webapp_config
 
 logger = logging.getLogger(__name__)
 
-EMBED_MODEL = "text-embedding-3-small"
+# Model that reads the question. Override with DECK_FINDER_MODEL in the .env.
+DEFAULT_MODEL = "claude-opus-5-5"
+CLAUDE_TIMEOUT = 8.0
 EMBED_DIMS = 512
-EMBED_URL = "https://api.openai.com/v1/embeddings"
 EMBED_TIMEOUT = 8
 INDEX_TTL_SECONDS = 60 * 60  # rebuild hourly (new events, new staff picks)
 
@@ -412,40 +419,177 @@ def load_featured_decks() -> list:
 
 
 # --------------------------------------------------------------------------- #
-# Embeddings                                                                   #
+# Reading the question with Claude                                             #
 # --------------------------------------------------------------------------- #
 
+STYLE_NAMES = tuple(STYLE_WORDS)
+KEYWORD_NAMES = tuple(KEYWORDS)
+
+# Strict schema: Claude can only answer with these fields and these values,
+# so the reply is small and always safe to use.
+QUERY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "avatars": {"type": "array", "items": {"type": "string"}},
+        "elements": {"type": "array", "items": {"type": "string", "enum": list(ELEMENTS)}},
+        "avoid_elements": {"type": "array", "items": {"type": "string", "enum": list(ELEMENTS)}},
+        "styles": {"type": "array", "items": {"type": "string", "enum": list(STYLE_NAMES)}},
+        "keywords": {"type": "array", "items": {"type": "string", "enum": list(KEYWORD_NAMES)}},
+        "cards": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["avatars", "elements", "avoid_elements", "styles", "keywords", "cards"],
+    "additionalProperties": False,
+}
+
+SYSTEM_PROMPT = (
+    "You turn a player's description of the Sorcery: Contested Realm deck they want "
+    "into search filters. Fill only what the description asks for and leave the rest "
+    "empty. avatars: Avatar names they mention. cards: card names they mention, "
+    "spelled as printed. elements: elements they want; avoid_elements: ones they "
+    "don't. styles: aggro = fast, cheap, early pressure; midrange = balanced; "
+    "control = slow, answers, wins late; big = expensive late-game threats; "
+    "swarm = many minions; spells = mostly magic; burn = direct damage; "
+    "removal = kills minions; draw = card advantage. keywords: minion abilities "
+    "they ask for (flyers = Airborne, haste = Charge, sneaky = Stealth)."
+)
+
+_FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1")
+
+
 def _api_key() -> str:
-    return getattr(webapp_config, "OPENAI_API_KEY", "") or ""
+    return getattr(webapp_config, "ANTHROPIC_API_KEY", "") or ""
 
 
-def _embed(texts: list[str]) -> np.ndarray | None:
-    """Embed texts with OpenAI; None on any failure (caller falls back)."""
-    key = _api_key()
-    if not key or not texts:
+def _model() -> str:
+    return getattr(webapp_config, "DECK_FINDER_MODEL", "") or DEFAULT_MODEL
+
+
+_client = None
+_client_lock = threading.Lock()
+
+
+def _get_client():
+    global _client
+    if _client is None:
+        with _client_lock:
+            if _client is None:
+                import anthropic
+                _client = anthropic.Anthropic(
+                    api_key=_api_key(), timeout=CLAUDE_TIMEOUT, max_retries=1,
+                )
+    return _client
+
+
+def _empty_spec() -> dict:
+    return {k: [] for k in QUERY_SCHEMA["required"]}
+
+
+def parse_query(query: str) -> dict | None:
+    """Ask Claude to turn the question into the strict search spec; None on failure."""
+    if not _api_key():
         return None
     try:
-        resp = requests.post(
-            EMBED_URL,
-            headers={"Authorization": f"Bearer {key}"},
-            json={"model": EMBED_MODEL, "input": texts, "dimensions": EMBED_DIMS},
-            timeout=EMBED_TIMEOUT,
-        )
+        import anthropic
+    except ImportError:
+        logger.warning("deck finder: anthropic package not installed")
+        return None
+    model = _model()
+    kwargs = dict(
+        model=model,
+        max_tokens=1024,
+        system=SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": query}],
+        output_config={
+            "effort": "low",
+            "format": {"type": "json_schema", "schema": QUERY_SCHEMA},
+        },
+    )
+    try:
+        client = _get_client()
+        if model in _FALLBACK_MODELS:
+            # Policy declines on harmless questions retry on a fallback model.
+            resp = client.beta.messages.create(
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs,
+            )
+        else:
+            resp = client.messages.create(**kwargs)
+    except anthropic.APIConnectionError as e:
+        logger.warning("deck finder: Claude unreachable: %s", e)
+        return None
+    except anthropic.APIStatusError as e:
+        logger.warning("deck finder: Claude returned %s: %s", e.status_code, e.message)
+        return None
+    if resp.stop_reason != "end_turn":
+        logger.info("deck finder: Claude stopped with %s", resp.stop_reason)
+        return None
+    text = next((b.text for b in resp.content if b.type == "text"), "")
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    spec = _empty_spec()
+    for k in spec:
+        v = data.get(k) if isinstance(data, dict) else None
+        if isinstance(v, list):
+            spec[k] = [str(x).strip() for x in v if str(x).strip()][:8]
+    usage = getattr(resp, "usage", None)
+    if usage is not None:
+        logger.info("deck finder: %s in=%s out=%s", model,
+                    getattr(usage, "input_tokens", "?"), getattr(usage, "output_tokens", "?"))
+    return spec
+
+
+# --------------------------------------------------------------------------- #
+# Vector search (embeddings)                                                   #
+# --------------------------------------------------------------------------- #
+
+def _embed_provider() -> tuple[str, str, str] | None:
+    """(provider, model, key) for embeddings, or None when none is configured."""
+    voyage = getattr(webapp_config, "VOYAGE_API_KEY", "") or ""
+    if voyage:
+        return "voyage", "voyage-4-lite", voyage
+    openai = getattr(webapp_config, "OPENAI_API_KEY", "") or ""
+    if openai:
+        return "openai", "text-embedding-3-small", openai
+    return None
+
+
+def _embed(texts: list[str], kind: str = "document") -> np.ndarray | None:
+    """Unit-length embeddings for texts; None on any failure (caller skips vectors).
+
+    kind is "document" for deck profiles and "query" for a question.
+    """
+    prov = _embed_provider()
+    if not prov or not texts:
+        return None
+    provider, model, key = prov
+    if provider == "voyage":
+        url = "https://api.voyageai.com/v1/embeddings"
+        body = {"model": model, "input": texts, "input_type": kind, "output_dimension": EMBED_DIMS}
+    else:
+        url = "https://api.openai.com/v1/embeddings"
+        body = {"model": model, "input": texts, "dimensions": EMBED_DIMS}
+    try:
+        resp = requests.post(url, headers={"Authorization": f"Bearer {key}"}, json=body,
+                             timeout=EMBED_TIMEOUT)
         if resp.status_code != 200:
-            logger.warning("deck finder: embedding call returned %s", resp.status_code)
+            logger.warning("deck finder: %s embeddings returned %s", provider, resp.status_code)
             return None
-        data = sorted(resp.json()["data"], key=lambda d: d["index"])
+        data = sorted(resp.json()["data"], key=lambda d: d.get("index", 0))
         arr = np.asarray([d["embedding"] for d in data], dtype=np.float32)
+        if arr.shape != (len(texts), EMBED_DIMS):
+            logger.warning("deck finder: unexpected embedding shape %s", arr.shape)
+            return None
         norms = np.linalg.norm(arr, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
         return arr / norms
-    except (requests.RequestException, KeyError, ValueError) as e:
+    except (requests.RequestException, KeyError, ValueError, TypeError) as e:
         logger.warning("deck finder: embedding call failed: %s", e)
         return None
 
 
 class _EmbeddingCache:
-    """Profile embeddings on disk, keyed by a hash of the profile text."""
+    """Deck profile embeddings on disk, keyed by provider, model and profile text."""
 
     def __init__(self, path: Path = EMBED_CACHE_PATH):
         self._path = path
@@ -459,8 +603,8 @@ class _EmbeddingCache:
         return conn
 
     @staticmethod
-    def key(text: str) -> str:
-        return hashlib.sha1(f"{EMBED_MODEL}:{EMBED_DIMS}:{text}".encode()).hexdigest()
+    def key(model: str, text: str) -> str:
+        return hashlib.sha1(f"{model}:{EMBED_DIMS}:{text}".encode()).hexdigest()
 
     def get_many(self, keys: list[str]) -> dict[str, np.ndarray]:
         out: dict[str, np.ndarray] = {}
@@ -480,7 +624,7 @@ class _EmbeddingCache:
             logger.warning("deck finder: embedding cache read failed: %s", e)
         return out
 
-    def put_many(self, items: dict[str, np.ndarray]) -> None:
+    def put_many(self, model: str, items: dict[str, np.ndarray]) -> None:
         if not items:
             return
         try:
@@ -488,7 +632,7 @@ class _EmbeddingCache:
             try:
                 conn.executemany(
                     "INSERT OR REPLACE INTO embeddings (key, model, vec) VALUES (?, ?, ?)",
-                    [(k, EMBED_MODEL, v.astype(np.float32).tobytes()) for k, v in items.items()],
+                    [(k, model, v.astype(np.float32).tobytes()) for k, v in items.items()],
                 )
                 conn.commit()
             finally:
@@ -502,19 +646,23 @@ class _EmbeddingCache:
 # --------------------------------------------------------------------------- #
 
 class DeckFinder:
-    def __init__(self, loader=None, facts_loader=None, cache: _EmbeddingCache | None = None):
+    def __init__(self, loader=None, facts_loader=None, parser=None, cache=None, history=None):
         self._loader = loader
         self._facts_loader = facts_loader or _load_card_facts
+        self._parser = parser or parse_query
         self._cache = cache or _EmbeddingCache()
+        # Saved Claude readings (services.search_history); None = memory only.
+        self._history = history
+        self._matrix: np.ndarray | None = None  # rows align with _profiles
+        self._vec_cache: OrderedDict[str, np.ndarray] = OrderedDict()
         self._lock = threading.Lock()
         self._built_at = 0.0
         self._profiles: list[DeckProfile] = []
-        self._matrix: np.ndarray | None = None  # rows align with _profiles
         self._avatars: dict[str, str] = {}
         self._card_names: dict[str, str] = {}
-        self._query_cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._spec_cache: OrderedDict[str, dict] = OrderedDict()
         self._event_names: dict[str, str] = {}
-        self._query_lock = threading.Lock()
+        self._spec_lock = threading.Lock()
 
     def event_name(self, folder: str) -> str:
         """Display name for an event folder (folder name if unknown)."""
@@ -548,37 +696,13 @@ class DeckFinder:
                 continue
             if p:
                 profiles.append(p)
-
-        matrix = None
-        if _api_key() and profiles:
-            keys = [self._cache.key(p.text) for p in profiles]
-            have = self._cache.get_many(keys)
-            missing = [i for i, k in enumerate(keys) if k not in have]
-            fresh: dict[str, np.ndarray] = {}
-            for i in range(0, len(missing), 100):
-                batch = missing[i:i + 100]
-                vecs = _embed([profiles[j].text for j in batch])
-                if vecs is None:
-                    break
-                for j, v in zip(batch, vecs):
-                    fresh[keys[j]] = v
-            self._cache.put_many(fresh)
-            have.update(fresh)
-            if all(k in have for k in keys):
-                matrix = np.vstack([have[k] for k in keys]).astype(np.float32)
-            elif have:
-                # Keep only decks with vectors in the vector path; the rest
-                # still answer through keywords on the next rebuild.
-                logger.warning("deck finder: %d decks without embeddings", len(keys) - len(have))
-
         self._profiles = profiles
-        self._matrix = matrix
+        self._matrix = self._embed_profiles(profiles)
         self._avatars = {p.avatar.casefold(): p.avatar for p in profiles if p.avatar}
-        names: dict[str, str] = {}
-        for f in facts.values():
-            if f.card_type not in ("Avatar",) and len(f.name) >= 4:
-                names[f.name.casefold()] = f.name
-        self._card_names = names
+        self._card_names = {
+            f.name.casefold(): f.name for f in facts.values()
+            if f.card_type != "Avatar" and len(f.name) >= 4
+        }
         try:
             from repositories.events import EventRepository
             self._event_names = {e["folder"]: e.get("name") or e["folder"]
@@ -587,32 +711,103 @@ class DeckFinder:
             logger.debug("deck finder: event names unavailable", exc_info=True)
         self._built_at = time.time()
         logger.info("deck finder: %d decks indexed (%s) in %.1fs", len(profiles),
-                    "vectors" if matrix is not None else "keywords", time.time() - started)
+                    "with vectors" if self._matrix is not None else "no vectors", time.time() - started)
 
-    # -- query understanding ------------------------------------------------ #
-
-    def _mentions(self, query: str) -> tuple[set[str], set[str], set[str]]:
-        q = query.casefold()
-        words = set(_words(q))
-        avatars = {a for a in self._avatars if re.search(rf"\b{re.escape(a)}\b", q)}
-        elements = {e for e in ELEMENTS if e.casefold() in words}
-        cards = {c for c in self._card_names if len(c) >= 5 and c in q}
-        return avatars, elements, cards
+    def _embed_profiles(self, profiles: list[DeckProfile]) -> np.ndarray | None:
+        """Embedding per deck profile, from the disk cache where possible."""
+        prov = _embed_provider()
+        if not prov or not profiles:
+            return None
+        model = f"{prov[0]}:{prov[1]}"
+        keys = [self._cache.key(model, p.text) for p in profiles]
+        have = self._cache.get_many(keys)
+        missing = [i for i, k in enumerate(keys) if k not in have]
+        fresh: dict[str, np.ndarray] = {}
+        for i in range(0, len(missing), 100):
+            batch = missing[i:i + 100]
+            vecs = _embed([profiles[j].text for j in batch], "document")
+            if vecs is None:
+                break
+            for j, v in zip(batch, vecs):
+                fresh[keys[j]] = v
+        self._cache.put_many(model, fresh)
+        have.update(fresh)
+        if not all(k in have and have[k].shape == (EMBED_DIMS,) for k in keys):
+            logger.warning("deck finder: %d decks without vectors; vectors off until next rebuild",
+                           sum(1 for k in keys if k not in have))
+            return None
+        return np.vstack([have[k] for k in keys]).astype(np.float32)
 
     def _query_vector(self, query: str) -> np.ndarray | None:
         key = query.casefold().strip()
-        with self._query_lock:
-            if key in self._query_cache:
-                self._query_cache.move_to_end(key)
-                return self._query_cache[key]
-        vecs = _embed([f"A Sorcery: Contested Realm deck that plays like: {query}"])
-        if vecs is None:
-            return None
-        with self._query_lock:
-            self._query_cache[key] = vecs[0]
-            while len(self._query_cache) > 300:
-                self._query_cache.popitem(last=False)
+        with self._spec_lock:
+            if key in self._vec_cache:
+                self._vec_cache.move_to_end(key)
+                return self._vec_cache[key]
+        prov = _embed_provider()
+        disk_key = self._cache.key(f"{prov[0]}:{prov[1]}", f"query:{key}") if prov else None
+        if disk_key:
+            saved = self._cache.get_many([disk_key]).get(disk_key)
+            if saved is not None and saved.shape == (EMBED_DIMS,):
+                vecs = [saved]
+            else:
+                vecs = _embed([query], "query")
+                if vecs is None:
+                    return None
+                self._cache.put_many(f"{prov[0]}:{prov[1]}", {disk_key: vecs[0]})
+        else:
+            vecs = _embed([query], "query")
+            if vecs is None:
+                return None
+        with self._spec_lock:
+            self._vec_cache[key] = vecs[0]
+            while len(self._vec_cache) > 500:
+                self._vec_cache.popitem(last=False)
         return vecs[0]
+
+    # -- query understanding ------------------------------------------------ #
+
+    def _mentions(self, query: str) -> dict:
+        """Avatars, elements and cards named outright in the text (no AI)."""
+        q = query.casefold()
+        words = set(_words(q))
+        spec = _empty_spec()
+        spec["avatars"] = [self._avatars[a] for a in self._avatars if re.search(rf"\b{re.escape(a)}\b", q)]
+        spec["elements"] = [e for e in ELEMENTS if e.casefold() in words]
+        spec["cards"] = [self._card_names[c] for c in self._card_names if len(c) >= 5 and c in q]
+        return spec
+
+    def _spec(self, query: str) -> tuple[dict, str]:
+        """The search spec and how it was made ("claude" or "keywords")."""
+        key = query.casefold().strip()
+        with self._spec_lock:
+            if key in self._spec_cache:
+                self._spec_cache.move_to_end(key)
+                return self._spec_cache[key], "claude"
+        saved = self._history.get_spec(query) if self._history else None
+        spec = saved if isinstance(saved, dict) else self._parser(query)
+        if spec is None:
+            return self._mentions(query), "keywords"
+        if saved is None and self._history:
+            # Claude's own reading, saved for good so a repeat never costs a call.
+            self._history.put_spec(query, spec, _model())
+        spec = {k: list(v) if isinstance(v, list) else v for k, v in spec.items()}
+        for k, v in _empty_spec().items():
+            spec.setdefault(k, v)
+        # Keep only names we know, so a made-up Avatar or card can't skew results.
+        spec["avatars"] = [self._avatars[a.casefold()] for a in spec.get("avatars", []) if a.casefold() in self._avatars]
+        spec["cards"] = [self._card_names[c.casefold()] for c in spec.get("cards", []) if c.casefold() in self._card_names]
+        # Anything named outright still counts even if the model missed it.
+        named = self._mentions(query)
+        for k in ("avatars", "cards", "elements"):
+            for v in named[k]:
+                if v not in spec[k]:
+                    spec[k].append(v)
+        with self._spec_lock:
+            self._spec_cache[key] = spec
+            while len(self._spec_cache) > 500:
+                self._spec_cache.popitem(last=False)
+        return spec, "claude"
 
     @staticmethod
     def _keyword_scores(query: str, profiles: list[DeckProfile]) -> np.ndarray:
@@ -625,6 +820,25 @@ class DeckFinder:
             scores[i] = hit / len(q_words)
         return scores
 
+    @staticmethod
+    def _spec_score(p: DeckProfile, spec: dict) -> float:
+        s = 0.0
+        if spec["avatars"]:
+            s += 1.5 if p.avatar in spec["avatars"] else -1.5
+        have = set(p.elements)
+        if spec["elements"]:
+            want = set(spec["elements"])
+            s += 0.6 * len(want & have) - 0.4 * len(have - want) - 0.3 * len(want - have)
+        s -= 1.0 * len(set(spec["avoid_elements"]) & have)
+        for st in spec["styles"]:
+            if st in p.styles:
+                s += 1.0
+        for kw in spec["keywords"]:
+            s += min(p.keywords.get(kw, 0) / 8.0, 1.0)
+        cards = {c.casefold() for c in spec["cards"]}
+        s += 0.8 * len(cards & p.card_names)
+        return s
+
     # -- public ------------------------------------------------------------- #
 
     def search(self, query: str, limit: int = 10) -> dict:
@@ -636,44 +850,34 @@ class DeckFinder:
         if not profiles:
             return {"query": query, "mode": "none", "decks": []}
 
-        mode = "keywords"
-        scores = None
-        if self._matrix is not None:
+        spec, mode = self._spec(query)
+        scores = self._keyword_scores(query, profiles) * (0.3 if mode == "claude" else 1.0)
+        vectors = False
+        matrix = self._matrix
+        if matrix is not None and len(matrix) == len(profiles):
             qv = self._query_vector(query)
             if qv is not None:
-                scores = self._matrix @ qv
-                mode = "vector"
-        if scores is None:
-            scores = self._keyword_scores(query, profiles)
-        scores = scores.astype(np.float32).copy()
-
-        avatars, elements, cards = self._mentions(query)
+                # Cosine closeness in meaning; scaled so it weighs about as
+                # much as two matching filters.
+                scores = scores + 2.5 * (matrix @ qv)
+                vectors = True
         for i, p in enumerate(profiles):
-            bonus = 0.0
-            if avatars:
-                bonus += 0.25 if p.avatar.casefold() in avatars else -0.25
-            if elements:
-                have = set(p.elements)
-                bonus += 0.06 * len(elements & have) - 0.04 * len(have - elements)
-            if cards:
-                bonus += 0.08 * len(cards & p.card_names)
-            if p.staff_pick:
-                bonus += 0.01
-            scores[i] += bonus
+            scores[i] += self._spec_score(p, spec) + (0.05 if p.staff_pick else 0.0)
 
-        order = np.argsort(-scores)
+        order = np.argsort(-scores, kind="stable")
         results = []
         seen = set()
+        wanted_cards = {c.casefold() for c in spec["cards"]}
         for idx in order:
             p = profiles[int(idx)]
-            if mode == "keywords" and scores[idx] <= 0:
+            if scores[idx] <= 0:
                 break
             # One list per player + Avatar + event keeps the page varied.
             sig = (p.player.casefold(), p.avatar.casefold(), p.event)
             if sig in seen:
                 continue
             seen.add(sig)
-            matched_cards = sorted(self._card_names[c] for c in cards & p.card_names)
+            matched_cards = sorted(self._card_names.get(c, c) for c in wanted_cards & p.card_names)
             results.append({
                 "deck_id": p.deck_id,
                 "deck_name": p.deck_name,
@@ -693,7 +897,7 @@ class DeckFinder:
             })
             if len(results) >= limit:
                 break
-        return {"query": query, "mode": mode, "decks": results}
+        return {"query": query, "mode": mode, "vectors": vectors, "understood": spec, "decks": results}
 
 
 _finder: DeckFinder | None = None
@@ -705,5 +909,6 @@ def get_finder() -> DeckFinder:
     if _finder is None:
         with _finder_lock:
             if _finder is None:
-                _finder = DeckFinder()
+                from services.search_history import get_history
+                _finder = DeckFinder(history=get_history())
     return _finder

@@ -1,10 +1,11 @@
 import { get } from './client'
 
 /** Site-wide search: matches grouped by type (players, cards, avatars, events, decks, articles). */
-export const searchSite = (q, { types, limit } = {}) => {
+export const searchSite = (q, { types, limit, save } = {}) => {
   const params = new URLSearchParams({ q })
   if (types) params.set('types', types.join(','))
   if (limit) params.set('limit', String(limit))
+  if (save) params.set('save', '1') // a finished search, kept in Admin > Saved Searches
   return get(`/api/search?${params}`)
 }
 

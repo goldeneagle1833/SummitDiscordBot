@@ -11,6 +11,7 @@ const SECTIONS = [
       { to: '/admin/audit-log', label: 'Admin Log', blurb: 'Who changed what, and when.' },
       { to: '/admin/monitoring', label: 'Monitoring', blurb: 'Site health and traffic.' },
       { to: '/admin/views', label: 'View Counts', blurb: 'Most viewed profiles, articles, decks, events, cards and Avatars.' },
+      { to: '/admin/searches', label: 'Saved Searches', blurb: 'What people search for, and searches that found nothing.' },
       { to: '/admin/bots', label: 'Bot Traffic', blurb: 'Crawlers and scrapers, and block them from the site data.' },
       { to: '/admin/users', label: 'Users', blurb: 'Look up players and set roles.' },
     ],

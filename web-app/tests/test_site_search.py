@@ -37,10 +37,12 @@ BIG = _deck("b1", "Big Earth", "Geomancer", {"Earth"},
             [("Titan", 10), ("Giant", 10), ("Wall", 10), ("Pudge Butcher", 4)], player="Bo", staff=True)
 
 
-def _finder(monkeypatch, tmp_path, decks=(AGGRO, BIG)):
+def _finder(monkeypatch, tmp_path=None, decks=(AGGRO, BIG), parser=None):
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "", raising=False)
     monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "", raising=False)
     return DeckFinder(loader=lambda: list(decks), facts_loader=lambda: dict(FACTS),
-                      cache=deck_finder._EmbeddingCache(tmp_path / "emb.db"))
+                      parser=parser or (lambda q: None))
 
 
 def test_profile_describes_playstyle():
@@ -91,50 +93,158 @@ def test_finder_only_loads_event_decks_and_staff_picks(monkeypatch, tmp_path):
 
     import repositories.deck_rec_repo as repo_mod
     monkeypatch.setattr(repo_mod, "DeckRecRepository", FakeRepo)
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "", raising=False)
     monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "", raising=False)
-    f = DeckFinder(facts_loader=lambda: dict(FACTS),
-                   cache=deck_finder._EmbeddingCache(tmp_path / "emb.db"))
+    f = DeckFinder(facts_loader=lambda: dict(FACTS), parser=lambda q: None)
     assert f.search("fast flyers")["decks"][0]["deck_id"] == "a1"
     assert calls == ["seed"]
 
 
-def test_vector_mode_uses_cached_embeddings(monkeypatch, tmp_path):
-    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "k", raising=False)
+def test_claude_spec_drives_ranking(monkeypatch):
     calls = []
 
-    def fake_embed(texts):
-        calls.append(len(texts))
+    def parser(q):
+        calls.append(q)
+        return {"avatars": ["geomancer", "Made Up"], "elements": ["Earth"], "avoid_elements": ["Fire"],
+                "styles": ["big"], "keywords": [], "cards": ["pudge butcher", "Not A Card"]}
+
+    f = _finder(monkeypatch, parser=parser)
+    res = f.search("something heavy and earthy")
+    assert res["mode"] == "claude"
+    assert res["decks"][0]["deck_id"] == "b1"
+    assert res["understood"]["avatars"] == ["Geomancer"]       # unknown names dropped
+    assert res["understood"]["cards"] == ["Pudge Butcher"]
+    assert res["decks"][0]["matched_cards"] == ["Pudge Butcher"]
+    f.search("Something heavy and earthy ")
+    assert len(calls) == 1  # same question answered from the cache
+
+
+def _fake_embed(calls):
+    def fake(texts, kind="document"):
+        calls.append((kind, len(texts)))
         out = []
         for t in texts:
             v = np.zeros(deck_finder.EMBED_DIMS, dtype=np.float32)
-            v[0 if ("Airborne" in t or "flyers" in t) else 1] = 1.0
+            v[0 if ("Airborne" in t or "flyers" in t or "sky" in t) else 1] = 1.0
             out.append(v)
         return np.vstack(out)
+    return fake
 
-    monkeypatch.setattr(deck_finder, "_embed", fake_embed)
+
+def test_vectors_add_to_claude_filters(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "v", raising=False)
+    monkeypatch.setattr(deck_finder, "_embed", _fake_embed(calls))
+    empty = {"avatars": [], "elements": [], "avoid_elements": [], "styles": [], "keywords": [], "cards": []}
     cache = deck_finder._EmbeddingCache(tmp_path / "emb.db")
-    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS), cache=cache)
-    res = f.search("lots of flyers")
-    assert res["mode"] == "vector"
-    assert res["decks"][0]["deck_id"] == "a1"
-    assert calls == [2, 1]  # both decks embedded once, then the question
-    f.search("lots of flyers")
-    assert calls == [2, 1]  # repeat question served from the query cache
-
-    # A rebuilt index reads deck vectors from disk instead of paying again
-    f2 = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS), cache=cache)
-    f2.search("something big")
-    assert calls == [2, 1, 1]
-
-
-def test_embedding_failure_falls_back_to_keywords(monkeypatch, tmp_path):
-    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "k", raising=False)
-    monkeypatch.setattr(deck_finder, "_embed", lambda texts: None)
     f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS),
-                   cache=deck_finder._EmbeddingCache(tmp_path / "emb.db"))
+                   parser=lambda q: dict(empty), cache=cache)
+    res = f.search("something that rules the sky")  # no filter words: vectors decide
+    assert res["vectors"] is True and res["mode"] == "claude"
+    assert res["decks"][0]["deck_id"] == "a1"
+    assert calls == [("document", 2), ("query", 1)]
+    f.search("something that rules the sky")
+    assert calls == [("document", 2), ("query", 1)]  # question vector cached
+    f2 = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS),
+                    parser=lambda q: dict(empty), cache=cache)
+    f2.search("ground pounders")
+    assert calls[-1] == ("query", 1) and ("document", 2) not in calls[2:]  # decks read from disk
+
+
+def test_vector_failure_is_skipped(monkeypatch, tmp_path):
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "v", raising=False)
+    monkeypatch.setattr(deck_finder, "_embed", lambda texts, kind="document": None)
+    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS),
+                   parser=lambda q: None, cache=deck_finder._EmbeddingCache(tmp_path / "e.db"))
+    res = f.search("aggressive flyers")
+    assert res["vectors"] is False and res["decks"][0]["deck_id"] == "a1"
+
+
+def test_embed_provider_prefers_voyage(monkeypatch):
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "v", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "o", raising=False)
+    assert deck_finder._embed_provider()[:2] == ("voyage", "voyage-4-lite")
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "", raising=False)
+    assert deck_finder._embed_provider()[0] == "openai"
+
+
+def test_voyage_request_shape(monkeypatch):
+    sent = {}
+
+    class R:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"data": [{"index": 0, "embedding": [1.0] + [0.0] * (deck_finder.EMBED_DIMS - 1)}]}
+
+    def post(url, headers, json, timeout):
+        sent.update(url=url, body=json, auth=headers["Authorization"])
+        return R()
+
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "v", raising=False)
+    monkeypatch.setattr(deck_finder.requests, "post", post)
+    v = deck_finder._embed(["fast fire"], "query")
+    assert v.shape == (1, deck_finder.EMBED_DIMS)
+    assert sent["url"] == "https://api.voyageai.com/v1/embeddings"
+    assert sent["body"]["input_type"] == "query" and sent["body"]["output_dimension"] == 512
+    assert sent["auth"] == "Bearer v"
+
+
+def test_claude_failure_falls_back_to_keywords(monkeypatch):
+    f = _finder(monkeypatch, parser=lambda q: None)
     res = f.search("aggressive flyers")
     assert res["mode"] == "keywords"
     assert res["decks"][0]["deck_id"] == "a1"
+
+
+def test_parse_query_without_key_is_none(monkeypatch):
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "", raising=False)
+    assert deck_finder.parse_query("fast fire") is None
+
+
+def test_parse_query_request_shape(monkeypatch):
+    """One small strict-schema request; the deck list is never sent."""
+    sent = {}
+
+    class Resp:
+        stop_reason = "end_turn"
+        content = [SimpleNamespace(type="text", text=_json.dumps(
+            {"avatars": [], "elements": ["Fire"], "avoid_elements": [], "styles": ["aggro"],
+             "keywords": ["Airborne"], "cards": []}))]
+        usage = SimpleNamespace(input_tokens=300, output_tokens=40)
+
+    class Beta:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                sent.update(kw)
+                return Resp()
+
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "k", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "DECK_FINDER_MODEL", "", raising=False)
+    monkeypatch.setattr(deck_finder, "_client", SimpleNamespace(beta=Beta))
+    spec = deck_finder.parse_query("fast fire flyers")
+    assert spec["styles"] == ["aggro"] and spec["keywords"] == ["Airborne"]
+    assert sent["model"] == "claude-opus-5-5"
+    assert sent["output_config"]["format"]["schema"]["additionalProperties"] is False
+    assert sent["output_config"]["effort"] == "low"
+    assert sent["messages"] == [{"role": "user", "content": "fast fire flyers"}]
+    assert sent["fallbacks"] == "default"
+
+
+def test_parse_query_refusal_is_none(monkeypatch):
+    class Resp:
+        stop_reason = "refusal"
+        content = []
+
+    class Beta:
+        class messages:
+            create = staticmethod(lambda **kw: Resp())
+
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "k", raising=False)
+    monkeypatch.setattr(deck_finder, "_client", SimpleNamespace(beta=Beta))
+    assert deck_finder.parse_query("x y z") is None
 
 
 def test_match_score_order():
@@ -282,3 +392,71 @@ def test_email_usernames_never_shown():
     assert safe_player_name("Ghost42") == "Ghost42"
     deck = _deck("e1", "X", "Witch", {"Fire"}, [("Imp", 30)], player="a.b@gmail.com")
     assert build_profile(deck, FACTS).player == "Unknown player"
+
+
+# --------------------------------------------------------------------------- #
+# Saved searches                                                               #
+# --------------------------------------------------------------------------- #
+
+import services.search_history as search_history
+
+
+@pytest.fixture(autouse=True)
+def _tmp_history(monkeypatch, tmp_path):
+    """Never write the real data/search_history.db from tests."""
+    monkeypatch.setattr(search_history, "_history", search_history.SearchHistory(tmp_path / "history.db"))
+
+
+def test_claude_reading_saved_for_good(monkeypatch, tmp_path):
+    calls = []
+
+    def parser(q):
+        calls.append(q)
+        return {"avatars": ["Geomancer"], "elements": ["Earth"], "avoid_elements": [],
+                "styles": ["big"], "keywords": [], "cards": []}
+
+    hist = search_history.SearchHistory(tmp_path / "h.db")
+    _finder(monkeypatch)  # clears keys
+    f1 = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS), parser=parser, history=hist)
+    assert f1.search("big earth stuff")["decks"][0]["deck_id"] == "b1"
+    # A new process (restart / deploy) reads the saved reading, no new Claude call.
+    f2 = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS), parser=parser, history=hist)
+    res = f2.search("  Big   EARTH stuff")
+    assert calls == ["big earth stuff"]
+    assert res["mode"] == "claude" and res["understood"]["avatars"] == ["Geomancer"]
+
+
+def test_history_summary(tmp_path):
+    h = search_history.SearchHistory(tmp_path / "h.db")
+    for q, n in [("Pathfinder", 3), ("pathfinder ", 5), ("zzz", 0), ("aggro fire", 4)]:
+        h.record("site", q, n)
+    h.record("decks", "aggro fire", 0, "claude")
+    h.record("site", "x", 1)          # too short, skipped
+    h.record("bogus", "pathfinder", 1)  # unknown kind, skipped
+    s = h.summary(days=30)
+    assert s["total"] == 5
+    assert (s["top"][0]["norm"], s["top"][0]["times"], s["top"][0]["avg_results"]) == ("pathfinder", 2, 4.0)
+    assert {(r["kind"], r["norm"]) for r in s["no_results"]} == {("site", "zzz"), ("decks", "aggro fire")}
+    assert h.summary(days=30, kind="decks")["total"] == 1
+    assert set(s["recent"][0]) == {"kind", "query", "results", "mode", "at"}  # no visitor details
+
+
+def test_endpoints_save_searches(client, monkeypatch, tmp_path, admin_session):
+    import routes.api.site_search as route
+    finder = _finder(monkeypatch, tmp_path)
+    monkeypatch.setattr(route, "get_finder", lambda: finder)
+    monkeypatch.setattr("services.deck_finder.get_finder", lambda: finder)
+    route._hits.clear()
+    client.get("/api/search?q=flyers&types=decks")            # typing in the home box: not saved
+    client.get("/api/search?q=flyers&types=decks&save=1")     # search page: saved
+    client.get("/api/search/decks?q=aggressive%20flyers")
+    s = search_history.get_history().summary()
+    assert sorted((r["kind"], r["query"], r["results"]) for r in s["recent"]) == [
+        ("decks", "aggressive flyers", 2), ("site", "flyers", 1)]
+    body = client.get("/api/admin/searches?days=7").get_json()
+    assert body["total"] == 2
+    route._hits.clear()
+
+
+def test_admin_searches_needs_admin(client):
+    assert client.get("/api/admin/searches").status_code in (401, 403)

@@ -47,6 +47,7 @@ from cogs.moderation_alerts import (
     PersistentNoteButton,
 )
 from cogs.rating_decay import RatingDecayCog
+from cogs.schedule_poll import SchedulePollCog
 from repositories.moderation_repo import create_moderation_tables
 from repositories.pairing_bans_repo import create_pairing_bans_table
 from repositories.shadow_bans_repo import create_shadow_bans_table
@@ -238,6 +239,7 @@ async def setup_cogs():
     await bot.add_cog(PairingBanCog(bot))  # !ban / !unban: block players from the pairing service
     await bot.add_cog(ModerationAlertsCog(bot))  # DM owner on blocks/reports with Timeout/Ban
     await bot.add_cog(RatingDecayCog(bot))  # Glicko-2 Avatar mode: -10/day after a week idle
+    await bot.add_cog(SchedulePollCog(bot))  # /schedule: one availability poll instead of a message per time
 
 
 async def main():

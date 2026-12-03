@@ -278,10 +278,12 @@ def og_deck_rec_list():
 
 @og_preview_bp.route("/deck-rec/<deck_id>")
 def og_deck_detail(deck_id: str):
-    """OG preview for a specific deck recommendation page."""
-    if not _is_bot():
-        return _serve_spa()
+    """OG preview for a specific deck recommendation page.
 
+    Browsers get the SPA with the deck's tags in its <head> too, so link
+    unfurlers that fetch like a browser (Reddit's composer, iMessage, many
+    chat apps) show the deck instead of the site's generic card.
+    """
     try:
         seed = _get_deck_summaries().get(deck_id)
 
@@ -312,12 +314,15 @@ def og_deck_detail(deck_id: str):
         description = "Sorcery: Contested Realm deck recommendation"
         image = None
 
-    return _og_html(
+    card = dict(
         title=f"{title} — Sorcerers Summit",
         description=description,
         url=f"{SITE_URL}/deck-rec/{deck_id}",
         image=image,
     )
+    if not _is_bot():
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
 
 
 def _get_avatar_stats(avatar_name: str) -> dict | None:

@@ -9,6 +9,7 @@ import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import CuriosaCopyButton from '@/components/deck/CuriosaCopyButton'
+import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import usePageTitle from '@/hooks/usePageTitle'
 import { sizedImage } from '../utils/sizedImage'
@@ -321,6 +322,14 @@ export default function DeckDetail() {
               </a>
             )}
             <CardmarketButton cards={data.seed_cards} />
+            <ShareLinkButton
+              path={`/deck-rec/${encodeURIComponent(seed.deck_id || deckId)}`}
+              hint="Share a link to this deck"
+              nativeShare
+              shareTitle={seed.deck_name || 'Sorcery deck'}
+              shareText={[seed.avatar_name, seed.player_name && `by ${seed.player_name}`].filter(Boolean).join(' ')}
+              className="text-sm bg-bg-raised text-text-primary px-4 py-2 border border-border hover:text-secondary"
+            />
           </div>
         </div>
         {seed.primer && (

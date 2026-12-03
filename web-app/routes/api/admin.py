@@ -2078,6 +2078,70 @@ def queue_settings_summary():
     return jsonify({"success": True, "players": len(ids), "settings": settings})
 
 
+# Queue names as players see them, for the Queue Voice Choices tab
+_QUEUE_LABELS = {
+    "ranked": "Ranked",
+    "testing": "Casual",
+    "points": "Omens",
+    "rumble": "Rumble",
+    "precon": "Precon",
+}
+
+
+@admin_bp.route("/admin/queue-voice-choices", methods=["GET"])
+@require_admin
+def queue_voice_choices_summary():
+    """Voice boxes ticked on each queue join over the last ``days`` (0 = all time; admin only).
+
+    The bot logs one row per join (queue_voice_joins in match_records.db). One
+    box ticked counts for that option only; both ticked counts for both.
+    """
+    days = max(0, request.args.get("days", 30, type=int))
+    since = (datetime.now() - timedelta(days=days)).isoformat() if days else ""
+    conn = sqlite3.connect(str(MATCH_RECORDS_DB_PATH))
+    try:
+        rows = conn.execute(
+            "SELECT user_id, queue_type, voice, no_voice, joined_at FROM queue_voice_joins "
+            "WHERE joined_at >= ?",
+            (since,),
+        ).fetchall()
+        first = conn.execute("SELECT MIN(joined_at) FROM queue_voice_joins").fetchone()[0]
+    except sqlite3.OperationalError:
+        rows, first = [], None  # nobody has joined since the log was added
+    finally:
+        conn.close()
+
+    def tally(subset):
+        voice = sum(1 for r in subset if r[2])
+        no_voice = sum(1 for r in subset if r[3])
+        both = sum(1 for r in subset if r[2] and r[3])
+        return {
+            "joins": len(subset),
+            "players": len({r[0] for r in subset}),
+            "voice": voice,
+            "no_voice": no_voice,
+            "voice_only": voice - both,
+            "no_voice_only": no_voice - both,
+            "both": both,
+        }
+
+    by_queue = {}
+    for r in rows:
+        by_queue.setdefault(r[1], []).append(r)
+    queues = [
+        {"queue_type": q, "label": _QUEUE_LABELS.get(q, q.capitalize()), **tally(subset)}
+        for q, subset in by_queue.items()
+    ]
+    queues.sort(key=lambda q: -q["joins"])
+    return jsonify({
+        "success": True,
+        "days": days,
+        "logging_since": _with_server_zone(first),
+        **tally(rows),
+        "queues": queues,
+    })
+
+
 def _with_server_zone(stamp):
     """Naive server-local ISO timestamp -> ISO with the server's UTC offset."""
     if not stamp:

@@ -378,7 +378,7 @@ async def start_matchmaking_api(bot):
         await _process_queue_join(
             bot, interaction, queue_type, duration, deck_url,
             run_id=run_id, origin="sorcery_online", voice=voice, voice_flexible=voice_flexible,
-            precon=precon,
+            precon=precon, record_voice_choice=not is_website_player(member),
         )
         if avatar_required and DECK_UNREADABLE_MESSAGE in interaction.followup.messages:
             raise web.HTTPBadRequest(text=DECK_UNREADABLE_MESSAGE)

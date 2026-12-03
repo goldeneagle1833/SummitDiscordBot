@@ -32,6 +32,8 @@ TTL_SECONDS = 30 * 60
 MIN_AVATAR_GAMES = 10   # same bar as the public Avatar Top Players page
 MIN_CARD_GAMES = 5
 PER_ITEM = 25           # players kept per Avatar / card
+MIN_FINDER_AVATAR_GAMES = 3   # player finder: Avatars with at least this many games
+MIN_FINDER_CARD_GAMES = 5     # player finder: playstyle from Card Stats needs this many games
 
 
 def _bare(uid) -> str:
@@ -45,6 +47,10 @@ class PlayerAffinity:
         # {casefolded name: [entry]}; entry = {user_id, display_name, reason, weight}
         self.by_avatar: dict[str, list[dict]] = {}
         self.by_card: dict[str, list[dict]] = {}
+        # {bare id: {name, avatars: {avatar: games}, cards: {card: games},
+        #  card_games: int}} for "find a player who plays like ...". Same
+        # public-only sources as above.
+        self.players: dict[str, dict] = {}
 
     def ensure(self):
         if self._at and time.time() - self._at < TTL_SECONDS:
@@ -109,6 +115,11 @@ class PlayerAffinity:
         profiles = self._profiles()
         by_avatar: dict[str, dict[str, dict]] = defaultdict(dict)
         by_card: dict[str, dict[str, dict]] = defaultdict(dict)
+        players: dict[str, dict] = {}
+
+        def player(uid, name):
+            return players.setdefault(uid, {"user_id": uid, "display_name": name, "avatars": {},
+                                            "cards": {}, "card_games": 0, "featured_avatar": None})
 
         def add(index, key, uid, name, reason, weight):
             slot = index[key.casefold()]
@@ -128,6 +139,7 @@ class PlayerAffinity:
                     avatar = ((deck.get("avatar") or [{}])[0] or {}).get("name")
                     if avatar and avatar.casefold() not in self._hidden(row):
                         add(by_avatar, avatar, uid, name, "Featured deck", 5)
+                        player(uid, name)["featured_avatar"] = avatar
                     for card in deck.get("spellbook") or []:
                         cname = (card or {}).get("name") if isinstance(card, dict) else None
                         if cname:
@@ -144,10 +156,13 @@ class PlayerAffinity:
         public_avatar = {uid for uid, r in profiles.items() if self._sections(r).get("avatar_performance")}
         if public_avatar:
             for (uid, avatar), (games, pname) in self._avatar_games().items():
-                if uid not in public_avatar or games < MIN_AVATAR_GAMES:
+                if uid not in public_avatar or games < MIN_FINDER_AVATAR_GAMES:
                     continue
                 row = profiles[uid]
                 if avatar.casefold() in self._hidden(row):
+                    continue
+                player(uid, row.get("display_name") or pname)["avatars"][avatar] = games
+                if games < MIN_AVATAR_GAMES:
                     continue
                 add(by_avatar, avatar, uid, row.get("display_name") or pname,
                     f"{games} games as {avatar}", 10 + games)
@@ -164,6 +179,10 @@ class PlayerAffinity:
                 except Exception:
                     logger.debug("player affinity: card stats failed for %s", uid, exc_info=True)
                     continue
+                if stats["games"] >= MIN_FINDER_CARD_GAMES:
+                    pl = player(uid, row.get("display_name") or f"Player {uid}")
+                    pl["card_games"] = stats["games"]
+                    pl["cards"] = {c["name"]: c["games"] for c in stats["cards"] if c["games"] >= 2}
                 for card in stats["cards"][:40]:
                     if card["games"] < MIN_CARD_GAMES:
                         break
@@ -178,6 +197,7 @@ class PlayerAffinity:
 
         self.by_avatar = finish(by_avatar)
         self.by_card = finish(by_card)
+        self.players = players
         logger.info("player affinity: %d avatars, %d cards", len(self.by_avatar), len(self.by_card))
 
     @staticmethod

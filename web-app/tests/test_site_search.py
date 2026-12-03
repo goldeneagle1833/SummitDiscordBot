@@ -460,3 +460,73 @@ def test_endpoints_save_searches(client, monkeypatch, tmp_path, admin_session):
 
 def test_admin_searches_needs_admin(client):
     assert client.get("/api/admin/searches").status_code in (401, 403)
+
+
+# --------------------------------------------------------------------------- #
+# Find a player who plays like ...                                             #
+# --------------------------------------------------------------------------- #
+
+from services.player_finder import PlayerFinder
+
+
+class _Aff:
+    def __init__(self, players):
+        self.players = players
+
+    def ensure(self):
+        pass
+
+
+PLAYERS = {
+    "1": {"user_id": "1", "display_name": "Ann", "avatars": {"Pathfinder": 30}, "featured_avatar": None,
+          "cards": {"Imp": 20, "Bat": 15, "Spark": 12}, "card_games": 25},
+    "2": {"user_id": "2", "display_name": "Bo", "avatars": {"Geomancer": 12}, "featured_avatar": None,
+          "cards": {"Titan": 20, "Giant": 20, "Wall": 15, "Pudge Butcher": 10}, "card_games": 25},
+    "3": {"user_id": "3", "display_name": "cy@example.com", "avatars": {}, "featured_avatar": "Pathfinder",
+          "cards": {}, "card_games": 0},
+}
+
+
+def _player_finder(monkeypatch, spec):
+    facts = {**FACTS, "pathfinder": CardFacts("Pathfinder", "Avatar")}
+    monkeypatch.setattr(deck_finder.webapp_config, "ANTHROPIC_API_KEY", "", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "VOYAGE_API_KEY", "", raising=False)
+    monkeypatch.setattr(deck_finder.webapp_config, "OPENAI_API_KEY", "", raising=False)
+    base = {"avatars": [], "elements": [], "avoid_elements": [], "styles": [], "keywords": [], "cards": []}
+    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(facts),
+                   parser=lambda q: {**base, **spec} if spec is not None else None)
+    return PlayerFinder(finder=f, affinity=_Aff(PLAYERS))
+
+
+def test_player_finder_by_style(monkeypatch):
+    res = _player_finder(monkeypatch, {"styles": ["aggro"]}).search("a player who plays aggressive decks")
+    assert [p["user_id"] for p in res["players"]] == ["1"]
+    assert "Fast, low curve" in res["players"][0]["reasons"]
+
+
+def test_player_finder_by_avatar(monkeypatch):
+    res = _player_finder(monkeypatch, {"avatars": ["Pathfinder"]}).search("someone who plays Pathfinder")
+    ids = [p["user_id"] for p in res["players"]]
+    assert ids == ["1", "3"]  # games first, then featured deck only
+    assert res["players"][0]["reasons"][0] == "30 games as Pathfinder"
+    assert res["players"][1]["display_name"] == "Unknown player"  # email names never shown
+
+
+def test_player_finder_by_card_and_keywords_fallback(monkeypatch):
+    res = _player_finder(monkeypatch, {"cards": ["Pudge Butcher"]}).search("who plays pudge butcher")
+    assert [p["user_id"] for p in res["players"]] == ["2"]
+    assert "Played Pudge Butcher in 10 games" in res["players"][0]["reasons"]
+    res = _player_finder(monkeypatch, None).search("player with titan giant")  # no Claude
+    assert res["mode"] == "keywords" and res["players"][0]["user_id"] == "2"
+
+
+def test_player_finder_endpoint(client, monkeypatch):
+    import routes.api.site_search as route
+    import services.player_finder as pf
+    finder = _player_finder(monkeypatch, {"styles": ["big"]})
+    monkeypatch.setattr(pf, "get_player_finder", lambda: finder)
+    route._hits.clear()
+    body = client.get("/api/search/players?q=big%20late%20game%20players").get_json()
+    assert body["players"][0]["page"] == "/player/2"
+    assert search_history.get_history().summary()["recent"][0]["kind"] == "players"
+    route._hits.clear()

@@ -12,3 +12,7 @@ export const searchSite = (q, { types, limit, save } = {}) => {
 /** "Plays like" deck finder: public event decks and staff picks only. */
 export const findDecks = (q, limit = 12) =>
   get(`/api/search/decks?${new URLSearchParams({ q, limit: String(limit) })}`)
+
+/** "Find a player who plays like": public profile data only (Avatars, Card Stats, featured deck). */
+export const findPlayers = (q, limit = 12) =>
+  get(`/api/search/players?${new URLSearchParams({ q, limit: String(limit) })}`)

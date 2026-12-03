@@ -13,6 +13,7 @@ const KINDS = [
   { key: '', label: 'All searches' },
   { key: 'site', label: 'Site search' },
   { key: 'decks', label: 'Deck finder' },
+  { key: 'players', label: 'Player finder' },
 ]
 const TABS = [
   { key: 'top', label: 'Most searched' },
@@ -23,18 +24,20 @@ const TABS = [
 const fmt = (n) => (n ?? 0).toLocaleString('en-US')
 const when = (t) => new Date(t * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
+const KIND_CHIP = {
+  site: ['Site', 'bg-sky-500/15 text-sky-300'],
+  decks: ['Deck finder', 'bg-amber-500/15 text-amber-300'],
+  players: ['Player finder', 'bg-green-500/15 text-green-300'],
+}
+
 function KindChip({ kind }) {
-  const deck = kind === 'decks'
-  return (
-    <span className={`shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded ${deck ? 'bg-amber-500/15 text-amber-300' : 'bg-sky-500/15 text-sky-300'}`}>
-      {deck ? 'Deck finder' : 'Site'}
-    </span>
-  )
+  const [label, style] = KIND_CHIP[kind] || KIND_CHIP.site
+  return <span className={`shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded ${style}`}>{label}</span>
 }
 
 function searchLink(r) {
   const p = new URLSearchParams({ q: r.query })
-  if (r.kind === 'decks') p.set('tab', 'decks')
+  if (r.kind !== 'site') p.set('tab', r.kind)
   return `/search?${p}`
 }
 
@@ -85,7 +88,7 @@ export default function SavedSearches() {
         <Link to="/admin" className="text-sm text-text-muted hover:text-secondary">&larr; Admin</Link>
         <h1 className="text-2xl font-display text-secondary mt-1">Saved Searches</h1>
         <p className="text-sm text-text-muted mt-1">
-          What people search for on the search page and the deck finder. Only the words are saved, never who searched.
+          What people search for on the search page, the deck finder and the player finder. Only the words are saved, never who searched.
           Deck finder questions are answered from saved readings when asked again, so repeats cost nothing.
         </p>
       </div>

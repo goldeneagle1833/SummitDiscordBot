@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { searchSite } from '@/api/search'
+import { PLAYER_QUESTION } from '@/components/search/searchBits'
 import {
   GROUPS, ElementIcons, playerPicture, resultKey, resultLink, resultSubtitle, resultTitle,
 } from './searchBits'
@@ -32,7 +33,11 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
   }
   const resultCount = flat.length
   if (q.length >= MIN_CHARS) {
-    flat.push({ type: 'action', label: `Find decks that play like "${q}"`, to: `/search?tab=decks&q=${encodeURIComponent(q)}` })
+    const deckAction = { type: 'action', label: `Find decks that play like "${q}"`, to: `/search?tab=decks&q=${encodeURIComponent(q)}` }
+    const playerAction = { type: 'action', label: `Find players who play like "${q}"`, to: `/search?tab=players&q=${encodeURIComponent(q)}` }
+    // "a player who plays aggro water" puts the player finder first
+    if (PLAYER_QUESTION.test(q)) flat.push(playerAction, deckAction)
+    else flat.push(deckAction, playerAction)
     flat.push({ type: 'action', label: 'See all results', to: `/search?q=${encodeURIComponent(q)}` })
   }
 

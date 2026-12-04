@@ -8,13 +8,29 @@ const ELEMENT_COLORS = {
   Air: '#7dd3fc',
 }
 
-// Background per chance band, so weak spots jump out.
-function cellStyle(p) {
-  if (p >= 0.9) return { backgroundColor: 'rgba(22, 163, 74, 0.55)' }
-  if (p >= 0.75) return { backgroundColor: 'rgba(202, 138, 4, 0.5)' }
-  if (p >= 0.5) return { backgroundColor: 'rgba(234, 88, 12, 0.5)' }
-  return { backgroundColor: 'rgba(220, 38, 38, 0.45)' }
+// Smooth red -> orange -> yellow -> green scale. Most of the movement sits
+// between 50% and 100%, where deck building decisions happen.
+const HUE_STOPS = [
+  [0, 0], [0.5, 8], [0.7, 28], [0.8, 45], [0.9, 70], [0.95, 95], [1, 130],
+]
+
+export function oddsHue(p) {
+  const x = Math.max(0, Math.min(1, p))
+  for (let i = 1; i < HUE_STOPS.length; i++) {
+    const [p1, h1] = HUE_STOPS[i]
+    const [p0, h0] = HUE_STOPS[i - 1]
+    if (x <= p1) return h0 + ((x - p0) / (p1 - p0)) * (h1 - h0)
+  }
+  return 130
 }
+
+function cellStyle(p) {
+  const h = oddsHue(p)
+  return { backgroundColor: `hsl(${h.toFixed(0)}, 80%, ${h < 20 ? 55 : 50}%)`, color: '#0b0b0b' }
+}
+
+const LEGEND_GRADIENT = `linear-gradient(to right, ${[0, 0.5, 0.7, 0.8, 0.9, 0.95, 1]
+  .map((p, i, arr) => `${cellStyle(p).backgroundColor} ${(i / (arr.length - 1)) * 100}%`).join(', ')})`
 
 function pct(p) {
   if (p >= 0.995 && p < 1) return '>99'
@@ -60,7 +76,7 @@ function ElementGrid({ data }) {
                 return (
                   <td
                     key={turn}
-                    className={`w-8 h-6 text-center rounded text-white ${first ? 'ring-2 ring-secondary' : ''}`}
+                    className={`w-8 h-6 text-center rounded font-semibold ${first ? 'ring-2 ring-secondary' : ''}`}
                     style={cellStyle(p)}
                     title={`${pct(p)}% to have ${row.need}+ ${data.element} threshold by turn ${turn}${first ? ` (your cheapest ${row.need}-${data.element} card costs ${turn})` : ''}`}
                   >
@@ -126,10 +142,12 @@ export default function ThresholdOdds({ cards, avatarName = '' }) {
       )}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-[10px] text-text-muted">
-        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={cellStyle(0.95)} />90%+</span>
-        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={cellStyle(0.8)} />75-89%</span>
-        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={cellStyle(0.6)} />50-74%</span>
-        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={cellStyle(0.2)} />under 50%</span>
+        <span className="inline-flex flex-col">
+          <span className="w-48 h-3 rounded-sm inline-block" style={{ background: LEGEND_GRADIENT }} />
+          <span className="w-48 flex justify-between tabular-nums">
+            {['0', '50', '70', '80', '90', '95', '100%'].map((t) => <span key={t}>{t}</span>)}
+          </span>
+        </span>
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block ring-2 ring-secondary" />cheapest card at that need</span>
       </div>
       <p className="mt-1 text-[10px] text-text-muted max-w-xl leading-snug">

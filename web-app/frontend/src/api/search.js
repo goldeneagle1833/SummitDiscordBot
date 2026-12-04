@@ -10,9 +10,19 @@ export const searchSite = (q, { types, limit, save } = {}) => {
 }
 
 /** "Plays like" deck finder: public event decks and staff picks only. */
-export const findDecks = (q, limit = 12) =>
-  get(`/api/search/decks?${new URLSearchParams({ q, limit: String(limit) })}`)
+export const findDecks = (q, limit = 12, { save = true } = {}) => {
+  const params = new URLSearchParams({ q, limit: String(limit) })
+  if (!save) params.set('save', '0')
+  return get(`/api/search/decks?${params}`)
+}
 
 /** "Find a player who plays like": public profile data only (Avatars, Card Stats, featured deck). */
-export const findPlayers = (q, limit = 12) =>
-  get(`/api/search/players?${new URLSearchParams({ q, limit: String(limit) })}`)
+export const findPlayers = (q, limit = 12, { save = true } = {}) => {
+  const params = new URLSearchParams({ q, limit: String(limit) })
+  if (!save) params.set('save', '0')
+  return get(`/api/search/players?${params}`)
+}
+
+/** One saved entry for an Everything search, counting every section it showed. */
+export const logSearch = (q, results) =>
+  get(`/api/search/log?${new URLSearchParams({ q, results: String(results) })}`).catch(() => {})

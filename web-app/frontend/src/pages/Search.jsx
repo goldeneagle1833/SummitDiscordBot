@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { findDecks, findPlayers, searchSite } from '@/api/search'
+import { findDecks, findPlayers, logSearch, searchSite } from '@/api/search'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import {
@@ -49,28 +49,36 @@ function AllResults({ q }) {
   const [decks, setDecks] = useState({ loading: false, items: [] })
   const [players, setPlayers] = useState({ loading: false, items: [] })
 
+  // Name matches plus the deck finder and the player finder; one saved
+  // entry counts everything shown.
   useEffect(() => {
-    if (q.length < 2) { setState({ loading: false, groups: {} }); return }
+    if (q.length < 2) {
+      setState({ loading: false, groups: {} })
+      setDecks({ loading: false, items: [] })
+      setPlayers({ loading: false, items: [] })
+      return
+    }
     let alive = true
+    const finders = q.length >= 3
     setState((s) => ({ ...s, loading: true }))
-    searchSite(q, { limit: 10, save: true })
-      .then((d) => { if (alive) setState({ loading: false, groups: d.groups || {} }) })
-      .catch(() => { if (alive) setState({ loading: false, groups: {} }) })
-    return () => { alive = false }
-  }, [q])
-
-  // Everything also asks the deck finder and the player finder.
-  useEffect(() => {
-    if (q.length < 3) { setDecks({ loading: false, items: [] }); setPlayers({ loading: false, items: [] }); return }
-    let alive = true
-    setDecks({ loading: true, items: [] })
-    setPlayers({ loading: true, items: [] })
-    findDecks(q, 6)
-      .then((d) => { if (alive) setDecks({ loading: false, items: d.decks || [] }) })
-      .catch(() => { if (alive) setDecks({ loading: false, items: [] }) })
-    findPlayers(q, 6)
-      .then((d) => { if (alive) setPlayers({ loading: false, items: d.players || [] }) })
-      .catch(() => { if (alive) setPlayers({ loading: false, items: [] }) })
+    setDecks({ loading: finders, items: [] })
+    setPlayers({ loading: finders, items: [] })
+    const site = searchSite(q, { limit: 10 })
+      .then((d) => { const groups = d.groups || {}; if (alive) setState({ loading: false, groups }); return groups })
+      .catch(() => { if (alive) setState({ loading: false, groups: {} }); return {} })
+    const deckReq = finders
+      ? findDecks(q, 6, { save: false }).then((d) => d.decks || []).catch(() => [])
+      : Promise.resolve([])
+    const playerReq = finders
+      ? findPlayers(q, 6, { save: false }).then((d) => d.players || []).catch(() => [])
+      : Promise.resolve([])
+    deckReq.then((items) => { if (alive) setDecks({ loading: false, items }) })
+    playerReq.then((items) => { if (alive) setPlayers({ loading: false, items }) })
+    Promise.all([site, deckReq, playerReq]).then(([groups, d, p]) => {
+      if (!alive) return
+      const named = Object.values(groups).reduce((n, g) => n + (g?.length || 0), 0)
+      logSearch(q, named + d.length + p.length)
+    })
     return () => { alive = false }
   }, [q])
 
@@ -323,7 +331,7 @@ function PlayerFinder({ q, onSearch }) {
     let alive = true
     setState((s) => ({ ...s, loading: true, error: '' }))
     findPlayers(q, 12)
-      .then((d) => { if (alive) setState({ loading: false, players: d.players || [], error: '', understood: d.mode === 'claude' ? d.understood : null }) })
+      .then((d) => { if (alive) setState({ loading: false, players: d.players || [], error: '', hint: d.hint, understood: d.mode === 'claude' ? d.understood : null }) })
       .catch((err) => {
         if (!alive) return
         const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
@@ -376,7 +384,7 @@ function PlayerFinder({ q, onSearch }) {
       {!state.loading && <Understood spec={state.understood} />}
       {state.error && <p className="text-sm text-accent-red">{state.error}</p>}
       {!state.loading && !state.error && q.length >= 3 && state.players.length === 0 && (
-        <p className="text-sm text-text-muted">No players matched. Try different words.</p>
+        <p className="text-sm text-text-muted">{state.hint || 'No players matched. Try different words.'}</p>
       )}
       {!state.loading && state.players.length > 0 && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

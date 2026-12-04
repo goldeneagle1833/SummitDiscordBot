@@ -419,7 +419,7 @@ function CardFinder({ q, onSearch }) {
         </div>
       </form>
       <p className="text-xs text-text-muted">
-        Cards are matched on what they do (cost, attack, abilities and rules text). Ties go to cards seen in more public tournament decks.
+        Cards are matched on what they do (cost, attack, abilities and rules text), and the ones played in the most public tournament decks come first.
       </p>
       {state.loading && <div className="py-10 flex justify-center"><Spinner /></div>}
       {!state.loading && <Understood spec={state.understood} />}

@@ -30,7 +30,18 @@ def test_relays_to_the_bot_and_returns_the_post(client):
     assert body["tags"] == ["Ranked", "Sparkmage"]
     method, path, payload = relay.call_args.args[:3]
     assert (method, path) == ("POST", "/replay-forum-post")
-    assert payload == {"match_id": 42, "pairing_id": None, "requester_id": P1, "source": "sorcery-online"}
+    assert payload == {"match_id": 42, "pairing_id": None, "requester_id": P1, "source": "sorcery-online",
+                       "comment": None}
+
+
+def test_passes_the_comment_along(client):
+    with patch("routes.api.matchmaking.relay_to_bot",
+               return_value=({"status": "posted", "match_id": 42, "thread_url": "u"}, 200)) as relay:
+        r = client.post(URL, json={"match_id": 42, "player_id": P1, "comment": "  Wild last turn  "},
+                        headers=KEY)
+    assert r.status_code == 201
+    assert relay.call_args.args[2]["comment"] == "Wild last turn"
+    assert client.post(URL, json={"match_id": 42, "player_id": P1, "comment": 5}, headers=KEY).status_code == 400
 
 
 def test_already_posted_is_200(client):

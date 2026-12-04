@@ -199,3 +199,61 @@ def test_button_stays_after_the_result():
 def test_button_custom_id():
     assert rf.replay_post_button(10, 20, 77).item.custom_id == "rpf:10:20:77"
     assert rf.replay_post_button(10, 20, None).item.custom_id == "rpf:10:20:0"
+
+
+# ── comment ("why was it cool") ──
+
+
+def test_comment_goes_in_the_post():
+    mid = _add_match()
+    match = repo.find_replay_match(match_id=mid)
+    body = rf.post_body(match, "Bob", "Came back from 3 life\n\n\nwith a huge Avalanche turn")
+    assert "**Why it's worth watching (Bob):**" in body
+    assert "> Came back from 3 life\n> \n> with a huge Avalanche turn" in body
+    assert body.index("Avalanche") < body.index("Watch the replay")
+    assert "Why it's worth watching" not in rf.post_body(match, "Bob", "   ")
+    assert len(rf.clean_comment("x" * 900)) == rf.MAX_COMMENT_LENGTH
+
+
+async def test_comment_reaches_the_forum_post():
+    _add_match()
+    forum = _forum(["Ranked"])
+    result = await rf.request_replay_post(_bot(forum), requester_id=P1, pairing_id=77, opponent_id=P2,
+                                          comment="Turn 6 was nuts")
+    assert result["status"] == "posted"
+    assert "> Turn 6 was nuts" in forum.create_thread.call_args.kwargs["content"]
+
+
+def _press(player_id=P1):
+    interaction = MagicMock()
+    interaction.user.id = player_id
+    interaction.response.send_modal = AsyncMock()
+    interaction.response.send_message = AsyncMock()
+    return interaction
+
+
+async def test_button_opens_the_comment_form():
+    _add_match()
+    interaction = _press()
+    await rf.replay_post_button(P1, P2, 77).callback(interaction)
+    modal = interaction.response.send_modal.await_args.args[0]
+    assert isinstance(modal, rf.ReplayCommentModal)
+    assert modal.comment.label == "Why was this game cool?"
+    interaction.response.send_message.assert_not_awaited()
+
+
+async def test_button_says_no_without_a_form_when_nothing_to_post():
+    _add_match(replay=None)
+    interaction = _press()
+    await rf.replay_post_button(P1, P2, 77).callback(interaction)
+    interaction.response.send_modal.assert_not_awaited()
+    assert "no Play Sorcery Online replay" in interaction.response.send_message.await_args.args[0]
+
+
+async def test_button_links_existing_post_without_a_form():
+    mid = _add_match()
+    repo.save_replay_post(mid, 999, "https://discord.com/channels/1/999", requested_by=P2)
+    interaction = _press()
+    await rf.replay_post_button(P1, P2, 77).callback(interaction)
+    interaction.response.send_modal.assert_not_awaited()
+    assert "already posted" in interaction.response.send_message.await_args.args[0]

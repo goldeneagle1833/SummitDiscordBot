@@ -79,10 +79,10 @@ KEYWORDS = {
 
 # Playstyle tags written into profiles and the words that map to each one.
 STYLE_WORDS = {
-    "aggro": ("aggro", "aggressive", "fast", "rush", "beatdown", "tempo", "pressure",
+    "aggro": ("aggro", "agro", "aggresive", "agressive", "aggressive", "fast", "rush", "beatdown", "tempo", "pressure",
               "cheap", "low", "curve", "quick", "speed", "face"),
     "midrange": ("midrange", "mid", "balanced", "value", "fair"),
-    "control": ("control", "slow", "controlling", "removal", "grindy", "grind",
+    "control": ("control", "controll", "slow", "controlling", "removal", "grindy", "grind",
                 "late", "reactive", "answers", "durdle"),
     "big": ("big", "ramp", "huge", "fatties", "large", "expensive", "dragons", "giants",
             "heavy", "top-end"),
@@ -204,6 +204,9 @@ class DeckProfile:
     highlights: list[str] = field(default_factory=list)
     tokens: frozenset = field(default_factory=frozenset)
     owner_id: str | None = None  # set for a player's featured deck
+    # Shares of the spellbook (0-1) plus avg_cost, for ranking how strongly a
+    # deck or player leans into a style rather than a yes/no label.
+    features: dict = field(default_factory=dict)
 
     @property
     def page(self) -> str:
@@ -365,6 +368,14 @@ def build_profile(deck, facts: dict[str, CardFacts]) -> DeckProfile | None:
         highlights=highlights,
         tokens=frozenset(tokens),
         owner_id=getattr(deck, "owner_id", None),
+        features={
+            "avg_cost": avg_cost if avg_cost is not None else 3.3,
+            "cheap": cheap_qty / spell_qty, "big": big_qty / spell_qty,
+            "minion": minion_share, "magic": magic_qty / spell_qty,
+            "artifact": artifact_qty / spell_qty, "aura": aura_qty / spell_qty,
+            "removal": removal / spell_qty, "burn": burn / spell_qty,
+            "draw": draw / spell_qty, "undead": undead / spell_qty,
+        }
     )
 
 

@@ -94,6 +94,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.site_search.site_search",  # site-wide search (public data only)
     "api.site_search.deck_finder",  # plays-like deck finder (public event decks + staff picks)
     "api.site_search.player_finder",  # find a player from public profile data
+    "api.site_search.search_log",  # Everything tab saved-search entry (words only)
     "api.players.deck_snapshot",
     "api.players.get_deck_stats",
     "api.players.set_display_name",

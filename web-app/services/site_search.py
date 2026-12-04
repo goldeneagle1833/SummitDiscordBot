@@ -120,14 +120,67 @@ class _NameCache:
 _names = _NameCache()
 
 
-def _ranked(items, key_fields, query, limit):
-    scored = []
+# Words that only frame a question ("I want to find agro cards", "I went to
+# search for Pathfinder players"); dropped before matching names.
+FILLER = frozenset(
+    "a an and any are best can card cards deck decks event events find for from get "
+    "good i i'm im in is like list looking me my of on or play player players playing "
+    "plays please search searching see show some someone that the to top want wanted "
+    "wants went what where which who with you".split()
+)
+
+
+def core_words(query: str) -> str:
+    """The query without framing words; the whole query if nothing is left."""
+    words = [w for w in re.findall(r"[a-z0-9'\-]+", _norm(query)) if w not in FILLER]
+    return " ".join(words) or _norm(query)
+
+
+def _contained(items, name_fn, query):
+    """Items whose name appears as whole words inside a longer query."""
+    q = f" {' '.join(re.findall(r'[a-z0-9]+', _norm(query)))} "
+    out = []
     for item in items:
-        s = match_score(query, *key_fields(item))
-        if s > 0:
-            scored.append((s, item))
-    scored.sort(key=lambda x: -x[0])
-    return [item for _, item in scored[:limit]]
+        name = " ".join(re.findall(r"[a-z0-9]+", _norm(name_fn(item))))
+        if len(name) >= 4 and f" {name} " in q and name != q.strip():
+            out.append(item)
+    out.sort(key=lambda it: -len(name_fn(it)))  # longest (most specific) first
+    return out
+
+
+def _ranked(items, key_fields, query, limit):
+    """Best name matches for query; for a sentence, also names inside it and
+    matches on its core words."""
+    def score_all(q):
+        scored = []
+        for item in items:
+            s = match_score(q, *key_fields(item))
+            if s > 0:
+                scored.append((s, item))
+        scored.sort(key=lambda x: -x[0])
+        return [item for _, item in scored]
+
+    found = score_all(query)
+    core = core_words(query)
+    if len(_norm(query).split()) > 1:
+        inside = _contained(items, lambda it: key_fields(it)[0], query)
+        extra = score_all(core) if core != _norm(query) and len(core) >= 3 else []
+        seen, merged = set(), []
+        for item in inside + found + extra:
+            k = id(item)
+            if k not in seen:
+                seen.add(k)
+                merged.append(item)
+        found = merged
+    return found[:limit]
+
+
+def _core_players(find_players, query, limit):
+    """Name search on the core words of a sentence ("players named tunkio")."""
+    core = core_words(query)
+    if core == _norm(query) or len(core) < 3 or len(core.split()) > 2:
+        return []
+    return find_players(core, limit)
 
 
 def search_site(query: str, types: set[str] | None = None, limit: int = GROUP_LIMIT) -> dict:
@@ -143,7 +196,8 @@ def search_site(query: str, types: set[str] | None = None, limit: int = GROUP_LI
         try:
             from routes.api.players import find_players
             groups["players"] = [
-                {**p, "page": f"/player/{p['user_id']}"} for p in find_players(query, limit)
+                {**p, "page": f"/player/{p['user_id']}"}
+                for p in (find_players(query, limit) or _core_players(find_players, query, limit))
             ]
         except Exception:
             logger.warning("site search: players failed", exc_info=True)
@@ -170,10 +224,13 @@ def search_site(query: str, types: set[str] | None = None, limit: int = GROUP_LI
         # "Who plays Pathfinder / Pudge Butcher a lot?" Only when the query
         # names an Avatar or card closely, and only public profile data.
         try:
+            core = core_words(query)
             av = [a for a in _ranked(_names.avatars, lambda a: (a,), query, 2)
-                  if match_score(query, a) >= 60]
+                  if max(match_score(query, a), match_score(core, a)) >= 60]
+            av += [a for a in _contained(_names.avatars, lambda a: a, query) if a not in av]
             cd = [c["name"] for c in _ranked(_names.cards, lambda c: (c["name"],), query, 2)
-                  if match_score(query, c["name"]) >= 75]
+                  if max(match_score(query, c["name"]), match_score(core, c["name"])) >= 75]
+            cd += [c["name"] for c in _contained(_names.cards, lambda c: c["name"], query) if c["name"] not in cd]
             if av or cd:
                 from services.player_affinity import get_affinity
                 groups["played_by"] = [
@@ -213,7 +270,11 @@ def search_site(query: str, types: set[str] | None = None, limit: int = GROUP_LI
     if "articles" in wanted:
         try:
             from repositories.articles import ArticleRepository
-            found = ArticleRepository().search_published(q=query, per_page=limit)
+            repo = ArticleRepository()
+            found = repo.search_published(q=query, per_page=limit)
+            core = core_words(query)
+            if not found.get("articles") and core != _norm(query) and len(core) >= 3:
+                found = repo.search_published(q=core, per_page=limit)
             groups["articles"] = [
                 {"id": a["id"], "title": a["title"], "summary": a.get("summary") or "",
                  "author": a.get("author_name") or "",

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import logging
 import re
+
+import numpy as np
 from types import SimpleNamespace
 
 from services.deck_finder import (
@@ -30,6 +32,32 @@ STYLE_LABEL = {"aggro": "Fast, low curve", "midrange": "Midrange", "control": "C
                "big": "Big late game", "swarm": "Lots of minions", "spells": "Spell heavy",
                "burn": "Burn", "removal": "Lots of removal", "draw": "Card draw",
                "artifacts": "Artifacts", "auras": "Auras", "undead": "Undead"}
+# How strongly a profile leans into each style, from its features. Players are
+# ranked against each other on these, so "a player who plays control" always
+# finds the most controlling players even if none pass the deck finder's
+# yes/no "control" label.
+STYLE_STRENGTH = {
+    "aggro": lambda f: f["cheap"] + (3.5 - f["avg_cost"]) / 2,
+    "midrange": lambda f: -abs(f["avg_cost"] - 3.2) - abs(f["minion"] - 0.55),
+    "control": lambda f: 2 * f["removal"] + (f["avg_cost"] - 3.0) / 2 + (1 - f["minion"]) / 2,
+    "big": lambda f: f["big"] + (f["avg_cost"] - 3.0) / 3,
+    "swarm": lambda f: f["minion"] + f["cheap"] / 2,
+    "spells": lambda f: f["magic"],
+    "burn": lambda f: f["burn"],
+    "removal": lambda f: f["removal"],
+    "draw": lambda f: f["draw"],
+    "artifacts": lambda f: f["artifact"],
+    "auras": lambda f: f["aura"],
+    "undead": lambda f: f["undead"],
+}
+# Words that only frame the question ("I want to find a player who plays ...").
+FILLER = frozenset(
+    "a an any best find finding for i im i'm is looking me my of player players please "
+    "search searching show someone somebody that the to want wants went who whom plays "
+    "playing play people anyone with".split()
+)
+HINT = ("Describe how they play: an Avatar, elements, cards or a style, like "
+        "\"a player who plays control\" or \"someone who plays Pathfinder\". Or type a player's name.")
 MIN_PLAY_RATE = 0.1  # a card counts toward a playstyle if played in 10%+ of their games
 
 
@@ -67,9 +95,10 @@ def card_profile(pl: dict, facts: dict) -> DeckProfile | None:
 
 
 class PlayerFinder:
-    def __init__(self, finder: DeckFinder | None = None, affinity=None):
+    def __init__(self, finder: DeckFinder | None = None, affinity=None, name_lookup=None):
         self._finder = finder
         self._affinity = affinity
+        self._name_lookup = name_lookup
         self._profiles: dict[str, DeckProfile | None] = {}
         self._built_for = None
 
@@ -102,12 +131,16 @@ class PlayerFinder:
             return empty
         finder, affinity = self._sources()
         spec, mode = finder._spec(query)
+        named = self._name_matches(query)
         players = affinity.players
         if not players:
-            return {**empty, "mode": mode, "understood": spec}
+            return {**empty, "mode": mode, "understood": spec, "players": named[:limit],
+                    "hint": None if named else HINT}
         card_profiles = self._card_profiles(finder, affinity)
         featured = {p.owner_id: p for p in finder._profiles if p.owner_id}
-        no_avatar = {**spec, "avatars": []}
+        # Styles are ranked separately (see STYLE_STRENGTH), not as yes/no labels.
+        no_avatar = {**spec, "avatars": [], "styles": []}
+        style_z = self._style_z(spec["styles"], {uid: card_profiles.get(uid) or featured.get(uid) for uid in players})
         q_words = [w for w in _words(query) if len(w) > 2]
         wanted_avatars = set(spec["avatars"])
         wanted_cards = {c.casefold(): c for c in spec["cards"]}
@@ -136,9 +169,14 @@ class PlayerFinder:
             prof = card_profiles.get(uid) or featured.get(uid)
             if prof is not None:
                 score += DeckFinder._spec_score(prof, no_avatar)
+                for st in spec["styles"]:
+                    z = style_z.get(st, {}).get(uid)
+                    if z is not None:
+                        score += 0.7 * max(-1.0, min(z, 3.0))
+                        if z >= 1.0 or st in prof.styles:
+                            reasons.append(STYLE_LABEL.get(st, st.title()))
                 if mode != "claude" or not has_filters:
                     score += 0.6 * (sum(1 for w in q_words if w in prof.tokens) / max(len(q_words), 1))
-                reasons += [STYLE_LABEL[s] for s in spec["styles"] if s in prof.styles]
                 reasons += [e for e in spec["elements"] if e in prof.elements]
                 reasons += [f"{k}" for k in spec["keywords"] if prof.keywords.get(k)]
             # Cards they play often (public Card Stats) or in their featured deck
@@ -163,7 +201,59 @@ class PlayerFinder:
                 "score": round(score, 3),
             })
         results.sort(key=lambda r: -r["score"])
-        return {"query": query, "mode": mode, "understood": spec, "players": results[:limit]}
+        # Players whose name matches the words go first ("tunkio", "dado").
+        named_ids = {n["user_id"] for n in named}
+        ranked = named + [r for r in results if r["user_id"] not in named_ids]
+        return {"query": query, "mode": mode, "understood": spec, "players": ranked[:limit],
+                "hint": None if ranked else HINT}
+
+    @staticmethod
+    def _style_z(styles, profiles: dict) -> dict:
+        """{style: {uid: z-score}} of how strongly each player leans into the style."""
+        out = {}
+        for st in styles:
+            fn = STYLE_STRENGTH.get(st)
+            if not fn:
+                continue
+            vals = {uid: fn(p.features) for uid, p in profiles.items() if p is not None and p.features}
+            if len(vals) < 2:
+                continue
+            arr = np.array(list(vals.values()), dtype=np.float64)
+            mean, std = float(arr.mean()), float(arr.std()) or 1.0
+            out[st] = {uid: (v - mean) / std for uid, v in vals.items()}
+        return out
+
+    def _name_matches(self, query: str) -> list[dict]:
+        """Players whose name matches the question minus filler words."""
+        words = [w for w in _words(query) if w not in FILLER]
+        if not words or len(words) > 3:
+            return []
+        text = " ".join(words)
+        if len(text) < 3:
+            return []
+        try:
+            lookup = self._name_lookup
+            if lookup is None:
+                from routes.api.players import find_players as lookup
+            found = lookup(text, 5)
+        except Exception:
+            logger.debug("player finder: name lookup failed", exc_info=True)
+            return []
+        from services.site_search import match_score
+        out = []
+        for p in found:
+            name = p.get("display_name") or ""
+            if match_score(text, name) < 60:
+                continue
+            out.append({
+                "user_id": str(p["user_id"]),
+                "display_name": safe_player_name(name),
+                "page": f"/player/{p['user_id']}",
+                "reasons": ["Name matches"],
+                "avatars": [], "elements": [], "styles": [],
+                "score": 100.0,
+            })
+        return out
 
 
 _player_finder: PlayerFinder | None = None

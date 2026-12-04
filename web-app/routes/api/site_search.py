@@ -82,7 +82,8 @@ def deck_finder():
         mode = result.get("mode")
         if result.get("vectors"):
             mode = f"{mode}+vectors"
-        get_history().record("decks", q, len(result.get("decks", [])), mode)
+        if request.args.get("save") != "0":  # the Everything tab logs one combined entry instead
+            get_history().record("decks", q, len(result.get("decks", [])), mode)
         return jsonify(result)
     except Exception:
         logger.exception("deck finder failed")
@@ -106,11 +107,26 @@ def player_finder():
     try:
         from services.player_finder import get_player_finder
         result = get_player_finder().search(q, limit)
-        get_history().record("players", q, len(result.get("players", [])), result.get("mode"))
+        if request.args.get("save") != "0":
+            get_history().record("players", q, len(result.get("players", [])), result.get("mode"))
         return jsonify(result)
     except Exception:
         logger.exception("player finder failed")
         return jsonify({"query": q, "mode": "error", "players": []}), 500
+
+@site_search_bp.route("/search/log", methods=["GET"])
+def search_log():
+    """GET /api/search/log?q=<text>&results=<n>
+
+    The Everything tab's one saved entry, counting name matches plus the deck
+    and player finder results it showed. Words only, no visitor details.
+    """
+    q = request.args.get("q", "").strip()
+    results = max(0, min(request.args.get("results", 0, type=int) or 0, 1000))
+    if len(q) >= 2 and _allow(f"log:{_visitor()}", 30):
+        get_history().record("site", q, results, "everything")
+    return jsonify({"ok": True})
+
 
 @site_search_bp.route("/admin/searches", methods=["GET"])
 @require_admin

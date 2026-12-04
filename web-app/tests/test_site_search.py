@@ -580,3 +580,78 @@ def test_warm_search_caches_runs_each_step(monkeypatch):
                         lambda: SimpleNamespace(_card_profiles=lambda f, a: calls.append("profiles")))
     warm.warm_search_caches()  # one failing step doesn't stop the rest
     assert calls == ["names", "index", "profiles"]
+
+
+# --------------------------------------------------------------------------- #
+# Searches that used to find nothing                                           #
+# --------------------------------------------------------------------------- #
+
+def _names_fixture(site_search):
+    site_search._names.cards = [{"name": "Pudge Butcher", "type": "Minion", "elements": "Earth"}]
+    site_search._names.avatars = ["Pathfinder", "Druid", "Geomancer"]
+    site_search._names.events = []
+    site_search._names._at = 10**12
+
+
+def test_sentence_queries_find_names(monkeypatch):
+    import services.site_search as site_search
+    _names_fixture(site_search)
+    try:
+        g = site_search.search_site("I went to search for Pathfinder players", {"avatars", "cards"})["groups"]
+        assert g["avatars"][0]["name"] == "Pathfinder"
+        g = site_search.search_site("Steam druid 2026", {"avatars"})["groups"]
+        assert [a["name"] for a in g["avatars"]] == ["Druid"]
+        g = site_search.search_site("i want to find pudge butcher", {"cards"})["groups"]
+        assert g["cards"][0]["name"] == "Pudge Butcher"
+        assert site_search.core_words("i want to find agro cards") == "agro"
+    finally:
+        site_search._names._at = 0
+
+
+def test_sentence_players_use_core_words(monkeypatch):
+    import routes.api.players as players
+    import services.site_search as site_search
+    seen = []
+
+    def fake(q, limit=8):
+        seen.append(q)
+        return [{"user_id": "9", "display_name": "tunkio."}] if q == "tunkio" else []
+    monkeypatch.setattr(players, "find_players", fake)
+    g = site_search.search_site("looking for player tunkio", {"players"})["groups"]
+    assert g["players"][0]["display_name"] == "tunkio." and seen == ["looking for player tunkio", "tunkio"]
+
+
+def test_misspelled_style_in_keyword_mode(monkeypatch):
+    res = _finder(monkeypatch).search("i want to find agro cards")
+    assert res["mode"] == "keywords" and res["decks"][0]["deck_id"] == "a1"
+
+
+def test_player_finder_ranks_styles_without_labels(monkeypatch):
+    # Neither player carries the yes/no "control" label, but Bo leans that way.
+    f = _player_finder(monkeypatch, {"styles": ["control"]})
+    res = f.search("i want to find a player who plays control")
+    assert res["players"] and res["players"][0]["user_id"] == "2"
+    assert "Control" in res["players"][0]["reasons"]
+
+
+def test_player_finder_name_lookup(monkeypatch):
+    f = _player_finder(monkeypatch, {})
+    f._name_lookup = lambda q, limit: [{"user_id": "77", "display_name": "tunkio."}] if q == "tunkio" else []
+    res = f.search("tunkio")
+    assert res["players"][0]["display_name"] == "tunkio." and res["players"][0]["reasons"] == ["Name matches"]
+    f._name_lookup = lambda q, limit: []
+    res = f.search("craziest players")
+    assert res["players"] == [] and "Describe how they play" in res["hint"]
+
+
+def test_everything_logs_one_entry(client, monkeypatch):
+    import routes.api.site_search as route
+    route._hits.clear()
+    finder = _player_finder(monkeypatch, {"styles": ["big"]})
+    import services.player_finder as pf
+    monkeypatch.setattr(pf, "get_player_finder", lambda: finder)
+    client.get("/api/search/players?q=big%20players&save=0")  # Everything's finder call: not saved
+    client.get("/api/search/log?q=big%20players&results=7")
+    recent = search_history.get_history().summary()["recent"]
+    assert [(r["kind"], r["results"], r["mode"]) for r in recent] == [("site", 7, "everything")]
+    route._hits.clear()

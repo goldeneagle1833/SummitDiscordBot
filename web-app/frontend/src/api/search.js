@@ -10,23 +10,26 @@ export const searchSite = (q, { types, limit, save } = {}) => {
 }
 
 /** "Plays like" deck finder: public event decks and staff picks only. */
-export const findDecks = (q, limit = 12, { save = true } = {}) => {
+export const findDecks = (q, limit = 12, { save = true, offset = 0 } = {}) => {
   const params = new URLSearchParams({ q, limit: String(limit) })
   if (!save) params.set('save', '0')
+  if (offset) params.set('offset', String(offset)) // "Show more": the next page, nothing repeated
   return get(`/api/search/decks?${params}`)
 }
 
 /** "Find a player who plays like": public profile data only (Avatars, Card Stats, featured deck). */
-export const findPlayers = (q, limit = 12, { save = true } = {}) => {
+export const findPlayers = (q, limit = 12, { save = true, offset = 0 } = {}) => {
   const params = new URLSearchParams({ q, limit: String(limit) })
   if (!save) params.set('save', '0')
+  if (offset) params.set('offset', String(offset)) // "Show more": the next page, nothing repeated
   return get(`/api/search/players?${params}`)
 }
 
 /** "Find a card": single cards that fit a style, element or ability (styles set in Admin > Search Styles). */
-export const findCards = (q, limit = 12, { save = true } = {}) => {
+export const findCards = (q, limit = 12, { save = true, offset = 0 } = {}) => {
   const params = new URLSearchParams({ q, limit: String(limit) })
   if (!save) params.set('save', '0')
+  if (offset) params.set('offset', String(offset)) // "Show more": the next page, nothing repeated
   return get(`/api/search/cards?${params}`)
 }
 

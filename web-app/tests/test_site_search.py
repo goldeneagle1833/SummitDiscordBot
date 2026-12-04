@@ -843,3 +843,23 @@ def test_style_meaning_change_forgets_saved_readings(monkeypatch, tmp_path):
     f.forget_readings("aggro")
     f.search("fast decks")
     assert calls == ["fast decks", "fast decks"]
+
+
+def test_show_more_pages_never_repeat(client, monkeypatch):
+    import routes.api.site_search as route
+    import services.card_finder as cf
+    finder = _card_finder(monkeypatch, {"styles": ["aggro"]})
+    monkeypatch.setattr(cf, "get_card_finder", lambda: finder)
+    route._hits.clear()
+    everything = [c["name"] for c in client.get("/api/search/cards?q=aggro%20cards&limit=30").get_json()["cards"]]
+    first = client.get("/api/search/cards?q=aggro%20cards&limit=2").get_json()
+    second = client.get("/api/search/cards?q=aggro%20cards&limit=2&offset=2").get_json()
+    assert first["more"] is True and first["offset"] == 0
+    names = [c["name"] for c in first["cards"] + second["cards"]]
+    assert names == everything[:4] and len(set(names)) == 4
+    last = client.get(f"/api/search/cards?q=aggro%20cards&limit=2&offset={len(everything) - 1}").get_json()
+    assert last["more"] is False and len(last["cards"]) == 1
+    # a "Show more" page is not saved as a new search
+    kinds = [r["query"] for r in search_history.get_history().summary()["recent"]]
+    assert kinds.count("aggro cards") == 2  # the two first-page calls only
+    route._hits.clear()

@@ -493,6 +493,44 @@ def _compute_match_duration(rows):
     }
 
 
+def _compute_match_time_by_day(rows):
+    """Average match time for each calendar day, plus a 7-day average.
+
+    Uses the same saved match_time minutes (4-180 kept) as the Match
+    Duration tile. The 7-day line weights each day by its game count."""
+    per_day = {}
+    for r in rows:
+        t, ts = r.get("match_time"), r.get("timestamp")
+        if not ts or not t or not (4 <= t <= 180):
+            continue
+        d = per_day.setdefault(ts[:10], [0, 0])
+        d[0] += t
+        d[1] += 1
+    if not per_day:
+        return []
+
+    days = sorted(per_day)
+    out = []
+    for i, day in enumerate(days):
+        total, games = per_day[day]
+        try:
+            start = (datetime.fromisoformat(day) - timedelta(days=6)).date().isoformat()
+        except ValueError:
+            start = day
+        w_total = w_games = 0
+        for prev in days[max(0, i - 6): i + 1]:
+            if prev >= start:
+                w_total += per_day[prev][0]
+                w_games += per_day[prev][1]
+        out.append({
+            "date": day,
+            "average_minutes": round(total / games, 1),
+            "games": games,
+            "rolling_average_minutes": round(w_total / w_games, 1),
+        })
+    return out
+
+
 def _compute_most_improved(rows):
     """Compute top 5 most improved players in the last 7 days."""
     cutoff = (datetime.utcnow() - timedelta(days=7)).isoformat()
@@ -739,6 +777,7 @@ def get_fun_stats():
             "season_snapshot": _compute_season_snapshot(rows),
             "nemesis_pairs": _compute_nemesis_pairs(rows),
             "match_duration": _compute_match_duration(rows),
+            "match_time_by_day": _compute_match_time_by_day(rows),
             **_with_viewer(rows, viewer),
         }
 

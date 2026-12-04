@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { fetchDeckFromUrl, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck } from '@/api/deckBuilder'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
+import ThresholdOdds from '@/components/deck/ThresholdOdds'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -685,7 +686,7 @@ function ThresholdDemand({ cards }) {
   )
 }
 
-function DeckStats({ cards }) {
+function DeckStats({ cards, avatarName = '' }) {
   const stats = useMemo(() => {
     const total = cards.reduce((s, c) => s + (c.quantity || 1), 0)
     const typeCounts = {}
@@ -886,10 +887,15 @@ function DeckStats({ cards }) {
             </div>
           </div>
 
-          {/* Row 3: Threshold Demand */}
-          <div>
-            <div className="text-xs text-text-muted font-semibold uppercase tracking-wider mb-2">Threshold Demand</div>
-            <ThresholdDemand cards={cards} />
+          {/* Row 3: Threshold Demand + Threshold Odds */}
+          <div className="flex flex-wrap gap-x-8 gap-y-4 items-start">
+            <div className="shrink-0">
+              <div className="text-xs text-text-muted font-semibold uppercase tracking-wider mb-2">Threshold Demand</div>
+              <ThresholdDemand cards={cards} />
+            </div>
+            <div className="min-w-0 w-full md:w-auto md:flex-1">
+              <ThresholdOdds cards={cards} avatarName={avatarName} />
+            </div>
           </div>
 
           {/* Row 4: Keywords + Subtypes */}
@@ -2342,7 +2348,7 @@ export default function DeckBuilder() {
           </div>
 
           {/* Stats: mainboard only, the sideboard is not part of the deck */}
-          <DeckStats cards={mainboard} />
+          <DeckStats cards={mainboard} avatarName={avatar?.name || ''} />
 
           {/* Filter panel */}
           <FilterPanel filters={filters} setFilter={setFilter} resetFilters={resetFilters} allCards={allCards} />

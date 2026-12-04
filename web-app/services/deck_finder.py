@@ -138,6 +138,7 @@ class CardFacts:
     rules: str = ""
     elements: str = ""
     sub_types: str = ""
+    attack: int | None = None
 
 
 def _load_card_facts() -> dict[str, CardFacts]:
@@ -162,6 +163,7 @@ def _load_card_facts() -> dict[str, CardFacts]:
                     rules=g.get("rulesText") or "",
                     elements=raw.get("elements") or "",
                     sub_types=raw.get("subTypes") or "",
+                    attack=g.get("attack"),
                 )
     except (OSError, ValueError) as e:
         logger.warning("deck finder: bundled card list unavailable: %s", e)
@@ -169,16 +171,16 @@ def _load_card_facts() -> dict[str, CardFacts]:
         conn = sqlite3.connect(str(webapp_config.ELO_DB_PATH))
         try:
             rows = conn.execute(
-                "SELECT name, card_type, cost, rules_text, elements, sub_types FROM card_catalog"
+                "SELECT name, card_type, cost, rules_text, elements, sub_types, attack FROM card_catalog"
             ).fetchall()
         finally:
             conn.close()
-        for name, card_type, cost, rules, elements, sub_types in rows:
+        for name, card_type, cost, rules, elements, sub_types, attack in rows:
             if not name:
                 continue
             facts[name.casefold()] = CardFacts(
                 name=name, card_type=card_type or "", cost=cost, rules=rules or "",
-                elements=elements or "", sub_types=sub_types or "",
+                elements=elements or "", sub_types=sub_types or "", attack=attack,
             )
     except sqlite3.Error:
         pass
@@ -455,17 +457,31 @@ QUERY_SCHEMA = {
     "additionalProperties": False,
 }
 
-SYSTEM_PROMPT = (
-    "You turn a description of a Sorcery: Contested Realm deck someone wants, or of "
+_PROMPT_HEAD = (
+    "You turn a description of Sorcery: Contested Realm cards or a deck someone wants, or of "
     "how a player they are looking for plays, into search filters. Fill only what the description asks for and leave the rest "
     "empty. avatars: Avatar names they mention. cards: card names they mention, "
     "spelled as printed. elements: elements they want; avoid_elements: ones they "
-    "don't. styles: aggro = fast, cheap, early pressure; midrange = balanced; "
-    "control = slow, answers, wins late; big = expensive late-game threats; "
-    "swarm = many minions; spells = mostly magic; burn = direct damage; "
-    "removal = kills minions; draw = card advantage. keywords: minion abilities "
+    "don't. styles (what each means on this site): "
+)
+_PROMPT_TAIL = (
+    ". keywords: minion abilities "
     "they ask for (flyers = Airborne, haste = Charge, sneaky = Stealth)."
 )
+
+
+def system_prompt() -> str:
+    """Claude's instructions, with the style meanings admins can edit."""
+    try:
+        from services.style_definitions import prompt_lines
+        styles = prompt_lines()
+    except Exception:
+        logger.warning("deck finder: style definitions unavailable", exc_info=True)
+        styles = ("aggro = fast, cheap, early pressure; midrange = balanced; control = slow, answers, wins late; "
+                  "big = expensive late-game threats; swarm = many minions; spells = mostly magic; "
+                  "burn = direct damage; removal = kills minions; draw = card advantage")
+    return _PROMPT_HEAD + styles + _PROMPT_TAIL
+
 
 _FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1")
 
@@ -511,7 +527,7 @@ def parse_query(query: str) -> dict | None:
     kwargs = dict(
         model=model,
         max_tokens=1024,
-        system=SYSTEM_PROMPT,
+        system=system_prompt(),
         messages=[{"role": "user", "content": query}],
         output_config={
             "effort": "low",
@@ -703,6 +719,7 @@ class DeckFinder:
         self._profiles: list[DeckProfile] = []
         self._avatars: dict[str, str] = {}
         self._card_names: dict[str, str] = {}
+        self._facts: dict = {}
         self._spec_cache: OrderedDict[str, dict] = OrderedDict()
         self._event_names: dict[str, str] = {}
         self._spec_lock = threading.Lock()
@@ -763,6 +780,7 @@ class DeckFinder:
         # (the player finder needs them too).
         self._avatars = {f.name.casefold(): f.name for f in facts.values() if f.card_type == "Avatar"}
         self._avatars.update({p.avatar.casefold(): p.avatar for p in profiles if p.avatar})
+        self._facts = facts
         self._card_names = {
             f.name.casefold(): f.name for f in facts.values()
             if f.card_type != "Avatar" and len(f.name) >= 4
@@ -873,6 +891,14 @@ class DeckFinder:
         spec["elements"] = [e for e in ELEMENTS if e.casefold() in words]
         spec["cards"] = [self._card_names[c] for c in self._card_names if len(c) >= 5 and c in q]
         return spec
+
+    def forget_readings(self, style: str | None = None) -> None:
+        """A style's meaning changed: read questions using it again next time."""
+        with self._spec_lock:
+            for k in [k for k, v in self._spec_cache.items() if style is None or style in v.get("styles", [])]:
+                self._spec_cache.pop(k, None)
+        if self._history:
+            self._history.forget_specs(style)
 
     def _spec(self, query: str) -> tuple[dict, str]:
         """The search spec and how it was made ("claude" or "keywords")."""

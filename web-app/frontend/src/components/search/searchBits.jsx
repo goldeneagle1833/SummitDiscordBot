@@ -64,6 +64,16 @@ export const PLAYER_EXAMPLES = [
   'who plays flyers in Air',
 ]
 
+/** Questions about single cards: "aggro cards", "a card that draws". */
+export const CARD_QUESTION = /\b(cards?|minions?|spells?|artifacts?|auras?)\b/i
+
+export const CARD_EXAMPLES = [
+  'Cheap aggro Fire minions',
+  'Water removal',
+  'Flyers with haste',
+  'Card draw in Air',
+]
+
 export const DECK_EXAMPLES = [
   'Fast fire deck with lots of flyers',
   'Slow water control with removal',

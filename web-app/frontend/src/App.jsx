@@ -120,6 +120,7 @@ const ViewCounts = lazyPage(() => import('@/pages/admin/ViewCounts'))
 const NewFeaturesAdmin = lazyPage(() => import('@/pages/admin/NewFeaturesAdmin'))
 const NewFeatures = lazyPage(() => import('@/pages/NewFeatures'))
 const SavedSearches = lazyPage(() => import('@/pages/admin/SavedSearches'))
+const SearchStyles = lazyPage(() => import('@/pages/admin/SearchStyles'))
 const BracketsAdmin = lazyPage(() => import('@/pages/admin/BracketsAdmin'))
 const UserProfiles = lazyPage(() => import('@/pages/admin/UserProfiles'))
 const ExplorerApplications = lazyPage(() => import('@/pages/admin/ExplorerApplications'))
@@ -361,6 +362,7 @@ const router = createBrowserRouter([
       { path: '/admin/views', element: <AdminGuard><ViewCounts /></AdminGuard> },
       { path: '/admin/new-features', element: <AdminGuard><NewFeaturesAdmin /></AdminGuard> },
       { path: '/admin/searches', element: <AdminGuard><SavedSearches /></AdminGuard> },
+      { path: '/admin/search-styles', element: <AdminGuard><SearchStyles /></AdminGuard> },
       { path: '/admin/events', element: <AdminGuard><EventsAdmin /></AdminGuard> },
       { path: '/admin/brackets', element: <AdminGuard><BracketsAdmin /></AdminGuard> },
       { path: '/admin/users', element: <AdminGuard><UserProfiles /></AdminGuard> },

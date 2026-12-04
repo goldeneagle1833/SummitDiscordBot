@@ -4,7 +4,7 @@ Two uses:
 
 * Claude's reading of a deck finder question is kept for good, so the same
   question never costs a second Claude call, even after a restart or deploy.
-* A log of finished searches (the /search page and the deck finder, not each
+* A log of finished searches (the /search page and the deck, player and card finders, not each
   keystroke in the home box) for Admin: what people look for, what finds
   nothing, and ideas for future features or example searches.
 
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 HISTORY_PATH = Path(__file__).resolve().parent.parent / "data" / "search_history.db"
 KEEP_DAYS = 365
-KINDS = ("site", "decks", "players")
+KINDS = ("site", "decks", "players", "cards")
 
 
 def normalize(query: str) -> str:
@@ -152,6 +152,23 @@ class SearchHistory:
                 conn.close()
         except sqlite3.Error as e:
             logger.warning("search history: spec save failed: %s", e)
+
+    def forget_specs(self, style: str | None = None) -> int:
+        """Drop saved readings (those using one style, or all) so they're read again."""
+        try:
+            conn = self._conn()
+            try:
+                if style:
+                    cur = conn.execute("DELETE FROM query_specs WHERE spec LIKE ?", (f'%"{style}"%',))
+                else:
+                    cur = conn.execute("DELETE FROM query_specs")
+                conn.commit()
+                return cur.rowcount
+            finally:
+                conn.close()
+        except sqlite3.Error as e:
+            logger.warning("search history: forget specs failed: %s", e)
+            return 0
 
 
 _history: SearchHistory | None = None

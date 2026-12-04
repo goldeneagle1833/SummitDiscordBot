@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { searchSite } from '@/api/search'
-import { PLAYER_QUESTION } from '@/components/search/searchBits'
+import { CARD_QUESTION, PLAYER_QUESTION } from '@/components/search/searchBits'
 import {
   GROUPS, ElementIcons, playerPicture, resultKey, resultLink, resultSubtitle, resultTitle,
 } from './searchBits'
@@ -35,9 +35,11 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
   if (q.length >= MIN_CHARS) {
     const deckAction = { type: 'action', label: `Find decks that play like "${q}"`, to: `/search?tab=decks&q=${encodeURIComponent(q)}` }
     const playerAction = { type: 'action', label: `Find players who play like "${q}"`, to: `/search?tab=players&q=${encodeURIComponent(q)}` }
-    // "a player who plays aggro water" puts the player finder first
-    if (PLAYER_QUESTION.test(q)) flat.push(playerAction, deckAction)
-    else flat.push(deckAction, playerAction)
+    const cardAction = { type: 'action', label: `Find cards that fit "${q}"`, to: `/search?tab=cards&q=${encodeURIComponent(q)}` }
+    // "a player who plays aggro water" puts the player finder first, "aggro cards" the card finder
+    if (PLAYER_QUESTION.test(q)) flat.push(playerAction, deckAction, cardAction)
+    else if (CARD_QUESTION.test(q)) flat.push(cardAction, deckAction, playerAction)
+    else flat.push(deckAction, playerAction, cardAction)
     flat.push({ type: 'action', label: 'See all results', to: `/search?q=${encodeURIComponent(q)}` })
   } else {
     // Clicked in but nothing typed yet: ways in to the search page
@@ -45,6 +47,7 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
       { type: 'action', label: 'Open the search page', to: '/search' },
       { type: 'action', label: 'Find a deck by how it plays', to: '/search?tab=decks' },
       { type: 'action', label: 'Find a player by how they play', to: '/search?tab=players' },
+      { type: 'action', label: 'Find a card by what it does', to: '/search?tab=cards' },
     )
   }
 

@@ -1,30 +1,32 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { findDecks, findPlayers, logSearch, searchSite } from '@/api/search'
+import { findCards, findDecks, findPlayers, logSearch, searchSite } from '@/api/search'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import {
-  DECK_EXAMPLES, ElementIcons, GROUPS, PLAYER_EXAMPLES, PLAYER_QUESTION, playerPicture, resultKey, resultLink, resultSubtitle, resultTitle,
+  CARD_EXAMPLES, CARD_QUESTION, DECK_EXAMPLES, ElementIcons, GROUPS, PLAYER_EXAMPLES, PLAYER_QUESTION, playerPicture, resultKey, resultLink, resultSubtitle, resultTitle,
 } from '@/components/search/searchBits'
 
 const TABS = [
-  { key: 'all', label: 'Everything' },
-  { key: 'decks', label: 'Find a deck' },
-  { key: 'players', label: 'Find a player' },
+  { key: 'all', label: 'Everything', short: 'Everything' },
+  { key: 'decks', label: 'Find a deck', short: 'Decks' },
+  { key: 'players', label: 'Find a player', short: 'Players' },
+  { key: 'cards', label: 'Find a card', short: 'Cards' },
 ]
 
 function TabBar({ tab, onChange }) {
   return (
-    <div className="flex gap-1 border-b border-border" role="tablist">
+    <div className="flex gap-1 border-b border-border overflow-x-auto" role="tablist">
       {TABS.map((t) => (
         <button
           key={t.key}
           role="tab"
           aria-selected={tab === t.key}
           onClick={() => onChange(t.key)}
-          className={`px-4 py-2 text-sm font-semibold -mb-px border-b-2 transition-colors ${tab === t.key ? 'border-secondary text-text' : 'border-transparent text-text-muted hover:text-text'}`}
+          className={`px-3 sm:px-4 py-2 whitespace-nowrap text-sm font-semibold -mb-px border-b-2 transition-colors ${tab === t.key ? 'border-secondary text-text' : 'border-transparent text-text-muted hover:text-text'}`}
         >
-          {t.label}
+          <span className="sm:hidden">{t.short}</span>
+          <span className="hidden sm:inline">{t.label}</span>
         </button>
       ))}
     </div>
@@ -48,14 +50,16 @@ function AllResults({ q }) {
   const [state, setState] = useState({ loading: false, groups: {} })
   const [decks, setDecks] = useState({ loading: false, items: [] })
   const [players, setPlayers] = useState({ loading: false, items: [] })
+  const [cards, setCards] = useState({ loading: false, items: [] })
 
-  // Name matches plus the deck finder and the player finder; one saved
+  // Name matches plus the deck, player and card finders; one saved
   // entry counts everything shown.
   useEffect(() => {
     if (q.length < 2) {
       setState({ loading: false, groups: {} })
       setDecks({ loading: false, items: [] })
       setPlayers({ loading: false, items: [] })
+      setCards({ loading: false, items: [] })
       return
     }
     let alive = true
@@ -63,6 +67,7 @@ function AllResults({ q }) {
     setState((s) => ({ ...s, loading: true }))
     setDecks({ loading: finders, items: [] })
     setPlayers({ loading: finders, items: [] })
+    setCards({ loading: finders, items: [] })
     const site = searchSite(q, { limit: 10 })
       .then((d) => { const groups = d.groups || {}; if (alive) setState({ loading: false, groups }); return groups })
       .catch(() => { if (alive) setState({ loading: false, groups: {} }); return {} })
@@ -72,12 +77,16 @@ function AllResults({ q }) {
     const playerReq = finders
       ? findPlayers(q, 6, { save: false }).then((d) => d.players || []).catch(() => [])
       : Promise.resolve([])
+    const cardReq = finders
+      ? findCards(q, 8, { save: false }).then((d) => d.cards || []).catch(() => [])
+      : Promise.resolve([])
     deckReq.then((items) => { if (alive) setDecks({ loading: false, items }) })
     playerReq.then((items) => { if (alive) setPlayers({ loading: false, items }) })
-    Promise.all([site, deckReq, playerReq]).then(([groups, d, p]) => {
+    cardReq.then((items) => { if (alive) setCards({ loading: false, items }) })
+    Promise.all([site, deckReq, playerReq, cardReq]).then(([groups, d, p, c]) => {
       if (!alive) return
       const named = Object.values(groups).reduce((n, g) => n + (g?.length || 0), 0)
-      logSearch(q, named + d.length + p.length)
+      logSearch(q, named + d.length + p.length + c.length)
     })
     return () => { alive = false }
   }, [q])
@@ -85,8 +94,8 @@ function AllResults({ q }) {
   if (q.length < 2) return <p className="text-text-muted text-sm">Type at least 2 letters.</p>
   if (state.loading) return <div className="py-10 flex justify-center"><Spinner /></div>
   const shown = GROUPS.filter((g) => (state.groups[g.key] || []).length)
-  const finding = decks.loading || players.loading
-  if (!shown.length && !finding && !decks.items.length && !players.items.length) {
+  const finding = decks.loading || players.loading || cards.loading
+  if (!shown.length && !finding && !decks.items.length && !players.items.length && !cards.items.length) {
     return (
       <p className="text-text-muted text-sm">
         Nothing matched “{q}”. Try describing how a deck or player plays, like “aggressive fire flyers”.
@@ -110,11 +119,22 @@ function AllResults({ q }) {
       </div>
     </FinderSection>
   )
-  // "a player who plays ..." shows the player finder first
-  const finders = PLAYER_QUESTION.test(q) ? [playerSection, deckSection] : [deckSection, playerSection]
+  const cardSection = (
+    <FinderSection key="card-finder" title="Cards that fit" link={`/search?tab=cards&q=${enc}`}
+      loading={cards.loading} count={cards.items.length}>
+      <CardGrid cards={cards.items} />
+    </FinderSection>
+  )
+  // "a player who plays ..." shows the player finder first, "aggro cards" the card finder
+  const asksPlayer = PLAYER_QUESTION.test(q)
+  const asksCard = !asksPlayer && CARD_QUESTION.test(q)
+  const finders = asksPlayer ? [playerSection, deckSection, cardSection]
+    : asksCard ? [cardSection, deckSection, playerSection]
+      : [deckSection, playerSection, cardSection]
+  const lead = asksPlayer || asksCard
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-      {PLAYER_QUESTION.test(q) && finders}
+      {lead && finders}
       {shown.map((g) => (
         <section key={g.key} className="min-w-0 bg-bg-surface border border-border rounded-soft p-3">
           <h2 className="text-xs uppercase tracking-wide text-text-muted mb-2">{g.label}</h2>
@@ -141,7 +161,7 @@ function AllResults({ q }) {
           </ul>
         </section>
       ))}
-      {!PLAYER_QUESTION.test(q) && finders}
+      {!lead && finders}
     </div>
   )
 }
@@ -188,7 +208,7 @@ function DeckCard({ deck }) {
 }
 
 const STYLE_LABELS = {
-  aggro: 'Fast', midrange: 'Midrange', control: 'Control', big: 'Big late game', swarm: 'Lots of minions',
+  aggro: 'Aggro', midrange: 'Midrange', control: 'Control', big: 'Big late game', swarm: 'Lots of minions',
   spells: 'Spell heavy', burn: 'Burn', removal: 'Removal', draw: 'Card draw', artifacts: 'Artifacts',
   auras: 'Auras', undead: 'Undead', sites: 'Sites',
 }
@@ -291,6 +311,123 @@ function DeckFinder({ q, onSearch }) {
           {state.decks.map((d) => <DeckCard key={d.deck_id} deck={d} />)}
         </div>
       )}
+    </div>
+  )
+}
+
+function CardResult({ card }) {
+  const [imgOk, setImgOk] = useState(true)
+  const stats = [
+    card.type,
+    card.cost != null ? `${card.cost} cost` : null,
+    card.type === 'Minion' && card.attack != null ? `${card.attack} attack` : null,
+  ].filter(Boolean).join(' · ')
+  return (
+    <Link
+      to={resultLink('cards', card)}
+      className="min-w-0 flex gap-3 bg-bg-surface border border-border rounded-soft p-3 hover:border-secondary/60 transition-colors"
+    >
+      {card.image_url && imgOk
+        ? <img src={card.image_url} alt="" loading="lazy" onError={() => setImgOk(false)}
+            className="w-16 h-[5.6rem] object-cover rounded-sm bg-bg-elevated shrink-0" />
+        : <span className="w-16 h-[5.6rem] rounded-sm bg-border/40 shrink-0" />}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-semibold truncate">{card.name}</span>
+          <ElementIcons elements={card.elements} />
+        </div>
+        <div className="text-xs text-text-muted truncate">{stats}</div>
+        {card.rules && <div className="text-xs text-text/80 mt-1 line-clamp-2">{card.rules}</div>}
+        <div className="flex flex-wrap gap-1 mt-1.5">
+          {card.reasons?.map((r) => (
+            <span key={r} className="text-[11px] px-2 py-0.5 rounded-full bg-secondary/15 text-secondary">{r}</span>
+          ))}
+          {card.decks > 0 && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-bg-elevated border border-border text-text-muted">
+              In {card.decks} public deck{card.decks === 1 ? '' : 's'}
+            </span>
+          )}
+        </div>
+      </div>
+    </Link>
+  )
+}
+
+function CardGrid({ cards }) {
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {cards.map((c) => <CardResult key={c.name} card={c} />)}
+    </div>
+  )
+}
+
+function CardFinder({ q, onSearch }) {
+  const [text, setText] = useState(q)
+  const [state, setState] = useState({ loading: false, cards: [], error: '', understood: null })
+
+  useEffect(() => { setText(q) }, [q])
+
+  useEffect(() => {
+    if (q.length < 3) { setState({ loading: false, cards: [], error: '' }); return }
+    let alive = true
+    setState((s) => ({ ...s, loading: true, error: '' }))
+    findCards(q, 24)
+      .then((d) => { if (alive) setState({ loading: false, cards: d.cards || [], error: '', hint: d.hint, understood: d.mode === 'claude' ? d.understood : null }) })
+      .catch((err) => {
+        if (!alive) return
+        const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
+        setState({ loading: false, cards: [], error: msg })
+      })
+    return () => { alive = false }
+  }, [q])
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={(e) => { e.preventDefault(); onSearch(text.trim()) }} className="space-y-2">
+        <label htmlFor="card-finder-input" className="block text-sm text-text/80">
+          Describe the cards you want. Mention a style, element, ability or cost.
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            id="card-finder-input"
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={300}
+            placeholder="e.g. cheap aggro Fire minions"
+            className="flex-1 bg-bg-surface border border-border rounded-soft px-4 py-2 text-sm focus:outline-none focus:border-primary/60 placeholder:text-text-muted"
+          />
+          <button
+            type="submit"
+            disabled={text.trim().length < 3}
+            className="h-10 px-5 rounded-soft bg-secondary hover:bg-secondary-light text-bg-dark font-bold disabled:opacity-50"
+          >
+            Find cards
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {CARD_EXAMPLES.map((ex) => (
+            <button
+              key={ex}
+              type="button"
+              onClick={() => onSearch(ex)}
+              className="text-xs px-3 py-1 rounded-full border border-border text-text-muted hover:text-text hover:border-secondary/60"
+            >
+              {ex}
+            </button>
+          ))}
+        </div>
+      </form>
+      <p className="text-xs text-text-muted">
+        Cards are matched on what they do (cost, attack, abilities and rules text). Ties go to cards seen in more public tournament decks.
+      </p>
+      {state.loading && <div className="py-10 flex justify-center"><Spinner /></div>}
+      {!state.loading && <Understood spec={state.understood} />}
+      {state.error && <p className="text-sm text-accent-red">{state.error}</p>}
+      {!state.loading && !state.error && q.length >= 3 && state.cards.length === 0 && (
+        <p className="text-sm text-text-muted">{state.hint || 'No cards matched. Try different words.'}</p>
+      )}
+      {!state.loading && state.cards.length > 0 && <CardGrid cards={state.cards} />}
     </div>
   )
 }
@@ -398,7 +535,7 @@ function PlayerFinder({ q, onSearch }) {
 export default function Search() {
   usePageTitle('Search')
   const [params, setParams] = useSearchParams()
-  const tab = ['decks', 'players'].includes(params.get('tab')) ? params.get('tab') : 'all'
+  const tab = ['decks', 'players', 'cards'].includes(params.get('tab')) ? params.get('tab') : 'all'
   const q = (params.get('q') || '').trim()
   const [text, setText] = useState(q)
 
@@ -433,6 +570,8 @@ export default function Search() {
         </div>
       ) : tab === 'decks' ? (
         <DeckFinder q={q} onSearch={(text) => update({ q: text })} />
+      ) : tab === 'cards' ? (
+        <CardFinder q={q} onSearch={(text) => update({ q: text })} />
       ) : (
         <PlayerFinder q={q} onSearch={(text) => update({ q: text })} />
       )}

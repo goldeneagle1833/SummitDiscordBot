@@ -193,10 +193,10 @@ async def on_member_join(member):
         )
 
         embed.add_field(
-            name="New to TTS?",
+            name="Where we play",
             value=(
-                "**[Watch the TTS Setup Guide](https://youtu.be/cr8PVGmrnNQ?si=X6rlciFILEG9_HDM)**\n"
-                "Learn how to set up Tabletop Simulator to play Sorcery!"
+                "**[Play Sorcery Online](https://playsorceryonline.com)**\n"
+                "Our games are played on Play Sorcery Online, right in your browser."
             ),
             inline=False,
         )

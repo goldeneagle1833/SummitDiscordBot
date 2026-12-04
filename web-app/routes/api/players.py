@@ -2379,6 +2379,7 @@ def player_api(player_id):
         if entry and "decay" in entry:
             perf["event_decay"] = entry["decay"]
             perf["event_decay_in_days"] = entry["decay_in_days"]
+            perf["event_decay_paused"] = bool(entry.get("decay_paused"))
 
     def _matchup_rows(counts):
         result = []

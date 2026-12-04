@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { removePlayer, removeMatch, resetElo, renamePlayer, deleteAccount, recalculateRatings, getSeasonTicket, giveSeasonTicket } from '@/api/admin'
 import RatingStatsModal from './RatingStatsModal'
+import DecayPauseModal from './DecayPauseModal'
 
 export default function AdminControls({ playerId, playerName, onAction }) {
   const [modal, setModal] = useState(null)
@@ -12,6 +13,7 @@ export default function AdminControls({ playerId, playerName, onAction }) {
   const [statsOpen, setStatsOpen] = useState(false)
   const [notice, setNotice] = useState(null)
   const [ticket, setTicket] = useState(null)
+  const [decayOpen, setDecayOpen] = useState(false)
 
   const close = () => { setModal(null); setError(null) }
 
@@ -112,6 +114,9 @@ export default function AdminControls({ playerId, playerName, onAction }) {
           <button onClick={openTicket} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
             Give Season Ticket
           </button>
+          <button onClick={() => setDecayOpen(true)} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
+            Pause Decay
+          </button>
           <button onClick={handleRecalculate} className="px-3 py-1.5 text-xs bg-bg-raised border border-border rounded text-text-muted hover:text-text-primary">
             Recalculate Season
           </button>
@@ -129,6 +134,10 @@ export default function AdminControls({ playerId, playerName, onAction }) {
 
       {statsOpen && (
         <RatingStatsModal playerId={playerId} onClose={() => setStatsOpen(false)} onChanged={onAction} />
+      )}
+
+      {decayOpen && (
+        <DecayPauseModal playerId={playerId} playerName={playerName} onClose={() => setDecayOpen(false)} onChanged={onAction} />
       )}
 
       {modal && (

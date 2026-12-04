@@ -159,7 +159,7 @@ export default function LeaderboardTable({
                         // Phones: the decay tag sits under the rating so the rating stays in view
                         <span className="inline-flex flex-col items-end sm:flex-row-reverse sm:items-center sm:gap-2 align-middle">
                           <span>{entry.event_elo}</span>
-                          <DecayTag decay={entry.decay} inDays={entry.decay_in_days} className="text-xs" />
+                          <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} className="text-xs" />
                         </span>
                       )}
                     </td>

@@ -13,6 +13,7 @@ from pathlib import Path
 from webapp_config import ELO_DB_PATH, MATCH_RECORDS_DB_PATH
 from repositories.elo import EloRepository
 from services import provisional
+from services.decay_pause import pause_windows
 from services.glicko2_season import decay_status
 
 
@@ -127,17 +128,21 @@ def get_player_avatar_changes(player_id, match_db_path=None) -> dict:
     return changes
 
 
-def _decay_fields(entry, is_current) -> dict:
+def _decay_fields(entry, is_current, paused=()) -> dict:
     """Inactivity decay for one avatar entry (Glicko-2 seasons).
 
     A finished season keeps what was lost by its end, with no countdown.
+    ``paused`` is the player's admin decay pauses.
     """
     status = decay_status(entry.get("event_elo"), entry.get("games_played"),
-                          entry.get("last_played_at"), entry.get("decay"))
-    return {
+                          entry.get("last_played_at"), entry.get("decay"), paused=paused)
+    out = {
         "decay": status["decay"],
         "decay_in_days": status["decay_in_days"] if is_current else None,
     }
+    if is_current and status.get("decay_paused"):
+        out["decay_paused"] = True
+    return out
 
 
 def get_player_avatar_elo(
@@ -163,6 +168,7 @@ def get_player_avatar_elo(
 
     if provisional.event_is_glicko2(event_id, elo_repo._db_path):
         # Provisional entries show no rating or rank; the rest rank among settled entries
+        paused = pause_windows(elo_repo._db_path).get(str(player_id), ()) if is_current else ()
         ladder = []
         for entry in elo_repo.get_avatar_standings(event_id):
             row = dict(entry, name=entry["display_name"])
@@ -176,7 +182,7 @@ def get_player_avatar_elo(
                 "games_played": row["games_played"],
                 "provisional": row["provisional"],
                 "provisional_games": row["provisional_games"],
-                **_decay_fields(row, is_current),
+                **_decay_fields(row, is_current, paused),
             }
             for row in provisional.rank_settled_first(ladder, "event_elo")
             if str(row["user_id"]) == str(player_id)

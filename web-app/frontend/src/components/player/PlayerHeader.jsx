@@ -303,7 +303,7 @@ export default function PlayerHeader({
                   {entry.event_elo}{entry.rank != null && ` · #${entry.rank}`}
                 </span>
               )}
-              {!provisionalOf(entry) && <DecayTag decay={entry.decay} inDays={entry.decay_in_days} />}
+              {!provisionalOf(entry) && <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />}
             </li>
           ))}
         </ul>

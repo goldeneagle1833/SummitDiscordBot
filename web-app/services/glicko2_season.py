@@ -143,50 +143,95 @@ def _adjustment_values(conn, table) -> str:
     ))
 
 
-def decay_owed(entry: Rating, games, until: str | None) -> float:
+def _idle(since: str | None, until: str | None, paused=()) -> float:
+    """Days from ``since`` to ``until``, leaving out any time decay was paused.
+
+    ``paused`` is [(starts_at, ends_at or None)] for the player (see
+    load_decay_pauses); an open pause runs on past ``until``.
+    """
+    if not since or not until:
+        return 0.0
+    start, end = _parse(since), _parse(until)
+    if end <= start:
+        return 0.0
+    spans = []
+    for p_start, p_end in paused or ():
+        a = max(_parse(p_start), start)
+        b = min(_parse(p_end), end) if p_end else end
+        if b > a:
+            spans.append((a, b))
+    stopped = datetime.timedelta(0)
+    cur_a = cur_b = None
+    for a, b in sorted(spans):  # merge overlapping pauses so no time counts twice
+        if cur_b is None or a > cur_b:
+            if cur_b is not None:
+                stopped += cur_b - cur_a
+            cur_a, cur_b = a, b
+        else:
+            cur_b = max(cur_b, b)
+    if cur_b is not None:
+        stopped += cur_b - cur_a
+    return max((end - start - stopped).total_seconds() / 86400, 0.0)
+
+
+def decay_owed(entry: Rating, games, until: str | None, paused=()) -> float:
     """Inactivity points the entry owes at ``until``, counted from its last game.
 
     Nothing for the first DECAY_GRACE_DAYS full days, then DECAY_PER_DAY for
     each further full day, never taking the rating below DECAY_FLOOR.
-    Entries under DECAY_MIN_GAMES games don't decay.
+    Entries under DECAY_MIN_GAMES games don't decay. Time inside an admin
+    decay pause (``paused``) doesn't count as idle: the clock stops, points
+    already lost stay lost, and it carries on from there when the pause ends.
     """
     if not entry.last_at or not until or not decays(games):
         return 0.0
-    idle = (_parse(until) - _parse(entry.last_at)).total_seconds() / 86400
+    idle = _idle(entry.last_at, until, paused)
     days = max(int(idle) - DECAY_GRACE_DAYS, 0)
     base = entry.rating + entry.decay  # the rating it finished its last game on
     return max(0.0, min(days * DECAY_PER_DAY, base - DECAY_FLOOR))
 
 
-def decayed(entry: Rating, games, until: str | None) -> Rating:
+def decayed(entry: Rating, games, until: str | None, paused=()) -> Rating:
     """The entry with every inactivity point it owes at ``until`` taken off."""
-    owed = decay_owed(entry, games, until)
+    owed = decay_owed(entry, games, until, paused)
     if owed == entry.decay:
         return entry
     return Rating(entry.rating + entry.decay - owed, entry.rd, entry.vol, entry.last_at, owed)
 
 
-def idle_days(last_at: str | None, until: str | None) -> int:
-    """Whole days since ``last_at``."""
-    if not last_at or not until:
-        return 0
-    return max(int((_parse(until) - _parse(last_at)).total_seconds() // 86400), 0)
+def idle_days(last_at: str | None, until: str | None, paused=()) -> int:
+    """Whole days since ``last_at`` (not counting time decay was paused)."""
+    return int(_idle(last_at, until, paused))
 
 
-def decay_status(rating, games, last_at, decay, now: str | None = None) -> dict:
+def decay_status(rating, games, last_at, decay, now: str | None = None, paused=()) -> dict:
     """What a page shows about an avatar entry's decay.
 
     {"decay": points lost since its last game, "idle_days": whole days idle,
      "decay_in_days": days until it starts losing points (only when 1-2 days
-     away and it would actually decay), else None}.
+     away and it would actually decay), else None,
+     plus "decay_paused": True while an admin pause covers now}.
     """
     now = now or datetime.datetime.now().isoformat()
-    idle = idle_days(last_at, now)
+    idle = idle_days(last_at, now, paused)
     decay = int(round(decay or 0))
+    is_paused = pause_active(paused, now)
     left = DECAY_GRACE_DAYS + 1 - idle
-    soon = (not decay and 0 < left <= 2 and decays(games)
+    soon = (not decay and not is_paused and 0 < left <= 2 and decays(games)
             and (rating or 0) > DECAY_FLOOR)
-    return {"decay": decay, "idle_days": idle, "decay_in_days": left if soon else None}
+    out = {"decay": decay, "idle_days": idle, "decay_in_days": left if soon else None}
+    if is_paused:
+        out["decay_paused"] = True
+    return out
+
+
+def pause_active(paused, now: str | None = None) -> bool:
+    """Whether any of these pause windows covers ``now``."""
+    now_dt = _parse(now or datetime.datetime.now().isoformat())
+    for p_start, p_end in paused or ():
+        if _parse(p_start) <= now_dt and (not p_end or _parse(p_end) > now_dt):
+            return True
+    return False
 
 
 def decay_until(event: dict | None, now: str | None = None) -> str:
@@ -604,10 +649,13 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
     if event.get("elo_mode") == "avatar" and winner_avatar and loser_avatar:
         eid = event["event_id"]
         # Any inactivity decay still owed comes off before the game is rated
+        pauses = load_decay_pauses(elo_conn)
         wa_before = decayed(load_avatar(elo_conn, eid, winner_id, winner_avatar),
-                            _avatar_games(elo_conn, eid, winner_id, winner_avatar), at)
+                            _avatar_games(elo_conn, eid, winner_id, winner_avatar), at,
+                            pauses.get(str(winner_id), ()))
         la_before = decayed(load_avatar(elo_conn, eid, loser_id, loser_avatar),
-                            _avatar_games(elo_conn, eid, loser_id, loser_avatar), at)
+                            _avatar_games(elo_conn, eid, loser_id, loser_avatar), at,
+                            pauses.get(str(loser_id), ()))
         wa_after, la_after = play(wa_before, la_before, at)
         _save_avatar(elo_conn, eid, winner_id, winner_name, winner_avatar, wa_after)
         _save_avatar(elo_conn, eid, loser_id, loser_name, loser_avatar, la_after)
@@ -669,6 +717,134 @@ def add_adjustment(elo_conn, event, user_id, name, rating, avatar=None, at=None,
 
 # --- Inactivity decay ---------------------------------------------------------
 
+# Admin decay pauses: an admin can stop a player's decay clock (for example while
+# they're away at a paper event), until a date or until lifted. A pause covers all
+# of the player's avatars. Idle time inside a pause doesn't count (see _idle), so
+# a season rebuild lands on the same numbers. Pauses live in elo.db.
+
+
+def ensure_pause_schema(conn) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS decay_pauses (
+               pause_id INTEGER PRIMARY KEY AUTOINCREMENT,
+               user_id INTEGER NOT NULL,
+               starts_at TEXT NOT NULL,
+               ends_at TEXT,
+               reason TEXT,
+               created_by TEXT,
+               created_at TEXT NOT NULL
+           )"""
+    )
+
+
+def _has_pause_table(conn) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decay_pauses'"
+    ).fetchone() is not None
+
+
+def load_decay_pauses(conn, user_id=None) -> dict:
+    """{str(user_id): [(starts_at, ends_at or None), ...]} for every pause (or one player's)."""
+    if not _has_pause_table(conn):
+        return {}
+    sql = "SELECT user_id, starts_at, ends_at FROM decay_pauses"
+    args = ()
+    if user_id is not None:
+        sql += " WHERE CAST(user_id AS TEXT) = ?"
+        args = (str(user_id),)
+    out: dict = {}
+    for uid, start, end in conn.execute(sql + " ORDER BY starts_at", args).fetchall():
+        out.setdefault(str(uid), []).append((start, end))
+    return out
+
+
+def active_decay_pause(conn, user_id, now: str | None = None) -> dict | None:
+    """The player's pause covering ``now``, or None."""
+    if not _has_pause_table(conn):
+        return None
+    now = now or datetime.datetime.now().isoformat()
+    row = conn.execute(
+        "SELECT pause_id, user_id, starts_at, ends_at, reason, created_by, created_at "
+        "FROM decay_pauses WHERE CAST(user_id AS TEXT) = ? AND starts_at <= ? "
+        "AND (ends_at IS NULL OR ends_at > ?) ORDER BY starts_at DESC LIMIT 1",
+        (str(user_id), now, now),
+    ).fetchone()
+    return _pause_dict(row) if row else None
+
+
+def list_decay_pauses(conn, now: str | None = None) -> list[dict]:
+    """Pauses running now, newest first."""
+    if not _has_pause_table(conn):
+        return []
+    now = now or datetime.datetime.now().isoformat()
+    rows = conn.execute(
+        "SELECT pause_id, user_id, starts_at, ends_at, reason, created_by, created_at "
+        "FROM decay_pauses WHERE starts_at <= ? AND (ends_at IS NULL OR ends_at > ?) "
+        "ORDER BY starts_at DESC",
+        (now, now),
+    ).fetchall()
+    return [_pause_dict(r) for r in rows]
+
+
+def _pause_dict(row) -> dict:
+    keys = ("pause_id", "user_id", "starts_at", "ends_at", "reason", "created_by", "created_at")
+    return dict(zip(keys, row))
+
+
+def pause_decay(conn, user_id, until: str | None = None, reason: str | None = None,
+                by: str | None = None, now: str | None = None) -> dict:
+    """Stop the player's decay clock from now, until ``until`` (ISO time) or until lifted.
+
+    A player already paused has that pause's end changed instead of a second
+    one added. Their decay warning marker is cleared, so once the pause ends
+    and the clock reaches the grace period again they get a fresh DM.
+    Returns the pause. Does not commit.
+    """
+    now = now or datetime.datetime.now().isoformat()
+    if until and _parse(until) <= _parse(now):
+        raise ValueError("The pause end has to be in the future.")
+    ensure_pause_schema(conn)
+    current = active_decay_pause(conn, user_id, now)
+    if current:
+        conn.execute(
+            "UPDATE decay_pauses SET ends_at = ?, reason = COALESCE(?, reason) WHERE pause_id = ?",
+            (until, reason, current["pause_id"]),
+        )
+        pause_id = current["pause_id"]
+    else:
+        cur = conn.execute(
+            "INSERT INTO decay_pauses (user_id, starts_at, ends_at, reason, created_by, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (int(user_id), now, until, reason, by, now),
+        )
+        pause_id = cur.lastrowid
+    _clear_warned(conn, user_id)
+    row = conn.execute(
+        "SELECT pause_id, user_id, starts_at, ends_at, reason, created_by, created_at "
+        "FROM decay_pauses WHERE pause_id = ?", (pause_id,),
+    ).fetchone()
+    return _pause_dict(row)
+
+
+def lift_decay_pause(conn, user_id, now: str | None = None) -> bool:
+    """End the player's running pause now. False if they weren't paused. Does not commit."""
+    now = now or datetime.datetime.now().isoformat()
+    current = active_decay_pause(conn, user_id, now)
+    if not current:
+        return False
+    conn.execute("UPDATE decay_pauses SET ends_at = ? WHERE pause_id = ?", (now, current["pause_id"]))
+    _clear_warned(conn, user_id)
+    return True
+
+
+def _clear_warned(conn, user_id) -> None:
+    if "decay_warned_for" in _columns(conn, "event_avatar_standings"):
+        conn.execute(
+            "UPDATE event_avatar_standings SET decay_warned_for = NULL WHERE CAST(user_id AS TEXT) = ?",
+            (str(user_id),),
+        )
+
+
 
 def apply_decay(elo_conn, event, now: str | None = None) -> list[dict]:
     """Take any inactivity decay now owed off the season's avatar entries.
@@ -690,10 +866,11 @@ def apply_decay(elo_conn, event, now: str | None = None) -> list[dict]:
         "FROM event_avatar_standings WHERE event_id = ? AND rating IS NOT NULL",
         (event["event_id"],),
     ).fetchall()
+    pauses = load_decay_pauses(elo_conn)
     moved = []
     for user_id, avatar, rating, rd, vol, last_at, paid, games in rows:
         entry = Rating(rating, rd or START_RD, vol or START_VOL, last_at, paid or 0.0)
-        new = decayed(entry, games, until)
+        new = decayed(entry, games, until, pauses.get(str(user_id), ()))
         if new.decay == entry.decay:
             continue
         elo_conn.execute(
@@ -725,13 +902,18 @@ def decay_warnings(elo_conn, event, now: str | None = None) -> list[dict]:
         "FROM event_avatar_standings WHERE event_id = ? AND rating IS NOT NULL",
         (event["event_id"],),
     ).fetchall()
+    pauses = load_decay_pauses(elo_conn)
     out = []
     for user_id, avatar, elo, games, last_at, warned_for in rows:
         if not last_at or warned_for == _warn_key(last_at) or not decays(games) or (elo or 0) <= DECAY_FLOOR:
             continue
-        if idle_days(last_at, now) != DECAY_GRACE_DAYS:
+        paused = pauses.get(str(user_id), ())
+        if pause_active(paused, now):
+            continue  # no heads-up while an admin has decay paused for them
+        idle = _idle(last_at, now, paused)
+        if int(idle) != DECAY_GRACE_DAYS:
             continue
-        starts = _parse(last_at) + datetime.timedelta(days=DECAY_GRACE_DAYS + 1)
+        starts = _parse(now) + datetime.timedelta(days=DECAY_GRACE_DAYS + 1 - idle)
         out.append({"user_id": user_id, "avatar": avatar, "rating": elo,
                     "last_played_at": last_at, "starts_at": starts.isoformat()})
     return out
@@ -865,6 +1047,7 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
     timeline += [(str(m["timestamp"]), 1, i, "match", m) for i, m in enumerate(matches)]
     timeline.sort(key=lambda item: (item[0], item[1], item[2]))
 
+    pauses = load_decay_pauses(elo_conn)
     players: dict[int, Rating] = {}
     avatars: dict[tuple[int, str], Rating] = {}
     player_games: dict[int, int] = {}
@@ -899,9 +1082,12 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
             wk, lk = (w, m["winner_avatar"]), (l, m["loser_avatar"])
             # Inactivity decay owed at this game comes off first (as apply_match does)
             at_ts = m["timestamp"]
-            wa_before = decayed(avatars.get(wk, Rating()), avatar_games.get(wk, 0), at_ts)
-            la_before = decayed(avatars.get(lk, Rating()), avatar_games.get(lk, 0), at_ts)
-            entries = [(decayed(e, avatar_games.get(k, 0), at_ts).display, avatar_games.get(k, 0))
+            wa_before = decayed(avatars.get(wk, Rating()), avatar_games.get(wk, 0), at_ts,
+                                pauses.get(str(w), ()))
+            la_before = decayed(avatars.get(lk, Rating()), avatar_games.get(lk, 0), at_ts,
+                                pauses.get(str(l), ()))
+            entries = [(decayed(e, avatar_games.get(k, 0), at_ts, pauses.get(str(k[0]), ())).display,
+                        avatar_games.get(k, 0))
                        for k, e in avatars.items()]
             snapshot[4:] = [wa_before.display, la_before.display,
                             _rank_of(wa_before.display, avatar_games.get(wk, 0), entries, True),
@@ -962,7 +1148,8 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
     if avatar_mode:
         # Decay owed from each entry's last game up to now (or the season's end)
         until = decay_until(event, now)
-        avatars = {k: decayed(e, avatar_games.get(k, 0), until) for k, e in avatars.items()}
+        avatars = {k: decayed(e, avatar_games.get(k, 0), until, pauses.get(str(k[0]), ()))
+                   for k, e in avatars.items()}
         decay_col = _decay_col(elo_conn) != "0"
         avatar_names = {
             (row[0], row[1]): row[2] for row in elo_conn.execute(

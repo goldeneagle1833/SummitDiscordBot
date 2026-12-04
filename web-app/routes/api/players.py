@@ -233,6 +233,18 @@ def _row_games(row, did_win, kind="event"):
     return row[index] if len(row) > index else None
 
 
+def _avatar_side_change(avatar_changes, row, did_win, change, hidden):
+    """(change, hidden) for one side, using the avatar entry's change in Avatar-mode games.
+
+    ``avatar_changes`` comes from get_player_avatar_changes. Other games keep
+    the ``change``/``hidden`` they came with.
+    """
+    found = avatar_changes.get((str(row["timestamp"]), str(row["winner_id"]), str(row["losser_id"])))
+    if found is None:
+        return change, hidden
+    return (found[0], found[2]) if did_win else (found[1], found[3])
+
+
 def _row_change_hidden(row, did_win, kind="event") -> bool:
     """True when this match's change on that ladder was made while provisional."""
     return provisional.change_hidden(_row_games(row, did_win, kind))
@@ -475,6 +487,9 @@ def get_deck_stats(player_id):
                 pass
     conn.close()
 
+    # Avatar-mode events rate the avatar entry, so its change is the one to show
+    avatar_changes = get_player_avatar_changes(player_id, MATCH_RECORDS_DB_PATH)
+
     wins = 0
     losses = 0
     deck_name = "Unnamed Deck"
@@ -501,6 +516,9 @@ def get_deck_stats(player_id):
         opp_id = str(row["losser_id"]) if did_win else str(row["winner_id"])
         # Glicko-2: null (with elo_change_hidden) while the player was provisional
         elo_change, change_hidden = provisional.side_change(dict(row), did_win)
+        # Avatar-mode games show the avatar entry's change, as the profile does
+        elo_change, change_hidden = _avatar_side_change(
+            avatar_changes, row, did_win, elo_change, change_hidden)
 
         # Extract own deck info (use first match that has it)
         if avatar == "Unknown" and player_json and player_json not in ("{}", ""):
@@ -768,6 +786,9 @@ def player_avatar_stats(player_id, avatar_name):
 
         external_matches_raw = [em for em in external_matches_raw if _external_in_period(em)]
 
+    # Avatar-mode events rate the avatar entry, so its change is the one to show
+    avatar_changes = get_player_avatar_changes(player_id, MATCH_RECORDS_DB_PATH)
+
     wins = 0
     losses = 0
     on_play = {"wins": 0, "losses": 0}
@@ -825,6 +846,9 @@ def player_avatar_stats(player_id, avatar_name):
         opp_id = str(row["losser_id"]) if did_win else str(row["winner_id"])
         # Glicko-2: null (with elo_change_hidden) while the player was provisional
         elo_change, change_hidden = provisional.side_change(dict(row), did_win)
+        # Avatar-mode games show the avatar entry's change, as the profile does
+        elo_change, change_hidden = _avatar_side_change(
+            avatar_changes, row, did_win, elo_change, change_hidden)
 
         if did_win:
             wins += 1

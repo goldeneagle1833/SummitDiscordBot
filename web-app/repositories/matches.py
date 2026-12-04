@@ -121,6 +121,32 @@ class MatchRepository:
         return event_games_select(cur, table)
 
     @staticmethod
+    def _shown_change_select(cur, table) -> tuple[str, str, str]:
+        """(winner change, loser change, games) SELECT fragments for the Match History page.
+
+        Avatar-mode games rate each side's avatar entry, so they show that
+        entry's change and its game count (hidden while that avatar is
+        provisional), as the profile does. Other games show the season ladder's.
+        """
+        from services.provisional import event_games_select
+
+        columns = {row[1] for row in cur.execute(f"PRAGMA table_info({table})").fetchall()}
+        games = event_games_select(cur, table)
+        if not {"winner_avatar_elo_change", "loser_avatar_elo_change"} <= columns:
+            return "winner_elo_change", "loser_elo_change", games
+        if {"winner_avatar_games", "loser_avatar_games"} <= columns:
+            w_games, l_games = (part.strip() for part in games.split(","))
+            games = (
+                f"CASE WHEN winner_avatar_elo_change IS NOT NULL THEN winner_avatar_games ELSE {w_games} END, "
+                f"CASE WHEN loser_avatar_elo_change IS NOT NULL THEN loser_avatar_games ELSE {l_games} END"
+            )
+        return (
+            "COALESCE(winner_avatar_elo_change, winner_elo_change)",
+            "COALESCE(loser_avatar_elo_change, loser_elo_change)",
+            games,
+        )
+
+    @staticmethod
     def _mask_changes(d: dict, winner_games, loser_games) -> dict:
         """Hide a change made while that side was provisional (see services/provisional.py)."""
         from services.provisional import mask_pair
@@ -132,15 +158,15 @@ class MatchRepository:
         conn = self._get_connection()
         cur = conn.cursor()
         table = live_matches(self._db_path)
-        games = self._event_games_select(cur, table)
+        w_change, l_change, games = self._shown_change_select(cur, table)
         cur.execute(
             f"""
             SELECT
                 rowid as match_id,
                 winner_display_name,
-                winner_elo_change,
+                {w_change},
                 losser_display_name,
-                loser_elo_change,
+                {l_change},
                 match_time,
                 timestamp,
                 winner_id,
@@ -275,15 +301,15 @@ class MatchRepository:
         # but we've validated hours is a safe integer above
         hours_modifier = f"-{hours} hours"
         table = live_matches(self._db_path)
-        games = self._event_games_select(cur, table)
+        w_change, l_change, games = self._shown_change_select(cur, table)
         cur.execute(
             f"""
             SELECT
                 rowid as match_id,
                 winner_display_name,
-                winner_elo_change,
+                {w_change},
                 losser_display_name,
-                loser_elo_change,
+                {l_change},
                 match_time,
                 timestamp,
                 winner_id,

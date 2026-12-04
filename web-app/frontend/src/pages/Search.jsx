@@ -246,7 +246,7 @@ function DeckFinder({ q, onSearch }) {
     let alive = true
     setState((s) => ({ ...s, loading: true, error: '' }))
     findDecks(q, 12)
-      .then((d) => { if (alive) setState({ loading: false, decks: d.decks || [], error: '', understood: d.mode === 'claude' ? d.understood : null }) })
+      .then((d) => { if (alive) setState({ loading: false, more: !!d.more, decks: d.decks || [], error: '', understood: d.mode === 'claude' ? d.understood : null }) })
       .catch((err) => {
         if (!alive) return
         const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
@@ -254,6 +254,17 @@ function DeckFinder({ q, onSearch }) {
       })
     return () => { alive = false }
   }, [q])
+
+  const loadMore = () => {
+    setState((s) => ({ ...s, moreLoading: true }))
+    findDecks(q, 12, { offset: state.decks.length })
+      .then((d) => setState((s) => {
+        const seen = new Set(s.decks.map((x) => x.deck_id))
+        const extra = (d.decks || []).filter((x) => !seen.has(x.deck_id))
+        return { ...s, moreLoading: false, more: !!d.more && extra.length > 0, decks: [...s.decks, ...extra] }
+      }))
+      .catch(() => setState((s) => ({ ...s, moreLoading: false })))
+  }
 
   const submit = (e) => {
     e.preventDefault()
@@ -311,6 +322,7 @@ function DeckFinder({ q, onSearch }) {
           {state.decks.map((d) => <DeckCard key={d.deck_id} deck={d} />)}
         </div>
       )}
+      {!state.loading && <ShowMore more={state.more} loading={state.moreLoading} onClick={loadMore} />}
     </div>
   )
 }
@@ -372,7 +384,7 @@ function CardFinder({ q, onSearch }) {
     let alive = true
     setState((s) => ({ ...s, loading: true, error: '' }))
     findCards(q, 24)
-      .then((d) => { if (alive) setState({ loading: false, cards: d.cards || [], error: '', hint: d.hint, understood: d.mode === 'claude' ? d.understood : null }) })
+      .then((d) => { if (alive) setState({ loading: false, more: !!d.more, cards: d.cards || [], error: '', hint: d.hint, understood: d.mode === 'claude' ? d.understood : null }) })
       .catch((err) => {
         if (!alive) return
         const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
@@ -380,6 +392,17 @@ function CardFinder({ q, onSearch }) {
       })
     return () => { alive = false }
   }, [q])
+
+  const loadMore = () => {
+    setState((s) => ({ ...s, moreLoading: true }))
+    findCards(q, 24, { offset: state.cards.length })
+      .then((d) => setState((s) => {
+        const seen = new Set(s.cards.map((x) => x.name))
+        const extra = (d.cards || []).filter((x) => !seen.has(x.name))
+        return { ...s, moreLoading: false, more: !!d.more && extra.length > 0, cards: [...s.cards, ...extra] }
+      }))
+      .catch(() => setState((s) => ({ ...s, moreLoading: false })))
+  }
 
   return (
     <div className="space-y-4">
@@ -428,6 +451,23 @@ function CardFinder({ q, onSearch }) {
         <p className="text-sm text-text-muted">{state.hint || 'No cards matched. Try different words.'}</p>
       )}
       {!state.loading && state.cards.length > 0 && <CardGrid cards={state.cards} />}
+      {!state.loading && <ShowMore more={state.more} loading={state.moreLoading} onClick={loadMore} />}
+    </div>
+  )
+}
+
+function ShowMore({ more, loading, onClick }) {
+  if (!more) return null
+  return (
+    <div className="flex justify-center pt-1">
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={loading}
+        className="h-10 px-6 rounded-soft border border-border text-sm font-semibold hover:border-secondary/60 hover:text-secondary disabled:opacity-50"
+      >
+        {loading ? 'Loading…' : 'Show more'}
+      </button>
     </div>
   )
 }
@@ -468,7 +508,7 @@ function PlayerFinder({ q, onSearch }) {
     let alive = true
     setState((s) => ({ ...s, loading: true, error: '' }))
     findPlayers(q, 12)
-      .then((d) => { if (alive) setState({ loading: false, players: d.players || [], error: '', hint: d.hint, understood: d.mode === 'claude' ? d.understood : null }) })
+      .then((d) => { if (alive) setState({ loading: false, more: !!d.more, players: d.players || [], error: '', hint: d.hint, understood: d.mode === 'claude' ? d.understood : null }) })
       .catch((err) => {
         if (!alive) return
         const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
@@ -476,6 +516,17 @@ function PlayerFinder({ q, onSearch }) {
       })
     return () => { alive = false }
   }, [q])
+
+  const loadMore = () => {
+    setState((s) => ({ ...s, moreLoading: true }))
+    findPlayers(q, 12, { offset: state.players.length })
+      .then((d) => setState((s) => {
+        const seen = new Set(s.players.map((x) => x.user_id))
+        const extra = (d.players || []).filter((x) => !seen.has(x.user_id))
+        return { ...s, moreLoading: false, more: !!d.more && extra.length > 0, players: [...s.players, ...extra] }
+      }))
+      .catch(() => setState((s) => ({ ...s, moreLoading: false })))
+  }
 
   return (
     <div className="space-y-4">
@@ -528,6 +579,7 @@ function PlayerFinder({ q, onSearch }) {
           {state.players.map((p) => <PlayerCard key={p.user_id} player={p} />)}
         </div>
       )}
+      {!state.loading && <ShowMore more={state.more} loading={state.moreLoading} onClick={loadMore} />}
     </div>
   )
 }

@@ -50,6 +50,21 @@ def _allow(key: str, per_minute: int) -> bool:
         return True
 
 
+MAX_OFFSET = 96
+
+
+def _page(search, q: str, limit: int, key: str) -> dict:
+    """One page of finder results: "Show more" asks for the next page with
+    offset=<shown so far>, so nothing already shown comes back."""
+    offset = max(0, min(request.args.get("offset", 0, type=int) or 0, MAX_OFFSET))
+    result = search(q, offset + limit + 1)
+    items = result.get(key, [])
+    result[key] = items[offset:offset + limit]
+    result["offset"] = offset
+    result["more"] = len(items) > offset + limit
+    return result
+
+
 @site_search_bp.route("/search", methods=["GET"])
 def site_search():
     """GET /api/search?q=<text>&types=players,cards,...&limit=5"""
@@ -78,11 +93,11 @@ def deck_finder():
     if not _allow(_visitor(), DECK_FINDER_PER_MINUTE):
         return jsonify({"error": "Too many searches, try again in a minute."}), 429
     try:
-        result = get_finder().search(q, limit)
+        result = _page(get_finder().search, q, limit, "decks")
         mode = result.get("mode")
         if result.get("vectors"):
             mode = f"{mode}+vectors"
-        if request.args.get("save") != "0":  # the Everything tab logs one combined entry instead
+        if request.args.get("save") != "0" and not result["offset"]:  # Everything logs one combined entry; "more" pages aren't new searches
             get_history().record("decks", q, len(result.get("decks", [])), mode)
         return jsonify(result)
     except Exception:
@@ -106,8 +121,8 @@ def player_finder():
         return jsonify({"error": "Too many searches, try again in a minute."}), 429
     try:
         from services.player_finder import get_player_finder
-        result = get_player_finder().search(q, limit)
-        if request.args.get("save") != "0":
+        result = _page(get_player_finder().search, q, limit, "players")
+        if request.args.get("save") != "0" and not result["offset"]:
             get_history().record("players", q, len(result.get("players", [])), result.get("mode"))
         return jsonify(result)
     except Exception:
@@ -130,8 +145,8 @@ def card_finder():
         return jsonify({"error": "Too many searches, try again in a minute."}), 429
     try:
         from services.card_finder import get_card_finder
-        result = get_card_finder().search(q, limit)
-        if request.args.get("save") != "0":
+        result = _page(get_card_finder().search, q, limit, "cards")
+        if request.args.get("save") != "0" and not result["offset"]:
             get_history().record("cards", q, len(result.get("cards", [])), result.get("mode"))
         return jsonify(result)
     except Exception:

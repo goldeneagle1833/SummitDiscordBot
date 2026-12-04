@@ -4,11 +4,24 @@
  *
  * `decay` (points lost since the last game) shows "-30 idle" in amber;
  * otherwise `inDays` (1 or 2) shows a muted "decays in 2d" warning.
- * Renders nothing when neither applies.
+ * `paused` (an admin stopped this player's decay clock) shows "decay paused",
+ * after any points already lost.
+ * Renders nothing when none applies.
  */
 export const DECAY_RULE = 'Avatars with 8+ games not played for 10 days lose 10 points a day until played again (never below 1500).'
 
-export function DecayTag({ decay, inDays, className = 'text-xs' }) {
+export function DecayTag({ decay, inDays, paused = false, className = 'text-xs' }) {
+  if (paused) {
+    return (
+      <span
+        className={`text-sky-400 whitespace-nowrap ${className}`}
+        title={`Rating decay is paused by an admin${decay > 0 ? ` (${decay} points were lost before the pause)` : ''}. ${DECAY_RULE}`}
+        data-testid="decay-paused-tag"
+      >
+        {decay > 0 ? `-${decay} idle · paused` : 'decay paused'}
+      </span>
+    )
+  }
   if (decay > 0) {
     return (
       <span

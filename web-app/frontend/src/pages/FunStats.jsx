@@ -4,6 +4,9 @@ import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import { isNum } from '@/utils/provisional'
 import CardPickList from '@/components/stats/CardPickList'
+import {
+  LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
+} from 'recharts'
 
 function StatCard({ title, children }) {
   return (
@@ -357,6 +360,50 @@ function SeasonSnapshot({ data, label }) {
   )
 }
 
+const AXIS = { tick: { fill: 'rgba(255,255,255,0.45)', fontSize: 10 }, tickLine: false, axisLine: false }
+
+function GameTimeTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div className="bg-bg-raised border border-border rounded px-2.5 py-1.5 text-xs shadow-lg">
+      <div className="font-semibold text-text-primary">{fmtDate(p.date)}</div>
+      <div className="text-text-muted">That day: <span className="text-text-primary">{p.average_minutes} min</span> ({p.games} {p.games === 1 ? 'game' : 'games'})</div>
+      <div className="text-text-muted">7-day average: <span className="text-secondary">{p.rolling_average_minutes} min</span></div>
+    </div>
+  )
+}
+
+/** Average match length for each calendar day in the picked season/event. */
+function GameTimeByDay({ data }) {
+  if (!data?.length) return null
+  const points = data.map((d) => ({ ...d, label: fmtDate(d.date, false) }))
+  const showDots = points.length < 20
+  return (
+    <div className="lg:col-span-2" data-testid="game-time-by-day">
+      <StatCard title="Average Game Time by Day">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted mb-2">
+          <span className="flex items-center gap-1.5"><span className="inline-block w-3 h-0.5 bg-white/40" />Each day</span>
+          <span className="flex items-center gap-1.5"><span className="inline-block w-3 h-0.5 bg-secondary" />7-day average</span>
+        </div>
+        <ResponsiveContainer width="100%" height={240}>
+          <LineChart data={points} margin={{ top: 5, right: 8, left: -12, bottom: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
+            <XAxis dataKey="label" {...AXIS} interval="preserveStartEnd" minTickGap={24} />
+            <YAxis {...AXIS} unit="m" width={44} allowDecimals={false} domain={[0, 'auto']} />
+            <Tooltip content={<GameTimeTooltip />} cursor={{ stroke: 'rgba(255,255,255,0.15)' }} />
+            <Line dataKey="average_minutes" stroke="rgba(255,255,255,0.35)" strokeWidth={1.25} dot={showDots ? { r: 2 } : false} isAnimationActive={false} />
+            <Line dataKey="rolling_average_minutes" stroke="#ffd700" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
+        <p className="text-xs text-text-muted mt-2">
+          Minutes from pairing to result for ranked games, by day. Games under 4 or over 180 minutes are left out, same as Match Duration.
+        </p>
+      </StatCard>
+    </div>
+  )
+}
+
 /** Public Favorite / Least Favorite card picks from profile showcases. Counts only. */
 function CardPicks() {
   const [data, setData] = useState(null)
@@ -465,6 +512,7 @@ export default function FunStats() {
           <MostActive data={stats.most_active} me={stats.me} />
           <MatchDuration data={stats.match_duration} me={stats.me} />
           <BiggestUpsets data={stats.biggest_upsets} me={stats.me} />
+          <GameTimeByDay data={stats.match_time_by_day} />
           <NemesisPairs data={stats.nemesis_pairs} me={stats.me} />
           <MostDiverse data={stats.most_diverse} me={stats.me} />
           <MostImproved data={stats.most_improved} me={stats.me} />

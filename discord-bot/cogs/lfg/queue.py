@@ -45,6 +45,7 @@ from utils.constants import SORCERY_NICKNAMES
 from cogs.lfg.avatar_alert import add_avatar_alert_checkbox, alert_ticked, send_avatar_alert
 from utils.database import save_pairing, set_pairing_avatars, get_pairing_ban, pairing_ban_message
 from repositories.recent_decks_repo import get_recent_decks, recent_deck_summary
+from repositories.queue_voice_log_repo import record_queue_voice_choice
 from repositories.voice_answers_repo import get_voice_answers, save_voice_answers
 from repositories.elo_repo import set_pairing_replay, set_pairing_table
 from repositories.limited_repo import save_limited_pairing, get_active_arena_run
@@ -248,6 +249,17 @@ def remember_voice_answers(user_id, voice, voice_flexible):
         save_voice_answers(user_id, voice == VOICE or voice_flexible, voice == NO_VOICE or voice_flexible)
     except Exception as e:
         logger.warning("Could not save voice answers for %s: %s", user_id, e)
+
+
+def log_queue_voice_choice(user_id, queue_type, origin, voice, voice_flexible):
+    """Log one join's ticked boxes for the admin tab; never blocks the join."""
+    try:
+        record_queue_voice_choice(
+            user_id, queue_type, origin,
+            voice == VOICE or voice_flexible, voice == NO_VOICE or voice_flexible,
+        )
+    except Exception as e:
+        logger.warning("Could not log queue voice choice for %s: %s", user_id, e)
 
 
 def add_voice_select(modal, last_answers=None):
@@ -464,6 +476,7 @@ class DeckURLModal(discord.ui.Modal, title="Join LFG Queue"):
             voice_flexible=voice_flexible,
             alert_avatar=alert_ticked(self.alert_checkbox),
             deck_avatar=deck_avatar,
+            record_voice_choice=True,
         )
 
 
@@ -611,6 +624,7 @@ class PointsQueueModal(discord.ui.Modal, title="Join Rumble (Omens) Queue"):
             voice_flexible=voice_flexible,
             alert_avatar=alert_ticked(self.alert_checkbox),
             deck_avatar=deck_avatar,
+            record_voice_choice=True,
         )
 
 
@@ -646,15 +660,21 @@ class PreconQueueModal(discord.ui.Modal, title="Join Precon (LM/FM) Queue"):
             None,
             voice=voice,
             voice_flexible=voice_flexible,
+            record_voice_choice=True,
         )
 
 
 async def _process_queue_join(
     bot, interaction, queue_type, timeframe_value, deck_url, run_id=None, origin="discord",
     voice=DEFAULT_VOICE, alert_avatar=False, deck_avatar=None, voice_flexible=False, voice_hold=True,
-    precon=None, queued_since=None,
+    precon=None, queued_since=None, record_voice_choice=False,
 ):
     """Handle queue join flow after modal validation.
+
+    ``record_voice_choice``: a player's own join (Discord menu or Play Sorcery
+    Online), so the boxes they ticked are logged for the admin Queue Voice
+    Choices tab. The bot's re-joins (voice hold, Skill matching, no-voice
+    offers) leave it off so a join isn't counted twice.
 
     ``queued_since``: when a sweep re-joins a waiting player, the time they
     first joined, so Skill matching keeps widening their range from then.
@@ -830,6 +850,10 @@ async def _process_queue_join(
                 f"LFG join {interaction.user.id} queued for {queue_type} via {origin}: "
                 f"voice={voice} voice_flexible={voice_flexible} voice_hold={voice_hold}"
             )
+
+    # The player is now paired or queued: log which voice boxes they ticked
+    if record_voice_choice and queue_has_voice_choice(queue_type):
+        log_queue_voice_choice(interaction.user.id, queue_type, origin, voice, voice_flexible)
 
     if matched_user_id:
         match_type_emoji, match_type_label = match_type_presentation(match_type)

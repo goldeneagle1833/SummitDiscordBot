@@ -218,3 +218,94 @@ class TestNoCardStats:
 
     def test_prompt_rules_out_card_stats(self):
         assert "card or deck stats" in ask_bot.SYSTEM_PROMPT
+
+
+class TestFeedbackNotSaved:
+    async def test_unsaved_feedback_is_dmed_to_admins(self, monkeypatch):
+        monkeypatch.setattr(feedback_intake, "submit", AsyncMock(return_value=None))
+        from cogs import feedback_admin_alerts
+        monkeypatch.setattr(feedback_admin_alerts, "alert_recipient_ids", lambda: [42])
+        msg, me = _message("feedback: decay starts at 10 games but top cut needs 8, so 8–9 game entries camp")
+        msg.jump_url = "https://discord.com/channels/1/2/3"
+        cog = _cog(me)
+        admin = MagicMock()
+        admin.send = AsyncMock()
+        cog.bot.get_user = MagicMock(return_value=admin)
+        await cog.on_message(msg)
+        dm = admin.send.await_args.args[0]
+        assert "8–9 game entries" in dm and msg.jump_url in dm
+        assert "straight to the admins" in msg.reply.await_args.args[0]
+
+    async def test_falls_back_to_old_reply_when_dm_fails(self, monkeypatch):
+        monkeypatch.setattr(feedback_intake, "submit", AsyncMock(return_value=None))
+        from cogs import feedback_admin_alerts
+        monkeypatch.setattr(feedback_admin_alerts, "alert_recipient_ids", lambda: [42])
+        msg, me = _message("feedback: the LFG button does nothing on my phone")
+        cog = _cog(me)
+        cog.bot.get_user = MagicMock(return_value=None)
+        cog.bot.fetch_user = AsyncMock(side_effect=RuntimeError("nope"))
+        await cog.on_message(msg)
+        assert "Feedback link" in msg.reply.await_args.args[0]
+
+
+class _Resp:
+    def __init__(self, status, data=None, text=""):
+        self.status, self._data, self._text = status, data, text
+
+    async def json(self, content_type=None):
+        return self._data
+
+    async def text(self):
+        return self._text
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+class _Session:
+    def __init__(self, answers):
+        self.answers, self.urls = answers, []
+
+    def post(self, url, **kwargs):
+        self.urls.append(url)
+        answer = self.answers[len(self.urls) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+class TestSubmitFallback:
+    def _patch(self, monkeypatch, answers):
+        session = _Session(answers)
+        monkeypatch.setattr(feedback_intake, "WEB_APP_API_KEY", "k")
+        monkeypatch.setattr(feedback_intake, "LOCAL_WEB_APP_URL", "http://127.0.0.1:5000")
+        monkeypatch.setattr(feedback_intake, "WEB_APP_URL", "https://sorcererssummit.com")
+        monkeypatch.setattr(feedback_intake.aiohttp, "ClientSession", lambda **kw: session)
+        return session
+
+    async def _submit(self):
+        return await feedback_intake.submit(title="t", description="d", feedback_type="general",
+                                            source_ref="1", username="u", user_id=1)
+
+    async def test_local_site_first(self, monkeypatch):
+        session = self._patch(monkeypatch, [_Resp(201, {"id": 7})])
+        assert await self._submit() == 7
+        assert session.urls == ["http://127.0.0.1:5000/api/feedback/feedback/intake"]
+
+    async def test_public_site_when_local_fails(self, monkeypatch):
+        session = self._patch(monkeypatch, [OSError("refused"), _Resp(201, {"id": 8})])
+        assert await self._submit() == 8
+        assert session.urls[1] == "https://sorcererssummit.com/api/feedback/feedback/intake"
+
+    async def test_none_when_both_fail(self, monkeypatch):
+        self._patch(monkeypatch, [_Resp(401, text="bad key"), _Resp(403, text="blocked")])
+        assert await self._submit() is None

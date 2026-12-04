@@ -1,13 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { getDeckInfo, getDeckRecommendations } from '@/api/decks'
+import { getDeckInfo, getDeckRecommendations, recordDeckRecView } from '@/api/decks'
 import { getAvatarImageFiles } from '@/api/cards'
+import ViewCount from '@/components/ui/ViewCount'
 import Spinner from '@/components/ui/Spinner'
 import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import CuriosaCopyButton from '@/components/deck/CuriosaCopyButton'
+import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import usePageTitle from '@/hooks/usePageTitle'
 import { sizedImage } from '../utils/sizedImage'
@@ -211,6 +213,7 @@ export default function DeckDetail() {
   const [showFringe, setShowFringe] = useState(false)
   const [viewMode, setViewMode] = useState('visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
+  const [views, setViews] = useState(null)
 
   // Combine info + recs into a single data object for rendering
   const data = info ? { ...info, ...(recs || {}) } : null
@@ -224,12 +227,16 @@ export default function DeckDetail() {
     setRecs(null)
     setError(null)
     setShowFringe(false)
+    setViews(null)
 
     // Fast: load deck info + avatar images
     Promise.all([getDeckInfo(deckId), getAvatarImageFiles()])
       .then(([infoData, imgs]) => {
         setInfo(infoData)
         setImageFiles(imgs || [])
+        recordDeckRecView(deckId, infoData?.seed?.deck_name)
+          .then((r) => setViews(typeof r?.views === 'number' ? r.views : null))
+          .catch(() => {})
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false))
@@ -281,6 +288,7 @@ export default function DeckDetail() {
             </div>
             <div className="text-sm text-text-muted mb-1">Event: <span className="text-text-primary">{seed.event_name}</span></div>
             <div className="text-sm text-text-muted mb-2">Player: <span className="text-text-primary">{seed.player_name}</span></div>
+            {views != null && <div className="mb-2"><ViewCount count={views} title="Each visitor counts once a day." /></div>}
             {(seed.curiosa_url || seed.event_deck_url) ? (
               <a
                 href={seed.curiosa_url || seed.event_deck_url}
@@ -314,6 +322,14 @@ export default function DeckDetail() {
               </a>
             )}
             <CardmarketButton cards={data.seed_cards} />
+            <ShareLinkButton
+              path={`/deck-rec/${encodeURIComponent(seed.deck_id || deckId)}`}
+              hint="Share a link to this deck"
+              nativeShare
+              shareTitle={seed.deck_name || 'Sorcery deck'}
+              shareText={[seed.avatar_name, seed.player_name && `by ${seed.player_name}`].filter(Boolean).join(' ')}
+              className="text-sm bg-bg-raised text-text-primary px-4 py-2 border border-border hover:text-secondary"
+            />
           </div>
         </div>
         {seed.primer && (

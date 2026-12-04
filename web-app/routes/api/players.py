@@ -16,7 +16,8 @@ from services.match import MatchService
 from services.replays import own_backfilled_replays, viewable_replays
 from repositories.external_matches import ExternalMatchRepository
 from repositories.user_profiles import UserProfileRepository
-from repositories.profile_views import ProfileViewsRepository, visitor_key
+from repositories.profile_views import ProfileViewsRepository
+from utils.view_counting import current_visitor_key, viewer_id
 from repositories.blocked_users_repo import BlockedUsersRepository
 from repositories.voice_only_repo import VoiceOnlyRepository
 from repositories.tag_me_repo import TagMeRepository
@@ -1292,6 +1293,11 @@ def search_players():
     if len(query) < 2:
         return jsonify({"players": []})
     limit = min(request.args.get("limit", 8, type=int), 20)
+    return jsonify({"players": find_players(query, limit)})
+
+
+def find_players(query: str, limit: int = 8) -> list[dict]:
+    """Players whose name matches query (shared by player search and site search)."""
     try:
         repo = UserProfileRepository()
         results = repo.search_users(query, limit=limit)
@@ -1324,10 +1330,10 @@ def search_players():
                     {"user_id": uid, "display_name": r["display_name"], "avatar": None, "provider": "discord"}
                 )
 
-        return jsonify({"players": players[:limit]})
+        return players[:limit]
     except Exception as e:
         logger.error(f"Player search error: {e}")
-        return jsonify({"players": []})
+        return []
 
 
 def _discord_picture_url(profile):
@@ -2373,6 +2379,7 @@ def player_api(player_id):
         if entry and "decay" in entry:
             perf["event_decay"] = entry["decay"]
             perf["event_decay_in_days"] = entry["decay_in_days"]
+            perf["event_decay_paused"] = bool(entry.get("decay_paused"))
 
     def _matchup_rows(counts):
         result = []
@@ -3930,28 +3937,17 @@ def get_showcase(player_id):
 
 # Profile view counts. The page posts one view when someone opens a
 # profile; the same visitor counts once a day and the owner never counts.
-# Only the owner (and admins) can read the number.
-_BOT_AGENT = re.compile(r"bot|crawl|spider|slurp|preview|headless|lighthouse", re.I)
-
-
+# Everyone can see the number on the profile.
 @players_bp.route("/player/<player_id>/view", methods=["POST"])
 def record_profile_view(player_id):
     """Count a visit to this profile (not the owner's own, once per visitor per day)."""
     profile_id = bot_player_id(player_id)
     if not profile_id or len(str(profile_id)) > 64:
         return "", 204
-    agent = request.headers.get("User-Agent") or ""
-    if _BOT_AGENT.search(agent):
-        return "", 204
-    viewer = bot_player_id(session.get("user_id") or "") or None
+    viewer = viewer_id()
     if viewer and str(viewer) == str(profile_id):
         return "", 204
-    ip = (
-        request.headers.get("CF-Connecting-IP")
-        or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        or request.remote_addr
-    )
-    key = visitor_key(viewer, ip, agent)
+    key = current_visitor_key()
     if key:
         ProfileViewsRepository().record(profile_id, key)
     return "", 204
@@ -3959,14 +3955,14 @@ def record_profile_view(player_id):
 
 @players_bp.route("/player/<player_id>/views", methods=["GET"])
 def get_profile_views(player_id):
-    """How many visitors opened this profile: total, last 7 days and since when (owner or admin)."""
-    player_id_normalized, error = _owner_or_admin(player_id)
-    if error:
-        return error
+    """How many visitors opened this profile: total, last 7 days and since when (shown to everyone)."""
+    profile_id = bot_player_id(player_id)
+    if not profile_id or len(str(profile_id)) > 64:
+        return jsonify({"error": "Player not found"}), 404
     try:
-        return jsonify(ProfileViewsRepository().counts(player_id_normalized))
+        return jsonify(ProfileViewsRepository().counts(profile_id))
     except Exception as e:
-        logger.warning("Could not load profile views for %s: %s", player_id_normalized, e)
+        logger.warning("Could not load profile views for %s: %s", profile_id, e)
         return jsonify({"total": 0, "last_7_days": 0, "since": None})
 
 

@@ -1,4 +1,4 @@
-"""Profile view counts: visitors count once a day, the owner never, only the owner reads it."""
+"""Profile view counts: visitors count once a day, the owner never; anyone can read it."""
 
 from repositories.profile_views import ProfileViewsRepository
 
@@ -64,8 +64,9 @@ def test_same_visitor_counts_again_on_a_new_day():
     assert repo.counts("100", today="2026-11-30") == {"total": 3, "last_7_days": 2, "since": "2026-11-01"}
 
 
-def test_only_owner_or_admin_can_read_the_count(client):
-    _logout(client)
-    assert client.get("/api/player/100/views").status_code == 401
+def test_anyone_can_read_the_count(client):
     _login(client, "200")
-    assert client.get("/api/player/100/views").status_code == 403
+    client.post("/api/player/100/view", headers=BROWSER)
+    assert client.get("/api/player/100/views").get_json()["total"] == 1
+    _logout(client)
+    assert client.get("/api/player/100/views").get_json()["total"] == 1

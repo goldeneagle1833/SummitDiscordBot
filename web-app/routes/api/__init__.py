@@ -25,6 +25,7 @@ from routes.api.partner_blocks import partner_blocks_bp
 from routes.api.partner_kudos import partner_kudos_bp
 from routes.api.partner_discord_activity import partner_discord_activity_bp
 from routes.api.partner_match_corrections import partner_match_corrections_bp
+from routes.api.partner_replay_posts import partner_replay_posts_bp
 from routes.api.admin import admin_bp
 from routes.api.match_reporting import match_reporting_bp
 from routes.api.curios import curios_bp
@@ -32,6 +33,7 @@ from routes.api.limited import limited_bp
 from routes.api.fun_stats import fun_stats_bp
 from routes.api.events import events_bp
 from routes.api.analytics import analytics_bp
+from routes.api.views import views_bp
 from routes.api.deck_recommendations import deck_rec_bp
 from routes.api.deck_archetypes import deck_archetypes_bp
 from routes.api.meta_reports import meta_reports_bp
@@ -55,9 +57,11 @@ from routes.api.mcp_account import mcp_account_bp
 from routes.api.paper_finishes import paper_finishes_bp
 from routes.api.articles import articles_bp
 from routes.api.nav import nav_bp
+from routes.api.site_features import site_features_bp
 from routes.api.event_finder import event_finder_bp
 from routes.api.precon import precon_bp
 from routes.api.standings_hub import standings_hub_bp
+from routes.api.site_search import site_search_bp
 from routes.api.mod_tools import mod_tools_bp
 
 api_bp.register_blueprint(leaderboard_bp)
@@ -74,6 +78,7 @@ api_bp.register_blueprint(partner_blocks_bp)
 api_bp.register_blueprint(partner_kudos_bp)
 api_bp.register_blueprint(partner_discord_activity_bp)
 api_bp.register_blueprint(partner_match_corrections_bp)
+api_bp.register_blueprint(partner_replay_posts_bp)
 api_bp.register_blueprint(admin_bp)
 api_bp.register_blueprint(mod_tools_bp)
 api_bp.register_blueprint(match_reporting_bp, url_prefix="/match-report")
@@ -82,6 +87,7 @@ api_bp.register_blueprint(limited_bp, url_prefix="/limited")
 api_bp.register_blueprint(fun_stats_bp)
 api_bp.register_blueprint(events_bp)
 api_bp.register_blueprint(analytics_bp)
+api_bp.register_blueprint(views_bp)
 api_bp.register_blueprint(deck_rec_bp, url_prefix="/deck-rec")
 api_bp.register_blueprint(deck_archetypes_bp)
 api_bp.register_blueprint(meta_reports_bp)
@@ -107,6 +113,8 @@ api_bp.register_blueprint(mcp_account_bp)
 api_bp.register_blueprint(paper_finishes_bp)
 api_bp.register_blueprint(articles_bp, url_prefix="/articles")
 api_bp.register_blueprint(nav_bp)
+api_bp.register_blueprint(site_features_bp)
 api_bp.register_blueprint(event_finder_bp)
 api_bp.register_blueprint(precon_bp)
+api_bp.register_blueprint(site_search_bp)
 api_bp.register_blueprint(standings_hub_bp)

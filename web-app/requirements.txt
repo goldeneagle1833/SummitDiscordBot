@@ -12,3 +12,4 @@ psutil>=5.9.0
 reportlab>=4.0
 segno>=1.6.0
 Pillow>=10.0
+anthropic>=2.14,<3

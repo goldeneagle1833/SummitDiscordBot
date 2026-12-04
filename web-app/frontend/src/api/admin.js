@@ -17,6 +17,11 @@ export const setRatingStats = (userId, body) => post(`/api/admin/rating-stats/${
 export const getSeasonTicket = (userId) => get(`/api/admin/season-ticket/${userId}`)
 export const giveSeasonTicket = (userId) => post(`/api/admin/season-ticket/${userId}`, {})
 
+// Pause a player's Season avatar rating decay: { days } | { until: 'YYYY-MM-DD' } | {} (until lifted)
+export const getDecayPause = (userId) => get(`/api/admin/decay-pause/${userId}`)
+export const setDecayPause = (userId, body) => post(`/api/admin/decay-pause/${userId}`, body)
+export const liftDecayPause = (userId) => del(`/api/admin/decay-pause/${userId}`)
+
 export const recalculateRatings = () => post('/api/admin/recalculate-ratings', {})
 
 export const renamePlayer = (userId, newName) =>

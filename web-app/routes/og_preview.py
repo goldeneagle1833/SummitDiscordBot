@@ -36,7 +36,8 @@ THEME_COLOR = "#1a1a2e"
 _SPA_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
 
 BOT_USER_AGENTS = re.compile(
-    r"Discordbot|facebookexternalhit|Twitterbot|LinkedInBot|Slackbot|WhatsApp|TelegramBot",
+    r"Discordbot|facebookexternalhit|Twitterbot|LinkedInBot|Slackbot|WhatsApp|TelegramBot|"
+    r"redditbot|Embedly|Iframely|Cardyb|Bluesky|Mastodon|Pinterestbot|SkypeUriPreview|vkShare|Snapchat",
     re.IGNORECASE,
 )
 
@@ -109,27 +110,94 @@ def _resolve_avatar_image_url(avatar_name: str) -> str | None:
     return None
 
 
-def _og_html(title: str, description: str, url: str, image: str | None = None) -> str:
-    """Render minimal HTML with Open Graph meta tags."""
+def _esc(s) -> str:
+    return (str(s) if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _og_tags(title: str, description: str, url: str, image: str | None = None,
+             large_image: dict | None = None, og_type: str = "website") -> str:
+    """The <meta> tags for a link card. large_image={'width','height','alt'}
+    marks a wide banner image: Reddit, X, Discord and others then show it
+    full width (twitter:card summary_large_image) at the right size."""
     image = image or DEFAULT_IMAGE
-    # Escape HTML entities in dynamic content
-    esc = lambda s: (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    esc = _esc
+    tags = [
+        f'<meta property="og:title" content="{esc(title)}" />',
+        f'<meta property="og:description" content="{esc(description)}" />',
+        f'<meta property="og:image" content="{esc(image)}" />',
+    ]
+    if large_image:
+        tags += [
+            f'<meta property="og:image:width" content="{large_image["width"]}" />',
+            f'<meta property="og:image:height" content="{large_image["height"]}" />',
+            '<meta property="og:image:type" content="image/png" />',
+            f'<meta property="og:image:alt" content="{esc(large_image.get("alt") or title)}" />',
+            '<meta name="twitter:card" content="summary_large_image" />',
+            f'<meta name="twitter:title" content="{esc(title)}" />',
+            f'<meta name="twitter:description" content="{esc(description)}" />',
+            f'<meta name="twitter:image" content="{esc(image)}" />',
+            f'<meta name="description" content="{esc(description)}" />',
+            f'<link rel="canonical" href="{esc(url)}" />',
+        ]
+    tags += [
+        f'<meta property="og:url" content="{esc(url)}" />',
+        f'<meta property="og:type" content="{esc(og_type)}" />',
+        f'<meta property="og:site_name" content="{esc(SITE_NAME)}" />',
+        f'<meta name="theme-color" content="{THEME_COLOR}" />',
+    ]
+    return "\n  ".join(tags)
+
+
+def _og_html(title: str, description: str, url: str, image: str | None = None,
+             large_image: dict | None = None, og_type: str = "website") -> str:
+    """Render minimal HTML with Open Graph meta tags."""
+    esc = _esc
     return f"""<!DOCTYPE html>
 <html>
 <head>
   <meta charset="UTF-8" />
-  <meta property="og:title" content="{esc(title)}" />
-  <meta property="og:description" content="{esc(description)}" />
-  <meta property="og:image" content="{esc(image)}" />
-  <meta property="og:url" content="{esc(url)}" />
-  <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="{esc(SITE_NAME)}" />
-  <meta name="theme-color" content="{THEME_COLOR}" />
+  {_og_tags(title, description, url, image, large_image, og_type)}
   <meta http-equiv="refresh" content="0;url={esc(url)}" />
   <title>{esc(title)}</title>
 </head>
 <body></body>
 </html>"""
+
+
+_GENERIC_OG = re.compile(r'\s*<meta\s+(?:property="og:[^"]*"|name="theme-color")[^>]*>', re.I)
+_TITLE_TAG = re.compile(r"<title>.*?</title>", re.I | re.S)
+
+
+def _serve_spa_with_card(title: str, description: str, url: str, image: str | None = None,
+                         large_image: dict | None = None, og_type: str = "website"):
+    """The React SPA, but with this page's link-card tags in its <head>.
+
+    Some link unfurlers (Reddit's post composer, iMessage, many apps) fetch
+    with an ordinary browser user agent, so they never get the bot-only page
+    above and used to see the site's generic logo card. Putting the page's
+    own tags into the SPA's HTML means every fetcher sees the right card,
+    while people still get the normal app.
+    """
+    from flask import make_response
+    try:
+        with open(os.path.join(os.path.abspath(_SPA_DIR), "index.html"), encoding="utf-8") as f:
+            html = f.read()
+    except OSError:
+        return _serve_spa()
+    html = _GENERIC_OG.sub("", html)
+    tags = _og_tags(title, description, url, image, large_image, og_type)
+    title_tag = f"<title>{_esc(title)}</title>"
+    if _TITLE_TAG.search(html):
+        html = _TITLE_TAG.sub(lambda _m: title_tag, html, count=1)
+    else:
+        tags = f"{title_tag}\n  {tags}"
+    if "</head>" in html:
+        html = html.replace("</head>", f"  {tags}\n  </head>", 1)
+    else:
+        html = re.sub(r"(<html[^>]*>)", lambda m: f"{m.group(1)}<head>{tags}</head>", html, count=1, flags=re.I)
+    resp = make_response(html)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    return resp
 
 
 @og_preview_bp.route("/top-8")
@@ -210,10 +278,12 @@ def og_deck_rec_list():
 
 @og_preview_bp.route("/deck-rec/<deck_id>")
 def og_deck_detail(deck_id: str):
-    """OG preview for a specific deck recommendation page."""
-    if not _is_bot():
-        return _serve_spa()
+    """OG preview for a specific deck recommendation page.
 
+    Browsers get the SPA with the deck's tags in its <head> too, so link
+    unfurlers that fetch like a browser (Reddit's composer, iMessage, many
+    chat apps) show the deck instead of the site's generic card.
+    """
     try:
         seed = _get_deck_summaries().get(deck_id)
 
@@ -244,12 +314,15 @@ def og_deck_detail(deck_id: str):
         description = "Sorcery: Contested Realm deck recommendation"
         image = None
 
-    return _og_html(
+    card = dict(
         title=f"{title} — Sorcerers Summit",
         description=description,
         url=f"{SITE_URL}/deck-rec/{deck_id}",
         image=image,
     )
+    if not _is_bot():
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
 
 
 def _get_avatar_stats(avatar_name: str) -> dict | None:
@@ -556,45 +629,77 @@ def og_card_detail(card_name: str):
 @og_preview_bp.route("/articles")
 def og_articles_list():
     """OG preview for the Player Articles blog."""
-    if not _is_bot():
-        return _serve_spa()
-    return _og_html(
+    card = dict(
         title="Player Articles — Sorcerers Summit",
         description="Strategy, deck guides and tournament stories written by the Summit community.",
         url=f"{SITE_URL}/articles",
+    )
+    if not _is_bot():
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
+
+
+def _published_article(article_id: int) -> dict | None:
+    try:
+        from repositories.articles import ArticleRepository
+        article = ArticleRepository().get(article_id)
+    except Exception:
+        logger.exception("Article OG preview failed")
+        return None
+    return article if article and article.get("status") == "approved" else None
+
+
+def _article_card(article: dict) -> dict:
+    """Link-card fields for one published article."""
+    from services.article_share_card import card_key, WIDTH, HEIGHT
+    image = f"{SITE_URL}/img/og/article/{article['id']}.png?v={card_key(article)}"
+    large = {"width": WIDTH, "height": HEIGHT, "alt": article["title"]}
+    detail = f"{article['reading_minutes']} min read"
+    if article.get("external_url"):
+        detail = f"on {article.get('external_site') or 'another site'}"
+        if article.get("external_image"):
+            # Linked article: keep that page's own preview image
+            image, large = article["external_image"], None
+    return dict(
+        # Just the article's title: Reddit fills the post title from it
+        title=article["title"],
+        description=f"by {article['author_name']} · {article['category']} · {detail}. {article['summary']}",
+        url=f"{SITE_URL}/articles/{article['id']}-{article['slug']}",
+        image=image,
+        large_image=large,
+        og_type="article",
     )
 
 
 @og_preview_bp.route("/articles/<slug>")
 def og_article_detail(slug: str):
     """OG preview for one published article (drafts get the generic card)."""
-    if not _is_bot():
-        return _serve_spa()
-    article = None
     m = re.match(r"^(\d+)", slug)
-    if m:
-        try:
-            from repositories.articles import ArticleRepository
-            article = ArticleRepository().get(int(m.group(1)))
-        except Exception:
-            logger.exception("Article OG preview failed")
-    if not article or article["status"] != "approved":
+    article = _published_article(int(m.group(1))) if m else None
+    if not _is_bot():
+        return _serve_spa_with_card(**_article_card(article)) if article else _serve_spa()
+    if not article:
         return og_articles_list()
-    image = article.get("author_avatar") if article.get("author_provider") == "discord" else None
-    if article.get("header_image"):
-        from urllib.parse import quote
-        image = f"{SITE_URL}/card-images/{quote(article['header_image'])}"
-    detail = f"{article['reading_minutes']} min read"
-    if article.get("external_url"):
-        # Linked article: use that page's own preview image when it has one
-        image = article.get("external_image") or image
-        detail = f"on {article.get('external_site') or 'another site'}"
-    return _og_html(
-        title=f"{article['title']} — by {article['author_name']}",
-        description=f"{article['category']} · {detail}. {article['summary']}",
-        url=f"{SITE_URL}/articles/{article['id']}-{article['slug']}",
-        image=image,
-    )
+    return _og_html(**_article_card(article))
+
+
+@og_preview_bp.route("/img/og/article/<int:article_id>.png")
+def article_share_image(article_id: int):
+    """1200x630 share banner for a published article (og:image)."""
+    from flask import abort, make_response
+    article = _published_article(article_id)
+    if not article:
+        abort(404)
+    from services.article_share_card import get_png
+    try:
+        data = get_png(article)
+    except Exception:
+        logger.exception("Article share image failed for %s", article_id)
+        abort(404)
+    resp = make_response(data)
+    resp.headers["Content-Type"] = "image/png"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 @og_preview_bp.route("/articles/<path:_subpath>")

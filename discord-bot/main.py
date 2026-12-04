@@ -47,6 +47,7 @@ from cogs.moderation_alerts import (
     PersistentNoteButton,
 )
 from cogs.rating_decay import RatingDecayCog
+from cogs.schedule_poll import SchedulePollCog
 from repositories.moderation_repo import create_moderation_tables
 from repositories.pairing_bans_repo import create_pairing_bans_table
 from repositories.shadow_bans_repo import create_shadow_bans_table
@@ -56,6 +57,8 @@ from repositories.skill_match_repo import create_skill_match_table
 from repositories.player_reports_repo import create_player_reports_table
 from repositories.player_kudos_repo import create_player_kudos_table
 from cogs.lfg.player_kudos import PersistentKudosButton
+from cogs.lfg.replay_forum import PersistentReplayPostButton
+from repositories.replay_posts_repo import create_replay_post_tables
 from cogs.lfg.player_report import PersistentReportPlayerButton
 from cogs.lfg.persistent_confirm import (
     PersistentConfirmButton,
@@ -190,10 +193,10 @@ async def on_member_join(member):
         )
 
         embed.add_field(
-            name="New to TTS?",
+            name="Where we play",
             value=(
-                "**[Watch the TTS Setup Guide](https://youtu.be/cr8PVGmrnNQ?si=X6rlciFILEG9_HDM)**\n"
-                "Learn how to set up Tabletop Simulator to play Sorcery!"
+                "**[Play Sorcery Online](https://playsorceryonline.com)**\n"
+                "Our games are played on Play Sorcery Online, right in your browser."
             ),
             inline=False,
         )
@@ -238,6 +241,7 @@ async def setup_cogs():
     await bot.add_cog(PairingBanCog(bot))  # !ban / !unban: block players from the pairing service
     await bot.add_cog(ModerationAlertsCog(bot))  # DM owner on blocks/reports with Timeout/Ban
     await bot.add_cog(RatingDecayCog(bot))  # Glicko-2 Avatar mode: -10/day after a week idle
+    await bot.add_cog(SchedulePollCog(bot))  # /schedule: one availability poll instead of a message per time
 
 
 async def main():
@@ -257,6 +261,7 @@ async def main():
         create_skill_match_table()
         create_player_reports_table()
         create_player_kudos_table()
+        create_replay_post_tables()
         create_moderation_tables()
         # Register DynamicItem buttons so Confirm/Dispute survive bot restarts
         bot.add_dynamic_items(
@@ -267,7 +272,7 @@ async def main():
             PersistentPSOConfirmButton, PersistentPSODisputeButton,
             PersistentReportPlayerButton, PersistentModerationButton,
             PersistentGroupChatButton, PersistentCloseChatButton, PersistentNoteButton,
-            PersistentKudosButton,
+            PersistentKudosButton, PersistentReplayPostButton,
         )
         await setup_cogs()
         matchmaking_runner = await start_matchmaking_api(bot)

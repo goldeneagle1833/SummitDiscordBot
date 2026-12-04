@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import useViewCount from '@/hooks/useViewCount'
+import ViewCount from '@/components/ui/ViewCount'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
 import { useAuth } from '@/context/AuthContext'
@@ -582,6 +584,7 @@ export default function MetaReport() {
   }, [])
 
   const current = slug || reports?.[0]?.slug
+  const pageViews = useViewCount('meta_report', current)
 
   useEffect(() => {
     if (!current) return
@@ -636,6 +639,7 @@ export default function MetaReport() {
     <div className="max-w-6xl mx-auto">
       <header className="pt-2 pb-3">
         <h1 className="font-display text-secondary text-3xl md:text-4xl">Meta Report</h1>
+        {pageViews != null && <ViewCount count={pageViews} className="mt-1" title="Views of this report. Each visitor counts once a day." />}
         <p className="text-text-muted mt-1 max-w-prose">
           What the Summit is playing and winning with. A new report comes out every two weeks, on the 1st and 15th of each month at 00:01 UTC (the evening before in the US).
         </p>

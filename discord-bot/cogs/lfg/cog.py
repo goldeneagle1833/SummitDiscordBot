@@ -1963,6 +1963,11 @@ class LFGCog(commands.Cog):
                     avatar=join_avatar,
                 )
 
+        # Ladder challenge picks one voice option: log it for the admin Queue Voice Choices tab
+        from cogs.lfg.queue import log_queue_voice_choice
+
+        log_queue_voice_choice(user_id, "ranked", "discord", voice, False)
+
         # Handle result outside the lock
         if matched_user_id:
             # Match found! Process the match

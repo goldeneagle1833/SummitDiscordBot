@@ -51,7 +51,7 @@ function Form({ results = [] }) {
 }
 
 /** A rating figure for the hero card: the number (and rank), or the provisional tag. */
-function RatingStat({ entry, elo, rank, label, decay = null, decayIn = null }) {
+function RatingStat({ entry, elo, rank, label, decay = null, decayIn = null, decayPaused = false }) {
   const prov = provisionalOf(entry)
   if (prov) {
     return (
@@ -67,7 +67,7 @@ function RatingStat({ entry, elo, rank, label, decay = null, decayIn = null }) {
   return (
     <div>
       <BigStat value={elo} label={`${label}${rank != null ? ` · #${rank}` : ''}`} gold />
-      <DecayTag decay={decay} inDays={decayIn} className="text-xs block mt-1" />
+      <DecayTag decay={decay} inDays={decayIn} paused={decayPaused} className="text-xs block mt-1" />
     </div>
   )
 }
@@ -264,6 +264,7 @@ export default function PlayerAvatar() {
                 label="Event Rating"
                 decay={eventEntry.decay}
                 decayIn={eventEntry.decay_in_days}
+                decayPaused={eventEntry.decay_paused}
               />
             )}
             {lifetime && (

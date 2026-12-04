@@ -171,15 +171,17 @@ function PostseasonBadge({ label, entries = [], onClick }) {
   )
 }
 
-/** How many visitors opened this profile; shown to the owner only. */
+/** How many visitors opened this profile; everyone can see it. */
 export function ProfileViews({ views, own = true }) {
   const total = views.total ?? 0
   const week = views.last_7_days ?? 0
-  const who = own ? 'Only you can see this.' : 'Only the player (and admins) can see this.'
+  const note = own
+    ? "Each visitor counts once a day, and your own visits don't count."
+    : 'Each visitor counts once a day.'
   return (
     <p
       className="inline-flex items-center gap-1.5 text-sm text-text-muted"
-      title={`${who} Each visitor counts once a day, and your own visits don't count.`}
+      title={note}
     >
       <svg aria-hidden="true" viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
@@ -190,7 +192,6 @@ export function ProfileViews({ views, own = true }) {
         {' '}profile {total === 1 ? 'view' : 'views'}
         {total > 0 && <> · <span className="tabular-nums">{week.toLocaleString()}</span> this week</>}
       </span>
-      <span className="sr-only">{who}</span>
     </p>
   )
 }
@@ -302,7 +303,7 @@ export default function PlayerHeader({
                   {entry.event_elo}{entry.rank != null && ` · #${entry.rank}`}
                 </span>
               )}
-              {!provisionalOf(entry) && <DecayTag decay={entry.decay} inDays={entry.decay_in_days} />}
+              {!provisionalOf(entry) && <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />}
             </li>
           ))}
         </ul>

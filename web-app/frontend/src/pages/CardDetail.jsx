@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import useViewCount from '@/hooks/useViewCount'
+import ViewCount from '@/components/ui/ViewCount'
 import { useParams, Link } from 'react-router-dom'
 import { getCard } from '@/api/cards'
 import Spinner from '@/components/ui/Spinner'
@@ -17,6 +19,7 @@ function Stat({ label, value }) {
 
 export default function CardDetail() {
   const { name } = useParams()
+  const views = useViewCount('card', name)
   const [card, setCard] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -50,7 +53,8 @@ export default function CardDetail() {
           />
         )}
         <div className="flex-1 space-y-2">
-          <h1 className="text-2xl font-display text-secondary mb-4">{card.name}</h1>
+          <h1 className="text-2xl font-display text-secondary mb-1">{card.name}</h1>
+          <div className="mb-3 min-h-[1.25rem]"><ViewCount count={views} title="Each visitor counts once a day." /></div>
           <Stat label="Element" value={card.element} />
           <Stat label="Type" value={card.type} />
           <Stat label="Rarity" value={card.rarity} />

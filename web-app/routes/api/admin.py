@@ -273,6 +273,49 @@ def give_season_ticket(user_id):
     return jsonify(result)
 
 
+@admin_bp.route("/admin/decay-pause/<path:user_id>", methods=["GET"])
+@require_admin
+def decay_pause_status(user_id):
+    """The player's rating decay pause (if any) and everyone paused now."""
+    from services import decay_pause
+    return jsonify({"success": True, **decay_pause.status(user_id)})
+
+
+@admin_bp.route("/admin/decay-pause/<path:user_id>", methods=["POST"])
+@require_admin
+def decay_pause_set(user_id):
+    """Pause a player's Season avatar rating decay: {days} or {until: YYYY-MM-DD} or neither (until lifted)."""
+    from services import decay_pause
+    if not str(user_id).isdigit():
+        return jsonify({"success": False, "error": "Only Discord players have a season rating to pause."}), 400
+    data = request.get_json(silent=True) or {}
+    admin_id, admin_name = _get_admin_info()
+    try:
+        pause = decay_pause.pause(user_id, admin_name, days=data.get("days"),
+                                  until=data.get("until"), reason=data.get("reason"))
+    except decay_pause.PauseError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    AuditRepository().log_action(
+        admin_id, admin_name, "web_decay_paused", target_id=str(user_id),
+        new_state={"ends_at": pause.get("ends_at"), "reason": pause.get("reason")},
+        details=f"Rating decay paused {'until ' + pause['ends_at'] if pause.get('ends_at') else 'until lifted'}",
+    )
+    return jsonify({"success": True, "pause": pause})
+
+
+@admin_bp.route("/admin/decay-pause/<path:user_id>", methods=["DELETE"])
+@require_admin
+def decay_pause_lift(user_id):
+    """Lift a player's rating decay pause now."""
+    from services import decay_pause
+    admin_id, admin_name = _get_admin_info()
+    lifted = decay_pause.lift(user_id)
+    if lifted:
+        AuditRepository().log_action(admin_id, admin_name, "web_decay_resumed", target_id=str(user_id),
+                                     details="Rating decay pause lifted")
+    return jsonify({"success": True, "lifted": lifted})
+
+
 @admin_bp.route("/admin/rename-player/<path:user_id>", methods=["POST"])
 @require_admin
 def rename_player(user_id):
@@ -2078,6 +2121,70 @@ def queue_settings_summary():
     return jsonify({"success": True, "players": len(ids), "settings": settings})
 
 
+# Queue names as players see them, for the Queue Voice Choices tab
+_QUEUE_LABELS = {
+    "ranked": "Ranked",
+    "testing": "Casual",
+    "points": "Omens",
+    "rumble": "Rumble",
+    "precon": "Precon",
+}
+
+
+@admin_bp.route("/admin/queue-voice-choices", methods=["GET"])
+@require_admin
+def queue_voice_choices_summary():
+    """Voice boxes ticked on each queue join over the last ``days`` (0 = all time; admin only).
+
+    The bot logs one row per join (queue_voice_joins in match_records.db). One
+    box ticked counts for that option only; both ticked counts for both.
+    """
+    days = max(0, request.args.get("days", 30, type=int))
+    since = (datetime.now() - timedelta(days=days)).isoformat() if days else ""
+    conn = sqlite3.connect(str(MATCH_RECORDS_DB_PATH))
+    try:
+        rows = conn.execute(
+            "SELECT user_id, queue_type, voice, no_voice, joined_at FROM queue_voice_joins "
+            "WHERE joined_at >= ?",
+            (since,),
+        ).fetchall()
+        first = conn.execute("SELECT MIN(joined_at) FROM queue_voice_joins").fetchone()[0]
+    except sqlite3.OperationalError:
+        rows, first = [], None  # nobody has joined since the log was added
+    finally:
+        conn.close()
+
+    def tally(subset):
+        voice = sum(1 for r in subset if r[2])
+        no_voice = sum(1 for r in subset if r[3])
+        both = sum(1 for r in subset if r[2] and r[3])
+        return {
+            "joins": len(subset),
+            "players": len({r[0] for r in subset}),
+            "voice": voice,
+            "no_voice": no_voice,
+            "voice_only": voice - both,
+            "no_voice_only": no_voice - both,
+            "both": both,
+        }
+
+    by_queue = {}
+    for r in rows:
+        by_queue.setdefault(r[1], []).append(r)
+    queues = [
+        {"queue_type": q, "label": _QUEUE_LABELS.get(q, q.capitalize()), **tally(subset)}
+        for q, subset in by_queue.items()
+    ]
+    queues.sort(key=lambda q: -q["joins"])
+    return jsonify({
+        "success": True,
+        "days": days,
+        "logging_since": _with_server_zone(first),
+        **tally(rows),
+        "queues": queues,
+    })
+
+
 def _with_server_zone(stamp):
     """Naive server-local ISO timestamp -> ISO with the server's UTC offset."""
     if not stamp:
@@ -2227,3 +2334,140 @@ def data_exports_summary():
         "top_players": sorted(per_player.values(), key=lambda p: (-p["downloads"], -p["bytes"]))[:10],
         "entries": entries[:limit],
     }), 200
+
+
+_VIEW_KIND_LABELS = {"profile": "Profiles", "article": "Articles", "deck_rec": "Deck Rec"}
+
+
+@admin_bp.route("/admin/view-counts", methods=["GET"])
+@require_admin
+def view_counts():
+    """Most viewed profiles, articles and deck rec pages (admin only).
+
+    ?days=7|30|0 (0 = all time). A view is one visitor opening the page on one
+    day. Articles' all-time numbers are the "reads" shown on the article,
+    which go back further than the daily counts.
+    """
+    from repositories.articles import ArticleRepository
+    from repositories.item_views import ItemViewsRepository
+
+    try:
+        days = int(request.args.get("days", 7))
+    except ValueError:
+        days = 7
+    if days not in (0, 1, 7, 30, 90):
+        days = 7
+    limit = 25
+    views = ItemViewsRepository()
+    data = views.summary(days or None)
+
+    # Articles: titles + links for approved ones; all time uses the reads column
+    articles = {}
+    try:
+        conn = ArticleRepository()._conn()
+        try:
+            for row in conn.execute(
+                "SELECT id, slug, title, author_name, view_count FROM articles WHERE status = 'approved'"
+            ).fetchall():
+                articles[str(row["id"])] = dict(row)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("View counts: could not read articles: %s", e)
+    art = data["article"]
+    art["items"] = {k: v for k, v in art["items"].items() if k in articles}
+    if not days:
+        art["items"] = {aid: max(a["view_count"] or 0, art["items"].get(aid, 0))
+                        for aid, a in articles.items() if (a["view_count"] or 0) or aid in art["items"]}
+    art["views"] = sum(art["items"].values())
+
+    def top_ids(kind):
+        items = data[kind]["items"]
+        return sorted(items, key=lambda i: (-items[i], i))[:limit]
+
+    # Profiles: current display names
+    profile_ids = top_ids("profile")
+    names = EloRepository().get_display_names(profile_ids)
+    names.update({k: v for k, v in UserProfileRepository().get_custom_display_names(profile_ids).items() if v})
+
+    # Deck rec: seed names, else the name saved with the view
+    deck_ids = top_ids("deck_rec")
+    deck_names = views.labels("deck_rec", deck_ids)
+    try:
+        from routes.api.deck_recommendations import _load_seeds
+        _repo, seeds = _load_seeds()
+        wanted = set(deck_ids)
+        for seed in seeds:
+            if seed.deck_id in wanted and seed.deck_name:
+                deck_names[seed.deck_id] = seed.deck_name
+    except Exception as e:
+        logger.warning("View counts: could not load deck rec names: %s", e)
+
+    def row(kind, item_id):
+        views_n = data[kind]["items"][item_id]
+        if kind == "profile":
+            return {"kind": kind, "id": item_id, "name": names.get(item_id) or f"Player {item_id}",
+                    "url": f"/player/{item_id}", "views": views_n}
+        if kind == "article":
+            a = articles[item_id]
+            return {"kind": kind, "id": item_id, "name": a["title"] or "Untitled",
+                    "sub": a["author_name"] or "", "url": f"/articles/{a['slug']}",
+                    "views": views_n, "reads": a["view_count"] or 0}
+        return {"kind": kind, "id": item_id, "name": deck_names.get(item_id) or f"Deck {item_id}",
+                "url": f"/deck-rec/{item_id}", "views": views_n}
+
+    from services.view_targets import GENERIC_KINDS, describe
+
+    described = {kind: describe(kind, top_ids(kind)) for kind in GENERIC_KINDS}
+
+    def generic_row(kind, item_id):
+        info = described[kind].get(item_id) or {"name": item_id, "url": "/"}
+        return {"kind": kind, "id": item_id, "name": info["name"], "url": info["url"],
+                "views": data[kind]["items"][item_id]}
+
+    kinds = []
+    overall = []
+    for kind in ("profile", "article", "deck_rec", *GENERIC_KINDS):
+        if kind in GENERIC_KINDS:
+            rows = [generic_row(kind, i) for i in top_ids(kind)]
+        else:
+            rows = [row(kind, i) for i in top_ids(kind)]
+        overall.extend(rows)
+        kinds.append({
+            "kind": kind,
+            "label": _VIEW_KIND_LABELS.get(kind) or GENERIC_KINDS[kind],
+            "views": data[kind]["views"],
+            "visitors": data[kind]["visitors"],
+            "pages": len(data[kind]["items"]),
+            "since": data[kind]["since"],
+            "rows": rows,
+        })
+    overall.sort(key=lambda r: (-r["views"], r["name"].lower()))
+    return jsonify({"success": True, "days": days, "kinds": kinds, "top": overall[:15]})
+
+
+@admin_bp.route("/admin/view-counts/backfill", methods=["POST"])
+@require_admin
+def view_counts_backfill():
+    """Fill in views from before counting started, from the site's page tracking (admin only).
+
+    {"write": false} previews what would be added; {"write": true} saves it.
+    Running it again adds nothing new.
+    """
+    from services.view_backfill import backfill
+
+    write = bool((request.get_json(silent=True) or {}).get("write"))
+    try:
+        result = backfill(write=write)
+    except Exception as e:
+        logger.exception("View count backfill failed")
+        return jsonify({"success": False, "error": str(e)}), 500
+    if write:
+        try:
+            AuditRepository().log_action(
+                session.get("user_id"), session.get("username"), "view_counts_backfill",
+                details=str({k: v["views"] for k, v in result["kinds"].items()}),
+            )
+        except Exception:
+            pass
+    return jsonify({"success": True, **result})

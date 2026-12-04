@@ -91,6 +91,9 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Player profiles (public read-only) --
     "api.players.player_api",
     "api.players.search_players",
+    "api.site_search.site_search",  # site-wide search (public data only)
+    "api.site_search.deck_finder",  # plays-like deck finder (public event decks + staff picks)
+    "api.site_search.player_finder",  # find a player from public profile data
     "api.players.deck_snapshot",
     "api.players.get_deck_stats",
     "api.players.set_display_name",
@@ -107,7 +110,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.get_showcase",  # bio / favorite card / rival the player chose to show
     "api.players.set_showcase",  # owner/admin, checked in the handler
     "api.players.record_profile_view",  # counts a visit; returns nothing
-    "api.players.get_profile_views",  # owner/admin, checked in the handler
+    "api.players.get_profile_views",  # view count shown on every profile
     "api.players.get_rival_options",  # owner/admin, checked in the handler
     "api.misc.deck_link_previews",  # deck-site links only
     "api.players.reset_own_profile",
@@ -116,6 +119,9 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.get_nav_prefs",
     "api.nav.get_new_content",
     "api.nav.mark_seen",
+    "api.site_features.features_bar",
+    "api.site_features.list_features",
+    "api.site_features.mark_features_seen",
     # Find a player at an event: a person's page by private link, and the
     # opt-in list of people at an event (spots hidden outside event hours)
     "api.event_finder.list_maps",
@@ -197,6 +203,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Deck recommendations (public read-only) --
     "api.deck_rec.get_decks",
     "api.deck_rec.get_deck_info",
+    "api.views.record_view",  # counts a visit; returns the view count
+    "api.deck_rec.record_deck_view",  # counts a visit; returns the view count
     "api.deck_rec.get_recommendations",
     "api.deck_rec.staff_pick",
     # Public: opens a Play Sorcery Online table with a public deck preloaded.
@@ -311,6 +319,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.og_articles_list",
     "og_preview.og_article_detail",
     "og_preview.articles_subpage",
+    "og_preview.article_share_image",  # public share banner for published articles
     "og_preview.spa_subpage",
 
     # -- Sign-in for AI apps (OAuth 2.1; each endpoint checks its own client/code/token) --

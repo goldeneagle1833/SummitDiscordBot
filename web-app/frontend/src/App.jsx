@@ -45,6 +45,7 @@ const DeckSnapshot = lazyPage(() => import('@/pages/DeckSnapshot'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
+const Search = lazyPage(() => import('@/pages/Search'))
 const Brackets = lazyPage(() => import('@/pages/Brackets'))
 const Bracket = lazyPage(() => import('@/pages/Bracket'))
 const MyBrackets = lazyPage(() => import('@/pages/MyBrackets'))
@@ -115,6 +116,10 @@ const OmensMatchesAdmin = lazyPage(() => import('@/pages/admin/OmensMatches'))
 const ChartDetail = lazyPage(() => import('@/pages/admin/ChartDetail'))
 const Monitoring = lazyPage(() => import('@/pages/admin/Monitoring'))
 const BotTraffic = lazyPage(() => import('@/pages/admin/BotTraffic'))
+const ViewCounts = lazyPage(() => import('@/pages/admin/ViewCounts'))
+const NewFeaturesAdmin = lazyPage(() => import('@/pages/admin/NewFeaturesAdmin'))
+const NewFeatures = lazyPage(() => import('@/pages/NewFeatures'))
+const SavedSearches = lazyPage(() => import('@/pages/admin/SavedSearches'))
 const BracketsAdmin = lazyPage(() => import('@/pages/admin/BracketsAdmin'))
 const UserProfiles = lazyPage(() => import('@/pages/admin/UserProfiles'))
 const ExplorerApplications = lazyPage(() => import('@/pages/admin/ExplorerApplications'))
@@ -270,6 +275,7 @@ const router = createBrowserRouter([
       { path: '/brackets', element: <Brackets /> },
       { path: '/brackets/manage', element: <MyBrackets /> },
       { path: '/brackets/:slug', element: <Bracket /> },
+      { path: '/search', element: <Search /> },
       { path: '/top-8', element: <Events /> },
       { path: '/top-8/compare', element: <EventCompare /> },
       { path: '/top-8/:folder', element: <EventDetail /> },
@@ -297,6 +303,7 @@ const router = createBrowserRouter([
       { path: '/about', element: <About /> },
       { path: '/summit-format', element: <SummitFormat /> },
       { path: '/help', element: <Help /> },
+      { path: '/new-features', element: <NewFeatures /> },
       { path: '/privacy', element: <Privacy /> },
       { path: '/terms', element: <Terms /> },
       { path: '/data-terms', element: <DataTerms /> },
@@ -351,6 +358,9 @@ const router = createBrowserRouter([
       { path: '/admin/chart/:chartType', element: <AdminGuard><ChartDetail /></AdminGuard> },
       { path: '/admin/monitoring', element: <AdminGuard><Monitoring /></AdminGuard> },
       { path: '/admin/bots', element: <AdminGuard><BotTraffic /></AdminGuard> },
+      { path: '/admin/views', element: <AdminGuard><ViewCounts /></AdminGuard> },
+      { path: '/admin/new-features', element: <AdminGuard><NewFeaturesAdmin /></AdminGuard> },
+      { path: '/admin/searches', element: <AdminGuard><SavedSearches /></AdminGuard> },
       { path: '/admin/events', element: <AdminGuard><EventsAdmin /></AdminGuard> },
       { path: '/admin/brackets', element: <AdminGuard><BracketsAdmin /></AdminGuard> },
       { path: '/admin/users', element: <AdminGuard><UserProfiles /></AdminGuard> },

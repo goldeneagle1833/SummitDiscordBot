@@ -290,7 +290,10 @@ class TestSubmitFallback:
         monkeypatch.setattr(feedback_intake, "LOCAL_WEB_APP_URL", "http://127.0.0.1:5000")
         monkeypatch.setattr(feedback_intake, "WEB_APP_URL", "https://sorcererssummit.com")
         monkeypatch.setattr(feedback_intake.aiohttp, "ClientSession", lambda **kw: session)
+        monkeypatch.setattr(feedback_intake, "FEEDBACK_DB_PATH", self.db_path)
         return session
+
+    db_path = feedback_intake.Path("/nonexistent/feedback.db")
 
     async def _submit(self):
         return await feedback_intake.submit(title="t", description="d", feedback_type="general",
@@ -309,3 +312,80 @@ class TestSubmitFallback:
     async def test_none_when_both_fail(self, monkeypatch):
         self._patch(monkeypatch, [_Resp(401, text="bad key"), _Resp(403, text="blocked")])
         assert await self._submit() is None
+
+
+# Same layout as web-app/repositories/feedback.py builds on the live server:
+# the original table, then the columns it adds on startup.
+_LIVE_FEEDBACK_DDL = [
+    """CREATE TABLE feedback (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL DEFAULT 'general',
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'backlog',
+        user_id TEXT,
+        username TEXT,
+        admin_notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        resolved_at TEXT,
+        notified INTEGER NOT NULL DEFAULT 0
+    )""",
+    "ALTER TABLE feedback ADD COLUMN source TEXT NOT NULL DEFAULT 'site'",
+    "ALTER TABLE feedback ADD COLUMN source_ref TEXT",
+    "ALTER TABLE feedback ADD COLUMN auto_status TEXT",
+    "ALTER TABLE feedback ADD COLUMN auto_pr_url TEXT",
+    "ALTER TABLE feedback ADD COLUMN auto_note TEXT",
+    "ALTER TABLE feedback ADD COLUMN auto_updated_at TEXT",
+]
+
+
+class TestSubmitSavesToDb(TestSubmitFallback):
+    @pytest.fixture(autouse=True)
+    def _db(self, tmp_path):
+        import sqlite3
+        self.db_path = tmp_path / "feedback.db"
+        conn = sqlite3.connect(self.db_path)
+        for ddl in _LIVE_FEEDBACK_DDL:
+            conn.execute(ddl)
+        conn.commit()
+        conn.close()
+
+    def _rows(self):
+        import sqlite3
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute("SELECT * FROM feedback")]
+        conn.close()
+        return rows
+
+    async def test_saves_to_db_when_site_refuses(self, monkeypatch):
+        self._patch(monkeypatch, [_Resp(401, text="bad key"), _Resp(401, text="bad key")])
+        item_id = await self._submit()
+        rows = self._rows()
+        assert item_id == rows[0]["id"]
+        assert rows[0]["source"] == "discord" and rows[0]["source_ref"] == "1"
+        assert rows[0]["status"] == "backlog" and rows[0]["auto_status"] == "pending"
+        assert rows[0]["username"] == "u" and rows[0]["user_id"] == "1"
+
+    async def test_saves_to_db_with_no_api_key(self, monkeypatch):
+        session = self._patch(monkeypatch, [])
+        monkeypatch.setattr(feedback_intake, "WEB_APP_API_KEY", "")
+        assert await self._submit() == 1
+        assert session.urls == []
+
+    async def test_repeat_message_is_not_saved_twice(self, monkeypatch):
+        self._patch(monkeypatch, [OSError("x")] * 4)
+        first = await self._submit()
+        assert await self._submit() == first
+        assert len(self._rows()) == 1
+
+    async def test_site_save_skips_db(self, monkeypatch):
+        self._patch(monkeypatch, [_Resp(201, {"id": 7})])
+        assert await self._submit() == 7
+        assert self._rows() == []
+
+    async def test_none_when_both_fail(self, monkeypatch):
+        """With a db present the item lands there instead."""
+        self._patch(monkeypatch, [_Resp(401, text="bad key"), _Resp(403, text="blocked")])
+        assert await self._submit() == 1

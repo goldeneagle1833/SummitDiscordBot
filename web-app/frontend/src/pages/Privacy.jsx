@@ -20,10 +20,19 @@ export default function Privacy() {
           via Discord OAuth. Match results, ratings, and deck submissions are stored to provide
           leaderboard and stats features.
         </p>
+        <h2 className="text-lg font-semibold pt-2">Site Analytics and Session Recordings</h2>
+        <p className="text-text-muted">
+          We use PostHog to see which pages are used and where the site is confusing or broken. It
+          records page visits and clicks, and for some visits a replay of the page (scrolling and
+          clicks). Anything you type is hidden, and replays are never made on account settings, admin
+          or moderator pages, store checkout and order pages, forms, or location sharing. Private
+          Card Stats and ranked deck links are blocked out. We use no analytics cookies and don't
+          link this data to your Discord or Summit account. Recordings are only seen by Summit staff.
+        </p>
         <h2 className="text-lg font-semibold pt-2">How We Use Your Information</h2>
         <p className="text-text-muted">
           Your data is used solely to power the Summit platform features: matchmaking, leaderboards,
-          player profiles, and deck statistics. We do not sell or share your data with third parties.
+          player profiles, and deck statistics. We do not sell your data or share it with third parties, apart from the analytics service described above.
         </p>
         <h2 className="text-lg font-semibold pt-2">Data Retention</h2>
         <p className="text-text-muted">

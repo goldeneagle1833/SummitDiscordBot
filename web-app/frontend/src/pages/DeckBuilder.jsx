@@ -1,7 +1,9 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
-import { fetchDeckFromUrl, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck } from '@/api/deckBuilder'
+import { fetchDeckFromUrl, fetchDeckFromSearch, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck } from '@/api/deckBuilder'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
+import ThresholdOdds from '@/components/deck/ThresholdOdds'
+import DeckSearchInput from '@/components/deck/DeckSearchInput'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -685,7 +687,7 @@ function ThresholdDemand({ cards }) {
   )
 }
 
-function DeckStats({ cards }) {
+function DeckStats({ cards, avatarName = '' }) {
   const stats = useMemo(() => {
     const total = cards.reduce((s, c) => s + (c.quantity || 1), 0)
     const typeCounts = {}
@@ -886,10 +888,15 @@ function DeckStats({ cards }) {
             </div>
           </div>
 
-          {/* Row 3: Threshold Demand */}
-          <div>
-            <div className="text-xs text-text-muted font-semibold uppercase tracking-wider mb-2">Threshold Demand</div>
-            <ThresholdDemand cards={cards} />
+          {/* Row 3: Threshold Demand + Threshold Odds */}
+          <div className="flex flex-wrap gap-x-8 gap-y-4 items-start">
+            <div className="shrink-0">
+              <div className="text-xs text-text-muted font-semibold uppercase tracking-wider mb-2">Threshold Demand</div>
+              <ThresholdDemand cards={cards} />
+            </div>
+            <div className="min-w-0 w-full md:w-auto md:flex-1">
+              <ThresholdOdds cards={cards} avatarName={avatarName} />
+            </div>
           </div>
 
           {/* Row 4: Keywords + Subtypes */}
@@ -2000,22 +2007,41 @@ export default function DeckBuilder() {
   // Drag and drop state
   const dragData = useRef(null)
 
-  const handleFetch = async () => {
-    if (!deckUrl.trim()) return
+  const applyFetchedDeck = (data) => {
+    setDeckName(data.name || 'Untitled Deck')
+    setAvatar(data.avatar?.[0] || null)
+    // Combine spellbook + atlas as mainboard
+    const mb = [...(data.spellbook || []), ...(data.atlas || [])]
+    setMainboard(mb)
+    setSideboard(data.sideboard || [])
+    setCardTags({})
+    setSavedDeckId(null)
+  }
+
+  const handleFetch = async (urlArg) => {
+    const url = (typeof urlArg === 'string' ? urlArg : deckUrl).trim()
+    if (!url) return
     setLoading(true)
     setError(null)
     try {
-      const data = await fetchDeckFromUrl(deckUrl.trim())
-      setDeckName(data.name || 'Untitled Deck')
-      setAvatar(data.avatar?.[0] || null)
-      // Combine spellbook + atlas as mainboard
-      const mb = [...(data.spellbook || []), ...(data.atlas || [])]
-      setMainboard(mb)
-      setSideboard(data.sideboard || [])
-      setCardTags({})
-      setSavedDeckId(null)
+      applyFetchedDeck(await fetchDeckFromUrl(url))
     } catch (err) {
       setError(err.message || 'Failed to fetch deck')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // A deck picked from the search dropdown (same decks as the home page search)
+  const handlePickSearchDeck = async (item) => {
+    setLoading(true)
+    setError(null)
+    try {
+      const data = await fetchDeckFromSearch(item.deck_id)
+      applyFetchedDeck({ ...data, name: data.name || item.deck_name })
+      setDeckUrl(data.source_url || '')
+    } catch (err) {
+      setError(err.message || 'Failed to load deck')
     } finally {
       setLoading(false)
     }
@@ -2210,27 +2236,19 @@ export default function DeckBuilder() {
     <div className="space-y-4">
       <h1 className="text-2xl font-display font-bold">Deck Visualizer</h1>
       <p className="text-sm text-text-muted">
-        Paste a Curiosa deck URL to visualize, sort, filter, and organize your deck.
+        Paste a Curiosa deck URL, or search decks by name, player or how they play, to visualize, sort, filter, and organize your deck.
         Drag cards between mainboard and sideboard. Add custom tags for your own groupings.
       </p>
 
       {/* URL Input */}
       <div className="flex gap-2">
-        <input
-          type="url"
+        <DeckSearchInput
           value={deckUrl}
-          onChange={(e) => setDeckUrl(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') handleFetch() }}
-          placeholder="https://curiosa.io/decks/..."
-          className="flex-1 bg-bg-elevated border border-border rounded px-3 py-2 text-sm focus:outline-none focus:border-secondary"
+          onChange={setDeckUrl}
+          onLoadUrl={handleFetch}
+          onPickDeck={handlePickSearchDeck}
+          loading={loading}
         />
-        <button
-          onClick={handleFetch}
-          disabled={loading || !deckUrl.trim()}
-          className="px-4 py-2 bg-secondary text-black rounded font-medium text-sm hover:bg-secondary/80 transition-colors disabled:opacity-40"
-        >
-          {loading ? 'Loading...' : 'Load Deck'}
-        </button>
         {user && (
           <button
             onClick={() => { setShowMyDecks((v) => !v); if (!showMyDecks) fetchMyDecks(deckSearch) }}
@@ -2342,7 +2360,7 @@ export default function DeckBuilder() {
           </div>
 
           {/* Stats: mainboard only, the sideboard is not part of the deck */}
-          <DeckStats cards={mainboard} />
+          <DeckStats cards={mainboard} avatarName={avatar?.name || ''} />
 
           {/* Filter panel */}
           <FilterPanel filters={filters} setFilter={setFilter} resetFilters={resetFilters} allCards={allCards} />

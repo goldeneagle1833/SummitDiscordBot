@@ -3,6 +3,10 @@ import { get, post, put, del } from './client'
 export const fetchDeckFromUrl = (url) =>
   post('/api/deck-builder/fetch', { url })
 
+/** A deck picked from site search / the deck finder (event decks, staff picks, featured decks). */
+export const fetchDeckFromSearch = (deckId) =>
+  post('/api/deck-builder/from-search', { deck_id: deckId })
+
 export const fetchAllCards = () =>
   get('/api/deck-builder/all-cards')
 

@@ -2,6 +2,7 @@
 
 Endpoints:
   POST /api/deck-builder/fetch  — fetch a deck from Curiosa URL and return enriched card data
+  POST /api/deck-builder/from-search — load a deck picked from site search / deck finder
   POST /api/deck-builder/save   — save a deck (auth required)
   PUT  /api/deck-builder/<id>   — update a saved deck (auth required)
   GET  /api/deck-builder/my-decks — list user's saved decks (auth required)
@@ -11,6 +12,7 @@ Endpoints:
 
 import json
 import logging
+import re
 import time
 
 from flask import Blueprint, jsonify, request, session
@@ -225,6 +227,89 @@ def fetch_deck():
     except Exception as e:
         logger.error(f"Error fetching deck: {e}")
         return jsonify({"error": "Failed to fetch deck data"}), 500
+
+
+def _deck_result(raw: dict, source_url: str = "") -> dict:
+    """A raw Curiosa-shaped deck (avatar/spellbook/atlas/sideboard) in /fetch's shape."""
+    return {
+        "id": str(raw.get("id", "")),
+        "name": raw.get("name") or "Untitled Deck",
+        "avatar": _enrich_cards(raw.get("avatar") or []),
+        "spellbook": _enrich_cards(raw.get("spellbook") or []),
+        "atlas": _enrich_cards(raw.get("atlas") or []),
+        "sideboard": _enrich_cards(raw.get("sideboard") or []),
+        "source_url": source_url,
+    }
+
+
+def _featured_deck_raw(bare_user_id: str) -> dict | None:
+    """A player's manually featured deck (public on their profile)."""
+    from repositories.user_profiles import UserProfileRepository
+    repo = UserProfileRepository()
+    conn = repo._get_connection()
+    try:
+        row = conn.execute(
+            "SELECT featured_deck_json FROM user_profiles"
+            " WHERE user_id IN (?, ?) AND featured_deck_json IS NOT NULL"
+            " AND COALESCE(featured_deck_source, 'manual') = 'manual'"
+            " ORDER BY CASE WHEN user_id LIKE 'google_%' THEN 1 ELSE 0 END LIMIT 1",
+            (bare_user_id, f"google_{bare_user_id}"),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    try:
+        raw = json.loads(row[0] or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+_SEARCH_DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+@deck_builder_bp.route("/from-search", methods=["POST"])
+def deck_from_search():
+    """Load a deck the site search or "plays like" deck finder returned.
+
+    Only the decks those searches can show: public event decks, staff picks and
+    players' featured decks. Never ranked match decks.
+    """
+    data = request.get_json(silent=True) or {}
+    deck_id = str(data.get("deck_id") or "").strip()
+    if not _SEARCH_DECK_ID_RE.match(deck_id):
+        return jsonify({"error": "Missing deck"}), 400
+    _expire_caches()
+    try:
+        if deck_id.startswith("featured-"):
+            raw = _featured_deck_raw(deck_id.removeprefix("featured-"))
+            if not raw:
+                return jsonify({"error": "Deck not found"}), 404
+            return jsonify(_deck_result(raw))
+
+        from repositories.deck_rec_repo import DeckRecRepository
+        repo = DeckRecRepository()
+        # A deck saved in an event file is served from that copy (no network).
+        saved = repo.find_event_deck(deck_id)
+        if saved:
+            raw, _folder = saved
+            return jsonify(_deck_result(raw, repo.deck_url(raw)))
+
+        # Staff picks: fetch the current list from its deck link.
+        from routes.api.deck_recommendations import _load_seeds
+        _r, seeds = _load_seeds()
+        seed = next((d for d in seeds if d.deck_id == deck_id), None)
+        if seed is None or not seed.curiosa_url:
+            return jsonify({"error": "Deck not found"}), 404
+        raw = json.loads(CuriosaService().fetch_deck_data(seed.curiosa_url) or "null")
+        if not raw:
+            return jsonify({"error": "Could not fetch deck"}), 404
+        raw.setdefault("name", seed.deck_name)
+        return jsonify(_deck_result(raw, seed.curiosa_url))
+    except Exception:
+        logger.exception("deck builder: from-search failed for %s", deck_id)
+        return jsonify({"error": "Failed to load deck"}), 500
 
 
 # ---------------------------------------------------------------------------

@@ -52,6 +52,9 @@ DEFAULT_MODEL = "claude-opus-5-5"
 CLAUDE_TIMEOUT = 8.0
 EMBED_DIMS = 512
 EMBED_TIMEOUT = 8
+EMBED_BATCH = 32            # decks per embedding call (keeps under small free-tier token limits)
+EMBED_RETRY_SECONDS = 25    # wait after a rate limit before the next batch
+EMBED_MAX_WAIT = 3 * 3600   # give up filling after this much rate-limit waiting
 INDEX_TTL_SECONDS = 60 * 60  # rebuild hourly (new events, new staff picks)
 
 _WEB_APP_DIR = Path(__file__).resolve().parent.parent
@@ -565,25 +568,49 @@ def _embed_provider() -> tuple[str, str, str] | None:
     return None
 
 
+# Voyage keys made on voyageai.com use api.voyageai.com; keys made in MongoDB
+# Atlas (where Voyage now lives) use ai.mongodb.com. Try both unless
+# VOYAGE_API_URL says which; remember the one that accepts the key.
+_VOYAGE_URLS = ("https://api.voyageai.com/v1/embeddings", "https://ai.mongodb.com/v1/embeddings")
+_voyage_url: str | None = None
+# Last embedding call result for status/backoff: "ok", "rate_limited", "auth", "error".
+last_embed_status = "ok"
+
+
+def _post_embeddings(url: str, key: str, body: dict):
+    return requests.post(url, headers={"Authorization": f"Bearer {key}"}, json=body, timeout=EMBED_TIMEOUT)
+
+
 def _embed(texts: list[str], kind: str = "document") -> np.ndarray | None:
     """Unit-length embeddings for texts; None on any failure (caller skips vectors).
 
-    kind is "document" for deck profiles and "query" for a question.
+    kind is "document" for deck profiles and "query" for a question. Sets
+    last_embed_status so callers can back off on rate limits.
     """
+    global _voyage_url, last_embed_status
     prov = _embed_provider()
     if not prov or not texts:
         return None
     provider, model, key = prov
     if provider == "voyage":
-        url = "https://api.voyageai.com/v1/embeddings"
+        override = getattr(webapp_config, "VOYAGE_API_URL", "") or ""
+        urls = [override] if override else ([_voyage_url] if _voyage_url else list(_VOYAGE_URLS))
         body = {"model": model, "input": texts, "input_type": kind, "output_dimension": EMBED_DIMS}
     else:
-        url = "https://api.openai.com/v1/embeddings"
+        urls = ["https://api.openai.com/v1/embeddings"]
         body = {"model": model, "input": texts, "dimensions": EMBED_DIMS}
     try:
-        resp = requests.post(url, headers={"Authorization": f"Bearer {key}"}, json=body,
-                             timeout=EMBED_TIMEOUT)
+        resp = None
+        for url in urls:
+            resp = _post_embeddings(url, key, body)
+            if resp.status_code in (401, 403) and url != urls[-1]:
+                continue  # key belongs to the other Voyage host
+            if provider == "voyage" and resp.status_code == 200:
+                _voyage_url = url
+            break
         if resp.status_code != 200:
+            last_embed_status = ("rate_limited" if resp.status_code == 429
+                                 else "auth" if resp.status_code in (401, 403) else "error")
             logger.warning("deck finder: %s embeddings returned %s", provider, resp.status_code)
             return None
         data = sorted(resp.json()["data"], key=lambda d: d.get("index", 0))
@@ -593,8 +620,10 @@ def _embed(texts: list[str], kind: str = "document") -> np.ndarray | None:
             return None
         norms = np.linalg.norm(arr, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
+        last_embed_status = "ok"
         return arr / norms
     except (requests.RequestException, KeyError, ValueError, TypeError) as e:
+        last_embed_status = "error"
         logger.warning("deck finder: embedding call failed: %s", e)
         return None
 
@@ -665,6 +694,9 @@ class DeckFinder:
         # Saved Claude readings (services.search_history); None = memory only.
         self._history = history
         self._matrix: np.ndarray | None = None  # rows align with _profiles
+        self._fill_thread: threading.Thread | None = None
+        self._pending_fill = None
+        self.vector_status = "off"
         self._vec_cache: OrderedDict[str, np.ndarray] = OrderedDict()
         self._lock = threading.Lock()
         self._built_at = 0.0
@@ -724,6 +756,9 @@ class DeckFinder:
         matrix = self._embed_profiles(profiles)
         # Swap both together so a search never sees profiles and vectors that don't match.
         self._profiles, self._matrix = profiles, matrix
+        pending, self._pending_fill = self._pending_fill, None
+        if pending is not None and pending[0] is profiles:
+            self._start_fill(*pending)
         # Every Avatar in the card list, so a question can name one no deck uses yet
         # (the player finder needs them too).
         self._avatars = {f.name.casefold(): f.name for f in facts.values() if f.card_type == "Avatar"}
@@ -743,29 +778,62 @@ class DeckFinder:
                     "with vectors" if self._matrix is not None else "no vectors", time.time() - started)
 
     def _embed_profiles(self, profiles: list[DeckProfile]) -> np.ndarray | None:
-        """Embedding per deck profile, from the disk cache where possible."""
+        """Deck vectors from the disk cache only (no network, so a build is quick).
+
+        Any decks not embedded yet are filled in by a background thread that
+        paces itself under the provider's rate limits; vectors switch on once
+        every deck has one.
+        """
         prov = _embed_provider()
         if not prov or not profiles:
+            self.vector_status = "off (no embedding key)" if not prov else "off"
             return None
         model = f"{prov[0]}:{prov[1]}"
         keys = [self._cache.key(model, p.text) for p in profiles]
         have = self._cache.get_many(keys)
-        missing = [i for i, k in enumerate(keys) if k not in have]
-        fresh: dict[str, np.ndarray] = {}
-        for i in range(0, len(missing), 100):
-            batch = missing[i:i + 100]
+        missing = [i for i, k in enumerate(keys) if not (k in have and have[k].shape == (EMBED_DIMS,))]
+        if not missing:
+            self.vector_status = "on"
+            return np.vstack([have[k] for k in keys]).astype(np.float32)
+        self.vector_status = f"building ({len(profiles) - len(missing)}/{len(profiles)} decks)"
+        self._pending_fill = (profiles, model, keys)  # started by _build once the index is swapped in
+        return None
+
+    def _start_fill(self, profiles, model, keys) -> None:
+        if self._fill_thread is not None and self._fill_thread.is_alive():
+            return
+        t = threading.Thread(target=self._fill_vectors, args=(profiles, model, keys),
+                             name="deck-finder-vectors", daemon=True)
+        self._fill_thread = t
+        t.start()
+
+    def _fill_vectors(self, profiles, model, keys) -> None:
+        """Embed decks that have no cached vector, in small batches, waiting out rate limits."""
+        waited = 0.0
+        while True:
+            have = self._cache.get_many(keys)
+            missing = [i for i, k in enumerate(keys) if not (k in have and have[k].shape == (EMBED_DIMS,))]
+            if not missing:
+                break
+            batch = missing[:EMBED_BATCH]
             vecs = _embed([profiles[j].text for j in batch], "document")
             if vecs is None:
-                break
-            for j, v in zip(batch, vecs):
-                fresh[keys[j]] = v
-        self._cache.put_many(model, fresh)
-        have.update(fresh)
-        if not all(k in have and have[k].shape == (EMBED_DIMS,) for k in keys):
-            logger.warning("deck finder: %d decks without vectors; vectors off until next rebuild",
-                           sum(1 for k in keys if k not in have))
-            return None
-        return np.vstack([have[k] for k in keys]).astype(np.float32)
+                if last_embed_status == "rate_limited" and waited < EMBED_MAX_WAIT:
+                    self.vector_status = f"building ({len(keys) - len(missing)}/{len(keys)} decks, rate limited)"
+                    time.sleep(EMBED_RETRY_SECONDS)
+                    waited += EMBED_RETRY_SECONDS
+                    continue
+                self.vector_status = f"off (embedding {last_embed_status}; {len(keys) - len(missing)}/{len(keys)} decks done)"
+                logger.warning("deck finder: vector fill stopped (%s), %d decks left", last_embed_status, len(missing))
+                return
+            self._cache.put_many(model, {keys[j]: v for j, v in zip(batch, vecs)})
+            self.vector_status = f"building ({len(keys) - len(missing) + len(batch)}/{len(keys)} decks)"
+        have = self._cache.get_many(keys)
+        matrix = np.vstack([have[k] for k in keys]).astype(np.float32)
+        if self._profiles is profiles:  # index not rebuilt meanwhile
+            self._matrix = matrix
+            self.vector_status = "on"
+            logger.info("deck finder: vectors on for %d decks", len(keys))
 
     def _query_vector(self, query: str) -> np.ndarray | None:
         key = query.casefold().strip()
@@ -926,7 +994,8 @@ class DeckFinder:
             })
             if len(results) >= limit:
                 break
-        return {"query": query, "mode": mode, "vectors": vectors, "understood": spec, "decks": results}
+        return {"query": query, "mode": mode, "vectors": vectors, "vector_status": self.vector_status,
+                "understood": spec, "decks": results}
 
 
 _finder: DeckFinder | None = None

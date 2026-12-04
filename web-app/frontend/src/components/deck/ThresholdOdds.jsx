@@ -8,6 +8,19 @@ const ELEMENT_COLORS = {
   Air: '#7dd3fc',
 }
 
+// Same element symbols the rest of the site uses (search, match history).
+const ELEMENT_FILE = { Earth: 'earth.png', Fire: 'fire.png', Water: 'water.png', Air: 'wind.png' }
+
+function Pips({ element, count }) {
+  return (
+    <span className="inline-flex gap-px align-middle">
+      {Array.from({ length: count }, (_, i) => (
+        <img key={i} src={`/static/images/elements/${ELEMENT_FILE[element]}`} alt={element} className="w-3.5 h-3.5" />
+      ))}
+    </span>
+  )
+}
+
 // Smooth red -> orange -> yellow -> green scale. Most of the movement sits
 // between 50% and 100%, where deck building decisions happen.
 const HUE_STOPS = [
@@ -59,8 +72,8 @@ function ElementGrid({ data }) {
         <tbody>
           {data.rows.map((row) => (
             <tr key={row.need}>
-              <th scope="row" className="font-semibold text-right pr-1 whitespace-nowrap" style={{ color }}>
-                {row.need}+
+              <th scope="row" className="text-right pr-1 whitespace-nowrap" title={`${row.need} ${data.element} threshold`}>
+                <Pips element={data.element} count={row.need} />
               </th>
               {row.probs.map((p, i) => {
                 const turn = i + 1

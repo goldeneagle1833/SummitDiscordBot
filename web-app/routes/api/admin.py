@@ -273,6 +273,49 @@ def give_season_ticket(user_id):
     return jsonify(result)
 
 
+@admin_bp.route("/admin/decay-pause/<path:user_id>", methods=["GET"])
+@require_admin
+def decay_pause_status(user_id):
+    """The player's rating decay pause (if any) and everyone paused now."""
+    from services import decay_pause
+    return jsonify({"success": True, **decay_pause.status(user_id)})
+
+
+@admin_bp.route("/admin/decay-pause/<path:user_id>", methods=["POST"])
+@require_admin
+def decay_pause_set(user_id):
+    """Pause a player's Season avatar rating decay: {days} or {until: YYYY-MM-DD} or neither (until lifted)."""
+    from services import decay_pause
+    if not str(user_id).isdigit():
+        return jsonify({"success": False, "error": "Only Discord players have a season rating to pause."}), 400
+    data = request.get_json(silent=True) or {}
+    admin_id, admin_name = _get_admin_info()
+    try:
+        pause = decay_pause.pause(user_id, admin_name, days=data.get("days"),
+                                  until=data.get("until"), reason=data.get("reason"))
+    except decay_pause.PauseError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    AuditRepository().log_action(
+        admin_id, admin_name, "web_decay_paused", target_id=str(user_id),
+        new_state={"ends_at": pause.get("ends_at"), "reason": pause.get("reason")},
+        details=f"Rating decay paused {'until ' + pause['ends_at'] if pause.get('ends_at') else 'until lifted'}",
+    )
+    return jsonify({"success": True, "pause": pause})
+
+
+@admin_bp.route("/admin/decay-pause/<path:user_id>", methods=["DELETE"])
+@require_admin
+def decay_pause_lift(user_id):
+    """Lift a player's rating decay pause now."""
+    from services import decay_pause
+    admin_id, admin_name = _get_admin_info()
+    lifted = decay_pause.lift(user_id)
+    if lifted:
+        AuditRepository().log_action(admin_id, admin_name, "web_decay_resumed", target_id=str(user_id),
+                                     details="Rating decay pause lifted")
+    return jsonify({"success": True, "lifted": lifted})
+
+
 @admin_bp.route("/admin/rename-player/<path:user_id>", methods=["POST"])
 @require_admin
 def rename_player(user_id):

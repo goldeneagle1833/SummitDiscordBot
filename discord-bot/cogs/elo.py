@@ -473,6 +473,7 @@ def _avatar_rank_lines(active_event, user_id) -> str:
     header = f"**Event ELO ({active_event['event_name']}) — rated per avatar:**"
     if not entries:
         return f"{header}\nNo matches yet."
+    paused = _decay_pauses_for(user_id) if glicko2 else ()
     lines = []
     for rank, entry in entries:
         games = f"{entry['games_played']} game{'s' if entry['games_played'] != 1 else ''}"
@@ -480,15 +481,30 @@ def _avatar_rank_lines(active_event, user_id) -> str:
             lines.append(f"- **{entry['avatar']}:** {g2.provisional_label(entry['games_played'])}")
         else:
             lines.append(f"- **{entry['avatar']}:** {entry['event_elo']} (Rank #{rank}, {games})"
-                         + (_decay_note(entry) if glicko2 else ""))
+                         + (_decay_note(entry, paused) if glicko2 else ""))
     return header + "\n" + "\n".join(lines)
 
 
-def _decay_note(entry) -> str:
+def _decay_pauses_for(user_id, elo_db: str = "elo.db"):
+    """The player's admin decay pauses, [(starts_at, ends_at)]; () if unreadable."""
+    try:
+        conn = sqlite3.connect(elo_db)
+        try:
+            return g2.load_decay_pauses(conn, user_id).get(str(user_id), ())
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return ()
+
+
+def _decay_note(entry, paused=()) -> str:
     """!rank: how far an avatar entry has decayed, or how soon it starts."""
     status = g2.decay_status(entry.get("event_elo"), entry.get("games_played"),
-                             entry.get("last_played_at"), entry.get("decay_points"))
+                             entry.get("last_played_at"), entry.get("decay_points"), paused=paused)
     per_day = int(g2.DECAY_PER_DAY)
+    if status.get("decay_paused"):
+        lost = f", -{status['decay']} lost before the pause" if status["decay"] else ""
+        return f" — ⏸️ decay paused by an admin{lost}"
     if status["decay"]:
         return f" — ⏳ inactive, -{status['decay']} so far (-{per_day}/day until you play it)"
     left = status["decay_in_days"]

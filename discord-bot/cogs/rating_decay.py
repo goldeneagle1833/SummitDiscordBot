@@ -9,6 +9,10 @@ job is late.
 
 A day before an avatar starts decaying, the player gets one DM about it
 (once per idle stretch; playing that avatar resets it).
+
+Admins can stop a player's decay clock (for example while they're at a paper
+event) with !pause_decay, until a date, until !resume_decay or their next ranked game. Idle time inside
+a pause doesn't count and no warning goes out while paused.
 """
 
 import datetime
@@ -19,7 +23,9 @@ import discord
 
 from discord.ext import commands, tasks
 
+from repositories.audit_repo import log_admin_action
 from services import glicko2_season
+from utils.checks import is_bot_admin
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +75,73 @@ def warning_text(event: dict, warnings: list[dict]) -> str:
     )
 
 
+def parse_pause_end(text: str | None, now: datetime.datetime | None = None) -> str | None:
+    """'5' / '5d' -> five days from now, '2026-12-10' -> end of that day; None/'' -> until lifted.
+
+    Raises ValueError for anything else.
+    """
+    if not text:
+        return None
+    now = now or datetime.datetime.now()
+    t = text.strip().lower()
+    if t.endswith("d"):
+        t = t[:-1]
+    if t.isdigit():
+        days = int(t)
+        if not 1 <= days <= 365:
+            raise ValueError("Days has to be between 1 and 365.")
+        return (now + datetime.timedelta(days=days)).isoformat()
+    try:
+        day = datetime.date.fromisoformat(text.strip())
+    except ValueError:
+        raise ValueError("Give a number of days (like `5`) or a date (like `2026-12-10`).")
+    end = datetime.datetime.combine(day, datetime.time(23, 59, 59))
+    if end <= now:
+        raise ValueError("That date has already passed.")
+    return end.isoformat()
+
+
+def pause_line(pause: dict, name: str | None = None) -> str:
+    """One line describing a pause, for replies and the list."""
+    who = name or f"<@{pause['user_id']}>"
+    if pause.get("ends_at"):
+        unix = int(datetime.datetime.fromisoformat(pause["ends_at"]).timestamp())
+        until = f"until <t:{unix}:f> (<t:{unix}:R>)"
+    else:
+        until = "until lifted"
+    reason = f" — {pause['reason']}" if pause.get("reason") else ""
+    by = f" (by {pause['created_by']})" if pause.get("created_by") else ""
+    return f"{who}: paused {until}{reason}{by}"
+
+
+def do_pause(user_id, until, reason, by, db_path: str = "elo.db") -> dict:
+    conn = sqlite3.connect(db_path)
+    try:
+        pause = glicko2_season.pause_decay(conn, user_id, until, reason, by)
+        conn.commit()
+        return pause
+    finally:
+        conn.close()
+
+
+def do_resume(user_id, db_path: str = "elo.db") -> bool:
+    conn = sqlite3.connect(db_path)
+    try:
+        lifted = glicko2_season.lift_decay_pause(conn, user_id)
+        conn.commit()
+        return lifted
+    finally:
+        conn.close()
+
+
+def current_pauses(db_path: str = "elo.db") -> list[dict]:
+    conn = sqlite3.connect(db_path)
+    try:
+        return glicko2_season.list_decay_pauses(conn)
+    finally:
+        conn.close()
+
+
 class RatingDecayCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -112,6 +185,71 @@ class RatingDecayCog(commands.Cog):
                 logger.info("Decay warning not delivered to %s (DMs closed or no user)", user_id)
             except Exception:
                 logger.error("Decay warning to %s failed", user_id, exc_info=True)
+
+    @commands.command(aliases=["stop_decay", "decay_pause"])
+    @is_bot_admin()
+    async def pause_decay(self, ctx, member: discord.Member = None, length: str = None, *, reason: str = None):
+        """Stop a player's rating decay, for all their avatars.
+
+        Usage: !pause_decay @player [days | YYYY-MM-DD] [reason]
+        No length = until !resume_decay. Points already lost stay lost; the
+        idle clock just stops, and no decay warning DM goes out while paused.
+        Their next ranked game ends the pause.
+        """
+        if member is None:
+            await ctx.send(
+                "Usage: `!pause_decay @player [days | YYYY-MM-DD] [reason]`\n"
+                "Example: `!pause_decay @Zach 4 At Siege`. Leave out the length to pause until `!resume_decay @player`."
+            )
+            return
+        try:
+            until = parse_pause_end(length)
+        except ValueError as e:
+            # Not a length: treat it as the start of the reason (pause until lifted)
+            if length and not any(ch.isdigit() for ch in length):
+                until, reason = None, f"{length} {reason or ''}".strip()
+            else:
+                await ctx.send(str(e))
+                return
+        pause = do_pause(member.id, until, reason, ctx.author.display_name)
+        name = getattr(member, "global_name", None) or member.display_name
+        log_admin_action(
+            ctx.author.id, ctx.author.display_name, "decay_paused",
+            target_id=member.id, target_name=name,
+            new_state={"ends_at": pause.get("ends_at"), "reason": pause.get("reason")},
+            details=f"Rating decay paused {'until ' + pause['ends_at'] if pause.get('ends_at') else 'until lifted'}",
+        )
+        await ctx.send("⏸️ Rating decay " + pause_line(pause, name).replace(": paused", " paused", 1)
+                       + ". Their idle clock is stopped until then or their next ranked game.",
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(aliases=["unpause_decay", "decay_resume"])
+    @is_bot_admin()
+    async def resume_decay(self, ctx, member: discord.Member = None):
+        """Lift a player's decay pause now. Usage: !resume_decay @player"""
+        if member is None:
+            await ctx.send("Usage: `!resume_decay @player`")
+            return
+        name = getattr(member, "global_name", None) or member.display_name
+        if not do_resume(member.id):
+            await ctx.send(f"{name} doesn't have rating decay paused.",
+                           allowed_mentions=discord.AllowedMentions.none())
+            return
+        log_admin_action(ctx.author.id, ctx.author.display_name, "decay_resumed",
+                         target_id=member.id, target_name=name, details="Rating decay pause lifted")
+        await ctx.send(f"▶️ Rating decay is back on for {name}. Their idle clock carries on from where it stopped.",
+                       allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(aliases=["paused_decay"])
+    @is_bot_admin()
+    async def decay_pauses(self, ctx):
+        """List players with rating decay paused right now."""
+        pauses = current_pauses()
+        if not pauses:
+            await ctx.send("Nobody has rating decay paused.")
+            return
+        await ctx.send("**Rating decay paused:**\n" + "\n".join("- " + pause_line(p) for p in pauses),
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @decay_job.before_loop
     async def before_decay_job(self):

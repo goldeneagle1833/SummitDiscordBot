@@ -61,6 +61,20 @@ logs/
 *.accdb
 *.pdb
 *.claude
+# Claude Code: the shared team setup is committed (settings.json, hooks,
+# the shared skills listed below, agents); everything else in .claude/ stays on each machine,
+# including settings.local.json (personal permissions, server details).
+!/.claude/
+/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/new-endpoint/
+!/.claude/skills/new-migration/
+!/.claude/agents/
+.claude/settings.local.json
+.claude/settings.local.*
 
 # Test data (local testing only)
 discord-bot/test_data/

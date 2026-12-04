@@ -296,11 +296,13 @@ export default function Player() {
 
       {/* Admin Controls (admin only) */}
       {data.is_admin && (
-        <AdminControls
-          playerId={playerId}
-          playerName={data.name}
-          onAction={refreshCurrentPage}
-        />
+        <div className="ph-no-capture">
+          <AdminControls
+            playerId={playerId}
+            playerName={data.name}
+            onAction={refreshCurrentPage}
+          />
+        </div>
       )}
 
       {/* Display name: a banner until the owner picks one, then a change link */}
@@ -426,7 +428,9 @@ export default function Player() {
             />
           )}
           {sectionVisible('recent_decks') && (
-            <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open />
+            <div className="ph-no-capture">{/* ranked deck links: never in session replays */}
+              <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open />
+            </div>
           )}
           <PaperEvents
             events={paperEvents}
@@ -475,12 +479,14 @@ export default function Player() {
       )}
 
       {activeTab === 'cards' && (
-        <CardStats
-          playerId={playerId}
-          eventFilter={eventFilter}
-          isOwner={data.is_owner}
-          isPublic={Boolean(vis.card_stats)}
-        />
+        <div className="ph-no-capture">{/* private Card Stats: never in session replays */}
+          <CardStats
+            playerId={playerId}
+            eventFilter={eventFilter}
+            isOwner={data.is_owner}
+            isPublic={Boolean(vis.card_stats)}
+          />
+        </div>
       )}
 
       {activeTab === 'limited' && (

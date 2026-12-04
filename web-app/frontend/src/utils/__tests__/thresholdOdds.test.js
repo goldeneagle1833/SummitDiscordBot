@@ -54,7 +54,8 @@ describe('thresholdOdds', () => {
     const out = buildThresholdOdds(cards)
     expect(out.map((e) => e.element)).toEqual(['Fire'])
     expect(out[0].sources).toBe(15)
-    expect(out[0].rows).toHaveLength(2)
+    expect(out[0].rows).toHaveLength(4)
+    expect(out[0].rows[2].firstTurn).toBe(null)
     expect(out[0].rows[1].firstTurn).toBe(4)
     expect(out[0].rows[0].probs).toHaveLength(8)
     // odds go up each turn

@@ -21,7 +21,8 @@
 
 export const ELEMENTS = ['Air', 'Earth', 'Fire', 'Water']
 export const MAX_TURN = 8
-const MAX_ROW = 5
+// Rows always show 1 to 4 threshold (hard limit; 5+ cards count in the 4 row).
+export const MAX_ROW = 4
 
 const ANY_ELEMENT_SITES = new Set(['valley of delight'])
 
@@ -124,8 +125,9 @@ export function buildThresholdOdds(cards, { avatarName = '', style = 'midrange',
       continue
     }
     for (const el of ELEMENTS) {
-      const need = thresholdOf(card, el)
-      if (need <= 0) continue
+      const rawNeed = thresholdOf(card, el)
+      if (rawNeed <= 0) continue
+      const need = Math.min(MAX_ROW, rawNeed)
       const d = (demand[el] ||= { max: 0, firstCost: {} })
       d.max = Math.max(d.max, need)
       const cost = card.cost == null || card.cost === '' ? NaN : Number(card.cost)
@@ -147,7 +149,7 @@ export function buildThresholdOdds(cards, { avatarName = '', style = 'midrange',
       if (v > 0) sources += qty
     }
     const groups = Object.entries(byValue).map(([value, count]) => ({ value: Number(value), count }))
-    const maxNeed = Math.min(MAX_ROW, demand[el].max)
+    const maxNeed = MAX_ROW
     const perTurn = []
     for (let t = 1; t <= maxTurn; t++) {
       perTurn.push(chanceAtLeast(groups, sitesSeen(t, opts), Math.min(t, sitesSeen(t, opts)), maxNeed))

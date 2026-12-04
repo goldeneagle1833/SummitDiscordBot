@@ -15,7 +15,7 @@ function Pips({ element, count }) {
   return (
     <span className="inline-flex gap-px align-middle">
       {Array.from({ length: count }, (_, i) => (
-        <img key={i} src={`/static/images/elements/${ELEMENT_FILE[element]}`} alt={element} className="w-3.5 h-3.5" />
+        <img key={i} src={`/static/images/elements/${ELEMENT_FILE[element]}`} alt={element} className="w-3 h-3" />
       ))}
     </span>
   )
@@ -72,7 +72,7 @@ function ElementGrid({ data }) {
         <tbody>
           {data.rows.map((row) => (
             <tr key={row.need}>
-              <th scope="row" className="text-right pr-1 whitespace-nowrap" title={`${row.need} ${data.element} threshold`}>
+              <th scope="row" className="text-right pr-2 whitespace-nowrap" title={`${row.need} ${data.element} threshold`}>
                 <Pips element={data.element} count={row.need} />
               </th>
               {row.probs.map((p, i) => {
@@ -167,7 +167,6 @@ export default function ThresholdOdds({ cards, avatarName = '' }) {
         Chance your sites give at least that much threshold by each turn, on the play, counting one site played per turn.
         Sites seen per turn (mulligans included) follow the {PLAY_STYLES[style].label.toLowerCase()} assumptions from{' '}
         <a href="https://scourgealters.wixsite.com/blog/post/deckbuilder-s-toolkit-building-reliable-decks-in-sorcery-contested-realm" target="_blank" rel="noopener noreferrer" className="underline hover:text-text">Kyle Blankenship&apos;s Deckbuilder&apos;s Toolkit</a>.
-        Valley of Delight counts for any element; Annual Fair and Mirror Realm are not counted.
         {isElementalist && ' Elementalist adds one of each element.'}
       </p>
     </div>

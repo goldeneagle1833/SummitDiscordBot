@@ -791,9 +791,9 @@ def get_fun_stats():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-# Cards picked by fewer players than this are grouped into "picked once"
-# so a lone pick isn't singled out on a public page.
-CARD_PICK_MIN = 2
+# Every picked card is listed (Bruce, 2026-12-04: full scrolling list like
+# the admin page). Counts only, never who picked it.
+CARD_PICK_MIN = 1
 
 
 @fun_stats_bp.route("/fun-stats/card-picks")

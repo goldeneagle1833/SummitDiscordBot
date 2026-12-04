@@ -23,8 +23,38 @@ ALLOWED_SUFFIXES = {".py", ".md", ".jsx", ".js", ".txt"}
 BLOCKED_PARTS = {
     ".github", "node_modules", "dist", "pull_from_server", "backup",
     "top-8-decks-by-event", "data", "migrations", "nginx",
+    # Secrets handling, server setup and dev tooling (Bruce, 2026-12-04: the
+    # bot must not say how keys are stored, so it never reads these).
+    ".agents", ".claude", "server", "setup", "mcp_server", "tests", "__tests__",
+    "test", "scripts", "deploy",
 }
-BLOCKED_NAMES = {"config.py", "config.example.py", "gunicorn_config.py"}
+BLOCKED_NAMES = {"config.py", "config.example.py", "gunicorn_config.py", "webapp_config.py"}
+# Any file whose name is about logins, keys or deployment.
+_BLOCKED_NAME = re.compile(
+    r"(auth|secur|secret|credential|oauth|session|site_gate|login|password|token|"
+    r"api_key|crypt|deploy|setup|quickstart|install|migration|server|partner|webhook|"
+    r"stripe|env|config)",
+    re.IGNORECASE,
+)
+
+# Lines about where/how secrets live are cut from everything the model reads:
+# env files, config secrets, key/token names and handling, server details.
+_SENSITIVE_LINE = re.compile(
+    r"(\.env\b|dotenv|getenv|environ\b|os\.environ|config\.py|config\.example|"
+    r"\b[A-Z][A-Z0-9_]*(?:KEY|KEYS|TOKEN|SECRET|PASSWORD|PASS|PWD|DSN|SALT)\b|"
+    r"api[_ -]?keys?|secret|passw|credential|private[_ -]?key|bearer|x-api-key|"
+    r"(?:access|auth|bot|refresh|session|login|discord)[_ -]?tokens?|hmac|"
+    r"\bssh\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|/root/|/etc/|systemd|linode|gunicorn|"
+    r"gitignore)",
+    re.IGNORECASE,
+)
+# Markdown sections about setup/config/secrets are dropped whole.
+_SENSITIVE_HEADING = re.compile(
+    r"^\s*#{1,6}\s.*(setup|install|config|environment|secret|deploy|server|"
+    r"security|credential|token|key|getting started|quick ?start|running|structure|"
+    r"tests?\b|contributing|\bci\b)",
+    re.IGNORECASE,
+)
 
 # Belt and braces: never return a line that looks like a credential.
 _SECRET_LINE = re.compile(
@@ -61,6 +91,8 @@ def _is_allowed(rel: str) -> bool:
         return False
     if path.name.startswith(".env"):
         return False
+    if _BLOCKED_NAME.search(path.stem):
+        return False
     return not any(part in BLOCKED_PARTS for part in path.parts)
 
 
@@ -81,9 +113,33 @@ def visible_files() -> tuple[str, ...]:
 
 def _clean(text: str) -> str:
     return "\n".join(
-        "[line hidden]" if _SECRET_LINE.search(line) else line
+        "[line hidden]" if _SECRET_LINE.search(line) or _SENSITIVE_LINE.search(line) else line
         for line in text.splitlines()
     )
+
+
+def _drop_sensitive_sections(text: str) -> str:
+    """Remove markdown sections (heading to next same-or-higher heading) about setup/secrets."""
+    out, skip_level = [], 0
+    for line in text.splitlines():
+        heading = re.match(r"^\s*(#{1,6})\s", line)
+        if heading:
+            level = len(heading.group(1))
+            if skip_level and level > skip_level:
+                continue
+            skip_level = level if _SENSITIVE_HEADING.match(line) else 0
+            if skip_level:
+                continue
+        elif skip_level:
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def _prepare(rel: str, text: str) -> str:
+    if rel.endswith(".md"):
+        text = _drop_sensitive_sections(text)
+    return _clean(text)
 
 
 def _resolve(rel: str) -> Path | None:
@@ -105,7 +161,7 @@ def knowledge_pack() -> str:
         if not path:
             continue
         try:
-            chunks.append(f"===== {rel} =====\n{_clean(path.read_text(errors='replace'))}")
+            chunks.append(f"===== {rel} =====\n{_prepare(rel, path.read_text(errors='replace'))}")
         except OSError:
             continue
     return "\n\n".join(chunks)
@@ -144,10 +200,10 @@ def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> st
     resolved = _resolve(path)
     if not resolved:
         return "That file isn't available. Use list_files or search_code to find one."
-    lines = resolved.read_text(errors="replace").splitlines()
+    lines = _prepare(path, resolved.read_text(errors="replace")).splitlines()
     start = max(1, int(start_line or 1))
     end = int(end_line) if end_line else start + MAX_READ_LINES - 1
     end = min(end, start + MAX_READ_LINES - 1, len(lines))
     body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(start, end + 1))
     footer = f"\n(lines {start}-{end} of {len(lines)})"
-    return _clean(body) + footer
+    return body + footer

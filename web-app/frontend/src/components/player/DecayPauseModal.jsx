@@ -20,6 +20,7 @@ export function pauseUntilText(pause) {
  * Admin: stop a player's Season avatar rating decay (all their avatars) for a
  * while, e.g. when they're away at a paper event. Idle time inside the pause
  * doesn't count, points already lost stay lost, and no warning DM goes out.
+ * Their next ranked game ends the pause.
  */
 export default function DecayPauseModal({ playerId, playerName, onClose, onChanged }) {
   const [data, setData] = useState(null)
@@ -95,7 +96,7 @@ export default function DecayPauseModal({ playerId, playerName, onClose, onChang
                 </button>
               </div>
             ) : (
-              <p>Stops the decay clock on all of <span className="font-semibold text-text-primary">{playerName}</span>'s avatars. Points already lost stay lost, and no warning DM goes out while paused.</p>
+              <p>Stops the decay clock on all of <span className="font-semibold text-text-primary">{playerName}</span>'s avatars. Points already lost stay lost, and no warning DM goes out while paused. It ends early if they play a ranked game.</p>
             )}
             <div className="space-y-2">
               <p className="text-xs text-text-muted">{pause ? 'Change the end:' : 'How long?'}</p>

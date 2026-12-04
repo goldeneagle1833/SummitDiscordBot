@@ -629,7 +629,8 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
     """Rate one new match in place and return its changes for the match record.
 
     Updates the player ladder always, and the two avatar entries when both
-    avatars are known in an Avatar-mode season. Does not commit.
+    avatars are known in an Avatar-mode season. Ends either player's admin
+    decay pause. Does not commit.
     """
     w_before, l_before = load_player(elo_conn, winner_id), load_player(elo_conn, loser_id)
     w_after, l_after = play(w_before, l_before, at)
@@ -667,6 +668,9 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
             "winner_avatar_games": _avatar_games(elo_conn, eid, winner_id, winner_avatar),
             "loser_avatar_games": _avatar_games(elo_conn, eid, loser_id, loser_avatar),
         })
+    # Playing a ranked game ends any admin decay pause: the player is back
+    for uid in (winner_id, loser_id):
+        lift_decay_pause(elo_conn, uid, now=str(at))
     return out
 
 
@@ -718,7 +722,8 @@ def add_adjustment(elo_conn, event, user_id, name, rating, avatar=None, at=None,
 # --- Inactivity decay ---------------------------------------------------------
 
 # Admin decay pauses: an admin can stop a player's decay clock (for example while
-# they're away at a paper event), until a date or until lifted. A pause covers all
+# they're away at a paper event), until a date, until lifted, or until they next
+# play a ranked game (apply_match ends it). A pause covers all
 # of the player's avatars. Idle time inside a pause doesn't count (see _idle), so
 # a season rebuild lands on the same numbers. Pauses live in elo.db.
 

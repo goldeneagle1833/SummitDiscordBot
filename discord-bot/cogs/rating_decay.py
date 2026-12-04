@@ -11,7 +11,7 @@ A day before an avatar starts decaying, the player gets one DM about it
 (once per idle stretch; playing that avatar resets it).
 
 Admins can stop a player's decay clock (for example while they're at a paper
-event) with !pause_decay, until a date or until !resume_decay. Idle time inside
+event) with !pause_decay, until a date, until !resume_decay or their next ranked game. Idle time inside
 a pause doesn't count and no warning goes out while paused.
 """
 
@@ -194,6 +194,7 @@ class RatingDecayCog(commands.Cog):
         Usage: !pause_decay @player [days | YYYY-MM-DD] [reason]
         No length = until !resume_decay. Points already lost stay lost; the
         idle clock just stops, and no decay warning DM goes out while paused.
+        Their next ranked game ends the pause.
         """
         if member is None:
             await ctx.send(
@@ -219,7 +220,7 @@ class RatingDecayCog(commands.Cog):
             details=f"Rating decay paused {'until ' + pause['ends_at'] if pause.get('ends_at') else 'until lifted'}",
         )
         await ctx.send("⏸️ Rating decay " + pause_line(pause, name).replace(": paused", " paused", 1)
-                       + ". Their idle clock is stopped.",
+                       + ". Their idle clock is stopped until then or their next ranked game.",
                        allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(aliases=["unpause_decay", "decay_resume"])

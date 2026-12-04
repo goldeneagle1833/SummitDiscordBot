@@ -180,3 +180,26 @@ def test_nothing_breaks_without_the_table():
     assert g2.load_decay_pauses(c) == {}
     assert g2.list_decay_pauses(c) == []
     assert g2.active_decay_pause(c, A) is None
+
+
+@pytest.mark.asyncio
+async def test_playing_a_ranked_game_ends_the_pause():
+    from test_rating_decay import _record, C
+    await _settled_seer()
+    _backdate(12)
+    run_decay()
+    _pause(A)
+    _pause(C)
+    await _record(A, B, "Seer", "Witch")
+    c = _conn()
+    try:
+        assert g2.active_decay_pause(c, A) is None  # played: pause over
+        assert g2.active_decay_pause(c, C) is not None  # didn't play: still paused
+        assert g2.active_decay_pause(c, B) is None
+    finally:
+        c.close()
+    # The clock restarts from that game, and a rebuild agrees
+    seer = _entry(A, "Seer")
+    assert seer["decay_points"] == 0
+    _rebuild()
+    assert _entry(A, "Seer")["rating"] == pytest.approx(seer["rating"])

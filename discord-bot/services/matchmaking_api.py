@@ -594,8 +594,11 @@ async def start_matchmaking_api(bot):
             return web.json_response({"status": "bad_request",
                                       "message": "requester_id and match_id or pairing_id are required"}, status=400)
         source = str(payload.get("source") or "website")[:40]
+        comment = payload.get("comment")
+        comment = comment if isinstance(comment, str) else None
         result = await request_replay_post(
             bot, requester_id=requester_id, match_id=match_id, pairing_id=pairing_id, source=source,
+            comment=comment,
         )
         return web.json_response(result)
 

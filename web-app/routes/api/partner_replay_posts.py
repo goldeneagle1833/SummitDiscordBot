@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 partner_replay_posts_bp = Blueprint("partner_replay_posts", __name__)
 
 MAX_ID_LENGTH = 64
+MAX_COMMENT_LENGTH = 500
 
 # Bot status -> HTTP status
 STATUS_CODES = {
@@ -53,7 +54,9 @@ def partner_replay_post():
 
     Body: ``player_id`` (Discord user ID of the player asking; must be one of
     the two players) and ``match_id`` (Summit's match ID) or ``pairing_id``
-    (the Summit pairing the table was opened for).
+    (the Summit pairing the table was opened for). Optional ``comment``:
+    the player's "why was this game cool" text (up to 500 characters),
+    shown in the post.
     """
     from routes.api.matchmaking import relay_to_bot
 
@@ -74,10 +77,15 @@ def partner_replay_post():
     if match_id is None and pairing_id is None:
         return jsonify({"success": False, "error": "Send match_id or pairing_id"}), 400
 
+    comment = data.get("comment")
+    if comment is not None and not isinstance(comment, str):
+        return jsonify({"success": False, "error": "comment must be text"}), 400
+    comment = (comment or "").strip()[:MAX_COMMENT_LENGTH] or None
+
     body, status = relay_to_bot(
         "POST", "/replay-forum-post",
         {"match_id": match_id, "pairing_id": pairing_id, "requester_id": player_id,
-         "source": "sorcery-online"},
+         "source": "sorcery-online", "comment": comment},
         unavailable_body={"status": "unavailable"},
         timeout=20,
     )

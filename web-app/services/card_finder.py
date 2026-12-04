@@ -190,7 +190,10 @@ class CardFinder:
             if not fits:
                 continue
             count = self._counts.get(key, 0)
-            score += 0.6 * math.log1p(count) / math.log1p(top)
+            # Popular cards first (Bruce: "no one uses Awakened Mummies"): how well
+            # a card fits only counts up to a point, then play in public decks decides.
+            pop = math.log1p(count) / math.log1p(top) if top else 0.0
+            score = min(score, 4.0) * 0.4 + (6.0 if key in named else 0.0) + 4.0 * pop - (0.0 if count else 1.0)
             seen.add(card.name)
             results.append((score, card, count, reasons))
 

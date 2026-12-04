@@ -755,12 +755,23 @@ def _card_finder(monkeypatch, spec):
 def test_card_finder_aggro_fire(monkeypatch):
     res = _card_finder(monkeypatch, {"styles": ["aggro"], "elements": ["Fire"]}).search("i want to find agro cards in fire")
     names = [c["name"] for c in res["cards"]]
-    assert names[0] == "Raider"  # cheap, hits hard, Charge, Fire
-    assert "Ember" in names
+    # Cards played in public decks come first, then unplayed ones by fit
+    assert res["cards"][0]["decks"] >= 1
+    assert names.index("Raider") < names.index("Ember")  # cheap, hits hard, Charge
     assert "Dragon" not in names and "Tide" not in names and "Sorcerer" not in names
-    top = res["cards"][0]
-    assert top["page"] == "/card/Raider" and top["type"] == "Minion" and top["elements"] == ["Fire"]
-    assert any("Aggro" in r for r in top["reasons"])
+    raider = res["cards"][names.index("Raider")]
+    assert raider["page"] == "/card/Raider" and raider["type"] == "Minion" and raider["elements"] == ["Fire"]
+    assert any("Aggro" in r for r in raider["reasons"])
+
+
+def test_card_finder_popular_cards_first(monkeypatch):
+    many = [_deck(f"d{i}", "Spark deck", "Sorcerer", {"Fire"}, [("Spark", 3), ("Ember", 3)], player=f"P{i}") for i in range(5)]
+    from services.card_finder import CardFinder
+    _finder(monkeypatch)
+    spec = {"avatars": [], "elements": ["Fire"], "avoid_elements": [], "styles": ["aggro"], "keywords": [], "cards": []}
+    f = DeckFinder(loader=lambda: [AGGRO, BIG, *many], facts_loader=lambda: dict(CARD_FACTS), parser=lambda q: spec)
+    names = [c["name"] for c in CardFinder(finder=f).search("aggro fire cards")["cards"]]
+    assert names.index("Ember") < names.index("Raider")  # played in 5 decks beats a better fit nobody plays
 
 
 def test_card_finder_keywords_and_popularity(monkeypatch):
@@ -797,7 +808,7 @@ def test_card_finder_endpoint_and_admin_styles(client, monkeypatch, admin_sessio
     monkeypatch.setattr(cf, "get_card_finder", lambda: finder)
     route._hits.clear()
     body = client.get("/api/search/cards?q=aggro%20fire%20cards").get_json()
-    assert body["cards"][0]["name"] == "Raider"
+    assert "Raider" in [c["name"] for c in body["cards"]]
     assert search_history.get_history().summary()["recent"][0]["kind"] == "cards"
     styles = client.get("/api/admin/search-styles").get_json()
     assert "aggro" in styles["styles"] and "Charge" in styles["keywords"]

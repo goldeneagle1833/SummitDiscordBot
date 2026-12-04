@@ -11,7 +11,7 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session
 
 from services.deck_finder import get_finder
 from services.search_history import KINDS, get_history
@@ -114,6 +114,31 @@ def player_finder():
         logger.exception("player finder failed")
         return jsonify({"query": q, "mode": "error", "players": []}), 500
 
+@site_search_bp.route("/search/cards", methods=["GET"])
+def card_finder():
+    """GET /api/search/cards?q=<plain words>&limit=12
+
+    "Aggro Fire cards", "cheap flyers": single cards scored against the
+    style definitions in Admin > Search Styles. Popularity counts public
+    decks only (Top 8, staff picks, featured decks).
+    """
+    q = request.args.get("q", "").strip()
+    limit = max(1, min(request.args.get("limit", 12, type=int) or 12, 30))
+    if len(q) < 3:
+        return jsonify({"query": q, "mode": "none", "cards": []})
+    if not _allow(_visitor(), DECK_FINDER_PER_MINUTE):
+        return jsonify({"error": "Too many searches, try again in a minute."}), 429
+    try:
+        from services.card_finder import get_card_finder
+        result = get_card_finder().search(q, limit)
+        if request.args.get("save") != "0":
+            get_history().record("cards", q, len(result.get("cards", [])), result.get("mode"))
+        return jsonify(result)
+    except Exception:
+        logger.exception("card finder failed")
+        return jsonify({"query": q, "mode": "error", "cards": []}), 500
+
+
 @site_search_bp.route("/search/log", methods=["GET"])
 def search_log():
     """GET /api/search/log?q=<text>&results=<n>
@@ -139,3 +164,57 @@ def search_history_summary():
     kind = request.args.get("kind")
     limit = max(1, min(request.args.get("limit", 50, type=int) or 50, 200))
     return jsonify(get_history().summary(days, kind if kind in KINDS else None, limit))
+
+
+@site_search_bp.route("/admin/search-styles", methods=["GET"])
+@require_admin
+def search_styles():
+    """GET /api/admin/search-styles: what each play style means to search."""
+    from services.deck_finder import KEYWORDS
+    from services.style_definitions import CARD_TYPES, get_definitions
+    return jsonify({"styles": get_definitions(), "card_types": list(CARD_TYPES), "keywords": sorted(KEYWORDS)})
+
+
+def _audit_style(action: str, style: str, before: dict, after: dict) -> None:
+    try:
+        from repositories.audit import AuditRepository
+        AuditRepository().log_action(
+            session.get("user_id", 0), session.get("username", "API/localhost"), action,
+            target_id=style, target_name=after.get("label"),
+            previous_state={k: v for k, v in before.items() if k not in ("updated_at", "updated_by")},
+            new_state={k: v for k, v in after.items() if k not in ("updated_at", "updated_by")},
+            details=f"Search style {style}: {'reset to default' if action.endswith('reset') else 'edited'}",
+        )
+    except Exception:
+        logger.warning("search styles: audit log failed", exc_info=True)
+
+
+@site_search_bp.route("/admin/search-styles/<style>", methods=["PUT"])
+@require_admin
+def save_search_style(style):
+    """PUT /api/admin/search-styles/<style> {description, types, min_cost, max_cost, words, keywords, prefer_attack}"""
+    from services.style_definitions import DEFAULTS, get_definitions, save_definition
+    if style not in DEFAULTS:
+        return jsonify({"error": "Unknown style"}), 404
+    data = request.get_json(silent=True) or {}
+    before = get_definitions()[style]
+    after = save_definition(style, data, session.get("username"))
+    _audit_style("web_search_style_edit", style, before, after)
+    if before.get("description") != after.get("description"):
+        get_finder().forget_readings(style)  # new meaning: read questions again
+    return jsonify({"style": style, "definition": after})
+
+
+@site_search_bp.route("/admin/search-styles/<style>", methods=["DELETE"])
+@require_admin
+def reset_search_style(style):
+    """DELETE /api/admin/search-styles/<style>: back to the default meaning."""
+    from services.style_definitions import DEFAULTS, get_definitions, reset_definition
+    if style not in DEFAULTS:
+        return jsonify({"error": "Unknown style"}), 404
+    before = get_definitions()[style]
+    after = reset_definition(style)
+    _audit_style("web_search_style_reset", style, before, after)
+    if before.get("description") != after.get("description"):
+        get_finder().forget_readings(style)
+    return jsonify({"style": style, "definition": after})

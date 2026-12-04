@@ -23,6 +23,13 @@ export const findPlayers = (q, limit = 12, { save = true } = {}) => {
   return get(`/api/search/players?${params}`)
 }
 
+/** "Find a card": single cards that fit a style, element or ability (styles set in Admin > Search Styles). */
+export const findCards = (q, limit = 12, { save = true } = {}) => {
+  const params = new URLSearchParams({ q, limit: String(limit) })
+  if (!save) params.set('save', '0')
+  return get(`/api/search/cards?${params}`)
+}
+
 /** One saved entry for an Everything search, counting every section it showed. */
 export const logSearch = (q, results) =>
   get(`/api/search/log?${new URLSearchParams({ q, results: String(results) })}`).catch(() => {})

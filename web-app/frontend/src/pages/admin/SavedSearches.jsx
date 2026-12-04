@@ -14,6 +14,7 @@ const KINDS = [
   { key: 'site', label: 'Site search' },
   { key: 'decks', label: 'Deck finder' },
   { key: 'players', label: 'Player finder' },
+  { key: 'cards', label: 'Card finder' },
 ]
 const TABS = [
   { key: 'top', label: 'Most searched' },
@@ -28,6 +29,7 @@ const KIND_CHIP = {
   site: ['Site', 'bg-sky-500/15 text-sky-300'],
   decks: ['Deck finder', 'bg-amber-500/15 text-amber-300'],
   players: ['Player finder', 'bg-green-500/15 text-green-300'],
+  cards: ['Card finder', 'bg-purple-500/15 text-purple-300'],
 }
 
 function KindChip({ kind }) {

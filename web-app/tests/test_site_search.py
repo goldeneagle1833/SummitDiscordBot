@@ -409,6 +409,9 @@ import services.search_history as search_history
 def _tmp_history(monkeypatch, tmp_path):
     """Never write the real data/search_history.db from tests."""
     monkeypatch.setattr(search_history, "_history", search_history.SearchHistory(tmp_path / "history.db"))
+    import services.style_definitions as style_definitions
+    monkeypatch.setattr(style_definitions, "PATH", tmp_path / "styles.db")
+    monkeypatch.setattr(style_definitions, "_cache", None)
 
 
 def test_claude_reading_saved_for_good(monkeypatch, tmp_path):
@@ -724,3 +727,119 @@ def test_vector_status_reports_auth_failure(monkeypatch, tmp_path):
     f._ensure_index()
     f._fill_thread.join(5)
     assert f.search("flyers")["vector_status"].startswith("off (embedding auth")
+
+
+# --------------------------------------------------------------------------- #
+# Find a card + editable style meanings                                        #
+# --------------------------------------------------------------------------- #
+
+CARD_FACTS = {
+    **FACTS,
+    "raider": CardFacts("Raider", "Minion", 2, "Charge", elements="Fire", attack=3),
+    "ember": CardFacts("Ember", "Magic", 1, "Deal 3 damage to target unit.", elements="Fire"),
+    "tide": CardFacts("Tide", "Minion", 2, "", elements="Water", attack=2),
+    "dragon": CardFacts("Dragon", "Minion", 7, "Airborne", elements="Fire", attack=7),
+    "sorcerer": CardFacts("Sorcerer", "Avatar", 0, ""),
+}
+
+
+def _card_finder(monkeypatch, spec):
+    from services.card_finder import CardFinder
+    _finder(monkeypatch)
+    full = {k: [] for k in ("avatars", "elements", "avoid_elements", "styles", "keywords", "cards")}
+    full.update(spec)
+    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(CARD_FACTS), parser=lambda q: full)
+    return CardFinder(finder=f)
+
+
+def test_card_finder_aggro_fire(monkeypatch):
+    res = _card_finder(monkeypatch, {"styles": ["aggro"], "elements": ["Fire"]}).search("i want to find agro cards in fire")
+    names = [c["name"] for c in res["cards"]]
+    # Cards played in public decks come first, then unplayed ones by fit
+    assert res["cards"][0]["decks"] >= 1
+    assert names.index("Raider") < names.index("Ember")  # cheap, hits hard, Charge
+    assert "Dragon" not in names and "Tide" not in names and "Sorcerer" not in names
+    raider = res["cards"][names.index("Raider")]
+    assert raider["page"] == "/card/Raider" and raider["type"] == "Minion" and raider["elements"] == ["Fire"]
+    assert any("Aggro" in r for r in raider["reasons"])
+
+
+def test_card_finder_popular_cards_first(monkeypatch):
+    many = [_deck(f"d{i}", "Spark deck", "Sorcerer", {"Fire"}, [("Spark", 3), ("Ember", 3)], player=f"P{i}") for i in range(5)]
+    from services.card_finder import CardFinder
+    _finder(monkeypatch)
+    spec = {"avatars": [], "elements": ["Fire"], "avoid_elements": [], "styles": ["aggro"], "keywords": [], "cards": []}
+    f = DeckFinder(loader=lambda: [AGGRO, BIG, *many], facts_loader=lambda: dict(CARD_FACTS), parser=lambda q: spec)
+    names = [c["name"] for c in CardFinder(finder=f).search("aggro fire cards")["cards"]]
+    assert names.index("Ember") < names.index("Raider")  # played in 5 decks beats a better fit nobody plays
+
+
+def test_card_finder_keywords_and_popularity(monkeypatch):
+    res = _card_finder(monkeypatch, {"keywords": ["Airborne"]}).search("flyers")
+    names = [c["name"] for c in res["cards"]]
+    assert set(names) == {"Imp", "Bat", "Dragon"}
+    assert res["cards"][0]["decks"] >= 1  # played in public decks breaks the tie
+
+
+def test_card_finder_avoid_and_hint(monkeypatch):
+    res = _card_finder(monkeypatch, {"styles": ["big"], "avoid_elements": ["Fire"]}).search("big cards no fire")
+    assert "Dragon" not in [c["name"] for c in res["cards"]]
+    empty = _card_finder(monkeypatch, {}).search("qqqq zzzz")
+    assert empty["cards"] == [] and empty["hint"]
+
+
+def test_style_definitions_edit_changes_card_results(monkeypatch):
+    import services.style_definitions as sd
+    finder = _card_finder(monkeypatch, {"styles": ["aggro"]})
+    assert "Dragon" not in [c["name"] for c in finder.search("aggro cards")["cards"]]
+    sd.save_definition("aggro", {"max_cost": "8", "keywords": "Airborne, Bogus", "description": "Hit hard"}, "Bruce")
+    d = sd.get_definitions()["aggro"]
+    assert d["edited"] and d["max_cost"] == 8 and d["keywords"] == ["Airborne"] and d["updated_by"] == "Bruce"
+    assert "Dragon" in [c["name"] for c in finder.search("aggro cards")["cards"]]
+    assert "aggro = Hit hard" in deck_finder.system_prompt()
+    sd.reset_definition("aggro")
+    assert sd.get_definitions()["aggro"]["max_cost"] == 3 and not sd.get_definitions()["aggro"]["edited"]
+
+
+def test_card_finder_endpoint_and_admin_styles(client, monkeypatch, admin_session):
+    import routes.api.site_search as route
+    import services.card_finder as cf
+    finder = _card_finder(monkeypatch, {"styles": ["aggro"], "elements": ["Fire"]})
+    monkeypatch.setattr(cf, "get_card_finder", lambda: finder)
+    route._hits.clear()
+    body = client.get("/api/search/cards?q=aggro%20fire%20cards").get_json()
+    assert "Raider" in [c["name"] for c in body["cards"]]
+    assert search_history.get_history().summary()["recent"][0]["kind"] == "cards"
+    styles = client.get("/api/admin/search-styles").get_json()
+    assert "aggro" in styles["styles"] and "Charge" in styles["keywords"]
+    r = client.put("/api/admin/search-styles/aggro", json={"max_cost": 2})
+    assert r.status_code == 200 and r.get_json()["definition"]["max_cost"] == 2
+    assert client.delete("/api/admin/search-styles/aggro").get_json()["definition"]["max_cost"] == 3
+    assert client.put("/api/admin/search-styles/nope", json={}).status_code == 404
+    route._hits.clear()
+
+
+def test_admin_styles_need_admin(client):
+    assert client.get("/api/admin/search-styles").status_code in (401, 403)
+    assert client.put("/api/admin/search-styles/aggro", json={}).status_code in (401, 403)
+
+
+def test_style_meaning_change_forgets_saved_readings(monkeypatch, tmp_path):
+    calls = []
+
+    def parser(q):
+        calls.append(q)
+        return {"avatars": [], "elements": [], "avoid_elements": [], "styles": ["aggro"], "keywords": [], "cards": []}
+
+    _finder(monkeypatch)
+    hist = search_history.SearchHistory(tmp_path / "h.db")
+    f = DeckFinder(loader=lambda: [AGGRO, BIG], facts_loader=lambda: dict(FACTS), parser=parser, history=hist)
+    f.search("fast decks")
+    f.search("fast decks")
+    assert calls == ["fast decks"]
+    f.forget_readings("control")  # other style: kept
+    f.search("fast decks")
+    assert calls == ["fast decks"]
+    f.forget_readings("aggro")
+    f.search("fast decks")
+    assert calls == ["fast decks", "fast decks"]

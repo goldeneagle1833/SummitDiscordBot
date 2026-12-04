@@ -267,10 +267,11 @@ class _Resp:
 
 class _Session:
     def __init__(self, answers):
-        self.answers, self.urls = answers, []
+        self.answers, self.urls, self.headers = answers, [], []
 
     def post(self, url, **kwargs):
         self.urls.append(url)
+        self.headers.append(kwargs.get("headers"))
         answer = self.answers[len(self.urls) - 1]
         if isinstance(answer, Exception):
             raise answer
@@ -371,6 +372,7 @@ class TestSubmitSavesToDb(TestSubmitFallback):
     async def test_saves_to_db_with_no_api_key(self, monkeypatch):
         session = self._patch(monkeypatch, [])
         monkeypatch.setattr(feedback_intake, "WEB_APP_API_KEY", "")
+        monkeypatch.setattr(feedback_intake, "_web_api_key", lambda: "")
         assert await self._submit() == 1
         assert session.urls == []
 
@@ -389,3 +391,15 @@ class TestSubmitSavesToDb(TestSubmitFallback):
         """With a db present the item lands there instead."""
         self._patch(monkeypatch, [_Resp(401, text="bad key"), _Resp(403, text="blocked")])
         assert await self._submit() == 1
+
+
+class TestKeyLoadedLate(TestSubmitFallback):
+    async def test_key_from_env_loaded_after_import(self, monkeypatch):
+        """main.py imports cogs before load_dotenv, so the key can arrive late."""
+        session = self._patch(monkeypatch, [_Resp(201, {"id": 9})])
+        monkeypatch.setattr(feedback_intake, "WEB_APP_API_KEY", "")
+        monkeypatch.setattr(feedback_intake.config, "WEB_APP_API_KEY", "", raising=False)
+        monkeypatch.delenv("WEB_APP_API_KEY", raising=False)
+        monkeypatch.setenv("API_KEYS", "late-key,other")
+        assert await self._submit() == 9
+        assert session.headers == [{"X-API-Key": "late-key"}]

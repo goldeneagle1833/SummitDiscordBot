@@ -350,3 +350,9 @@ SEASON_FILTERS = [
         "end_date": "2026-02-03",
     },
 ]
+
+
+# PostHog (shared with the MCP server). The project token is a public,
+# write-only browser key; the React app reads it from /api/analytics-config.
+POSTHOG_PROJECT_TOKEN = os.getenv("POSTHOG_PROJECT_TOKEN", "").strip()
+POSTHOG_HOST = (os.getenv("POSTHOG_HOST", "").strip() or "https://us.i.posthog.com").rstrip("/")

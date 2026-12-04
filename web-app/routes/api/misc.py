@@ -293,3 +293,13 @@ def database_status():
                 db_info["error"] = str(e)
 
     return jsonify(databases)
+
+
+@misc_bp.route("/analytics-config")
+def analytics_config():
+    """PostHog settings for the React app; empty token = tracking off."""
+    import webapp_config
+
+    token = webapp_config.POSTHOG_PROJECT_TOKEN
+    return jsonify({"posthog_token": token or None,
+                    "posthog_host": webapp_config.POSTHOG_HOST if token else None})

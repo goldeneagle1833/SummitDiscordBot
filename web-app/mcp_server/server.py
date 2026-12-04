@@ -31,7 +31,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import tools, usage
+from . import analytics, tools, usage
 from .site_client import PUBLIC_URL, SignInExpired, SiteClient, SiteError
 
 logger = logging.getLogger("summit_mcp")
@@ -515,10 +515,12 @@ class Connectors:
                 return
             await send({"type": "lifespan.startup.complete"})
             message = await receive()
+            await analytics.shutdown()  # send queued PostHog events before exit
         await send({"type": "lifespan.shutdown.complete"})
 
 
 def create_app():
+    analytics.instrument_servers(mcp, mcp_account)  # no-op without POSTHOG_PROJECT_TOKEN
     return RateLimit(Connectors(mcp.streamable_http_app(), mcp_account.streamable_http_app()))
 
 

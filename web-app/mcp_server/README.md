@@ -91,3 +91,13 @@ Sign-in is standard MCP OAuth 2.1:
 
 A token only reads its own player's data and is never an admin. Players see and
 disconnect their apps on the Help page (Use Summit in AI apps).
+
+## PostHog analytics (optional)
+
+`analytics.py` sends one `$mcp_tool_call` event per tool call to PostHog
+(MCP Analytics). It is off until `POSTHOG_PROJECT_TOKEN` is set, either in the
+service environment or in `discord-bot/.env` (only the `POSTHOG_*` keys are
+read from that file). `POSTHOG_HOST` defaults to `https://us.i.posthog.com`.
+Events are anonymous and carry the tool name, outcome, timing and argument
+names only: no argument values, results or error text. Queued events are
+flushed when the service stops.

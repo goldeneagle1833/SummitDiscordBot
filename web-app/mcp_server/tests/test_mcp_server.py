@@ -642,3 +642,75 @@ def test_usage_summary_with_no_file_yet(tmp_path):
 
     s = usage.summary(7, path=tmp_path / "missing.db")
     assert s["totals"]["calls"] == 0 and len(s["by_day"]) == 7 and s["by_tool"] == []
+
+
+# ----------------------------------------------------------------------
+# PostHog MCP analytics
+# ----------------------------------------------------------------------
+
+_ANALYTICS_SCRIPT = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import posthog
+sent = []
+posthog.Posthog.capture = lambda self, event, **kw: sent.append({"event": event, **kw})
+posthog.Posthog.flush = lambda self: None
+posthog.Posthog.shutdown = lambda self: sent.append({"event": "<shutdown>"})
+from starlette.testclient import TestClient
+from mcp_server import analytics, server
+analytics.SHARED_ENV = analytics.SHARED_ENV.with_name("no-such.env")  # token only from the env below
+from mcp_server.tests.test_mcp_server import _call_tool, make_site
+server._site = make_site()
+with TestClient(server.create_app()) as c:
+    assert _call_tool(c, "/mcp", "player_lookup", {"player": "Pete"}).status_code == 200
+print(json.dumps(sent, default=str))
+"""
+
+
+def _analytics_run(tmp_path, token):
+    """Run the server in a fresh process so instrumentation can't leak into other tests."""
+    import os
+    import subprocess
+    import sys
+
+    web_app = pathlib.Path(__file__).resolve().parents[2]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("POSTHOG_")}
+    env["SUMMIT_MCP_USAGE_DB"] = str(tmp_path / "usage.db")
+    if token:
+        env["POSTHOG_PROJECT_TOKEN"] = token
+    out = subprocess.run([sys.executable, "-c", _ANALYTICS_SCRIPT, str(web_app)], env=env, cwd=tmp_path,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_posthog_tool_call_event_is_sent_without_player_data(tmp_path):
+    pytest.importorskip("posthog")
+    sent = _analytics_run(tmp_path, "phc_test_token")
+    calls = [e for e in sent if e["event"] == "$mcp_tool_call"]
+    assert len(calls) == 1
+    props = calls[0]["properties"]
+    assert props["$mcp_tool_name"] == "player_lookup" and not props.get("$mcp_is_error")
+    assert "$mcp_parameters" not in props and "$mcp_response" not in props
+    # No argument value or result text anywhere in what goes to PostHog
+    assert "Pete" not in json.dumps(sent) and "Sparkmage" not in json.dumps(sent)
+    assert sent[-1]["event"] == "<shutdown>"  # queued events flushed on exit
+
+
+def test_posthog_is_off_without_a_token(tmp_path):
+    pytest.importorskip("posthog")
+    sent = _analytics_run(tmp_path, "")
+    assert sent == [] or all(e["event"] != "$mcp_tool_call" for e in sent)
+
+
+def test_posthog_settings_read_only_posthog_keys_from_shared_env(tmp_path, monkeypatch):
+    from mcp_server import analytics
+
+    env_file = tmp_path / ".env"
+    env_file.write_text('DISCORD_TOKEN=secret\nPOSTHOG_PROJECT_TOKEN="phc_abc"\nexport POSTHOG_HOST=https://us.i.posthog.com/\n')
+    monkeypatch.delenv("POSTHOG_PROJECT_TOKEN", raising=False)
+    monkeypatch.delenv("POSTHOG_HOST", raising=False)
+    assert analytics._from_env_file(env_file) == {"POSTHOG_PROJECT_TOKEN": "phc_abc",
+                                                  "POSTHOG_HOST": "https://us.i.posthog.com/"}
+    assert analytics.settings(env_file) == ("phc_abc", "https://us.i.posthog.com")
+    assert analytics.settings(tmp_path / "missing.env") == ("", analytics.DEFAULT_HOST)

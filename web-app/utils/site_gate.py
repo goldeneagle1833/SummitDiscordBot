@@ -91,11 +91,22 @@ def _accepted_api_keys() -> list[str]:
     return [k for k in keys if k]
 
 
+# Endpoints Four Cores' own key may reach; everywhere else it is refused.
+FOUR_CORES_ENDPOINTS = frozenset({"api.external_matches.report_external_match"})
+
+
+def _is_four_cores_key(provided: str) -> bool:
+    key = (webapp_config.FOUR_CORES_API_KEY or "").strip()
+    return bool(key) and hmac.compare_digest(provided, key)
+
+
 def has_valid_api_key() -> bool:
     provided = _extract_api_key()
     if not provided:
         return False
-    return any(hmac.compare_digest(provided, key) for key in _accepted_api_keys())
+    if any(hmac.compare_digest(provided, key) for key in _accepted_api_keys()):
+        return True
+    return request.endpoint in FOUR_CORES_ENDPOINTS and _is_four_cores_key(provided)
 
 
 # ---------------------------------------------------------------------------

@@ -618,6 +618,9 @@ async def start_matchmaking_api(bot):
         winner_deck_url = payload.get("winner_deck_url", "")
         loser_deck_url = payload.get("loser_deck_url", "")
         expires_at = payload.get("expires_at")
+        # Four Cores reports send their own name; PSO's leave these out.
+        source = payload.get("source") or "PSO Ranked"
+        platform = payload.get("platform") or "Play Sorcery Online"
 
         if not loser_discord_id or not confirmation_id:
             raise web.HTTPBadRequest(text="loser_discord_id and confirmation_id are required")
@@ -639,10 +642,10 @@ async def start_matchmaking_api(bot):
             return web.json_response({"sent": False, "reason": "user_not_found"})
 
         embed = discord.Embed(
-            title="PSO Ranked Match Reported",
+            title=f"{source} Match Reported",
             description=(
                 f"**{winner_name}** reported a ranked win against you (**{loser_name}**) "
-                f"on Play Sorcery Online."
+                f"on {platform}."
             ),
             color=discord.Color.orange(),
         )

@@ -1,0 +1,202 @@
+"""Four Cores reports games with its own API key, the same way PSO does.
+
+Its key only opens POST /api/report-external-match. "Four Cores Ranked"
+games are held 24 hours like standalone PSO Ranked games, then the bot puts
+them on the ranked ladder. It never completes Summit queue tables (opened
+on PSO), can't send corrections, and can't file games as "PSO Ranked".
+"""
+
+import sqlite3
+import time
+from unittest.mock import Mock, patch
+
+import pytest
+import webapp_config
+
+PSO_HEADERS = {"X-API-Key": "test-api-key-123"}
+FOUR_CORES_KEY = "four-cores-test-key"
+FC_HEADERS = {"X-API-Key": FOUR_CORES_KEY}
+WINNER = "111111111111111111"
+LOSER = "222222222222222222"
+
+
+@pytest.fixture(autouse=True)
+def four_cores_key(monkeypatch):
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_API_KEY", FOUR_CORES_KEY)
+
+
+def _confirmations(match_db):
+    conn = sqlite3.connect(str(match_db))
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in conn.execute("SELECT * FROM match_confirmations ORDER BY id")]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
+def _body(**overrides):
+    body = {
+        "winner_id": WINNER,
+        "loser_id": LOSER,
+        "winner_deck_url": "https://curiosa.io/decks/a",
+        "loser_deck_url": "https://curiosa.io/decks/b",
+        "source": "Four Cores Ranked",
+        "winner_went_first": True,
+    }
+    body.update(overrides)
+    return body
+
+
+def _report(client, headers=FC_HEADERS, **overrides):
+    with patch("routes.api.external_matches.relay_to_bot", return_value=({"sent": True}, 200)) as relay:
+        resp = client.post("/api/report-external-match", json=_body(**overrides), headers=headers)
+    return resp, relay
+
+
+def _seed_pairing(match_db, p1=WINNER, p2=LOSER):
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS active_pairings (
+            pairing_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            guild_id INTEGER NOT NULL, player1_id INTEGER NOT NULL,
+            player2_id INTEGER NOT NULL, player1_deck_url TEXT, player2_deck_url TEXT,
+            created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+            match_type TEXT DEFAULT 'ranked')"""
+    )
+    conn.execute(
+        """INSERT INTO active_pairings (guild_id, player1_id, player2_id, created_at, status, match_type)
+           VALUES (1, ?, ?, '2026-12-04T10:00:00', 'active', 'ranked')""",
+        (int(p1), int(p2)),
+    )
+    conn.commit()
+    conn.close()
+
+
+# ── the key ──────────────────────────────────────────────────────────────
+
+
+def test_four_cores_ranked_report_is_held_for_24_hours(client, match_db):
+    resp, relay = _report(client)
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert body["pipeline"] == "four_cores_ranked"
+    [held] = _confirmations(match_db)
+    assert held["source"] == "Four Cores Ranked"
+    assert held["status"] == "pending"
+    assert held["match_type"] == "ranked"
+    # The loser's Discord DM names Four Cores
+    sent = relay.call_args.args[2]
+    assert sent["source"] == "Four Cores Ranked"
+    assert sent["platform"] == "Four Cores"
+
+
+def test_wrong_key_is_refused(client, match_db):
+    resp, _ = _report(client, headers={"X-API-Key": "not-a-key"})
+    assert resp.status_code == 401
+    assert _confirmations(match_db) == []
+
+
+def test_no_four_cores_key_set_means_nothing_gets_in(client, match_db, monkeypatch):
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_API_KEY", "")
+    resp, _ = _report(client, headers={"X-API-Key": ""})
+    assert resp.status_code == 401
+    assert _confirmations(match_db) == []
+
+
+def test_four_cores_key_does_not_open_other_partner_endpoints(client):
+    resp = client.post(
+        "/api/partner/correct-match",
+        json={"winner_id": WINNER, "match_id": 1},
+        headers=FC_HEADERS,
+    )
+    assert resp.status_code == 401
+    resp = client.post(
+        "/api/blocks",
+        json={"user_id": WINNER, "blocked_user_id": LOSER, "reason": "x"},
+        headers=FC_HEADERS,
+    )
+    assert resp.status_code == 401
+
+
+def test_site_gate_lets_four_cores_key_reach_only_the_report_endpoint(app, match_db):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        with patch("routes.api.external_matches.relay_to_bot", return_value=({"sent": True}, 200)):
+            resp = client.post("/api/report-external-match", json=_body(), headers=FC_HEADERS)
+        assert resp.status_code == 200, resp.get_json()
+        assert client.get("/api/status", headers=FC_HEADERS).status_code == 401
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+
+
+# ── kept apart from PSO ──────────────────────────────────────────────────
+
+
+def test_four_cores_cannot_file_pso_ranked_games(client, match_db):
+    resp, _ = _report(client, source="PSO Ranked")
+    assert resp.status_code == 403
+    assert _confirmations(match_db) == []
+
+
+def test_four_cores_cannot_send_corrections(client, match_db):
+    resp, _ = _report(client, correction=True, match_id=5)
+    assert resp.status_code == 403
+
+
+def test_four_cores_report_never_completes_a_summit_queue_table(client, match_db):
+    _seed_pairing(match_db)
+    with patch("routes.api.external_matches._record_via_bot") as via_bot:
+        resp, _ = _report(client)
+    via_bot.assert_not_called()
+    assert resp.status_code == 200, resp.get_json()
+    assert _confirmations(match_db)[0]["source"] == "Four Cores Ranked"
+
+
+def test_other_four_cores_sources_stay_stats_only(client, match_db):
+    with patch("routes.api.external_matches.ExternalMatchService") as service:
+        service.return_value.report_match.return_value = {"match_id": 3}
+        resp, _ = _report(client, source="Four Cores Casual")
+    assert resp.status_code == 200, resp.get_json()
+    assert resp.get_json()["pipeline"] == "external"
+    assert _confirmations(match_db) == []
+    assert service.return_value.report_match.call_args.kwargs["source"] == "Four Cores Casual"
+
+
+def test_pso_ranked_unchanged(client, match_db):
+    resp, relay = _report(client, headers=PSO_HEADERS, source="PSO Ranked")
+    assert resp.status_code == 200, resp.get_json()
+    assert resp.get_json()["pipeline"] == "pso_ranked"
+    [held] = _confirmations(match_db)
+    assert held["source"] == "PSO Ranked"
+    sent = relay.call_args.args[2]
+    assert sent["platform"] == "Play Sorcery Online"
+
+
+# ── onto the ranked ladder ───────────────────────────────────────────────
+
+
+def test_after_24_hours_the_bot_records_it_as_a_four_cores_game(client, match_db):
+    _report(client)
+    [held] = _confirmations(match_db)
+    conn = sqlite3.connect(str(match_db))
+    conn.execute("UPDATE match_confirmations SET expires_at = ?", (int(time.time()) - 60,))
+    conn.commit()
+    conn.close()
+
+    upstream = Mock(status_code=200)
+    upstream.json.return_value = {"recorded": True, "duplicate": False, "match_id": 901}
+    with patch("routes.api.matchmaking.requests.request", return_value=upstream) as req:
+        resp = client.post(f"/api/match-report/auto-confirm/{held['id']}", headers=PSO_HEADERS)
+
+    assert resp.status_code == 200, resp.get_json()
+    assert resp.get_json()["match_id"] == 901
+    method, url = req.call_args.args[:2]
+    assert url.endswith("/standalone-results")
+    sent = req.call_args.kwargs["json"]
+    assert sent["played_on"] == "Four Cores"
+    assert sent["match_comment"] == "Reported by Four Cores"
+    assert sent["winner_id"] == WINNER
+    assert sent["winner_went_first"] is True

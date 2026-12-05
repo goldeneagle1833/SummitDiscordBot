@@ -11,7 +11,7 @@ from repositories.pairings import PairingRepository
 from routes.api.matchmaking import relay_to_bot
 from services.external_match import ExternalMatchService
 from services.summit_player_numbers import UnknownPlayer, resolve_reported_player
-from utils.api_auth import require_integration_api_key
+from utils.api_auth import FOUR_CORES, PARTNER_NAMES, current_partner, require_reporting_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ external_matches_bp = Blueprint("external_matches", __name__)
 
 
 @external_matches_bp.route("/report-external-match", methods=["POST"])
-@require_integration_api_key
+@require_reporting_api_key
 def report_external_match():
     """
     API endpoint for external applications to report match results.
@@ -33,17 +33,29 @@ def report_external_match():
 
     Results that don't belong to a Summit pairing are stored in the
     external_matches table (no ELO) with ``pipeline: "external"``.
+
+    Four Cores calls this with its own key. Its ``source: "Four Cores
+    Ranked"`` games take the same 24-hour ranked path as standalone PSO
+    Ranked games; it never completes Summit queue or bracket tables (those
+    are opened on PSO) and can't correct recorded results.
     """
     try:
         data = request.get_json(silent=True)
         if not data or not isinstance(data, dict):
             return jsonify({"error": "Request body must be JSON", "success": False}), 400
+        partner = current_partner()
+        four_cores = partner == FOUR_CORES
 
         # A correction of a result Summit already recorded, sent here instead
         # of /api/partner/correct-match: correct the recorded match (same as
         # !correct_match), never file it as a new external match.
         from routes.api.partner_match_corrections import is_correction_request, queue_partner_correction
         if is_correction_request(data):
+            if four_cores:
+                return jsonify({
+                    "error": "Corrections can't be sent with this key; ask a Summit admin to correct the match",
+                    "success": False,
+                }), 403
             body, status = queue_partner_correction(data, allow_recent_fallback=True)
             return jsonify(body), status
 
@@ -80,6 +92,12 @@ def report_external_match():
 
         if not source:
             return jsonify({"error": "source cannot be empty", "success": False}), 400
+        # Each partner files ranked games only under its own platform's name.
+        if four_cores and source == PSO_RANKED:
+            return jsonify({
+                "error": f'Use source "{FOUR_CORES_RANKED}" for ranked games played on Four Cores',
+                "success": False,
+            }), 403
 
         # Optional fields
         winner_name = str(data["winner_name"]).strip() if data.get("winner_name") else None
@@ -108,7 +126,7 @@ def report_external_match():
         # table, or - when the report carries no pairing id - by the two
         # players having an open bracket table. The players settle the game
         # on the bracket page, which logs it to their history as top cut.
-        bracket_ack = _acknowledge_bracket_pairing(data, winner_id, loser_id)
+        bracket_ack = None if four_cores else _acknowledge_bracket_pairing(data, winner_id, loser_id)
         if bracket_ack is not None:
             return bracket_ack
 
@@ -116,7 +134,7 @@ def report_external_match():
         # Discord Report-button match. Resolve this before the standalone
         # PSO Ranked pipeline so an explicitly identified Summit pairing is
         # completed instead of leaving its pairing active.
-        pairing = _resolve_summit_pairing(data, winner_id, loser_id)
+        pairing = None if four_cores else _resolve_summit_pairing(data, winner_id, loser_id)
         if pairing is not None:
             return _record_via_bot(pairing, data, winner_id, loser_id, source)
 
@@ -133,13 +151,14 @@ def report_external_match():
         # repeat: answer with the recorded match instead of filing it again as
         # an external match. If it names the other player as winner, it is a
         # correction of that match.
-        repeat = _already_recorded(data, winner_id, loser_id)
+        repeat = _already_recorded(data, winner_id, loser_id, allow_correction=not four_cores)
         if repeat is not None:
             return repeat
 
         # Standalone PSO Ranked games always go through the ranked pipeline as
         # pending confirmations (24h auto-confirm with ELO).
-        if source == "PSO Ranked":
+        ranked_source = FOUR_CORES_RANKED if four_cores else PSO_RANKED
+        if source == ranked_source:
             players = data.get("players") or data.get("played_cards") or data.get("playedCards")
             return _record_pso_ranked(
                 data, winner_id, loser_id,
@@ -147,6 +166,7 @@ def report_external_match():
                 winner_deck_url, loser_deck_url,
                 winner_went_first, match_time, match_comment,
                 players=players,
+                source=ranked_source,
             )
 
         # No Summit pairing: keep it as a stats-only external match.
@@ -180,6 +200,9 @@ def report_external_match():
 
 MAX_MATCH_SECONDS = 24 * 60 * 60
 
+PSO_RANKED = "PSO Ranked"
+FOUR_CORES_RANKED = "Four Cores Ranked"
+
 _PLAYER_ID_KEYS = ("player_id", "discord_id", "playerId", "discordId")
 
 
@@ -203,7 +226,7 @@ def _resolve_player_entries(data: dict, resolved: dict):
                     entry[id_key] = resolved[str(raw).strip()]
 
 
-def _already_recorded(data: dict, winner_id: str, loser_id: str):
+def _already_recorded(data: dict, winner_id: str, loser_id: str, *, allow_correction: bool = True):
     """The response for a report of a game already in match history, or None."""
     from repositories.mod_record_repo import ModRequestsRepository
     from routes.api.partner_match_corrections import queue_partner_correction
@@ -219,6 +242,13 @@ def _already_recorded(data: dict, winner_id: str, loser_id: str):
     if not found:
         return None
     match = found[0]
+    if match["winner_id"] != winner_id and not allow_correction:
+        return jsonify({
+            "success": False,
+            "match_id": match["id"],
+            "error": "This game is already recorded with the other player as winner; "
+                     "ask a Summit admin to correct it",
+        }), 409
     if match["winner_id"] != winner_id:
         logger.info("Report for recorded match #%s names the other winner; treating it as a correction", match["id"])
         body, status = queue_partner_correction({**data, "match_id": match["id"], "pairing_id": None})
@@ -245,8 +275,9 @@ def _record_pso_ranked(
     match_time: int | None,
     match_comment: str | None,
     players: list | None = None,
+    source: str = PSO_RANKED,
 ):
-    """Create a pending ranked confirmation for a PSO-reported match."""
+    """Create a pending ranked confirmation for a PSO (or Four Cores) reported match."""
     from services.match_confirmation import MatchConfirmationService
 
     # Extract per-player deck URLs from the players array (mirrors bot logic
@@ -277,16 +308,21 @@ def _record_pso_ranked(
             match_time=match_time,
             match_comment=match_comment or "",
             players=players,
+            source=source,
         )
 
+        platform = PARTNER_NAMES[FOUR_CORES] if source == FOUR_CORES_RANKED else PARTNER_NAMES["pso"]
+
         # Send web notifications to both players
-        _notify_pso_match_players(winner_id, loser_id, result)
+        _notify_pso_match_players(winner_id, loser_id, result, source=source, platform=platform)
 
         # Send Discord DM to the loser with confirm/dispute buttons
         _notify_pso_loser_discord(
             loser_id, result,
             winner_deck_url=winner_deck_url,
             loser_deck_url=loser_deck_url,
+            source=source,
+            platform=platform,
         )
 
         return jsonify(result)
@@ -297,7 +333,8 @@ def _record_pso_ranked(
         return jsonify({"success": False, "error": str(e), "pipeline": "pso_ranked"}), 400
 
 
-def _notify_pso_match_players(winner_id: str, loser_id: str, result: dict):
+def _notify_pso_match_players(winner_id: str, loser_id: str, result: dict, *,
+                              source: str = PSO_RANKED, platform: str = "Play Sorcery Online"):
     """Send web notifications to both players about the PSO match report."""
     try:
         from repositories.store import StoreRepository
@@ -314,9 +351,9 @@ def _notify_pso_match_players(winner_id: str, loser_id: str, result: dict):
         store_repo.create_web_notification(
             user_id=winner_account,
             ntype="pso_match_pending",
-            title="PSO Ranked Match Reported",
+            title=f"{source} Match Reported",
             body=(
-                f"A ranked win against {loser_name} was reported by Play Sorcery Online. "
+                f"A ranked win against {loser_name} was reported by {platform}. "
                 f"It will auto-confirm in 24h. Dispute on your profile if incorrect."
             ),
         )
@@ -324,9 +361,9 @@ def _notify_pso_match_players(winner_id: str, loser_id: str, result: dict):
         store_repo.create_web_notification(
             user_id=loser_account,
             ntype="pso_match_pending",
-            title="PSO Ranked Match Reported",
+            title=f"{source} Match Reported",
             body=(
-                f"A ranked loss against {winner_name} was reported by Play Sorcery Online. "
+                f"A ranked loss against {winner_name} was reported by {platform}. "
                 f"It will auto-confirm in 24h. Dispute on your profile if incorrect."
             ),
         )
@@ -339,7 +376,8 @@ def _notify_pso_match_players(winner_id: str, loser_id: str, result: dict):
         logger.error(f"Failed to send PSO match notifications: {e}", exc_info=True)
 
 
-def _notify_pso_loser_discord(loser_id: str, result: dict, *, winner_deck_url: str, loser_deck_url: str):
+def _notify_pso_loser_discord(loser_id: str, result: dict, *, winner_deck_url: str, loser_deck_url: str,
+                              source: str = PSO_RANKED, platform: str = "Play Sorcery Online"):
     """Call the bot's loopback API to send a Discord DM to the loser with confirm/dispute buttons."""
     try:
         body, status = relay_to_bot(
@@ -353,6 +391,8 @@ def _notify_pso_loser_discord(loser_id: str, result: dict, *, winner_deck_url: s
                 "winner_deck_url": winner_deck_url,
                 "loser_deck_url": loser_deck_url,
                 "expires_at": result.get("expires_at"),
+                "source": source,
+                "platform": platform,
             },
             unavailable_body={"sent": False, "reason": "bot_unavailable"},
         )

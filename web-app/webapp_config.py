@@ -242,7 +242,8 @@ DRAFT_SORCERY_API_KEY = os.environ.get("DRAFT_SORCERY_API_KEY", os.environ.get("
 # Four Cores (deck builder partner) reports games with its own key, so its
 # calls are told apart from Play Sorcery Online's and the key can be turned
 # off alone (empty = Four Cores can't call anything). It only opens
-# POST /api/report-external-match; every other partner endpoint stays PSO-only.
+# POST /api/report-external-match and POST /api/partner/summit-account;
+# every other partner endpoint stays PSO-only.
 FOUR_CORES_API_KEY = os.environ.get("FOUR_CORES_API_KEY", "").strip()
 
 # API gate (utils/site_gate.py): every /api/* request needs an API key or a

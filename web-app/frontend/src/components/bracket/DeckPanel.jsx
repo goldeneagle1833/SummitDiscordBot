@@ -6,6 +6,7 @@ import {
   adminSubmitBracketDeck,
   adminDeleteBracketDeck,
 } from '@/api/brackets'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import Spinner from '@/components/ui/Spinner'
 import { avatarUrl } from '@/utils/avatar'
@@ -91,6 +92,15 @@ function DeckDetail({ slug, seed }) {
           <span className="text-text-muted">{deck.avatar[0].name}</span>
         )}
       </div>
+      {deck.source !== 'sorcery_online' && (
+        <PsoDeckBuilderLink
+          deckName={deck.name}
+          avatarName={deck.avatar?.[0]?.name}
+          spellbook={deck.spellbook}
+          atlas={deck.atlas}
+          collection={deck.sideboard}
+        />
+      )}
       <DeckVisualizer spellbook={deck.spellbook} atlas={deck.atlas} sideboard={deck.sideboard} />
     </div>
   )

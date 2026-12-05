@@ -8,7 +8,8 @@ import StatCard from '@/components/player/StatCard'
 import CollapsibleSection from '@/components/player/CollapsibleSection'
 import { get } from '@/api/client'
 import usePageTitle from '@/hooks/usePageTitle'
-import { getDeckSourceLabel } from '@/utils/deckLinks'
+import { getDeckSource, getDeckSourceLabel } from '@/utils/deckLinks'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden } from '@/utils/provisional'
 
@@ -162,6 +163,18 @@ export default function DeckStats() {
             >
               View on {getDeckSourceLabel(data.url)} &rarr;
             </a>
+            {getDeckSource(data.url) !== 'sorcery_online' && (
+              <div className="mt-1">
+                <PsoDeckBuilderLink
+                  deckName={data.deck_name}
+                  avatarName={avatarName}
+                  spellbook={deck.spellbook}
+                  atlas={deck.atlas}
+                  collection={deck.sideboard}
+                  className="text-xs text-secondary hover:underline"
+                />
+              </div>
+            )}
           </div>
           {tcgUrl && (
             <a

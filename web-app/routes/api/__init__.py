@@ -21,6 +21,7 @@ from routes.api.misc import misc_bp
 from routes.api.streamers import streamers_bp
 from routes.api.external_matches import external_matches_bp
 from routes.api.partner_accounts import partner_accounts_bp
+from routes.api.partner_ratings import partner_ratings_bp
 from routes.api.partner_blocks import partner_blocks_bp
 from routes.api.partner_kudos import partner_kudos_bp
 from routes.api.partner_discord_activity import partner_discord_activity_bp
@@ -74,6 +75,7 @@ api_bp.register_blueprint(misc_bp)
 api_bp.register_blueprint(streamers_bp)
 api_bp.register_blueprint(external_matches_bp)
 api_bp.register_blueprint(partner_accounts_bp)
+api_bp.register_blueprint(partner_ratings_bp)
 api_bp.register_blueprint(partner_blocks_bp)
 api_bp.register_blueprint(partner_kudos_bp)
 api_bp.register_blueprint(partner_discord_activity_bp)

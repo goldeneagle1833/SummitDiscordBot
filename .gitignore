@@ -72,6 +72,7 @@ logs/
 /.claude/skills/*
 !/.claude/skills/new-endpoint/
 !/.claude/skills/new-migration/
+!/.claude/skills/security-check/
 !/.claude/agents/
 .claude/settings.local.json
 .claude/settings.local.*

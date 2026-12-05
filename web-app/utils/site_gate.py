@@ -96,10 +96,7 @@ FOUR_CORES_ENDPOINTS = frozenset({
     "api.external_matches.report_external_match",
     "api.partner_accounts.find_summit_account",
     "api.season_badges.get_partner_season_badges",
-    # Player ratings, the same three feeds PSO reads
-    "api.leaderboard.get_ticket_holder_leaderboard",
-    "api.leaderboard.get_avatar_leaderboards",
-    "api.leaderboard.get_event_leaderboard",
+    "api.partner_ratings.get_player_rating",
 })
 
 

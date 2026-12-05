@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, request
 from services import provisional
 from services.leaderboard import LeaderboardService
 from services.ticket_leaderboard import TicketLeaderboardService
-from utils.api_auth import require_integration_api_key
+from utils.api_auth import require_reporting_api_key
 from webapp_config import SEASON_FILTERS, MATCH_RECORDS_DB_PATH
 from services.summit_player_numbers import bot_player_id
 
@@ -91,7 +91,7 @@ def get_combined_leaderboard():
 
 
 @leaderboard_bp.route("/leaderboard/ticket-holders")
-@require_integration_api_key
+@require_reporting_api_key  # PSO keys, or Four Cores' key
 def get_ticket_holder_leaderboard():
     """The Discord leaderboard channel as JSON: ticket holders ranked.
 

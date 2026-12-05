@@ -289,3 +289,33 @@ def test_four_cores_can_read_season_badges(app, match_db):
 
 def test_season_badges_wrong_key_is_refused(client):
     assert client.get("/api/partner/season-badges", headers={"X-API-Key": "nope"}).status_code == 401
+
+
+# ── player ratings (the leaderboards PSO reads) ──────────────────────────
+
+
+@pytest.mark.parametrize("path", [
+    "/api/leaderboard/ticket-holders",
+    "/api/leaderboard/avatars",
+    "/api/leaderboard/event",
+])
+def test_four_cores_can_read_rating_leaderboards(app, match_db, path):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        resp = client.get(path, headers=FC_HEADERS)
+        assert resp.status_code not in (401, 403), resp.get_json()
+        pso = client.get(path, headers=PSO_HEADERS)
+        assert resp.status_code == pso.status_code
+        assert resp.get_json() == pso.get_json()
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+
+
+def test_four_cores_key_still_cannot_read_player_profiles(app, match_db):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        assert client.get(f"/api/player/{WINNER}", headers=FC_HEADERS).status_code == 401
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False

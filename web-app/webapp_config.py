@@ -243,7 +243,8 @@ DRAFT_SORCERY_API_KEY = os.environ.get("DRAFT_SORCERY_API_KEY", os.environ.get("
 # calls are told apart from Play Sorcery Online's and the key can be turned
 # off alone (empty = Four Cores can't call anything). It only opens
 # POST /api/report-external-match, POST /api/partner/summit-account and
-# GET /api/partner/season-badges;
+# GET /api/partner/season-badges and the rating leaderboards PSO reads
+# (see utils/site_gate.FOUR_CORES_ENDPOINTS);
 # every other partner endpoint stays PSO-only.
 FOUR_CORES_API_KEY = os.environ.get("FOUR_CORES_API_KEY", "").strip()
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, renderWithRouter } from '@/test/test-utils'
 import { getProducts } from '@/api/store'
-import SummitFormat, { findSeasonTicket } from '../SummitFormat'
+import SummitFormat, { findSeasonTicket, SEASON_CALENDAR, seasonStatus } from '../SummitFormat'
 
 vi.mock('@/api/store', async () => {
   const actual = await vi.importActual('@/api/store')
@@ -72,5 +72,34 @@ describe('Summit format page', () => {
     const found = findSeasonTicket([product(1, 'Season 8 Ticket', 2000), current, product(3, 'T-shirt', 1500)])
     expect(found.product.id).toBe(4)
     expect(found.season).toBeNull()
+  })
+})
+
+describe('Season calendar', () => {
+  it('lists every season on the page', () => {
+    renderWithRouter(<SummitFormat />)
+    expect(screen.getByRole('heading', { name: 'Season calendar' })).toBeInTheDocument()
+    for (const row of SEASON_CALENDAR) {
+      expect(screen.getByText(`Season ${row.season}`)).toBeInTheDocument()
+    }
+  })
+
+  it('starts each season on the 1st or 16th and lists the right day counts', () => {
+    for (const row of SEASON_CALENDAR) {
+      const [y, m, d] = row.start.split('-').map(Number)
+      if (row.season > 8) expect([1, 16]).toContain(d) // Season 8 started Oct 4
+      const [ey, em, ed] = row.end.slice(0, 10).split('-').map(Number)
+      const days = Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(y, m - 1, d)) / 86400000) + 1
+      expect(days).toBe(row.days)
+    }
+  })
+
+  it('works out live, postseason, ended and upcoming', () => {
+    const s9 = SEASON_CALENDAR.find((r) => r.season === 9)
+    expect(seasonStatus(s9, new Date('2026-12-05T12:00:00Z'))).toBe('live')
+    expect(seasonStatus(s9, new Date('2026-12-29T04:58:00Z'))).toBe('live')
+    expect(seasonStatus(s9, new Date('2026-12-30T12:00:00Z'))).toBe('break')
+    expect(seasonStatus(s9, new Date('2027-01-05T12:00:00Z'))).toBe('ended')
+    expect(seasonStatus(s9, new Date('2026-11-15T12:00:00Z'))).toBe('upcoming')
   })
 })

@@ -10,6 +10,111 @@ import { HELP_TABS } from '@/utils/pageTabs'
 const TOP_CUT_SIZE = 32
 const LADDER_SEEDS = 8
 
+// Summit season calendar. Every season starts on the 1st or the 16th and ends
+// at 11:59 PM Eastern on its last day; the 3 days after are the postseason
+// break. Ends carry their Eastern offset (-05:00 winter, -04:00 summer) so the
+// page can show each viewer their own time zone. Summit Bot reads this list to
+// answer "when does the season end?" questions, so keep it up to date and add
+// new seasons here.
+export const SEASON_CALENDAR = [
+  { season: 8, start: '2026-10-04', end: '2026-11-12T23:59:00-05:00', days: 40 },
+  { season: 9, start: '2026-11-16', end: '2026-12-28T23:59:00-05:00', days: 43 },
+  { season: 10, start: '2027-01-01', end: '2027-02-12T23:59:00-05:00', days: 43 },
+  { season: 11, start: '2027-02-16', end: '2027-03-28T23:59:00-04:00', days: 41 },
+  { season: 12, start: '2027-04-01', end: '2027-05-12T23:59:00-04:00', days: 42 },
+  { season: 13, start: '2027-05-16', end: '2027-06-27T23:59:00-04:00', days: 43 },
+  { season: 14, start: '2027-07-01', end: '2027-08-12T23:59:00-04:00', days: 43 },
+  { season: 15, start: '2027-08-16', end: '2027-09-27T23:59:00-04:00', days: 43 },
+]
+
+const BREAK_DAYS = 3
+
+// Season start is midnight Eastern on its first day.
+function seasonStart(row) {
+  const offset = row.end.slice(-6)
+  return new Date(`${row.start}T00:00:00${offset}`)
+}
+
+// 'ended' | 'break' (postseason after it) | 'live' | 'upcoming'
+export function seasonStatus(row, now = new Date()) {
+  const end = new Date(row.end)
+  if (now < seasonStart(row)) return 'upcoming'
+  if (now <= end) return 'live'
+  if (now - end < BREAK_DAYS * 24 * 60 * 60 * 1000) return 'break'
+  return 'ended'
+}
+
+const STATUS_TAG = {
+  live: { label: 'Now playing', className: 'bg-primary/15 text-primary' },
+  break: { label: 'Postseason', className: 'bg-primary/15 text-primary' },
+  upcoming: null,
+  ended: { label: 'Ended', className: 'bg-bg-elevated text-text-muted' },
+}
+
+function formatStart(iso) {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+function formatEndDate(iso) {
+  return new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+function formatEndTime(iso) {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+}
+
+function SeasonCalendar() {
+  const now = new Date()
+  return (
+    <div className="overflow-hidden rounded-soft border border-border">
+      <table className="w-full text-sm">
+        <thead className="bg-bg-elevated text-left">
+          <tr>
+            <th className="px-3 sm:px-4 py-2 font-medium">Season</th>
+            <th className="px-3 sm:px-4 py-2 font-medium">Starts</th>
+            <th className="px-3 sm:px-4 py-2 font-medium">Ends (your time)</th>
+            <th className="hidden sm:table-cell px-4 py-2 font-medium text-right">Days</th>
+          </tr>
+        </thead>
+        <tbody>
+          {SEASON_CALENDAR.map((row) => {
+            const status = seasonStatus(row, now)
+            const tag = STATUS_TAG[status]
+            return (
+              <tr
+                key={row.season}
+                className={`border-t border-border ${status === 'ended' ? 'text-text-muted' : ''} ${
+                  status === 'live' || status === 'break' ? 'bg-primary/5' : ''
+                }`}
+              >
+                <td className="px-3 sm:px-4 py-2 align-top">
+                  <span className="font-semibold">Season {row.season}</span>
+                  {tag && (
+                    <span className={`sm:ml-2 mt-1 sm:mt-0 block sm:inline-block w-fit whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${tag.className}`}>
+                      {tag.label}
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 sm:px-4 py-2 align-top">{formatStart(row.start)}</td>
+                <td className="px-3 sm:px-4 py-2 align-top">
+                  <span className="block sm:inline">{formatEndDate(row.end)}</span>
+                  <span className="block sm:inline text-text-muted sm:text-inherit">
+                    <span className="hidden sm:inline">, </span>
+                    {formatEndTime(row.end)}
+                    <span className="sm:hidden"> · {row.days} days</span>
+                  </span>
+                </td>
+                <td className="hidden sm:table-cell px-4 py-2 align-top text-right">{row.days}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 // Details Bruce still has to confirm. Anything shown with <Tbc /> is a
 // placeholder and must be filled in before this page ships.
 function Tbc({ children = 'Details coming soon' }) {
@@ -105,7 +210,7 @@ const PRIZE_ROWS = [
 ]
 
 const JUMP_LINKS = [
-  { href: '#schedule', label: 'Schedule' },
+  { href: '#schedule', label: 'Season calendar' },
   { href: '#tickets', label: 'Tickets' },
   { href: '#top-cut', label: 'Top cut' },
   { href: '#prizes', label: 'Prizes' },
@@ -154,18 +259,27 @@ export default function SummitFormat() {
         ))}
       </ol>
 
-      <Section id="schedule" title="Season schedule">
+      <Section id="schedule" title="Season calendar">
         <ul className="list-disc pl-5 space-y-1">
-          <li>Seasons run about 43 days and start on the 1st or the 16th of a month.</li>
-          <li>Each season ends at 11:59 PM Eastern on its last day.</li>
+          <li>Seasons run about 43 days with a 3-day break between them. Every season starts on the 1st or the 16th.</li>
           <li>
-            There's a 3-day break between seasons for the top cut bracket. No ELO moves during the break, but
-            Casual and Limited stay open.
+            The pattern: the 1st through the 12th of the next month, then the 16th through 3 days before the end
+            of the month after.
           </li>
+          <li>Seasons are 41 to 43 days long. Season 8 was 40 days because it started Oct 4.</li>
+          <li>Each season ends at 11:59 PM Eastern on its last day. The end times below show in your own time zone.</li>
         </ul>
-        <p className="text-text-muted">
-          The exact dates for upcoming seasons are posted in the leaderboard channel on Discord.
-        </p>
+        <SeasonCalendar />
+        <h3 className="font-semibold pt-2">When a season ends</h3>
+        <ol className="list-decimal pl-5 space-y-1">
+          <li>The season is archived and the top {TOP_CUT_SIZE} ticket holders make the top cut (each player counts once).</li>
+          <li>The Post Season Bracket is drafted. See <a href="#top-cut" className="text-primary hover:underline">Top cut</a> for how seeds work.</li>
+          <li>
+            The bracket is played during the 3-day break. No rating moves during the break, but Casual and Limited
+            stay open.
+          </li>
+          <li>The next season starts on the 1st or the 16th, right after the break.</li>
+        </ol>
       </Section>
 
       <Section id="tickets" title="Tickets">
@@ -248,6 +362,13 @@ export default function SummitFormat() {
       </Section>
 
       <Section id="faq" title="FAQ">
+        <div>
+          <p className="font-medium">When does the season end?</p>
+          <p className="text-text-muted">
+            At 11:59 PM Eastern on its last day. The <a href="#schedule" className="text-primary hover:underline">season
+            calendar</a> above lists every season's start and end, with the end shown in your own time zone.
+          </p>
+        </div>
         <div>
           <p className="font-medium">Do I need a ticket to play ranked?</p>
           <p className="text-text-muted">

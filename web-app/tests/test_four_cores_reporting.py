@@ -232,3 +232,39 @@ def test_after_24_hours_the_bot_records_it_as_a_four_cores_game(client, match_db
     assert sent["match_comment"] == "Reported by Four Cores"
     assert sent["winner_id"] == WINNER
     assert sent["winner_went_first"] is True
+
+
+# ── account lookup by email ──────────────────────────────────────────────
+
+
+def test_four_cores_can_look_up_a_player_by_email(client, match_db):
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        """INSERT INTO user_profiles (user_id, provider, display_name, email, email_verified,
+                                      first_login_at, last_login_at)
+           VALUES (?, 'discord', 'Alice', 'alice@example.com', 1, '2026-11-01', '2026-11-01')""",
+        (WINNER,),
+    )
+    conn.commit()
+    conn.close()
+    resp = client.post("/api/partner/summit-account", json={"email": "alice@example.com"}, headers=FC_HEADERS)
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert body["found"] is True and body["summit_user_id"] == WINNER
+    missing = client.post("/api/partner/summit-account", json={"email": "nobody@example.com"}, headers=FC_HEADERS)
+    assert missing.get_json() == {"success": True, "found": False}
+
+
+def test_account_lookup_wrong_key_is_refused(client):
+    resp = client.post("/api/partner/summit-account", json={"email": "a@b.co"}, headers={"X-API-Key": "nope"})
+    assert resp.status_code == 401
+
+
+def test_site_gate_lets_four_cores_key_reach_account_lookup(app, match_db):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        resp = client.post("/api/partner/summit-account", json={"email": "x@example.com"}, headers=FC_HEADERS)
+        assert resp.status_code == 200, resp.get_json()
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False

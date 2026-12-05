@@ -4,6 +4,8 @@ PSO lets players sign in without Discord. To report their ranked games it
 needs the id Summit records them under, so it asks here with the email the
 player signed in to PSO with. Summit answers only for an email a Summit
 login has verified (Discord or Google sign-in).
+
+Four Cores may call it too, with its own key (same answer).
 """
 
 import logging
@@ -11,7 +13,7 @@ import logging
 from flask import Blueprint, jsonify, request
 
 from services.summit_player_numbers import lookup_account_by_email
-from utils.api_auth import require_integration_api_key
+from utils.api_auth import current_partner, require_reporting_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +24,7 @@ SITE_URL = "https://sorcererssummit.com"
 
 
 @partner_accounts_bp.route("/partner/summit-account", methods=["POST"])
-@require_integration_api_key
+@require_reporting_api_key
 def find_summit_account():
     """POST /api/partner/summit-account  {"email": "player@example.com"}
 
@@ -42,12 +44,12 @@ def find_summit_account():
 
     account = lookup_account_by_email(email)
     if not account:
-        logger.info("Partner account lookup: no Summit login for that email")
+        logger.info("Partner account lookup (%s): no Summit login for that email", current_partner())
         return jsonify({"success": True, "found": False})
 
     logger.info(
-        "Partner account lookup: found %s login %s",
-        account["login"], account["summit_user_id"],
+        "Partner account lookup (%s): found %s login %s",
+        current_partner(), account["login"], account["summit_user_id"],
     )
     return jsonify({
         "success": True,

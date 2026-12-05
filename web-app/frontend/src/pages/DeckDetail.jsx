@@ -8,7 +8,6 @@ import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
-import CuriosaCopyButton from '@/components/deck/CuriosaCopyButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import DeckCardStats from '@/components/deck/DeckCardStats'
@@ -290,7 +289,9 @@ export default function DeckDetail() {
             <div className="text-sm text-text-muted mb-1">Event: <span className="text-text-primary">{seed.event_name}</span></div>
             <div className="text-sm text-text-muted mb-2">Player: <span className="text-text-primary">{seed.player_name}</span></div>
             {views != null && <div className="mb-2"><ViewCount count={views} title="Each visitor counts once a day." /></div>}
-            {(seed.curiosa_url || seed.event_deck_url) ? (
+            {/* Decks with no Curiosa deck page of their own (event decks kept
+                from the locked-in list) offer only the PSO deck builder link. */}
+            {(seed.curiosa_url || seed.event_deck_url) && (
               <a
                 href={seed.curiosa_url || seed.event_deck_url}
                 target="_blank"
@@ -299,14 +300,8 @@ export default function DeckDetail() {
               >
                 View on Curiosa ↗
               </a>
-            ) : (
-              <CuriosaCopyButton
-                avatarName={seed.avatar_name}
-                cards={data.seed_cards}
-                eventUrl={seed.event_url}
-              />
             )}
-            <div className="mt-1">
+            <div className={(seed.curiosa_url || seed.event_deck_url) ? 'mt-1' : ''}>
               <PsoDeckBuilderLink
                 deckName={seed.deck_name}
                 avatarName={seed.avatar_name}

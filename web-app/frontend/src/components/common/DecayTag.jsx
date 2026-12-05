@@ -1,5 +1,5 @@
 /**
- * Inactivity decay on a Glicko-2 avatar rating: an avatar (10+ games) not
+ * Inactivity decay on a Glicko-2 avatar rating: an avatar (8+ games, the top cut minimum) not
  * played for 10 days loses 10 points a day until it is played again.
  *
  * `decay` (points lost since the last game) shows "-30 idle" in amber;
@@ -8,7 +8,7 @@
  * after any points already lost.
  * Renders nothing when none applies.
  */
-export const DECAY_RULE = 'Avatars with 10+ games not played for 10 days lose 10 points a day until played again (never below 1500).'
+export const DECAY_RULE = 'Avatars with 8+ games not played for 10 days lose 10 points a day until played again (never below 1500).'
 
 export function DecayTag({ decay, inDays, paused = false, className = 'text-xs' }) {
   if (paused) {

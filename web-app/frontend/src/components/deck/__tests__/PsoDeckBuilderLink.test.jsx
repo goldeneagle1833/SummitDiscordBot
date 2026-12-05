@@ -29,6 +29,21 @@ describe('psoDecklist', () => {
     })
   })
 
+  it('takes Curiosa-style spellbook and atlas lists with quantity or one row per copy', () => {
+    const list = psoDecklist({
+      avatarName: 'Sorcerer',
+      spellbook: [{ name: 'Fireball', quantity: 2 }, { name: 'Fireball' }],
+      atlas: [{ name: 'Wasteland', quantity: 4 }],
+      collection: [{ name: 'Dispel', quantity: 1 }],
+    })
+    expect(list).toEqual({
+      avatar: 'Sorcerer',
+      atlas: [['Wasteland', 4]],
+      spellbook: [['Fireball', 3]],
+      collection: [['Dispel', 1]],
+    })
+  })
+
   it('drops an unknown Avatar and an empty collection', () => {
     const list = psoDecklist({ avatarName: 'Unknown', cards })
     expect(list).not.toHaveProperty('avatar')

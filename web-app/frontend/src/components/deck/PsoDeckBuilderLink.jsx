@@ -13,7 +13,8 @@ function pairs(cards) {
   const totals = new Map()
   for (const c of cards || []) {
     const name = (c?.name || '').trim()
-    const qty = Number(c?.qty) || 0
+    // Saved lists use qty, Curiosa lists use quantity, event JSON has one row per copy
+    const qty = Number(c?.qty ?? c?.quantity ?? 1) || 0
     if (!name || qty <= 0) continue
     totals.set(name, (totals.get(name) || 0) + qty)
   }
@@ -22,11 +23,13 @@ function pairs(cards) {
 
 /**
  * PSO's decklist JSON: { name, avatar, atlas, spellbook, collection } with
- * [card name, quantity] pairs. `cards` is the spellbook + atlas list (each card
- * with a `type`); `collection` is the deck's sideboard.
+ * [card name, quantity] pairs. Pass either `cards` (spellbook + atlas in one
+ * list, each card with a `type`) or `spellbook` and `atlas` separately;
+ * `collection` is the deck's sideboard.
  */
-export function psoDecklist({ deckName, avatarName, cards, collection }) {
-  const main = (cards || []).filter((c) => !isAvatar(c))
+export function psoDecklist({ deckName, avatarName, cards, spellbook, atlas, collection }) {
+  const merged = cards || [...(spellbook || []), ...(atlas || []).map((c) => ({ ...c, type: c?.type || 'Site' }))]
+  const main = merged.filter((c) => !isAvatar(c))
   const decklist = {}
   const name = (deckName || '').trim().slice(0, 120)
   if (name) decklist.name = name
@@ -60,10 +63,12 @@ export async function psoCompactLink(decklist) {
   return PSO_DECK_BUILDER_URL + '?' + new URLSearchParams({ decklist: 'z.' + toBase64Url(bytes) })
 }
 
-export default function PsoDeckBuilderLink({ deckName, avatarName, cards, collection, className = '' }) {
+export default function PsoDeckBuilderLink({
+  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label = 'Open in PSO deck builder ↗',
+}) {
   const decklist = useMemo(
-    () => psoDecklist({ deckName, avatarName, cards, collection }),
-    [deckName, avatarName, cards, collection],
+    () => psoDecklist({ deckName, avatarName, cards, spellbook, atlas, collection }),
+    [deckName, avatarName, cards, spellbook, atlas, collection],
   )
   const hasCards = Boolean(decklist.avatar) || decklist.atlas.length > 0 || decklist.spellbook.length > 0
   const plain = useMemo(() => psoPlainLink(decklist), [decklist])
@@ -91,7 +96,7 @@ export default function PsoDeckBuilderLink({ deckName, avatarName, cards, collec
       onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
         new Blob([JSON.stringify({ banner_type: 'pso_deck_builder' })], { type: 'application/json' }))}
     >
-      Open in PSO deck builder ↗
+      {label}
     </a>
   )
 }

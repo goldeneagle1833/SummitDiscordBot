@@ -3,7 +3,8 @@ import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import AvatarArtCard from './AvatarArtCard'
 import { getFeaturedDeck } from '@/api/players'
 import { getAvatarImageFiles } from '@/api/cards'
-import { getDeckSourceLabel } from '@/utils/deckLinks'
+import { getDeckSource, getDeckSourceLabel } from '@/utils/deckLinks'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { getWinRateColor } from '@/utils/winRateColor'
 
 // Fills one cell of the header's showcase row
@@ -35,6 +36,15 @@ function DeckListModal({ deck, onClose }) {
             <a href={deck.url} target="_blank" rel="noopener noreferrer" className="text-sm text-secondary hover:underline">
               View on {getDeckSourceLabel(deck.url)} &rarr;
             </a>
+            {getDeckSource(deck.url) !== 'sorcery_online' && (
+              <PsoDeckBuilderLink
+                deckName={deck.name}
+                avatarName={deck.avatar}
+                spellbook={deck.spellbook}
+                atlas={deck.atlas}
+                collection={deck.sideboard}
+              />
+            )}
             <button
               type="button"
               onClick={onClose}

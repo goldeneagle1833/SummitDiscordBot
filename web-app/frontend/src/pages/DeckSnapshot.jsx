@@ -5,6 +5,7 @@ import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import TryDeckButton from '@/components/deck/TryDeckButton'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { get } from '@/api/client'
 import usePageTitle from '@/hooks/usePageTitle'
 import { psoDeckUrl } from '@/utils/deckLinks'
@@ -163,6 +164,17 @@ export default function DeckSnapshot() {
           <div>
             <h1 className="text-2xl font-display text-text-primary">{deckName}</h1>
             {avatarName && <p className="text-sm text-text-muted mt-1">{avatarName}</p>}
+            {!psoDeckLink && (
+              <div className="mt-1">
+                <PsoDeckBuilderLink
+                  deckName={deckName}
+                  avatarName={avatarName}
+                  spellbook={deck.spellbook}
+                  atlas={deck.atlas}
+                  collection={deck.sideboard}
+                />
+              </div>
+            )}
             <p className="text-sm mt-1">
               <span className={data.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}>{data.result}</span>
               {' vs '}

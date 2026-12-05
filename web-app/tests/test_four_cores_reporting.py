@@ -268,3 +268,24 @@ def test_site_gate_lets_four_cores_key_reach_account_lookup(app, match_db):
         assert resp.status_code == 200, resp.get_json()
     finally:
         app.config["SITE_GATE_ENABLED"] = False
+
+
+# ── player badges (what PSO shows on its profiles) ───────────────────────
+
+
+def test_four_cores_can_read_season_badges(app, match_db):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        resp = client.get(f"/api/partner/season-badges?user_id={WINNER}", headers=FC_HEADERS)
+        assert resp.status_code == 200, resp.get_json()
+        pso = client.get(f"/api/partner/season-badges?user_id={WINNER}", headers=PSO_HEADERS)
+        assert pso.get_json() == resp.get_json()
+        # Still nothing else
+        assert client.get("/api/partner/season-top-avatars", headers=FC_HEADERS).status_code == 401
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+
+
+def test_season_badges_wrong_key_is_refused(client):
+    assert client.get("/api/partner/season-badges", headers={"X-API-Key": "nope"}).status_code == 401

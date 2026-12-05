@@ -95,6 +95,7 @@ def _accepted_api_keys() -> list[str]:
 FOUR_CORES_ENDPOINTS = frozenset({
     "api.external_matches.report_external_match",
     "api.partner_accounts.find_summit_account",
+    "api.season_badges.get_partner_season_badges",
 })
 
 

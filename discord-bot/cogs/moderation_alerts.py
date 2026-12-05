@@ -42,6 +42,7 @@ when a player gets 3+ reports/blocks in 7 days (MODERATION_REPEAT_THRESHOLD /
 MODERATION_REPEAT_DAYS); and a weekly summary every Monday 9 AM Eastern.
 """
 
+import asyncio
 import datetime
 import io
 import logging
@@ -894,37 +895,72 @@ class PersistentCloseChatButton(discord.ui.DynamicItem[discord.ui.Button], templ
         if str(interaction.user.id) == str(chat["target_id"]):
             await interaction.response.send_message("Only a moderator can close this chat.", ephemeral=True)
             return
-        await interaction.response.defer()
-        by = _display(interaction.user)
-        transcript, message_count = await build_transcript(channel)
+        # Show "Summit Bot is thinking..." so the press visibly does something
+        # while the transcript is read (a plain defer shows nothing at all).
+        await interaction.response.defer(thinking=True)
         try:
-            guild = channel.guild
-            player = guild.get_member(int(chat["target_id"])) or discord.Object(id=int(chat["target_id"]))
-            await channel.set_permissions(player, overwrite=None, reason=f"Group chat closed by {by}")
-            name = str(channel.name)
-            if not name.startswith("closed-"):
-                await channel.edit(name=f"closed-{name}"[:100], reason=f"Group chat closed by {by}")
-        except discord.HTTPException as e:
-            await interaction.followup.send(f"Not done: Discord returned an error: {e}", ephemeral=True)
-            return
-        close_group_chat(channel.id, by, transcript=transcript, message_count=message_count)
+            await _close_chat(interaction, channel, chat)
+        except Exception as e:
+            logger.error(f"Close chat failed in channel {getattr(channel, 'id', '?')}: {e}", exc_info=True)
+            try:
+                await interaction.followup.send(f"Not done: something went wrong closing the chat ({e}).")
+            except Exception:
+                pass
+
+
+RENAME_TIMEOUT = 10  # seconds; Discord allows only 2 channel renames per 10 minutes
+
+
+async def _close_chat(interaction, channel, chat) -> None:
+    by = _display(interaction.user)
+    transcript, message_count = await build_transcript(channel)
+    guild = channel.guild
+    player = guild.get_member(int(chat["target_id"])) or discord.Object(id=int(chat["target_id"]))
+    try:
+        await channel.set_permissions(player, overwrite=None, reason=f"Group chat closed by {by}")
+    except discord.Forbidden:
         await interaction.followup.send(
-            f"Chat closed by **{by}**. The player can't see this channel any more. "
-            "The conversation is saved on their record (and posted in the mod channel), "
-            "so you can delete this channel whenever you like."
+            "Not done: Discord refused to remove the player. The bot needs the **Manage Roles** "
+            "permission (Server Settings > Roles > Summit Bot) to change who can see this channel."
         )
-        player_name = await resolve_name(interaction.client, chat["target_id"])
-        file = None
-        if transcript:
-            file = discord.File(
-                io.BytesIO(transcript.encode("utf-8")),
-                filename=f"{str(channel.name).removeprefix('closed-')}-{datetime.date.today()}.txt",
+        return
+    except discord.HTTPException as e:
+        await interaction.followup.send(f"Not done: Discord returned an error removing the player: {e}")
+        return
+
+    # The player is out, so the chat counts as closed from here on, even if the
+    # rename below fails or Discord's rename limit makes it wait.
+    close_group_chat(channel.id, by, transcript=transcript, message_count=message_count)
+    renamed = True
+    name = str(channel.name)
+    if not name.startswith("closed-"):
+        try:
+            await asyncio.wait_for(
+                channel.edit(name=f"closed-{name}"[:100], reason=f"Group chat closed by {by}"),
+                timeout=RENAME_TIMEOUT,
             )
-        await _post_to_mod_channel(
-            interaction.client,
-            f"**{by}** closed the group chat with **{player_name}** ({message_count} messages saved).",
-            file=file,
+        except (asyncio.TimeoutError, discord.HTTPException) as e:
+            logger.warning(f"Closed group chat {channel.id} but could not rename it: {e}")
+            renamed = False
+
+    note = "" if renamed else " (Discord wouldn't let me rename the channel right now, but the chat is closed.)"
+    await interaction.followup.send(
+        f"Chat closed by **{by}**. The player can't see this channel any more. "
+        "The conversation is saved on their record (and posted in the mod channel), "
+        f"so you can delete this channel whenever you like.{note}"
+    )
+    player_name = await resolve_name(interaction.client, chat["target_id"])
+    file = None
+    if transcript:
+        file = discord.File(
+            io.BytesIO(transcript.encode("utf-8")),
+            filename=f"{name.removeprefix('closed-')}-{datetime.date.today()}.txt",
         )
+    await _post_to_mod_channel(
+        interaction.client,
+        f"**{by}** closed the group chat with **{player_name}** ({message_count} messages saved).",
+        file=file,
+    )
 
 
 async def build_transcript(channel) -> tuple[str, int]:

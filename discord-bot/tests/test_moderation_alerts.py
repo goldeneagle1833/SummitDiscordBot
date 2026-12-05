@@ -1,3 +1,4 @@
+import asyncio
 """Tests for block/report DMs to the owner with Timeout / Ban buttons."""
 
 import os
@@ -674,6 +675,70 @@ async def test_close_chat_removes_the_player_and_keeps_history():
     # A new press after closing starts a fresh chat
     await mod.open_or_join_group_chat(client, target_id=REPORTED, kind="report", ref="2", moderator=mod2)
     assert guild.create_text_channel.await_count == 2
+
+
+def _close_interaction(channel, client, user):
+    interaction = MagicMock(channel=channel, client=client, user=user)
+    interaction.response.send_message = AsyncMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    return interaction
+
+
+@pytest.mark.asyncio
+async def test_close_chat_shows_thinking_so_the_press_visibly_works():
+    create_moderation_tables()
+    client, guild, channel, granted, player, mod1, mod2, modch = _chat_world()
+    await mod.open_or_join_group_chat(client, target_id=REPORTED, kind="report", ref="1", moderator=mod1)
+    interaction = _close_interaction(channel, client, mod1)
+    await mod.PersistentCloseChatButton().callback(interaction)
+    assert interaction.response.defer.await_args.kwargs.get("thinking") is True
+
+
+@pytest.mark.asyncio
+async def test_close_chat_without_manage_roles_says_so_and_stays_open():
+    create_moderation_tables()
+    client, guild, channel, granted, player, mod1, mod2, modch = _chat_world()
+    await mod.open_or_join_group_chat(client, target_id=REPORTED, kind="report", ref="1", moderator=mod1)
+    channel.set_permissions.side_effect = discord.Forbidden(MagicMock(status=403), "Missing Permissions")
+    interaction = _close_interaction(channel, client, mod1)
+    await mod.PersistentCloseChatButton().callback(interaction)
+    assert "Manage Roles" in interaction.followup.send.await_args.args[0]
+    assert get_open_chat(REPORTED) is not None
+
+
+@pytest.mark.asyncio
+async def test_close_chat_still_closes_when_the_rename_is_rate_limited(monkeypatch):
+    create_moderation_tables()
+    client, guild, channel, granted, player, mod1, mod2, modch = _chat_world()
+    await mod.open_or_join_group_chat(client, target_id=REPORTED, kind="report", ref="1", moderator=mod1)
+    monkeypatch.setattr(mod, "RENAME_TIMEOUT", 0.01)
+
+    async def slow_edit(**kwargs):
+        await asyncio.sleep(5)  # discord.py waiting out the 2-renames-per-10-minutes limit
+
+    channel.edit = AsyncMock(side_effect=slow_edit)
+    interaction = _close_interaction(channel, client, mod1)
+    await mod.PersistentCloseChatButton().callback(interaction)
+    assert granted[player] is None
+    assert get_open_chat(REPORTED) is None
+    reply = interaction.followup.send.await_args.args[0]
+    assert "Chat closed" in reply and "rename" in reply
+
+
+@pytest.mark.asyncio
+async def test_close_chat_reports_unexpected_errors_instead_of_going_silent(monkeypatch):
+    create_moderation_tables()
+    client, guild, channel, granted, player, mod1, mod2, modch = _chat_world()
+    await mod.open_or_join_group_chat(client, target_id=REPORTED, kind="report", ref="1", moderator=mod1)
+
+    def broken(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(mod, "close_group_chat", broken)
+    interaction = _close_interaction(channel, client, mod1)
+    await mod.PersistentCloseChatButton().callback(interaction)
+    assert "Not done" in interaction.followup.send.await_args.args[0]
 
 
 @pytest.mark.asyncio

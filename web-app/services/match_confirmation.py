@@ -123,6 +123,13 @@ def _same_player(a, b) -> bool:
 # records them like a queued ranked game (match history, season and avatar
 # ratings, leaderboard) instead of the Paper ELO track.
 PSO_RANKED_SOURCE = "PSO Ranked"
+# Four Cores (deck builder partner) ranked games take the same path.
+FOUR_CORES_RANKED_SOURCE = "Four Cores Ranked"
+# Partner ranked sources -> the platform named in DMs and match comments.
+PARTNER_RANKED_SOURCES = {
+    PSO_RANKED_SOURCE: "Play Sorcery Online",
+    FOUR_CORES_RANKED_SOURCE: "Four Cores",
+}
 
 
 def goes_to_ranked_ladder(confirmation: dict) -> bool:
@@ -134,7 +141,7 @@ def goes_to_ranked_ladder(confirmation: dict) -> bool:
     games stay website records with no ladder rating.
     """
     confirmation = confirmation or {}
-    if confirmation.get("source") == PSO_RANKED_SOURCE:
+    if confirmation.get("source") in PARTNER_RANKED_SOURCES:
         return True
     return (
         (confirmation.get("match_type") or "ranked") == "ranked"
@@ -164,7 +171,7 @@ def record_on_ranked_ladder(confirmation: dict, display_name) -> dict:
     import os
     from routes.api.matchmaking import relay_to_bot
 
-    from_pso = confirmation.get("source") == PSO_RANKED_SOURCE
+    platform = PARTNER_RANKED_SOURCES.get(confirmation.get("source"))
     winner_id = _ladder_id(confirmation["winner_discord_id"])
     loser_id = _ladder_id(confirmation["loser_discord_id"])
     submitter_won = _same_player(confirmation["submitter_discord_id"], confirmation["winner_discord_id"])
@@ -195,10 +202,10 @@ def record_on_ranked_ladder(confirmation: dict, display_name) -> dict:
         "loser_deck_url": confirmation.get("loser_deck_url"),
         "winner_went_first": winner_went_first,
         "match_comment": confirmation.get("match_comment") or (
-            "Reported by Play Sorcery Online" if from_pso else "Reported on the Summit website"
+            f"Reported by {platform}" if platform else "Reported on the Summit website"
         ),
         "played_cards": played_cards,
-        "played_on": "Play Sorcery Online" if from_pso else "the Summit website",
+        "played_on": platform or "the Summit website",
     }
     body, status = relay_to_bot(
         "POST",
@@ -1386,9 +1393,11 @@ class MatchConfirmationService:
         match_time: Optional[int] = None,
         match_comment: str = "",
         players: Optional[list] = None,
+        source: str = PSO_RANKED_SOURCE,
     ) -> dict:
         """
-        Create a pending match confirmation from a PSO Ranked report.
+        Create a pending match confirmation from a PSO Ranked report
+        (or a Four Cores Ranked one: pass ``source``).
 
         Both players are notified and can dispute within 24 hours.
         Auto-confirms after 24 hours if not disputed.
@@ -1460,7 +1469,7 @@ class MatchConfirmationService:
             loser_deck_url=loser_deck_url,
             match_type="ranked",
             match_comment=full_comment,
-            source="PSO Ranked",
+            source=source,
             expires_hours=24,
             played_cards=played_cards_json,
         )
@@ -1472,7 +1481,7 @@ class MatchConfirmationService:
         loser_display = loser_name or self._get_display_name_for_user(loser_id_str)
 
         logger.info(
-            f"PSO Ranked match report created: id={confirmation_id}, "
+            f"{source} match report created: id={confirmation_id}, "
             f"winner={winner_id_str} ({winner_display}), loser={loser_id_str} ({loser_display})"
         )
 
@@ -1480,11 +1489,11 @@ class MatchConfirmationService:
             "success": True,
             "confirmation_id": confirmation_id,
             "expires_at": expires_at,
-            "pipeline": "pso_ranked",
+            "pipeline": "pso_ranked" if source == PSO_RANKED_SOURCE else "four_cores_ranked",
             "winner": {"user_id": winner_id_str, "display_name": winner_display},
             "loser": {"user_id": loser_id_str, "display_name": loser_display},
             "message": (
-                f"PSO Ranked match pending confirmation. "
+                f"{source} match pending confirmation. "
                 f"{winner_display} beat {loser_display}. "
                 f"Auto-confirms in 24 hours if not disputed."
             ),

@@ -239,6 +239,12 @@ VALID_API_KEYS = [key.strip() for key in API_KEYS_ENV.split(",") if key.strip()]
 # Draft Sorcery API key for server-to-server limited arena endpoints
 DRAFT_SORCERY_API_KEY = os.environ.get("DRAFT_SORCERY_API_KEY", os.environ.get("REALMSDRAFT_API_KEY", ""))
 
+# Four Cores (deck builder partner) reports games with its own key, so its
+# calls are told apart from Play Sorcery Online's and the key can be turned
+# off alone (empty = Four Cores can't call anything). It only opens
+# POST /api/report-external-match; every other partner endpoint stays PSO-only.
+FOUR_CORES_API_KEY = os.environ.get("FOUR_CORES_API_KEY", "").strip()
+
 # API gate (utils/site_gate.py): every /api/* request needs an API key or a
 # same-site token issued to the React front end. SITE_GATE_ENABLED=0 only for
 # local debugging. SITE_HOSTS lists extra hostnames allowed to receive a site

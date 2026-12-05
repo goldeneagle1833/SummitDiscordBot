@@ -394,8 +394,8 @@ class MatchConfirmationJobs(commands.Cog):
 
     @staticmethod
     def _retry_pso_report(confirmation: dict) -> bool:
-        """Keep a PSO Ranked report pending after a failed finalize, for up to two days."""
-        if confirmation.get("source") != "PSO Ranked":
+        """Keep a PSO (or Four Cores) Ranked report pending after a failed finalize, for up to two days."""
+        if confirmation.get("source") not in ("PSO Ranked", "Four Cores Ranked"):
             return False
         try:
             overdue = time.time() - int(confirmation.get("expires_at") or 0)

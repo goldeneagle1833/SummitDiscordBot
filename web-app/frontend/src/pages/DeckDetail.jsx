@@ -9,6 +9,7 @@ import DeckVisualizer from '@/components/deck/DeckVisualizer'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import CuriosaCopyButton from '@/components/deck/CuriosaCopyButton'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -305,6 +306,14 @@ export default function DeckDetail() {
                 eventUrl={seed.event_url}
               />
             )}
+            <div className="mt-1">
+              <PsoDeckBuilderLink
+                deckName={seed.deck_name}
+                avatarName={seed.avatar_name}
+                cards={data.seed_spellbook}
+                collection={data.seed_sideboard}
+              />
+            </div>
           </div>
           <div className="flex flex-wrap items-start gap-2">
             {/* Decks kept from an event's frozen lists have no deck page to load */}

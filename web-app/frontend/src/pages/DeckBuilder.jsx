@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { fetchDeckFromUrl, fetchDeckFromSearch, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck } from '@/api/deckBuilder'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
@@ -2440,6 +2441,14 @@ export default function DeckBuilder() {
                   Buy on TCGPlayer ↗
                 </a>
               )}
+              <PsoDeckBuilderLink
+                deckName={deckName}
+                avatarName={avatar?.name}
+                cards={mainboard}
+                collection={sideboard}
+                label="Open in PSO ↗"
+                className="inline-flex items-center gap-1 bg-secondary hover:bg-secondary/80 text-black text-xs font-medium px-3 py-1.5 rounded transition-colors whitespace-nowrap"
+              />
             </div>
           </div>
 

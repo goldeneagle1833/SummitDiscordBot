@@ -126,6 +126,10 @@ def report_external_match():
         # table, or - when the report carries no pairing id - by the two
         # players having an open bracket table. The players settle the game
         # on the bracket page, which logs it to their history as top cut.
+        if four_cores:
+            conflict = _four_cores_table_conflict(data, winner_id, loser_id)
+            if conflict is not None:
+                return conflict
         bracket_ack = None if four_cores else _acknowledge_bracket_pairing(data, winner_id, loser_id)
         if bracket_ack is not None:
             return bracket_ack
@@ -388,8 +392,10 @@ def _notify_pso_loser_discord(loser_id: str, result: dict, *, winner_deck_url: s
                 "winner_name": result["winner"]["display_name"],
                 "loser_name": result["loser"]["display_name"],
                 "confirmation_id": result["confirmation_id"],
-                "winner_deck_url": winner_deck_url,
-                "loser_deck_url": loser_deck_url,
+                # Four Cores DMs carry no deck links (ranked decks stay private);
+                # PSO's DM is unchanged.
+                "winner_deck_url": "" if source == FOUR_CORES_RANKED else winner_deck_url,
+                "loser_deck_url": "" if source == FOUR_CORES_RANKED else loser_deck_url,
                 "expires_at": result.get("expires_at"),
                 "source": source,
                 "platform": platform,
@@ -487,6 +493,36 @@ def _acknowledge_bracket_pairing(data: dict, winner_id: str, loser_id: str):
         "state": state,
         "message": "Recorded on the bracket; players confirm the result there.",
     })
+
+
+def _four_cores_table_conflict(data: dict, winner_id: str, loser_id: str):
+    """Refuse a Four Cores report that could be a Summit queue or bracket game.
+
+    Summit tables (queue and top cut) are played on PSO and settled there or
+    on the bracket page. A Four Cores report between two players with one
+    open would rate a bracket game or count a queued game twice.
+    """
+    if any(data.get(key) not in (None, "") for key in _PAIRING_KEYS):
+        return jsonify({
+            "error": "Four Cores reports can't name a Summit pairing, table or match id",
+            "success": False,
+        }), 400
+    from repositories.brackets import BracketRepository
+
+    try:
+        since = (datetime.now() - BRACKET_REPORT_WINDOW).isoformat()
+        in_bracket = BracketRepository().find_table_match(winner_id, loser_id, since)
+        in_queue = PairingRepository().find_active_pairing(winner_id, loser_id)
+    except Exception as e:
+        logger.error("Could not check Summit tables for a Four Cores report: %s", e)
+        return jsonify({"error": "Could not check Summit tables; retry later", "success": False}), 503
+    if in_bracket or in_queue:
+        return jsonify({
+            "error": "These players have an open Summit queue or bracket game; "
+                     "that game is reported on Play Sorcery Online or the bracket page",
+            "success": False,
+        }), 409
+    return None
 
 
 def _resolve_summit_pairing(data: dict, winner_id: str, loser_id: str) -> dict | None:

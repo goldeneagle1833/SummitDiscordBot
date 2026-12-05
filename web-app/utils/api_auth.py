@@ -62,15 +62,17 @@ def partner_for_key(api_key: str | None) -> str | None:
     """Which reporting partner owns ``api_key`` (None for an unknown key)."""
     if not api_key:
         return None
-    four_cores = (webapp_config.FOUR_CORES_API_KEY or "").strip()
-    if four_cores and hmac.compare_digest(api_key, four_cores):
-        return FOUR_CORES
+    # PSO's keys first: a Four Cores key set by mistake to a PSO key value
+    # must never turn PSO's reports into Four Cores ones.
     accepted_keys = [
         key for key in [webapp_config.DRAFT_SORCERY_API_KEY, *webapp_config.VALID_API_KEYS]
         if key
     ]
     if any(hmac.compare_digest(api_key, key) for key in accepted_keys):
         return PSO
+    four_cores = (webapp_config.FOUR_CORES_API_KEY or "").strip()
+    if four_cores and hmac.compare_digest(api_key, four_cores):
+        return FOUR_CORES
     return None
 
 

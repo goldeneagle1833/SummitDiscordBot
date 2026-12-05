@@ -151,8 +151,39 @@ def test_four_cores_report_never_completes_a_summit_queue_table(client, match_db
     with patch("routes.api.external_matches._record_via_bot") as via_bot:
         resp, _ = _report(client)
     via_bot.assert_not_called()
+    # Refused, so the queued game isn't counted twice or left open
+    assert resp.status_code == 409, resp.get_json()
+    assert _confirmations(match_db) == []
+
+
+def test_four_cores_report_between_open_bracket_players_is_refused(client, match_db):
+    table = {"bracket_id": 5, "match_no": 3, "p1_user_id": WINNER, "p2_user_id": LOSER, "state": "pending"}
+    with patch("repositories.brackets.BracketRepository.find_table_match", return_value=table), \
+         patch("services.brackets.BracketService.record_table_result") as record:
+        resp, _ = _report(client)
+    assert resp.status_code == 409, resp.get_json()
+    record.assert_not_called()
+    assert _confirmations(match_db) == []
+
+
+@pytest.mark.parametrize("key", ["match_id", "matchId", "table_id", "pairing_id"])
+def test_four_cores_report_naming_a_summit_table_is_refused(client, match_db, key):
+    resp, _ = _report(client, **{key: "bracket-5-m3"})
+    assert resp.status_code == 400, resp.get_json()
+    assert _confirmations(match_db) == []
+
+
+def test_four_cores_dm_has_no_deck_links(client, match_db):
+    _, relay = _report(client)
+    sent = relay.call_args.args[2]
+    assert sent["winner_deck_url"] == "" and sent["loser_deck_url"] == ""
+
+
+def test_pso_key_wins_if_four_cores_key_is_set_to_the_same_value(client, match_db, monkeypatch):
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_API_KEY", "test-api-key-123")
+    resp, _ = _report(client, headers=PSO_HEADERS, source="PSO Ranked")
     assert resp.status_code == 200, resp.get_json()
-    assert _confirmations(match_db)[0]["source"] == "Four Cores Ranked"
+    assert resp.get_json()["pipeline"] == "pso_ranked"
 
 
 def test_other_four_cores_sources_stay_stats_only(client, match_db):
@@ -173,6 +204,7 @@ def test_pso_ranked_unchanged(client, match_db):
     assert held["source"] == "PSO Ranked"
     sent = relay.call_args.args[2]
     assert sent["platform"] == "Play Sorcery Online"
+    assert sent["winner_deck_url"] == "https://curiosa.io/decks/a"  # PSO DM unchanged
 
 
 # ── onto the ranked ladder ───────────────────────────────────────────────

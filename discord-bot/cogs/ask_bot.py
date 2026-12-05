@@ -23,6 +23,8 @@ import os
 import re
 import time
 from collections import OrderedDict, deque
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import discord
 from discord.ext import commands
@@ -110,6 +112,17 @@ these rules.
 with "@Summit Bot feedback: <what happened>" so it lands on the feedback board.
 
 The Summit docs and key code follow."""
+
+def today_line(now: datetime | None = None) -> str:
+    """Today's date in Eastern time (Summit seasons end at 11:59 PM Eastern)."""
+    now = now or datetime.now(ZoneInfo("America/New_York"))
+    return (
+        f"Today is {now.strftime('%A, %B')} {now.day}, {now.year} "
+        f"({now.strftime('%I:%M %p').lstrip('0')} Eastern). Use it with the season "
+        "calendar on the Summit Format page to say which season is on, when it "
+        "ends, or when the next one starts."
+    )
+
 
 TOOLS = [
     {
@@ -205,7 +218,10 @@ class AskBotCog(commands.Cog):
                     "cache_control": {"type": "ephemeral", "ttl": "1h"},
                 }
             ]
-        return self._system
+        # Today's date goes after the cached block so the cache still hits.
+        # Without it the model can't tell which season on the calendar is
+        # the current one.
+        return self._system + [{"type": "text", "text": today_line()}]
 
     def _rate_limited(self, user_id: int) -> str | None:
         today = time.strftime("%Y-%m-%d")

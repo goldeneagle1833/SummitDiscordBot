@@ -34,6 +34,17 @@ class TestKnowledge:
         assert ask_knowledge._clean('API_KEY = "sk-ant-abcdefghijklmnop"') == "[line hidden]"
         assert ask_knowledge._clean("rating = 1500") == "rating = 1500"
 
+    def test_pack_has_the_season_calendar(self):
+        pack = ask_knowledge.knowledge_pack()
+        assert "SEASON_CALENDAR" in pack
+        assert "season: 10, start: '2027-01-01', end: '2027-02-12T23:59:00-05:00'" in pack
+
+    def test_today_line_gives_the_eastern_date(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        line = ask_bot.today_line(datetime(2026, 12, 5, 9, 5, tzinfo=ZoneInfo("America/New_York")))
+        assert line.startswith("Today is Saturday, December 5, 2026 (9:05 AM Eastern)")
+
     def test_pack_has_the_curated_files(self):
         pack = ask_knowledge.knowledge_pack()
         assert "===== discord-bot/services/provisional.py =====" in pack

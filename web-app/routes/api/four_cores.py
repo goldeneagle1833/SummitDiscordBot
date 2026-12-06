@@ -2,6 +2,7 @@
 
 GET    /api/four-cores/account              link status (enabled, linked, username)
 DELETE /api/four-cores/account              unlink (revokes the token at Four Cores)
+POST   /api/four-cores/account/dismiss-prompt  close the profile's link bar for good
 GET    /api/four-cores/decks                the player's Four Cores decks (saved copy)
 GET    /api/four-cores/decks/<id>           one deck in the Deck Visualizer's shape
 PUT    /api/four-cores/decks/<id>/shown     owner: show / hide a deck on their profile
@@ -47,6 +48,17 @@ def get_account():
     if not me:
         return _login_needed()
     return jsonify({"success": True, **four_cores.status(me)}), 200
+
+
+@four_cores_bp.route("/account/dismiss-prompt", methods=["POST"])
+@require_auth
+def dismiss_prompt():
+    """The profile's "Link your Four Cores account" bar was closed: don't show it again."""
+    me = _me()
+    if not me:
+        return _login_needed()
+    four_cores.dismiss_prompt(me)
+    return jsonify({"success": True}), 200
 
 
 @four_cores_bp.route("/account", methods=["DELETE"])

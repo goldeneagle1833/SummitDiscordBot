@@ -1,4 +1,4 @@
-import { get, put, del } from './client'
+import { get, post, put, del } from './client'
 
 /** { enabled, linked, username?, linked_at? } for the signed-in player. */
 export const getFourCoresAccount = () => get('/api/four-cores/account')
@@ -32,3 +32,6 @@ export const getProfileDeckInfo = (playerId, deckId) => get(`${profileDeckPath(p
 /** The same deck plus community builds like it (slow part, loaded after). */
 export const getProfileDeckRecommendations = (playerId, deckId) =>
   get(`${profileDeckPath(playerId, deckId)}/recommendations`)
+
+/** Close the profile's "Link your Four Cores account" bar for good. */
+export const dismissFourCoresPrompt = () => post('/api/four-cores/account/dismiss-prompt', {})

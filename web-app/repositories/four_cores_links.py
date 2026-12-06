@@ -6,7 +6,10 @@ issued when the player pressed Allow, and the last copy of their deck list
 (with its ETag) so pages read our copy instead of calling Four Cores.
 
 four_cores_shown_decks lists the decks a player chose to show on their
-profile's Decks tab. Visitors see only those (and only while the deck is
+profile's Decks tab.
+
+four_cores_prompt_dismissed remembers players who closed the "Link your
+Four Cores account" bar on their profile, so it never comes back. Visitors see only those (and only while the deck is
 public on Four Cores); everything else stays visible to the owner alone.
 
 The token only reads and edits that player's Four Cores decks, and the
@@ -57,6 +60,12 @@ class FourCoresLinkRepository:
                     deck_id TEXT NOT NULL,
                     shown_at TEXT NOT NULL,
                     PRIMARY KEY (user_id, deck_id)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS four_cores_prompt_dismissed (
+                    user_id TEXT PRIMARY KEY,
+                    dismissed_at TEXT NOT NULL
                 )
             """)
             conn.commit()
@@ -147,5 +156,23 @@ class FourCoresLinkRepository:
             conn.execute("DELETE FROM four_cores_shown_decks WHERE user_id = ?", (str(user_id),))
             conn.commit()
             return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def prompt_dismissed(self, user_id: str) -> bool:
+        conn = self._get_connection()
+        try:
+            row = conn.execute("SELECT 1 FROM four_cores_prompt_dismissed WHERE user_id = ?",
+                               (str(user_id),)).fetchone()
+        finally:
+            conn.close()
+        return row is not None
+
+    def dismiss_prompt(self, user_id: str) -> None:
+        conn = self._get_connection()
+        try:
+            conn.execute("INSERT OR IGNORE INTO four_cores_prompt_dismissed (user_id, dismissed_at) VALUES (?, ?)",
+                         (str(user_id), _now()))
+            conn.commit()
         finally:
             conn.close()

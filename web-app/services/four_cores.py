@@ -115,10 +115,17 @@ def status(user_id: str | None) -> dict:
     out = {"enabled": enabled(), "linked": False}
     if not user_id:
         return out
-    row = _repo().get(user_id)
+    repo = _repo()
+    row = repo.get(user_id)
     if row:
         out.update(linked=True, username=row.get("fc_username"), linked_at=row.get("linked_at"))
+    out["prompt_dismissed"] = repo.prompt_dismissed(user_id)
     return out
+
+
+def dismiss_prompt(user_id: str) -> None:
+    """The player closed the "Link your Four Cores account" bar: never show it again."""
+    _repo().dismiss_prompt(user_id)
 
 
 def unlink(user_id: str) -> bool:

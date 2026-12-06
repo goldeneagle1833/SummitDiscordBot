@@ -347,3 +347,16 @@ def test_profile_deck_page_follows_decks_tab_privacy(client, fc, monkeypatch):
     _login(client, "456")
     assert client.get("/api/four-cores/profile/123/decks/d1/info").status_code == 200
     assert client.get("/api/four-cores/profile/123/decks/..%2Fx/info").status_code in (400, 404)
+
+
+def test_link_bar_dismissed_for_good(client, fc):
+    _login(client)
+    assert client.get("/api/four-cores/account").get_json()["prompt_dismissed"] is False
+    assert client.post("/api/four-cores/account/dismiss-prompt").status_code == 200
+    assert client.get("/api/four-cores/account").get_json()["prompt_dismissed"] is True
+    # Only for that player
+    _login(client, "456")
+    assert client.get("/api/four-cores/account").get_json()["prompt_dismissed"] is False
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.post("/api/four-cores/account/dismiss-prompt").status_code == 401

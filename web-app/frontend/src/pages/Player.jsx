@@ -40,6 +40,7 @@ import QueueSettingsModal from '@/components/player/QueueSettingsModal'
 import DataExportModal from '@/components/player/DataExportModal'
 import SorceryAccountModal from '@/components/player/SorceryAccountModal'
 import FourCoresAccountModal from '@/components/player/FourCoresAccountModal'
+import FourCoresLinkBanner from '@/components/player/FourCoresLinkBanner'
 import ProfileDecks, { useProfileDecks, hasProfileDecksTab } from '@/components/player/ProfileDecks'
 import { getFourCoresAccount } from '@/api/fourCores'
 import PaperEvents, { usePaperEvents } from '@/components/player/PaperEvents'
@@ -92,6 +93,7 @@ export default function Player() {
   const [fourCoresModal, setFourCoresModal] = useState(null)
   // Only offered once linking is switched on (keys set on the server)
   const [fourCoresOn, setFourCoresOn] = useState(false)
+  const [fourCoresAccount, setFourCoresAccount] = useState(null)
   // Bumped after a Four Cores link / unlink so the Decks tab reloads
   const [profileDecksKey, setProfileDecksKey] = useState(0)
   const [paperEventsKey, setPaperEventsKey] = useState(0)
@@ -158,7 +160,11 @@ export default function Player() {
     if (!isSelf) return undefined
     let active = true
     getFourCoresAccount()
-      .then((a) => active && setFourCoresOn(Boolean(a?.enabled || a?.linked)))
+      .then((a) => {
+        if (!active) return
+        setFourCoresOn(Boolean(a?.enabled || a?.linked))
+        setFourCoresAccount(a || null)
+      })
       .catch(() => {})
     return () => { active = false }
   }, [isSelf])
@@ -338,6 +344,8 @@ export default function Player() {
           />
         </div>
       )}
+
+      {isSelf && <FourCoresLinkBanner playerId={playerId} account={fourCoresAccount} />}
 
       {/* Display name: a banner until the owner picks one, then a change link */}
       {data.is_owner && (

@@ -312,6 +312,7 @@ export default function DeckDetail() {
                 avatarName={seed.avatar_name}
                 cards={data.seed_spellbook}
                 collection={data.seed_sideboard}
+                source={typeof window !== 'undefined' ? window.location.origin + window.location.pathname : undefined}
               />
             </div>
           </div>

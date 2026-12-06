@@ -272,6 +272,9 @@ export default function Player() {
   const vis = data.profile_visibility || {}
   const sectionVisible = (key) => data.is_owner || vis[key]
 
+  // Recent ranked decks follow the same privacy settings wherever they show
+  const showRecentDecks = sectionVisible('recent_decks') && data.recent_decks?.length > 0
+
   // A tab shows only when the viewer can see something on it
   const tabs = [
     { id: 'overview', label: 'Overview' },
@@ -282,7 +285,7 @@ export default function Player() {
     data.limited?.has_data && { id: 'limited', label: 'Limited' },
     precon?.seasons?.length > 0 && { id: 'precon', label: 'LM / FM' },
     { id: 'matches', label: 'Matches' },
-    hasProfileDecksTab(profileDecks) && { id: 'decks', label: 'Decks' },
+    (hasProfileDecksTab(profileDecks) || showRecentDecks) && { id: 'decks', label: 'Decks' },
     hasPostseason && { id: 'postseason', label: 'Postseason' },
   ].filter(Boolean)
   const activeTab = tabs.some((t) => t.id === tab) ? tab : 'matches'
@@ -534,7 +537,14 @@ export default function Player() {
       {activeTab === 'precon' && <PreconStandings data={precon} />}
 
       {activeTab === 'decks' && (
-        <ProfileDecks playerId={playerId} data={profileDecks} />
+        <div className="space-y-6">
+          {hasProfileDecksTab(profileDecks) && <ProfileDecks playerId={playerId} data={profileDecks} />}
+          {showRecentDecks && (
+            <div className="ph-no-capture">{/* ranked deck links: never in session replays */}
+              <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open />
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === 'matches' && (

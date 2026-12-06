@@ -48,6 +48,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "auth.email_login_start",  # email-code login (#274): public, rate limited
     "auth.email_login_verify",
     "auth.google_callback",
+    "auth.four_cores_start",  # link Four Cores: checks the session login inside (redirects to /login)
+    "auth.four_cores_callback",  # Four Cores redirect back: state + session login checked inside
 
     # -- Staples card API (open to everybody; aggregate card stats, throttled) --
     "api.staples.get_staples",

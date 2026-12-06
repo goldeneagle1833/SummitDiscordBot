@@ -245,6 +245,19 @@ DRAFT_SORCERY_API_KEY = os.environ.get("DRAFT_SORCERY_API_KEY", os.environ.get("
 # POST /api/report-external-match; every other partner endpoint stays PSO-only.
 FOUR_CORES_API_KEY = os.environ.get("FOUR_CORES_API_KEY", "").strip()
 
+# Players link their Four Cores account to their Summit profile (OAuth-style,
+# Four Cores' approve screen) so Summit can load their decks. These are the
+# credentials Four Cores gave SUMMIT to call THEM; FOUR_CORES_API_KEY above is
+# the reverse direction. Linking stays off until both secret and key are set.
+FOUR_CORES_CLIENT_ID = os.environ.get("FOUR_CORES_CLIENT_ID", "summit").strip()
+FOUR_CORES_CLIENT_SECRET = os.environ.get("FOUR_CORES_CLIENT_SECRET", "").strip()
+FOUR_CORES_PARTNER_KEY = os.environ.get("FOUR_CORES_PARTNER_KEY", "").strip()
+FOUR_CORES_API_BASE = os.environ.get("FOUR_CORES_API_BASE", "https://fourcores.gg/api").rstrip("/")
+FOUR_CORES_LINK_URL = os.environ.get("FOUR_CORES_LINK_URL", "https://fourcores.gg/link/summit")
+# Must sit under the prefix registered with Four Cores (bare domain, no www)
+FOUR_CORES_REDIRECT_URI = os.environ.get(
+    "FOUR_CORES_REDIRECT_URI", "https://sorcererssummit.com/auth/fourcores/callback")
+
 # API gate (utils/site_gate.py): every /api/* request needs an API key or a
 # same-site token issued to the React front end. SITE_GATE_ENABLED=0 only for
 # local debugging. SITE_HOSTS lists extra hostnames allowed to receive a site

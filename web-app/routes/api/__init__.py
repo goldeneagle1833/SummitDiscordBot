@@ -55,6 +55,7 @@ from routes.api.staples import staples_bp
 from routes.api.public_matches import public_matches_bp
 from routes.api.mcp_account import mcp_account_bp
 from routes.api.paper_finishes import paper_finishes_bp
+from routes.api.four_cores import four_cores_bp
 from routes.api.articles import articles_bp
 from routes.api.nav import nav_bp
 from routes.api.site_features import site_features_bp
@@ -111,6 +112,7 @@ api_bp.register_blueprint(staples_bp)
 api_bp.register_blueprint(public_matches_bp)
 api_bp.register_blueprint(mcp_account_bp)
 api_bp.register_blueprint(paper_finishes_bp)
+api_bp.register_blueprint(four_cores_bp, url_prefix="/four-cores")
 api_bp.register_blueprint(articles_bp, url_prefix="/articles")
 api_bp.register_blueprint(nav_bp)
 api_bp.register_blueprint(site_features_bp)

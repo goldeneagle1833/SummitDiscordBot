@@ -1,0 +1,218 @@
+"""Tests for linking a Four Cores account to a Summit profile and loading its decks."""
+
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+
+class _Resp:
+    def __init__(self, status, body=None, headers=None):
+        self.status_code = status
+        self._body = body
+        self.headers = headers or {}
+        self.content = b"x" if body is not None else b""
+
+    def json(self):
+        return self._body
+
+
+DECK = {
+    "id": "d1", "name": "Wolves", "isPrivate": False, "format": "constructed",
+    "lastModified": "2026-12-05T12:00:00.000Z", "url": "https://fourcores.gg/deck/d1",
+    "avatar": {"name": "Sorcerer", "zone": "avatar"},
+    "cards": [
+        {"slug": "sorcerer", "name": "Sorcerer", "count": 1, "zone": "avatar"},
+        {"slug": "death_dealer", "name": "Death Dealer", "count": 2, "zone": "spellbook"},
+        {"slug": "spire", "name": "Spire", "count": 3, "zone": "atlas"},
+        {"slug": "vile_imp", "name": "Vile Imp", "count": 1, "zone": "collection"},
+        {"slug": "blink", "name": "Blink", "count": 4, "zone": "maybeboard"},
+    ],
+}
+
+
+@pytest.fixture()
+def fc(client, match_db, monkeypatch):
+    import repositories.four_cores_links as repo_mod
+    import webapp_config
+    from services import four_cores
+
+    monkeypatch.setattr(repo_mod, "MATCH_RECORDS_DB_PATH", match_db)
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_CLIENT_SECRET", "sec")
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_PARTNER_KEY", "key")
+    calls = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.append(("POST", url, headers, json))
+        if json.get("code") == "good":
+            return _Resp(200, {"access_token": "fcp_tok", "user": {"id": "u9", "username": "michael"}})
+        return _Resp(400, {"code": "invalid_grant"})
+
+    state = {"decks": _Resp(200, [DECK], {"ETag": '"e1"'})}
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        calls.append(("GET", url, headers, params))
+        return state["decks"]
+
+    def fake_delete(url, headers=None, timeout=None):
+        calls.append(("DELETE", url, headers, None))
+        return _Resp(204)
+
+    monkeypatch.setattr(four_cores.requests, "post", fake_post)
+    monkeypatch.setattr(four_cores.requests, "get", fake_get)
+    monkeypatch.setattr(four_cores.requests, "delete", fake_delete)
+    return {"calls": calls, "state": state, "service": four_cores}
+
+
+def _login(client, user_id="123"):
+    with client.session_transaction() as sess:
+        sess["user_id"] = user_id
+        sess["username"] = "Bruce"
+
+
+def _link(client):
+    _login(client)
+    start = client.get("/auth/fourcores/start?next=/player/123")
+    assert start.status_code == 302
+    target = urlparse(start.headers["Location"])
+    assert target.netloc == "fourcores.gg" and target.path == "/link/summit"
+    q = parse_qs(target.query)
+    assert q["redirect_uri"] == ["https://sorcererssummit.com/auth/fourcores/callback"]
+    back = client.get(f"/auth/fourcores/callback?code=good&state={q['state'][0]}")
+    return back
+
+
+def test_link_flow_saves_token_and_returns_to_profile(client, fc):
+    back = _link(client)
+    assert back.status_code == 302
+    assert back.headers["Location"] == "/player/123?fourcores=linked"
+    post = next(c for c in fc["calls"] if c[0] == "POST")
+    assert post[2]["X-API-Key"] == "key"
+    assert post[3]["client_id"] == "summit" and post[3]["client_secret"] == "sec"
+    acct = client.get("/api/four-cores/account").get_json()
+    assert acct["linked"] is True and acct["username"] == "michael"
+    assert "token" not in acct
+
+
+def test_callback_rejects_bad_state(client, fc):
+    _login(client)
+    client.get("/auth/fourcores/start?next=/player/123")
+    back = client.get("/auth/fourcores/callback?code=good&state=forged")
+    assert back.headers["Location"].endswith("fourcores=error")
+    assert client.get("/api/four-cores/account").get_json()["linked"] is False
+
+
+def test_deny_links_nothing(client, fc):
+    _login(client)
+    start = client.get("/auth/fourcores/start?next=/player/123")
+    state = parse_qs(urlparse(start.headers["Location"]).query)["state"][0]
+    back = client.get(f"/auth/fourcores/callback?error=access_denied&state={state}")
+    assert back.headers["Location"] == "/player/123?fourcores=denied"
+    assert client.get("/api/four-cores/account").get_json()["linked"] is False
+
+
+def test_start_never_redirects_off_site(client, fc):
+    _login(client)
+    start = client.get("/auth/fourcores/start?next=//evil.example")
+    state = parse_qs(urlparse(start.headers["Location"]).query)["state"][0]
+    back = client.get(f"/auth/fourcores/callback?error=access_denied&state={state}")
+    assert back.headers["Location"] == "/?fourcores=denied"
+    assert client.get("/auth/fourcores/start?next=/%5Cevil.example").status_code == 302
+
+
+def test_off_until_keys_set(client, match_db, monkeypatch):
+    import repositories.four_cores_links as repo_mod
+    import webapp_config
+    monkeypatch.setattr(repo_mod, "MATCH_RECORDS_DB_PATH", match_db)
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_CLIENT_SECRET", "")
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_PARTNER_KEY", "")
+    _login(client)
+    start = client.get("/auth/fourcores/start?next=/player/123")
+    assert start.headers["Location"] == "/player/123?fourcores=off"
+    assert client.get("/api/four-cores/account").get_json()["enabled"] is False
+
+
+def test_needs_signed_in_player(client, fc):
+    assert client.get("/api/four-cores/account").status_code == 401
+    assert client.get("/api/four-cores/decks").status_code == 401
+
+
+def test_decks_list_and_load_in_visualizer_shape(client, fc):
+    _link(client)
+    decks = client.get("/api/four-cores/decks").get_json()["decks"]
+    assert decks == [{"id": "d1", "name": "Wolves", "avatar": "Sorcerer", "format": "constructed",
+                      "is_private": False, "last_modified": "2026-12-05T12:00:00.000Z",
+                      "url": "https://fourcores.gg/deck/d1"}]
+    get = next(c for c in fc["calls"] if c[0] == "GET")
+    assert get[2]["Authorization"] == "Bearer fcp_tok" and get[3] == {"include": "cards"}
+
+    deck = client.get("/api/four-cores/decks/d1").get_json()
+    assert [c["name"] for c in deck["avatar"]] == ["Sorcerer"]
+    assert [(c["name"], c["quantity"]) for c in deck["spellbook"]] == [("Death Dealer", 2)]
+    assert [(c["name"], c["quantity"]) for c in deck["atlas"]] == [("Spire", 3)]
+    assert [(c["name"], c["quantity"]) for c in deck["sideboard"]] == [("Vile Imp", 1)]
+    assert deck["source_url"] == "https://fourcores.gg/deck/d1"
+    assert client.get("/api/four-cores/decks/nope").status_code == 404
+
+
+def test_saved_copy_used_within_a_minute_and_when_four_cores_is_down(client, fc):
+    _link(client)
+    client.get("/api/four-cores/decks")
+    client.get("/api/four-cores/decks")
+    assert sum(1 for c in fc["calls"] if c[0] == "GET") == 1  # second read came from our copy
+
+    from repositories.four_cores_links import FourCoresLinkRepository
+    repo = FourCoresLinkRepository()
+    conn = repo._get_connection()
+    conn.execute("UPDATE four_cores_links SET decks_fetched_at = '2000-01-01T00:00:00+00:00'")
+    conn.commit()
+    conn.close()
+    fc["state"]["decks"] = _Resp(503, {})
+    assert client.get("/api/four-cores/decks").get_json()["decks"][0]["name"] == "Wolves"
+
+
+def test_401_from_four_cores_drops_the_link(client, fc):
+    _link(client)
+    fc["state"]["decks"] = _Resp(401, {})
+    r = client.get("/api/four-cores/decks")
+    assert r.status_code == 404 and r.get_json()["code"] == "not_linked"
+    assert client.get("/api/four-cores/account").get_json()["linked"] is False
+
+
+def test_unlink_revokes_and_deletes(client, fc):
+    _link(client)
+    assert client.delete("/api/four-cores/account").status_code == 200
+    delete = next(c for c in fc["calls"] if c[0] == "DELETE")
+    assert delete[2]["Authorization"] == "Bearer fcp_tok"
+    assert client.get("/api/four-cores/account").get_json()["linked"] is False
+    assert client.delete("/api/four-cores/account").status_code == 404
+
+
+def test_one_player_cannot_see_another_players_decks(client, fc):
+    _link(client)
+    _login(client, "456")
+    assert client.get("/api/four-cores/decks").status_code == 404
+    assert client.get("/api/four-cores/account").get_json()["linked"] is False
+
+
+def test_odd_answers_from_four_cores_do_not_break_pages(client, fc):
+    _link(client)
+    from repositories.four_cores_links import FourCoresLinkRepository
+    conn = FourCoresLinkRepository()._get_connection()
+    conn.execute("UPDATE four_cores_links SET decks_fetched_at = NULL")
+    conn.commit()
+    conn.close()
+    bad = dict(DECK, url="javascript:alert(1)", cards=[{"name": "Spire", "count": "lots", "zone": "atlas"}])
+    fc["state"]["decks"] = _Resp(200, {"decks": [bad]}, {"ETag": '"e2"'})
+    decks = client.get("/api/four-cores/decks").get_json()["decks"]
+    assert decks[0]["url"] is None
+    deck = client.get("/api/four-cores/decks/d1").get_json()
+    assert deck["source_url"] == "" and deck["atlas"][0]["quantity"] == 1
+
+
+def test_token_answer_that_is_not_json_goes_back_with_error(client, fc, monkeypatch):
+    class NotJson(_Resp):
+        def json(self):
+            raise ValueError("no")
+    monkeypatch.setattr(fc["service"].requests, "post", lambda *a, **k: NotJson(200, "x"))
+    back = _link(client)
+    assert back.headers["Location"] == "/player/123?fourcores=error"

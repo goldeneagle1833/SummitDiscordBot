@@ -39,6 +39,8 @@ import BlockListModal from '@/components/player/BlockListModal'
 import QueueSettingsModal from '@/components/player/QueueSettingsModal'
 import DataExportModal from '@/components/player/DataExportModal'
 import SorceryAccountModal from '@/components/player/SorceryAccountModal'
+import FourCoresAccountModal from '@/components/player/FourCoresAccountModal'
+import { getFourCoresAccount } from '@/api/fourCores'
 import PaperEvents, { usePaperEvents } from '@/components/player/PaperEvents'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 import CardStats from '@/components/player/CardStats'
@@ -85,6 +87,10 @@ export default function Player() {
   const [showBadgesModal, setShowBadgesModal] = useState(false)
   // Link Sorcery TCG account: null when closed, else { event: folder or null }
   const [sorceryLink, setSorceryLink] = useState(null)
+  // Four Cores account link: null when closed, else { result: ?fourcores= value or null }
+  const [fourCoresModal, setFourCoresModal] = useState(null)
+  // Only offered once linking is switched on (keys set on the server)
+  const [fourCoresOn, setFourCoresOn] = useState(false)
   const [paperEventsKey, setPaperEventsKey] = useState(0)
   const [showPictureModal, setShowPictureModal] = useState(false)
   // The hero card badges the player just picked; undefined = use the player data
@@ -135,6 +141,23 @@ export default function Player() {
     next.delete('event')
     setSearchParams(next, { replace: true })
   }, [openPanel, data]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Back from Four Cores' approve screen: ?fourcores=linked|denied|error|off
+  const fourCoresResult = searchParams.get('fourcores')
+  useEffect(() => {
+    if (!fourCoresResult || !data) return
+    if (data.is_owner) setFourCoresModal({ result: fourCoresResult })
+    const next = new URLSearchParams(searchParams)
+    next.delete('fourcores')
+    setSearchParams(next, { replace: true })
+  }, [fourCoresResult, data]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!isSelf) return undefined
+    let active = true
+    getFourCoresAccount()
+      .then((a) => active && setFourCoresOn(Boolean(a?.enabled || a?.linked)))
+      .catch(() => {})
+    return () => { active = false }
+  }, [isSelf])
   const avatarHonours = useAvatarHonours(playerId)
   const paperFinishes = usePaperFinishes(playerId)
   const eventAvatarBadges = useEventAvatarBadges(playerId)
@@ -266,6 +289,8 @@ export default function Player() {
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },
     { label: 'Sorcery TCG account', onClick: () => setSorceryLink({ event: null }) },
+    // The link belongs to whoever is signed in, so only on their own profile
+    isSelf && fourCoresOn && { label: 'Four Cores account', onClick: () => setFourCoresModal({ result: null }) },
     { label: 'Block list', onClick: () => setShowBlockListModal(true) },
     /^\d+$/.test(String(playerId)) && { label: 'Queue settings', onClick: () => setShowQueueSettingsModal(true) },
     { label: data.profile_reset_at ? 'Undo Fresh Start' : 'Fresh Start', onClick: () => setShowResetModal(true) },
@@ -605,6 +630,14 @@ export default function Player() {
           shown={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
           onClose={() => setShowBadgesModal(false)}
           onSaved={setShownBadgesState}
+        />
+      )}
+
+      {fourCoresModal && (
+        <FourCoresAccountModal
+          returnPath={`/player/${encodeURIComponent(playerId)}`}
+          result={fourCoresModal.result}
+          onClose={() => setFourCoresModal(null)}
         />
       )}
 

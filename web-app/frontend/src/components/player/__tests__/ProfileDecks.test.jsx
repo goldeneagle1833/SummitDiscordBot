@@ -21,7 +21,7 @@ describe('ProfileDecks', () => {
     render(<ProfileDecks playerId="123" data={{ is_owner: true, linked: true, decks: [deck('a'), deck('b', { is_private: true })] }} />)
     const boxes = screen.getAllByRole('checkbox')
     expect(boxes[1]).toBeDisabled()
-    expect(screen.getByText('Private on Four Cores')).toBeTruthy()
+    expect(screen.getByText('Private')).toBeTruthy()
     fireEvent.click(boxes[0])
     await waitFor(() => expect(setFourCoresDeckShown).toHaveBeenCalledWith('a', true))
   })
@@ -37,7 +37,8 @@ describe('ProfileDecks', () => {
     render(<ProfileDecks playerId="123" data={{ is_owner: false, linked: true, decks: [deck('a', { record }), deck('b', { record: null })] }} />)
     const rows = screen.getAllByTestId('deck-record')
     expect(rows).toHaveLength(1)
-    expect(rows[0].textContent).toBe('3W / 1L (75%) · 4 games')
+    expect(rows[0].textContent).toBe('75%3W · 1L')
+    expect(screen.getByText('No games yet')).toBeTruthy()
   })
 
   it('owner who has not linked gets a Link button back to the Decks tab', () => {
@@ -49,5 +50,16 @@ describe('ProfileDecks', () => {
     expect(hasProfileDecksTab({ is_owner: true, enabled: true, decks: [] })).toBe(true)
     expect(hasProfileDecksTab({ is_owner: false, linked: true, decks: [] })).toBe(false)
     expect(hasProfileDecksTab({ is_owner: false, linked: true, decks: [deck('a')] })).toBe(true)
+  })
+})
+
+describe('ProfileDecks deck window', () => {
+  it('tapping a tile opens the list with View on Four Cores and the phone/desktop deck builder link', () => {
+    render(<ProfileDecks playerId="123" data={{ is_owner: false, linked: true, decks: [deck('a', { shown: true, url: 'https://fourcores.gg/deck/a' })] }} />)
+    fireEvent.click(screen.getByLabelText('Show the cards in Deck a'))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByText(/View on Four Cores/)).toBeTruthy()
+    // desktop in tests: PSO is the main link with Four Cores beside it, same as Top 8
+    expect(screen.getByText(/or Four Cores/)).toBeTruthy()
   })
 })

@@ -541,7 +541,7 @@ export default function Player() {
           {hasProfileDecksTab(profileDecks) && <ProfileDecks playerId={playerId} data={profileDecks} />}
           {showRecentDecks && (
             <div className="ph-no-capture">{/* ranked deck links: never in session replays */}
-              <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open />
+              <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open tiles />
             </div>
           )}
         </div>

@@ -40,6 +40,7 @@ import QueueSettingsModal from '@/components/player/QueueSettingsModal'
 import DataExportModal from '@/components/player/DataExportModal'
 import SorceryAccountModal from '@/components/player/SorceryAccountModal'
 import FourCoresAccountModal from '@/components/player/FourCoresAccountModal'
+import ProfileDecks, { useProfileDecks, hasProfileDecksTab } from '@/components/player/ProfileDecks'
 import { getFourCoresAccount } from '@/api/fourCores'
 import PaperEvents, { usePaperEvents } from '@/components/player/PaperEvents'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
@@ -91,6 +92,8 @@ export default function Player() {
   const [fourCoresModal, setFourCoresModal] = useState(null)
   // Only offered once linking is switched on (keys set on the server)
   const [fourCoresOn, setFourCoresOn] = useState(false)
+  // Bumped after a Four Cores link / unlink so the Decks tab reloads
+  const [profileDecksKey, setProfileDecksKey] = useState(0)
   const [paperEventsKey, setPaperEventsKey] = useState(0)
   const [showPictureModal, setShowPictureModal] = useState(false)
   // The hero card badges the player just picked; undefined = use the player data
@@ -146,6 +149,7 @@ export default function Player() {
   useEffect(() => {
     if (!fourCoresResult || !data) return
     if (data.is_owner) setFourCoresModal({ result: fourCoresResult })
+    setProfileDecksKey((k) => k + 1)
     const next = new URLSearchParams(searchParams)
     next.delete('fourcores')
     setSearchParams(next, { replace: true })
@@ -163,6 +167,7 @@ export default function Player() {
   const eventAvatarBadges = useEventAvatarBadges(playerId)
   const paperEvents = usePaperEvents(playerId, paperEventsKey)
   const precon = usePreconPlayer(playerId)
+  const profileDecks = useProfileDecks(playerId, profileDecksKey)
   const bracketMarks = useBracketMarks(playerId)
   const hasPostseason =
     Boolean(bracketMarks?.entries?.length) || avatarHonours.length > 0 || paperFinishes.length > 0
@@ -277,6 +282,7 @@ export default function Player() {
     data.limited?.has_data && { id: 'limited', label: 'Limited' },
     precon?.seasons?.length > 0 && { id: 'precon', label: 'LM / FM' },
     { id: 'matches', label: 'Matches' },
+    hasProfileDecksTab(profileDecks) && { id: 'decks', label: 'Decks' },
     hasPostseason && { id: 'postseason', label: 'Postseason' },
   ].filter(Boolean)
   const activeTab = tabs.some((t) => t.id === tab) ? tab : 'matches'
@@ -527,6 +533,10 @@ export default function Player() {
 
       {activeTab === 'precon' && <PreconStandings data={precon} />}
 
+      {activeTab === 'decks' && (
+        <ProfileDecks playerId={playerId} data={profileDecks} />
+      )}
+
       {activeTab === 'matches' && (
         <div className="space-y-6">
           <MatchFilters filters={matchFilters} data={withPreconFilters(data.match_filters, precon, matchFilters)} onChange={changeMatchFilters} />
@@ -638,6 +648,7 @@ export default function Player() {
           returnPath={`/player/${encodeURIComponent(playerId)}`}
           result={fourCoresModal.result}
           onClose={() => setFourCoresModal(null)}
+          onChanged={() => setProfileDecksKey((k) => k + 1)}
         />
       )}
 

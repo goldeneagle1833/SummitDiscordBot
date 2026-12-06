@@ -5,6 +5,10 @@ the Four Cores account (id + username), the per-player token Four Cores
 issued when the player pressed Allow, and the last copy of their deck list
 (with its ETag) so pages read our copy instead of calling Four Cores.
 
+four_cores_shown_decks lists the decks a player chose to show on their
+profile's Decks tab. Visitors see only those (and only while the deck is
+public on Four Cores); everything else stays visible to the owner alone.
+
 The token only reads and edits that player's Four Cores decks, and the
 player can revoke it from Four Cores (Profile Settings > Linked Apps) or by
 unlinking on Summit, which deletes the row.
@@ -47,6 +51,49 @@ class FourCoresLinkRepository:
                     decks_fetched_at TEXT
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS four_cores_shown_decks (
+                    user_id TEXT NOT NULL,
+                    deck_id TEXT NOT NULL,
+                    shown_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, deck_id)
+                )
+            """)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def find_for_profile(self, profile_id: str) -> dict | None:
+        """The link for a profile id (Google accounts are stored as google_<id>)."""
+        conn = self._get_connection()
+        try:
+            row = conn.execute(
+                "SELECT * FROM four_cores_links WHERE user_id IN (?, ?)"
+                " ORDER BY CASE WHEN user_id LIKE 'google_%' THEN 1 ELSE 0 END LIMIT 1",
+                (str(profile_id), f"google_{profile_id}"),
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
+    def shown_ids(self, user_id: str) -> set[str]:
+        conn = self._get_connection()
+        try:
+            rows = conn.execute("SELECT deck_id FROM four_cores_shown_decks WHERE user_id = ?",
+                                (str(user_id),)).fetchall()
+        finally:
+            conn.close()
+        return {r[0] for r in rows}
+
+    def set_shown(self, user_id: str, deck_id: str, shown: bool) -> None:
+        conn = self._get_connection()
+        try:
+            if shown:
+                conn.execute("INSERT OR IGNORE INTO four_cores_shown_decks (user_id, deck_id, shown_at)"
+                             " VALUES (?, ?, ?)", (str(user_id), str(deck_id), _now()))
+            else:
+                conn.execute("DELETE FROM four_cores_shown_decks WHERE user_id = ? AND deck_id = ?",
+                             (str(user_id), str(deck_id)))
             conn.commit()
         finally:
             conn.close()
@@ -94,6 +141,7 @@ class FourCoresLinkRepository:
         conn = self._get_connection()
         try:
             cur = conn.execute("DELETE FROM four_cores_links WHERE user_id = ?", (str(user_id),))
+            conn.execute("DELETE FROM four_cores_shown_decks WHERE user_id = ?", (str(user_id),))
             conn.commit()
             return cur.rowcount > 0
         finally:

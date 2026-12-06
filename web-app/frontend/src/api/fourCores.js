@@ -1,4 +1,4 @@
-import { get, del } from './client'
+import { get, put, del } from './client'
 
 /** { enabled, linked, username?, linked_at? } for the signed-in player. */
 export const getFourCoresAccount = () => get('/api/four-cores/account')
@@ -14,3 +14,11 @@ export const loadFourCoresDeck = (id) => get(`/api/four-cores/decks/${encodeURIC
 /** Starts the link: a full page visit to Four Cores' approve screen and back. */
 export const fourCoresLinkHref = (returnPath) =>
   `/auth/fourcores/start?${new URLSearchParams({ next: returnPath || '/' })}`
+
+/** A profile's Decks tab: the owner gets every deck, visitors only the ones shown on the profile. */
+export const getProfileFourCoresDecks = (playerId) =>
+  get(`/api/four-cores/profile/${encodeURIComponent(playerId)}`)
+
+/** Owner: show or hide one deck on their profile. */
+export const setFourCoresDeckShown = (deckId, shown) =>
+  put(`/api/four-cores/decks/${encodeURIComponent(deckId)}/shown`, { shown })

@@ -237,3 +237,83 @@ def deck_raw(user_id: str, deck_id: str) -> dict | None:
             continue  # maybeboard and unnamed rows stay on Four Cores
         raw[section].append({"name": name, "quantity": _count(card.get("count"))})
     return raw
+
+
+# ---------------------------------------------------------------------------
+# Profile Decks tab
+# ---------------------------------------------------------------------------
+
+_SECTION_ORDER = ("avatar", "spellbook", "atlas", "sideboard")
+
+
+def _profile_deck(d: dict, shown: bool) -> dict:
+    raw = {"avatar": [], "spellbook": [], "atlas": [], "sideboard": []}
+    for card in d.get("cards") or []:
+        section = _ZONES.get((card or {}).get("zone") or "")
+        name = (card or {}).get("name")
+        if section and name:
+            raw[section].append({"name": name, "qty": _count(card.get("count"))})
+    avatar = raw["avatar"][0]["name"] if raw["avatar"] else (
+        (d.get("avatar") or {}).get("name") if isinstance(d.get("avatar"), dict) else None)
+    elements = [e for e in (d.get("elements") or []) if isinstance(e, str)]
+    return {
+        "id": str(d.get("id") or ""),
+        "name": d.get("name") or "Untitled deck",
+        "avatar": avatar,
+        "format": d.get("format"),
+        "is_private": bool(d.get("isPrivate")),
+        "elements": elements,
+        "last_modified": d.get("lastModified"),
+        "url": _fc_url(d.get("url")),
+        "shown": shown,
+        "spellbook": raw["spellbook"],
+        "atlas": raw["atlas"],
+        "collection": raw["sideboard"],
+    }
+
+
+def profile_decks(profile_id: str, viewer_id: str | None) -> dict:
+    """Decks for a profile's Decks tab.
+
+    The owner gets every deck (refreshed from Four Cores at most once a
+    minute) with its Show on profile switch. Anyone else gets only the decks
+    the owner chose to show that are still public on Four Cores, read from
+    our saved copy only, so a visitor never makes Summit call Four Cores.
+    """
+    from services.paper_finishes import bare_id
+
+    repo = _repo()
+    row = repo.find_for_profile(bare_id(profile_id))
+    is_owner = bool(viewer_id) and bare_id(viewer_id) == bare_id(profile_id)
+    if not row:
+        return {"is_owner": is_owner, "linked": False, "enabled": enabled(), "decks": []}
+    owner_id = row["user_id"]
+    shown = repo.shown_ids(owner_id)
+    if is_owner:
+        try:
+            decks = _decks(owner_id)
+        except NotLinked:
+            return {"is_owner": True, "linked": False, "enabled": enabled(), "decks": []}
+        out = [_profile_deck(d, str(d.get("id")) in shown) for d in decks]
+    else:
+        out = [_profile_deck(d, True) for d in _saved(row)
+               if str(d.get("id")) in shown and not d.get("isPrivate")]
+    return {
+        "is_owner": is_owner,
+        "linked": True,
+        "enabled": enabled(),
+        "username": row.get("fc_username"),
+        "decks": [d for d in out if d["id"]],
+    }
+
+
+def set_shown(user_id: str, deck_id: str, shown: bool) -> dict:
+    """Owner turns Show on profile on or off. Private Four Cores decks can't be shown."""
+    deck = next((d for d in _decks(user_id) if str(d.get("id")) == str(deck_id)), None)
+    if not deck:
+        raise FourCoresError("Deck not found", status=404, code="not_found")
+    if shown and deck.get("isPrivate"):
+        raise FourCoresError("This deck is private on Four Cores. Make it public there to show it here.",
+                             status=400, code="private_deck")
+    _repo().set_shown(user_id, str(deck_id), shown)
+    return {"id": str(deck_id), "shown": bool(shown)}

@@ -4,6 +4,8 @@ GET    /api/four-cores/account              link status (enabled, linked, userna
 DELETE /api/four-cores/account              unlink (revokes the token at Four Cores)
 GET    /api/four-cores/decks                the player's Four Cores decks (saved copy)
 GET    /api/four-cores/decks/<id>           one deck in the Deck Visualizer's shape
+PUT    /api/four-cores/decks/<id>/shown     owner: show / hide a deck on their profile
+GET    /api/four-cores/profile/<player_id>  a profile's Decks tab (public: shown decks only)
 
 All need a signed-in player; an API key alone gets 401 because these are
 about the person in the browser. Nobody can read another player's link.
@@ -12,7 +14,7 @@ about the person in the browser. Nobody can read another player's link.
 import logging
 import re
 
-from flask import Blueprint, jsonify, session
+from flask import Blueprint, jsonify, request, session
 
 from services import four_cores
 from utils.auth import require_auth
@@ -88,3 +90,38 @@ def load_deck(deck_id):
     _expire_caches()
     result = _deck_result(raw, raw.get("url") or "")
     return jsonify(result), 200
+
+
+@four_cores_bp.route("/decks/<deck_id>/shown", methods=["PUT"])
+@require_auth
+def set_deck_shown(deck_id):
+    me = _me()
+    if not me:
+        return _login_needed()
+    if not _DECK_ID_RE.match(deck_id):
+        return jsonify({"success": False, "error": "Bad deck id"}), 400
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"success": True, **four_cores.set_shown(me, deck_id, bool(body.get("shown")))}), 200
+    except four_cores.FourCoresError as e:
+        return _fail(e)
+
+
+_PLAYER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+@four_cores_bp.route("/profile/<player_id>", methods=["GET"])
+def profile_decks(player_id):
+    """Public: visitors get only decks the owner chose to show (saved copy, no Four Cores call)."""
+    if not _PLAYER_ID_RE.match(player_id):
+        return jsonify({"success": False, "error": "Bad player id"}), 400
+    try:
+        result = four_cores.profile_decks(player_id, _me())
+    except four_cores.FourCoresError as e:
+        return _fail(e)
+    from routes.api.deck_builder import _enrich_card, _expire_caches
+    _expire_caches()
+    for deck in result["decks"]:
+        for section in ("spellbook", "atlas", "collection"):
+            deck[section] = [_enrich_card(c) for c in deck[section]]
+    return jsonify({"success": True, **result}), 200

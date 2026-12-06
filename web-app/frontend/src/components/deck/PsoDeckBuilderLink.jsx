@@ -78,7 +78,7 @@ export const PHONE_QUERY = '(max-width: 767px), (hover: none) and (pointer: coar
  * passed to Four Cores only on public Top 8 pages.
  */
 export default function PsoDeckBuilderLink({
-  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label, source,
+  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label, source, fourCores = true,
 }) {
   const decklist = useMemo(
     () => psoDecklist({ deckName, avatarName, cards, spellbook, atlas, collection }),
@@ -101,6 +101,8 @@ export default function PsoDeckBuilderLink({
   }, [decklist, plain, hasCards])
 
   if (!hasCards) return null
+  // Decks already on Four Cores link there themselves; only offer PSO
+  const showFourCores = fourCores
 
   const mainClass = className || 'text-sm text-secondary hover:underline'
   const smallClass = 'text-xs text-text-muted hover:text-secondary hover:underline whitespace-nowrap'
@@ -117,7 +119,7 @@ export default function PsoDeckBuilderLink({
       {main ? (label || 'Open in PSO deck builder ↗') : 'or PSO ↗'}
     </a>
   )
-  const fourCores = (main) => (
+  const fourCoresLinkEl = (main) => (
     <a
       key="fourcores"
       href={fourCoresHref}
@@ -133,7 +135,7 @@ export default function PsoDeckBuilderLink({
 
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-      {isPhone ? [fourCores(true), pso(false)] : [pso(true), fourCores(false)]}
+      {!showFourCores ? pso(true) : isPhone ? [fourCoresLinkEl(true), pso(false)] : [pso(true), fourCoresLinkEl(false)]}
     </span>
   )
 }

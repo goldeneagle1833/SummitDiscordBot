@@ -216,3 +216,62 @@ def test_token_answer_that_is_not_json_goes_back_with_error(client, fc, monkeypa
     monkeypatch.setattr(fc["service"].requests, "post", lambda *a, **k: NotJson(200, "x"))
     back = _link(client)
     assert back.headers["Location"] == "/player/123?fourcores=error"
+
+
+PRIVATE = dict(DECK, id="d2", name="Secret ranked list", isPrivate=True)
+
+
+def _two_decks(fc):
+    fc["state"]["decks"] = _Resp(200, [DECK, PRIVATE], {"ETag": '"e3"'})
+
+
+def test_profile_decks_owner_sees_all_visitors_only_shown(client, fc):
+    _two_decks(fc)
+    _link(client)
+    mine = client.get("/api/four-cores/profile/123").get_json()
+    assert mine["is_owner"] is True and [d["name"] for d in mine["decks"]] == ["Wolves", "Secret ranked list"]
+    assert all(d["shown"] is False for d in mine["decks"])
+    assert mine["decks"][0]["spellbook"][0]["name"] == "Death Dealer"
+
+    # Nothing shared yet: a visitor (logged out or another player) sees nothing
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.get("/api/four-cores/profile/123").get_json()["decks"] == []
+
+    _login(client)
+    assert client.put("/api/four-cores/decks/d1/shown", json={"shown": True}).status_code == 200
+    r = client.put("/api/four-cores/decks/d2/shown", json={"shown": True})
+    assert r.status_code == 400 and r.get_json()["code"] == "private_deck"
+
+    gets_before = sum(1 for c in fc["calls"] if c[0] == "GET")
+    _login(client, "456")
+    seen = client.get("/api/four-cores/profile/123").get_json()
+    assert seen["is_owner"] is False and [d["name"] for d in seen["decks"]] == ["Wolves"]
+    assert sum(1 for c in fc["calls"] if c[0] == "GET") == gets_before  # visitors never call Four Cores
+
+
+def test_deck_made_private_on_four_cores_disappears_for_visitors(client, fc):
+    _two_decks(fc)
+    _link(client)
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    from repositories.four_cores_links import FourCoresLinkRepository
+    import json as _json
+    conn = FourCoresLinkRepository()._get_connection()
+    conn.execute("UPDATE four_cores_links SET decks_json = ?", (_json.dumps([dict(DECK, isPrivate=True)]),))
+    conn.commit()
+    conn.close()
+    _login(client, "456")
+    assert client.get("/api/four-cores/profile/123").get_json()["decks"] == []
+
+
+def test_unlink_clears_shown_decks(client, fc):
+    _link(client)
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    client.delete("/api/four-cores/account")
+    from repositories.four_cores_links import FourCoresLinkRepository
+    assert FourCoresLinkRepository().shown_ids("123") == set()
+    assert client.get("/api/four-cores/profile/123").get_json()["linked"] is False
+
+
+def test_profile_decks_rejects_odd_ids(client, fc):
+    assert client.get("/api/four-cores/profile/..%2Fx").status_code in (400, 404)

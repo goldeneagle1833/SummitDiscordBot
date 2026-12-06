@@ -171,8 +171,6 @@ export default function ProfileDecks({ playerId, data, onChanged }) {
           />
         ))}
       </div>
-        />
-      )}
     </div>
   )
 }

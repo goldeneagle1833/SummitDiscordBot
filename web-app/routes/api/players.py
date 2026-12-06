@@ -3126,6 +3126,7 @@ def player_api(player_id):
 
     # Check if user has set a custom display name (reuse profile fetched earlier)
     has_custom_display_name = bool(profile and profile.get("custom_display_name")) if profile else False
+    display_name_prompt_dismissed = bool(profile and profile.get("display_name_prompt_dismissed_at"))
 
     # Fetch limited arena stats
     limited_stats = _get_limited_stats(player_id_normalized, event_filter, is_owner=is_owner, visibility=visibility)
@@ -3310,6 +3311,8 @@ def player_api(player_id):
             # The hero card badges the player picked; None = their best 3
             "shown_badges": shown_badges,
             "has_custom_display_name": has_custom_display_name,
+            # Owner closed the "Set a custom display name" bar: it stays closed
+            "display_name_prompt_dismissed": display_name_prompt_dismissed if is_owner else False,
             "elo_vs_brackets": elo_vs_brackets if _section_visible("elo_brackets") else [],
             "profile_visibility": visibility,
             "pagination": {
@@ -3346,6 +3349,21 @@ def player_api(player_id):
             "profile_reset_at": profile_reset_at if is_owner else None,
         }
     )
+
+
+@players_bp.route("/player/<player_id>/display-name-prompt/dismiss", methods=["POST"])
+@require_auth
+def dismiss_display_name_prompt(player_id):
+    """The owner closed the "Set a custom display name" bar: don't show it again."""
+    logged_in_user_id = session.get("user_id")
+    if logged_in_user_id is None:
+        return jsonify({"error": "Authentication required"}), 401
+    from services.summit_player_numbers import same_player
+
+    if not same_player(str(logged_in_user_id), player_id):
+        return jsonify({"error": "Only the profile owner can do that"}), 403
+    UserProfileRepository().dismiss_display_name_prompt(str(logged_in_user_id))
+    return jsonify({"success": True}), 200
 
 
 @players_bp.route("/player/<player_id>/set-display-name", methods=["POST"])

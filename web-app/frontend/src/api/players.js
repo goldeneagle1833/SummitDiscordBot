@@ -24,6 +24,7 @@ export const getPlayerAvatarStats = (id, avatarName, { event } = {}) => {
   const qs = params.toString()
   return get(`/api/player/${id}/avatar/${encodeURIComponent(avatarName)}${qs ? '?' + qs : ''}`)
 }
+export const dismissDisplayNamePrompt = (id) => post(`/api/player/${encodeURIComponent(id)}/display-name-prompt/dismiss`, {})
 export const setDisplayName = (id, name) => post(`/api/player/${id}/set-display-name`, { display_name: name })
 export const searchPlayers = (query) => get(`/api/players/search?q=${encodeURIComponent(query)}`)
 export const getProfileVisibility = (id) => get(`/api/player/${id}/visibility`)

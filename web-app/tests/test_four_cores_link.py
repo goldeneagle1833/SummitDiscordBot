@@ -216,3 +216,147 @@ def test_token_answer_that_is_not_json_goes_back_with_error(client, fc, monkeypa
     monkeypatch.setattr(fc["service"].requests, "post", lambda *a, **k: NotJson(200, "x"))
     back = _link(client)
     assert back.headers["Location"] == "/player/123?fourcores=error"
+
+
+PRIVATE = dict(DECK, id="d2", name="Secret ranked list", isPrivate=True)
+
+
+def _two_decks(fc):
+    fc["state"]["decks"] = _Resp(200, [DECK, PRIVATE], {"ETag": '"e3"'})
+
+
+def test_profile_decks_owner_sees_all_visitors_only_shown(client, fc):
+    _two_decks(fc)
+    _link(client)
+    mine = client.get("/api/four-cores/profile/123").get_json()
+    assert mine["is_owner"] is True and [d["name"] for d in mine["decks"]] == ["Wolves", "Secret ranked list"]
+    assert all(d["shown"] is False for d in mine["decks"])
+    assert mine["decks"][0]["spellbook"][0]["name"] == "Death Dealer"
+
+    # Nothing shared yet: a visitor (logged out or another player) sees nothing
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.get("/api/four-cores/profile/123").get_json()["decks"] == []
+
+    _login(client)
+    assert client.put("/api/four-cores/decks/d1/shown", json={"shown": True}).status_code == 200
+    r = client.put("/api/four-cores/decks/d2/shown", json={"shown": True})
+    assert r.status_code == 400 and r.get_json()["code"] == "private_deck"
+
+    gets_before = sum(1 for c in fc["calls"] if c[0] == "GET")
+    _login(client, "456")
+    seen = client.get("/api/four-cores/profile/123").get_json()
+    assert seen["is_owner"] is False and [d["name"] for d in seen["decks"]] == ["Wolves"]
+    assert sum(1 for c in fc["calls"] if c[0] == "GET") == gets_before  # visitors never call Four Cores
+
+
+def test_deck_made_private_on_four_cores_disappears_for_visitors(client, fc):
+    _two_decks(fc)
+    _link(client)
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    from repositories.four_cores_links import FourCoresLinkRepository
+    import json as _json
+    conn = FourCoresLinkRepository()._get_connection()
+    conn.execute("UPDATE four_cores_links SET decks_json = ?", (_json.dumps([dict(DECK, isPrivate=True)]),))
+    conn.commit()
+    conn.close()
+    _login(client, "456")
+    assert client.get("/api/four-cores/profile/123").get_json()["decks"] == []
+
+
+def test_unlink_clears_shown_decks(client, fc):
+    _link(client)
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    client.delete("/api/four-cores/account")
+    from repositories.four_cores_links import FourCoresLinkRepository
+    assert FourCoresLinkRepository().shown_ids("123") == set()
+    assert client.get("/api/four-cores/profile/123").get_json()["linked"] is False
+
+
+def test_profile_decks_rejects_odd_ids(client, fc):
+    assert client.get("/api/four-cores/profile/..%2Fx").status_code in (400, 404)
+
+
+def test_profile_deck_cards_show_game_records(client, fc, match_db, monkeypatch):
+    """Games played with the deck's own link (Four Cores reports) or the Curiosa
+    deck it was imported from count toward the record shown on the card."""
+    import sqlite3
+    import webapp_config
+
+    monkeypatch.setattr(webapp_config, "MATCH_RECORDS_DB_PATH", match_db)
+    imported = dict(DECK, curiosaUrl="https://curiosa.io/decks/abc123")
+    fc["state"]["decks"] = _Resp(200, [imported, dict(DECK, id="d3", name="No games", url="https://fourcores.gg/deck/d3")],
+                                 {"ETag": '"e4"'})
+    conn = sqlite3.connect(str(match_db))
+    conn.execute("""CREATE TABLE IF NOT EXISTS external_matches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, winner_id TEXT NOT NULL, loser_id TEXT NOT NULL,
+        winner_display_name TEXT, loser_display_name TEXT, winner_deck_url TEXT, loser_deck_url TEXT,
+        json_deck_data_winner TEXT, json_deck_data_loser TEXT, winner_went_first TEXT, match_time INTEGER,
+        match_comment TEXT, source TEXT NOT NULL, timestamp TEXT NOT NULL)""")
+    games = [
+        # (winner, loser, winner deck, loser deck, time)
+        ("123", "9", "https://sorcerytcg.com/decks/abc123?tab=list", "https://curiosa.io/decks/zzz", "2026-12-01 10:00:00"),
+        ("123", "9", "https://curiosa.io/decks/abc123", None, "2026-12-02 10:00:00"),
+        ("9", "123", "https://curiosa.io/decks/zzz", "https://curiosa.io/decks/abc123", "2026-12-03 10:00:00"),
+        ("9", "123", "https://curiosa.io/decks/abc123", "https://curiosa.io/decks/other", "2026-12-03 11:00:00"),  # opponent's copy
+        ("456", "9", "https://curiosa.io/decks/abc123", None, "2026-12-03 12:00:00"),  # someone else
+    ]
+    for w, l, wu, lu, ts in games:
+        conn.execute("INSERT INTO match_records (winner_id, losser_id, curiosa_url_winner, curiosa_url_loser, timestamp)"
+                     " VALUES (?,?,?,?,?)", (w, l, wu, lu, ts))
+    conn.execute("INSERT INTO external_matches (winner_id, loser_id, winner_deck_url, loser_deck_url, source, timestamp)"
+                 " VALUES ('123','9','https://fourcores.gg/deck/d1',NULL,'Four Cores Ranked','2026-12-04 09:00:00')")
+    conn.commit()
+    conn.close()
+
+    _link(client)
+    mine = {d["name"]: d for d in client.get("/api/four-cores/profile/123").get_json()["decks"]}
+    rec = mine["Wolves"]["record"]
+    # wins: 2 ranked + 1 Four Cores report; loss: 1 (the opponent's copy of the list doesn't count)
+    assert (rec["wins"], rec["losses"], rec["games"]) == (3, 1, 4)
+    assert rec["win_rate"] == 75.0 and rec["last_played"] == "2026-12-04 09:00:00"
+    assert mine["No games"]["record"] is None
+
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    _login(client, "456")
+    seen = client.get("/api/four-cores/profile/123").get_json()["decks"]
+    assert [d["name"] for d in seen] == ["Wolves"] and seen[0]["record"]["games"] == 4
+
+
+def test_profile_deck_page_follows_decks_tab_privacy(client, fc, monkeypatch):
+    import routes.api.deck_recommendations as rec
+
+    monkeypatch.setattr(rec, "_archetype_for", lambda corpus, seed: {"cluster_size": 0, "similar_seeds": [],
+                                                                      "names": sorted(seed.card_names)})
+    monkeypatch.setattr(rec, "_load_and_cluster", lambda: None)
+    _link(client)
+    mine = client.get("/api/four-cores/profile/123/decks/d1/info")
+    assert mine.status_code == 200
+    body = mine.get_json()
+    assert body["seed"]["deck_name"] == "Wolves" and body["seed"]["fourcores_url"] == "https://fourcores.gg/deck/d1"
+    assert {c["name"] for c in body["seed_spellbook"]} == {"Death Dealer", "Spire"}
+    assert [c["name"] for c in body["seed_sideboard"]] == ["Vile Imp"]
+    recs = client.get("/api/four-cores/profile/123/decks/d1/recommendations").get_json()
+    assert recs["names"] == ["death dealer"] and recs["cluster_size"] == 0
+
+    # Not shown yet: visitors get 404, never the list
+    _login(client, "456")
+    assert client.get("/api/four-cores/profile/123/decks/d1/info").status_code == 404
+    _login(client)
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    _login(client, "456")
+    assert client.get("/api/four-cores/profile/123/decks/d1/info").status_code == 200
+    assert client.get("/api/four-cores/profile/123/decks/..%2Fx/info").status_code in (400, 404)
+
+
+def test_link_bar_dismissed_for_good(client, fc):
+    _login(client)
+    assert client.get("/api/four-cores/account").get_json()["prompt_dismissed"] is False
+    assert client.post("/api/four-cores/account/dismiss-prompt").status_code == 200
+    assert client.get("/api/four-cores/account").get_json()["prompt_dismissed"] is True
+    # Only for that player
+    _login(client, "456")
+    assert client.get("/api/four-cores/account").get_json()["prompt_dismissed"] is False
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.post("/api/four-cores/account/dismiss-prompt").status_code == 401

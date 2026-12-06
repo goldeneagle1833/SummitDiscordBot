@@ -75,10 +75,12 @@ export const PHONE_QUERY = '(max-width: 767px), (hover: none) and (pointer: coar
  * "Open this deck elsewhere" links. On a computer the main link is Play
  * Sorcery Online's deck builder with a small Four Cores link beside it; on a
  * phone it is the other way round. `source` (the page's own https link) is
- * passed to Four Cores only on public Top 8 pages.
+ * passed to Four Cores only on public Top 8 pages. `fourCoresUrl` is for a
+ * deck that already lives on Four Cores: the Four Cores link opens it there
+ * instead of importing a copy.
  */
 export default function PsoDeckBuilderLink({
-  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label, source,
+  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label, source, fourCores = true, fourCoresUrl,
 }) {
   const decklist = useMemo(
     () => psoDecklist({ deckName, avatarName, cards, spellbook, atlas, collection }),
@@ -87,7 +89,10 @@ export default function PsoDeckBuilderLink({
   const hasCards = Boolean(decklist.avatar) || decklist.atlas.length > 0 || decklist.spellbook.length > 0
   const plain = useMemo(() => psoPlainLink(decklist), [decklist])
   const [href, setHref] = useState(plain)
-  const fourCoresHref = useMemo(() => fourCoresLink(decklist, { source }), [decklist, source])
+  const fourCoresHref = useMemo(
+    () => (fourCoresUrl && fourCoresUrl.startsWith('https://fourcores.gg/') ? fourCoresUrl : fourCoresLink(decklist, { source })),
+    [decklist, source, fourCoresUrl],
+  )
   const isPhone = useMediaQuery(PHONE_QUERY)
 
   useEffect(() => {
@@ -101,6 +106,8 @@ export default function PsoDeckBuilderLink({
   }, [decklist, plain, hasCards])
 
   if (!hasCards) return null
+  // Decks already on Four Cores link there themselves; only offer PSO
+  const showFourCores = fourCores
 
   const mainClass = className || 'text-sm text-secondary hover:underline'
   const smallClass = 'text-xs text-text-muted hover:text-secondary hover:underline whitespace-nowrap'
@@ -117,13 +124,13 @@ export default function PsoDeckBuilderLink({
       {main ? (label || 'Open in PSO deck builder ↗') : 'or PSO ↗'}
     </a>
   )
-  const fourCores = (main) => (
+  const fourCoresLinkEl = (main) => (
     <a
       key="fourcores"
       href={fourCoresHref}
       target="_blank"
       rel="noopener noreferrer"
-      title="Opens this list in Four Cores, where you can save it to your decks"
+      title={fourCoresUrl ? 'Opens this deck on Four Cores' : 'Opens this list in Four Cores, where you can save it to your decks'}
       className={main ? mainClass : smallClass}
       onClick={() => beacon('four_cores_deck')}
     >
@@ -133,7 +140,7 @@ export default function PsoDeckBuilderLink({
 
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-      {isPhone ? [fourCores(true), pso(false)] : [pso(true), fourCores(false)]}
+      {!showFourCores ? pso(true) : isPhone ? [fourCoresLinkEl(true), pso(false)] : [pso(true), fourCoresLinkEl(false)]}
     </span>
   )
 }

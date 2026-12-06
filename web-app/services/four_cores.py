@@ -115,10 +115,17 @@ def status(user_id: str | None) -> dict:
     out = {"enabled": enabled(), "linked": False}
     if not user_id:
         return out
-    row = _repo().get(user_id)
+    repo = _repo()
+    row = repo.get(user_id)
     if row:
         out.update(linked=True, username=row.get("fc_username"), linked_at=row.get("linked_at"))
+    out["prompt_dismissed"] = repo.prompt_dismissed(user_id)
     return out
+
+
+def dismiss_prompt(user_id: str) -> None:
+    """The player closed the "Link your Four Cores account" bar: never show it again."""
+    _repo().dismiss_prompt(user_id)
 
 
 def unlink(user_id: str) -> bool:
@@ -237,3 +244,189 @@ def deck_raw(user_id: str, deck_id: str) -> dict | None:
             continue  # maybeboard and unnamed rows stay on Four Cores
         raw[section].append({"name": name, "quantity": _count(card.get("count"))})
     return raw
+
+
+# ---------------------------------------------------------------------------
+# Profile Decks tab
+# ---------------------------------------------------------------------------
+
+_SECTION_ORDER = ("avatar", "spellbook", "atlas", "sideboard")
+
+
+def _profile_deck(d: dict, shown: bool) -> dict:
+    raw = {"avatar": [], "spellbook": [], "atlas": [], "sideboard": []}
+    for card in d.get("cards") or []:
+        section = _ZONES.get((card or {}).get("zone") or "")
+        name = (card or {}).get("name")
+        if section and name:
+            raw[section].append({"name": name, "qty": _count(card.get("count"))})
+    avatar = raw["avatar"][0]["name"] if raw["avatar"] else (
+        (d.get("avatar") or {}).get("name") if isinstance(d.get("avatar"), dict) else None)
+    elements = [e for e in (d.get("elements") or []) if isinstance(e, str)]
+    return {
+        "id": str(d.get("id") or ""),
+        "name": d.get("name") or "Untitled deck",
+        "avatar": avatar,
+        "format": d.get("format"),
+        "is_private": bool(d.get("isPrivate")),
+        "elements": elements,
+        "last_modified": d.get("lastModified"),
+        "url": _fc_url(d.get("url")),
+        "shown": shown,
+        "spellbook": raw["spellbook"],
+        "atlas": raw["atlas"],
+        "collection": raw["sideboard"],
+    }
+
+
+def profile_decks(profile_id: str, viewer_id: str | None) -> dict:
+    """Decks for a profile's Decks tab.
+
+    The owner gets every deck (refreshed from Four Cores at most once a
+    minute) with its Show on profile switch. Anyone else gets only the decks
+    the owner chose to show that are still public on Four Cores, read from
+    our saved copy only, so a visitor never makes Summit call Four Cores.
+    """
+    from services.summit_player_numbers import account_ids, same_player
+
+    repo = _repo()
+    player_ids = account_ids(profile_id)
+    row = repo.find_any(player_ids)
+    is_owner = bool(viewer_id) and same_player(viewer_id, profile_id)
+    if not row:
+        return {"is_owner": is_owner, "linked": False, "enabled": enabled(), "decks": []}
+    owner_id = row["user_id"]
+    shown = repo.shown_ids(owner_id)
+    if is_owner:
+        try:
+            decks = _decks(owner_id)
+        except NotLinked:
+            return {"is_owner": True, "linked": False, "enabled": enabled(), "decks": []}
+        source = decks
+        out = [_profile_deck(d, str(d.get("id")) in shown) for d in source]
+    else:
+        source = _saved(row)
+        out = [_profile_deck(d, True) for d in source
+               if str(d.get("id")) in shown and not d.get("isPrivate")]
+    try:
+        records = deck_records(player_ids, [
+            (deck["id"], _deck_keys(d)) for deck, d in zip(out, _source_rows(out, source))
+        ])
+    except Exception:  # records are extra; never break the Decks tab over them
+        logger.exception("four_cores: deck records failed for %s", owner_id)
+        records = {}
+    for deck in out:
+        deck["record"] = records.get(deck["id"])
+    return {
+        "is_owner": is_owner,
+        "linked": True,
+        "enabled": enabled(),
+        "username": row.get("fc_username"),
+        "decks": [d for d in out if d["id"]],
+    }
+
+
+def set_shown(user_id: str, deck_id: str, shown: bool) -> dict:
+    """Owner turns Show on profile on or off. Private Four Cores decks can't be shown."""
+    deck = next((d for d in _decks(user_id) if str(d.get("id")) == str(deck_id)), None)
+    if not deck:
+        raise FourCoresError("Deck not found", status=404, code="not_found")
+    if shown and deck.get("isPrivate"):
+        raise FourCoresError("This deck is private on Four Cores. Make it public there to show it here.",
+                             status=400, code="private_deck")
+    _repo().set_shown(user_id, str(deck_id), shown)
+    return {"id": str(deck_id), "shown": bool(shown)}
+
+
+# ---------------------------------------------------------------------------
+# Game records for profile decks: games are saved with the deck link the
+# player queued with, so a Four Cores deck matches its games through its own
+# fourcores.gg link (games Four Cores reports) or the sorcerytcg.com / Curiosa
+# deck it was imported from.
+# ---------------------------------------------------------------------------
+
+def _source_rows(out: list[dict], decks: list) -> list[dict]:
+    by_id = {str(d.get("id")): d for d in decks if isinstance(d, dict)}
+    return [by_id.get(deck["id"], {}) for deck in out]
+
+
+def deck_key(url) -> str | None:
+    """One key per deck however its link is written (curiosa.io vs sorcerytcg.com, ?tab=, /edit)."""
+    from services.curiosa import get_curiosa_deck_id, get_pso_deck_id
+
+    if not url or not isinstance(url, str):
+        return None
+    url = url.strip()
+    curiosa = get_curiosa_deck_id(url)
+    if curiosa:
+        return f"curiosa:{curiosa}"
+    pso = get_pso_deck_id(url)
+    if pso:
+        return f"pso:{pso}"
+    if url.startswith("https://fourcores.gg/deck/"):
+        return "fourcores:" + url[len("https://fourcores.gg/deck/"):].split("?")[0].split("#")[0].strip("/")
+    return None
+
+
+def _deck_keys(d: dict) -> set[str]:
+    return {k for k in (deck_key(d.get("url")), deck_key(d.get("curiosaUrl"))) if k}
+
+
+def deck_records(player_ids, decks: list[tuple[str, set[str]]]) -> dict[str, dict]:
+    """{deck id: {wins, losses, games, win_rate, last_played}} for decks with games.
+
+    Reads the player's ranked games (current and archived match tables) and
+    external reports (Four Cores / PSO), matching on the deck link each game
+    was played with.
+    """
+    import sqlite3
+
+    wanted = {key: deck_id for deck_id, keys in decks for key in keys}
+    ids = [str(i) for i in player_ids if str(i or "").strip()]
+    if not wanted or not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    tally: dict[str, dict] = {}
+
+    def add(deck_id, won, ts):
+        t = tally.setdefault(deck_id, {"wins": 0, "losses": 0, "last_played": None})
+        t["wins" if won else "losses"] += 1
+        if ts and (not t["last_played"] or str(ts) > t["last_played"]):
+            t["last_played"] = str(ts)
+
+    conn = sqlite3.connect(str(webapp_config.MATCH_RECORDS_DB_PATH))
+    try:
+        for table in ("match_records", "match_records_archive", "season_match_records"):
+            try:
+                rows = conn.execute(
+                    f"SELECT winner_id, COALESCE(curiosa_url_winner, curiosa_url), curiosa_url_loser, timestamp"
+                    f" FROM {table} WHERE winner_id IN ({marks}) OR losser_id IN ({marks})",
+                    ids + ids,
+                ).fetchall()
+            except sqlite3.OperationalError:
+                continue  # table not there (yet) or an older layout
+            for winner_id, winner_url, loser_url, ts in rows:
+                won = str(winner_id) in ids
+                deck_id = wanted.get(deck_key(winner_url if won else loser_url))
+                if deck_id:
+                    add(deck_id, won, ts)
+        try:
+            rows = conn.execute(
+                f"SELECT winner_id, winner_deck_url, loser_deck_url, timestamp FROM external_matches"
+                f" WHERE winner_id IN ({marks}) OR loser_id IN ({marks})",
+                ids + ids,
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        for winner_id, winner_url, loser_url, ts in rows:
+            won = str(winner_id) in ids
+            deck_id = wanted.get(deck_key(winner_url if won else loser_url))
+            if deck_id:
+                add(deck_id, won, ts)
+    finally:
+        conn.close()
+
+    for t in tally.values():
+        t["games"] = t["wins"] + t["losses"]
+        t["win_rate"] = round(t["wins"] / t["games"] * 100, 1) if t["games"] else 0
+    return tally

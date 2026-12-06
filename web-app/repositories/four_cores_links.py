@@ -5,6 +5,13 @@ the Four Cores account (id + username), the per-player token Four Cores
 issued when the player pressed Allow, and the last copy of their deck list
 (with its ETag) so pages read our copy instead of calling Four Cores.
 
+four_cores_shown_decks lists the decks a player chose to show on their
+profile's Decks tab.
+
+four_cores_prompt_dismissed remembers players who closed the "Link your
+Four Cores account" bar on their profile, so it never comes back. Visitors see only those (and only while the deck is
+public on Four Cores); everything else stays visible to the owner alone.
+
 The token only reads and edits that player's Four Cores decks, and the
 player can revoke it from Four Cores (Profile Settings > Linked Apps) or by
 unlinking on Summit, which deletes the row.
@@ -47,6 +54,58 @@ class FourCoresLinkRepository:
                     decks_fetched_at TEXT
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS four_cores_shown_decks (
+                    user_id TEXT NOT NULL,
+                    deck_id TEXT NOT NULL,
+                    shown_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, deck_id)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS four_cores_prompt_dismissed (
+                    user_id TEXT PRIMARY KEY,
+                    dismissed_at TEXT NOT NULL
+                )
+            """)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def find_any(self, user_ids) -> dict | None:
+        """The link saved under any of one player's ids (Discord, google_<id>, number)."""
+        ids = [str(i) for i in user_ids if str(i or "").strip()]
+        if not ids:
+            return None
+        conn = self._get_connection()
+        try:
+            row = conn.execute(
+                f"SELECT * FROM four_cores_links WHERE user_id IN ({','.join('?' * len(ids))})"
+                " ORDER BY linked_at DESC LIMIT 1",
+                ids,
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
+    def shown_ids(self, user_id: str) -> set[str]:
+        conn = self._get_connection()
+        try:
+            rows = conn.execute("SELECT deck_id FROM four_cores_shown_decks WHERE user_id = ?",
+                                (str(user_id),)).fetchall()
+        finally:
+            conn.close()
+        return {r[0] for r in rows}
+
+    def set_shown(self, user_id: str, deck_id: str, shown: bool) -> None:
+        conn = self._get_connection()
+        try:
+            if shown:
+                conn.execute("INSERT OR IGNORE INTO four_cores_shown_decks (user_id, deck_id, shown_at)"
+                             " VALUES (?, ?, ?)", (str(user_id), str(deck_id), _now()))
+            else:
+                conn.execute("DELETE FROM four_cores_shown_decks WHERE user_id = ? AND deck_id = ?",
+                             (str(user_id), str(deck_id)))
             conn.commit()
         finally:
             conn.close()
@@ -94,7 +153,26 @@ class FourCoresLinkRepository:
         conn = self._get_connection()
         try:
             cur = conn.execute("DELETE FROM four_cores_links WHERE user_id = ?", (str(user_id),))
+            conn.execute("DELETE FROM four_cores_shown_decks WHERE user_id = ?", (str(user_id),))
             conn.commit()
             return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def prompt_dismissed(self, user_id: str) -> bool:
+        conn = self._get_connection()
+        try:
+            row = conn.execute("SELECT 1 FROM four_cores_prompt_dismissed WHERE user_id = ?",
+                               (str(user_id),)).fetchone()
+        finally:
+            conn.close()
+        return row is not None
+
+    def dismiss_prompt(self, user_id: str) -> None:
+        conn = self._get_connection()
+        try:
+            conn.execute("INSERT OR IGNORE INTO four_cores_prompt_dismissed (user_id, dismissed_at) VALUES (?, ?)",
+                         (str(user_id), _now()))
+            conn.commit()
         finally:
             conn.close()

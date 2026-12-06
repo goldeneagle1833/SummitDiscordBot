@@ -353,6 +353,7 @@ export default function Player() {
           playerId={playerId}
           defaultName={data.name}
           hasCustomName={data.has_custom_display_name}
+          promptDismissed={data.display_name_prompt_dismissed}
           onNameChange={handleNameChange}
         />
       )}

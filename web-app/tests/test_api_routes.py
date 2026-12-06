@@ -500,3 +500,14 @@ class TestSetDisplayName:
     def test_rename_requires_login(self, client):
         resp = client.post("/api/player/phil_1/set-display-name", json={"display_name": "Phil"})
         assert resp.status_code == 401
+
+    def test_closing_the_name_bar_is_remembered(self, client):
+        from repositories.user_profiles import UserProfileRepository
+        self._login(client)
+        assert not UserProfileRepository().get_by_user_id("phil_1").get("display_name_prompt_dismissed_at")
+        assert client.post("/api/player/phil_1/display-name-prompt/dismiss").status_code == 200
+        assert UserProfileRepository().get_by_user_id("phil_1")["display_name_prompt_dismissed_at"]
+        assert client.post("/api/player/someone_else/display-name-prompt/dismiss").status_code == 403
+        with client.session_transaction() as sess:
+            sess.clear()
+        assert client.post("/api/player/phil_1/display-name-prompt/dismiss").status_code == 401

@@ -32,6 +32,14 @@ describe('ProfileDecks', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
 
+  it('shows the game record on decks that have games, nothing on the rest', () => {
+    const record = { wins: 3, losses: 1, games: 4, win_rate: 75 }
+    render(<ProfileDecks playerId="123" data={{ is_owner: false, linked: true, decks: [deck('a', { record }), deck('b', { record: null })] }} />)
+    const rows = screen.getAllByTestId('deck-record')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toBe('3W / 1L (75%) · 4 games')
+  })
+
   it('owner who has not linked gets a Link button back to the Decks tab', () => {
     render(<ProfileDecks playerId="123" data={{ is_owner: true, linked: false, enabled: true, decks: [] }} />)
     expect(screen.getByText('Link Four Cores').closest('a').getAttribute('href')).toContain('tab%3Ddecks')

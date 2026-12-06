@@ -275,3 +275,49 @@ def test_unlink_clears_shown_decks(client, fc):
 
 def test_profile_decks_rejects_odd_ids(client, fc):
     assert client.get("/api/four-cores/profile/..%2Fx").status_code in (400, 404)
+
+
+def test_profile_deck_cards_show_game_records(client, fc, match_db, monkeypatch):
+    """Games played with the deck's own link (Four Cores reports) or the Curiosa
+    deck it was imported from count toward the record shown on the card."""
+    import sqlite3
+    import webapp_config
+
+    monkeypatch.setattr(webapp_config, "MATCH_RECORDS_DB_PATH", match_db)
+    imported = dict(DECK, curiosaUrl="https://curiosa.io/decks/abc123")
+    fc["state"]["decks"] = _Resp(200, [imported, dict(DECK, id="d3", name="No games", url="https://fourcores.gg/deck/d3")],
+                                 {"ETag": '"e4"'})
+    conn = sqlite3.connect(str(match_db))
+    conn.execute("""CREATE TABLE IF NOT EXISTS external_matches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, winner_id TEXT NOT NULL, loser_id TEXT NOT NULL,
+        winner_display_name TEXT, loser_display_name TEXT, winner_deck_url TEXT, loser_deck_url TEXT,
+        json_deck_data_winner TEXT, json_deck_data_loser TEXT, winner_went_first TEXT, match_time INTEGER,
+        match_comment TEXT, source TEXT NOT NULL, timestamp TEXT NOT NULL)""")
+    games = [
+        # (winner, loser, winner deck, loser deck, time)
+        ("123", "9", "https://sorcerytcg.com/decks/abc123?tab=list", "https://curiosa.io/decks/zzz", "2026-12-01 10:00:00"),
+        ("123", "9", "https://curiosa.io/decks/abc123", None, "2026-12-02 10:00:00"),
+        ("9", "123", "https://curiosa.io/decks/zzz", "https://curiosa.io/decks/abc123", "2026-12-03 10:00:00"),
+        ("9", "123", "https://curiosa.io/decks/abc123", "https://curiosa.io/decks/other", "2026-12-03 11:00:00"),  # opponent's copy
+        ("456", "9", "https://curiosa.io/decks/abc123", None, "2026-12-03 12:00:00"),  # someone else
+    ]
+    for w, l, wu, lu, ts in games:
+        conn.execute("INSERT INTO match_records (winner_id, losser_id, curiosa_url_winner, curiosa_url_loser, timestamp)"
+                     " VALUES (?,?,?,?,?)", (w, l, wu, lu, ts))
+    conn.execute("INSERT INTO external_matches (winner_id, loser_id, winner_deck_url, loser_deck_url, source, timestamp)"
+                 " VALUES ('123','9','https://fourcores.gg/deck/d1',NULL,'Four Cores Ranked','2026-12-04 09:00:00')")
+    conn.commit()
+    conn.close()
+
+    _link(client)
+    mine = {d["name"]: d for d in client.get("/api/four-cores/profile/123").get_json()["decks"]}
+    rec = mine["Wolves"]["record"]
+    # wins: 2 ranked + 1 Four Cores report; loss: 1 (the opponent's copy of the list doesn't count)
+    assert (rec["wins"], rec["losses"], rec["games"]) == (3, 1, 4)
+    assert rec["win_rate"] == 75.0 and rec["last_played"] == "2026-12-04 09:00:00"
+    assert mine["No games"]["record"] is None
+
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    _login(client, "456")
+    seen = client.get("/api/four-cores/profile/123").get_json()["decks"]
+    assert [d["name"] for d in seen] == ["Wolves"] and seen[0]["record"]["games"] == 4

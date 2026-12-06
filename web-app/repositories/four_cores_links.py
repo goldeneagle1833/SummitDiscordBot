@@ -63,14 +63,17 @@ class FourCoresLinkRepository:
         finally:
             conn.close()
 
-    def find_for_profile(self, profile_id: str) -> dict | None:
-        """The link for a profile id (Google accounts are stored as google_<id>)."""
+    def find_any(self, user_ids) -> dict | None:
+        """The link saved under any of one player's ids (Discord, google_<id>, number)."""
+        ids = [str(i) for i in user_ids if str(i or "").strip()]
+        if not ids:
+            return None
         conn = self._get_connection()
         try:
             row = conn.execute(
-                "SELECT * FROM four_cores_links WHERE user_id IN (?, ?)"
-                " ORDER BY CASE WHEN user_id LIKE 'google_%' THEN 1 ELSE 0 END LIMIT 1",
-                (str(profile_id), f"google_{profile_id}"),
+                f"SELECT * FROM four_cores_links WHERE user_id IN ({','.join('?' * len(ids))})"
+                " ORDER BY linked_at DESC LIMIT 1",
+                ids,
             ).fetchone()
         finally:
             conn.close()

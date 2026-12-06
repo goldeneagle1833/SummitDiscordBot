@@ -111,6 +111,14 @@ export default function ProfileDecks({ playerId, data, onChanged }) {
                     {d.format === 'limited' && <span>· Limited</span>}
                     <span>· {count(d.spellbook)} spells, {count(d.atlas)} sites</span>
                   </span>
+                  {d.record?.games > 0 && (
+                    <span className="block mt-1 text-xs text-text-muted" data-testid="deck-record">
+                      <span className="text-accent-green">{d.record.wins}W</span>
+                      {' / '}
+                      <span className="text-accent-red">{d.record.losses}L</span>
+                      {' '}({d.record.win_rate}%) · {d.record.games} {d.record.games === 1 ? 'game' : 'games'}
+                    </span>
+                  )}
                 </button>
                 {owner && (
                   <label

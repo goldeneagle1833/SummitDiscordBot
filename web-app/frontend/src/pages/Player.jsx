@@ -39,6 +39,10 @@ import BlockListModal from '@/components/player/BlockListModal'
 import QueueSettingsModal from '@/components/player/QueueSettingsModal'
 import DataExportModal from '@/components/player/DataExportModal'
 import SorceryAccountModal from '@/components/player/SorceryAccountModal'
+import FourCoresAccountModal from '@/components/player/FourCoresAccountModal'
+import FourCoresLinkBanner from '@/components/player/FourCoresLinkBanner'
+import ProfileDecks, { useProfileDecks, hasProfileDecksTab } from '@/components/player/ProfileDecks'
+import { getFourCoresAccount } from '@/api/fourCores'
 import PaperEvents, { usePaperEvents } from '@/components/player/PaperEvents'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 import CardStats from '@/components/player/CardStats'
@@ -85,6 +89,13 @@ export default function Player() {
   const [showBadgesModal, setShowBadgesModal] = useState(false)
   // Link Sorcery TCG account: null when closed, else { event: folder or null }
   const [sorceryLink, setSorceryLink] = useState(null)
+  // Four Cores account link: null when closed, else { result: ?fourcores= value or null }
+  const [fourCoresModal, setFourCoresModal] = useState(null)
+  // Only offered once linking is switched on (keys set on the server)
+  const [fourCoresOn, setFourCoresOn] = useState(false)
+  const [fourCoresAccount, setFourCoresAccount] = useState(null)
+  // Bumped after a Four Cores link / unlink so the Decks tab reloads
+  const [profileDecksKey, setProfileDecksKey] = useState(0)
   const [paperEventsKey, setPaperEventsKey] = useState(0)
   const [showPictureModal, setShowPictureModal] = useState(false)
   // The hero card badges the player just picked; undefined = use the player data
@@ -135,11 +146,34 @@ export default function Player() {
     next.delete('event')
     setSearchParams(next, { replace: true })
   }, [openPanel, data]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Back from Four Cores' approve screen: ?fourcores=linked|denied|error|off
+  const fourCoresResult = searchParams.get('fourcores')
+  useEffect(() => {
+    if (!fourCoresResult || !data) return
+    if (data.is_owner) setFourCoresModal({ result: fourCoresResult })
+    setProfileDecksKey((k) => k + 1)
+    const next = new URLSearchParams(searchParams)
+    next.delete('fourcores')
+    setSearchParams(next, { replace: true })
+  }, [fourCoresResult, data]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!isSelf) return undefined
+    let active = true
+    getFourCoresAccount()
+      .then((a) => {
+        if (!active) return
+        setFourCoresOn(Boolean(a?.enabled || a?.linked))
+        setFourCoresAccount(a || null)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [isSelf])
   const avatarHonours = useAvatarHonours(playerId)
   const paperFinishes = usePaperFinishes(playerId)
   const eventAvatarBadges = useEventAvatarBadges(playerId)
   const paperEvents = usePaperEvents(playerId, paperEventsKey)
   const precon = usePreconPlayer(playerId)
+  const profileDecks = useProfileDecks(playerId, profileDecksKey)
   const bracketMarks = useBracketMarks(playerId)
   const hasPostseason =
     Boolean(bracketMarks?.entries?.length) || avatarHonours.length > 0 || paperFinishes.length > 0
@@ -244,6 +278,9 @@ export default function Player() {
   const vis = data.profile_visibility || {}
   const sectionVisible = (key) => data.is_owner || vis[key]
 
+  // Recent ranked decks follow the same privacy settings wherever they show
+  const showRecentDecks = sectionVisible('recent_decks') && data.recent_decks?.length > 0
+
   // A tab shows only when the viewer can see something on it
   const tabs = [
     { id: 'overview', label: 'Overview' },
@@ -254,6 +291,7 @@ export default function Player() {
     data.limited?.has_data && { id: 'limited', label: 'Limited' },
     precon?.seasons?.length > 0 && { id: 'precon', label: 'LM / FM' },
     { id: 'matches', label: 'Matches' },
+    (hasProfileDecksTab(profileDecks) || showRecentDecks) && { id: 'decks', label: 'Decks' },
     hasPostseason && { id: 'postseason', label: 'Postseason' },
   ].filter(Boolean)
   const activeTab = tabs.some((t) => t.id === tab) ? tab : 'matches'
@@ -266,6 +304,8 @@ export default function Player() {
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },
     { label: 'Sorcery TCG account', onClick: () => setSorceryLink({ event: null }) },
+    // The link belongs to whoever is signed in, so only on their own profile
+    isSelf && fourCoresOn && { label: 'Four Cores account', onClick: () => setFourCoresModal({ result: null }) },
     { label: 'Block list', onClick: () => setShowBlockListModal(true) },
     /^\d+$/.test(String(playerId)) && { label: 'Queue settings', onClick: () => setShowQueueSettingsModal(true) },
     { label: data.profile_reset_at ? 'Undo Fresh Start' : 'Fresh Start', onClick: () => setShowResetModal(true) },
@@ -305,12 +345,15 @@ export default function Player() {
         </div>
       )}
 
+      {isSelf && <FourCoresLinkBanner playerId={playerId} account={fourCoresAccount} />}
+
       {/* Display name: a banner until the owner picks one, then a change link */}
       {data.is_owner && (
         <DisplayNameBanner
           playerId={playerId}
           defaultName={data.name}
           hasCustomName={data.has_custom_display_name}
+          promptDismissed={data.display_name_prompt_dismissed}
           onNameChange={handleNameChange}
         />
       )}
@@ -502,6 +545,17 @@ export default function Player() {
 
       {activeTab === 'precon' && <PreconStandings data={precon} />}
 
+      {activeTab === 'decks' && (
+        <div className="space-y-6">
+          {hasProfileDecksTab(profileDecks) && <ProfileDecks playerId={playerId} data={profileDecks} />}
+          {showRecentDecks && (
+            <div className="ph-no-capture">{/* ranked deck links: never in session replays */}
+              <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open tiles />
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === 'matches' && (
         <div className="space-y-6">
           <MatchFilters filters={matchFilters} data={withPreconFilters(data.match_filters, precon, matchFilters)} onChange={changeMatchFilters} />
@@ -605,6 +659,15 @@ export default function Player() {
           shown={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
           onClose={() => setShowBadgesModal(false)}
           onSaved={setShownBadgesState}
+        />
+      )}
+
+      {fourCoresModal && (
+        <FourCoresAccountModal
+          returnPath={`/player/${encodeURIComponent(playerId)}`}
+          result={fourCoresModal.result}
+          onClose={() => setFourCoresModal(null)}
+          onChanged={() => setProfileDecksKey((k) => k + 1)}
         />
       )}
 

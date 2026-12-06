@@ -1,18 +1,17 @@
 import { useState } from 'react'
-import { setDisplayName } from '@/api/players'
+import { setDisplayName, dismissDisplayNamePrompt } from '@/api/players'
 
 /**
  * Lets the profile owner choose the name the site shows for them.
  *
- * Before a name is chosen this is a dismissable banner. Once one is set it
+ * Before a name is chosen this is a banner; closing it is saved on the
+ * account, so it never comes back (on any device). Once one is set it
  * shrinks to a "Change name" link that is always available: the bot keeps
  * rewriting the standings name from Discord, so the chosen name is the only
  * one the player controls and they may change it whenever they like.
  */
-export default function DisplayNameBanner({ playerId, defaultName, hasCustomName, onNameChange }) {
-  const [dismissed, setDismissed] = useState(
-    () => sessionStorage.getItem('display_name_banner_dismissed') === '1'
-  )
+export default function DisplayNameBanner({ playerId, defaultName, hasCustomName, promptDismissed = false, onNameChange }) {
+  const [dismissed, setDismissed] = useState(Boolean(promptDismissed))
   const [showModal, setShowModal] = useState(false)
   const [nameInput, setNameInput] = useState(defaultName || '')
   const [saving, setSaving] = useState(false)
@@ -21,8 +20,8 @@ export default function DisplayNameBanner({ playerId, defaultName, hasCustomName
   if (!hasCustomName && dismissed) return null
 
   const dismiss = () => {
-    sessionStorage.setItem('display_name_banner_dismissed', '1')
     setDismissed(true)
+    dismissDisplayNamePrompt(playerId).catch(() => {})
   }
 
   const openModal = () => {
@@ -73,7 +72,7 @@ export default function DisplayNameBanner({ playerId, defaultName, hasCustomName
           >
             Set Name
           </button>
-          <button onClick={dismiss} className="text-text-muted hover:text-text-primary text-lg leading-none">&times;</button>
+          <button onClick={dismiss} aria-label="Dismiss" className="text-text-muted hover:text-text-primary text-lg leading-none">&times;</button>
         </div>
       )}
 

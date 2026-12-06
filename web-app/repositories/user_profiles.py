@@ -97,6 +97,7 @@ class UserProfileRepository:
             'featured_deck_source': 'TEXT',
             'profile_showcase': 'TEXT',
             'profile_picture': 'TEXT',
+            'display_name_prompt_dismissed_at': 'TEXT',
         }
 
         # Add missing columns
@@ -402,7 +403,7 @@ class UserProfileRepository:
             cur.execute(
                 """
                 SELECT user_id, display_name, custom_display_name, avatar, provider, profile_reset_at,
-                       profile_picture
+                       profile_picture, display_name_prompt_dismissed_at
                 FROM user_profiles
                 WHERE user_id = ? AND provider = ?
                 LIMIT 1
@@ -414,7 +415,7 @@ class UserProfileRepository:
             cur.execute(
                 """
                 SELECT user_id, display_name, custom_display_name, avatar, provider, profile_reset_at,
-                       profile_picture
+                       profile_picture, display_name_prompt_dismissed_at
                 FROM user_profiles
                 WHERE user_id = ?
                 LIMIT 1
@@ -633,6 +634,20 @@ class UserProfileRepository:
         rows_updated = cur.rowcount
         conn.close()
         return rows_updated > 0
+
+    def dismiss_display_name_prompt(self, user_id: str) -> bool:
+        """The player closed the "Set a custom display name" bar: never show it again."""
+        conn = self._get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE user_profiles SET display_name_prompt_dismissed_at = COALESCE(display_name_prompt_dismissed_at, ?)"
+            " WHERE user_id = ?",
+            (datetime.now(timezone.utc).isoformat(), str(user_id)),
+        )
+        conn.commit()
+        updated = cur.rowcount > 0
+        conn.close()
+        return updated
 
     # --- Nav bar preferences ---
 

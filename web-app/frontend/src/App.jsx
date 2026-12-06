@@ -275,6 +275,7 @@ const router = createBrowserRouter([
       { path: '/match-history', element: <Matches /> },
       { path: '/deck-stats/:playerId', element: <DeckStats /> },
       { path: '/player/:playerId/avatar/:avatarName', element: <PlayerAvatar /> },
+      { path: '/player/:playerId/decks/:fcDeckId', element: <DeckDetail /> },
       { path: '/deck-snapshot/:matchId/:playerId', element: <DeckSnapshot /> },
       // Phase 4: Events & Decks
       { path: '/standings', element: <Standings /> },

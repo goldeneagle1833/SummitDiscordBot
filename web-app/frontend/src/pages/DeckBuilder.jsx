@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
 import ThresholdOdds from '@/components/deck/ThresholdOdds'
 import DeckSearchInput from '@/components/deck/DeckSearchInput'
+import FourCoresDecksPanel, { useFourCoresAccount } from '@/components/deck/FourCoresDecksPanel'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -1980,6 +1981,8 @@ export default function DeckBuilder() {
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState(null)
   const [showMyDecks, setShowMyDecks] = useState(false)
+  const [showFourCores, setShowFourCores] = useState(false)
+  const fourCoresAccount = useFourCoresAccount(Boolean(user))
   const [myDecks, setMyDecks] = useState([])
   const [decksLoading, setDecksLoading] = useState(false)
   const [deckSearch, setDeckSearch] = useState('')
@@ -2242,14 +2245,17 @@ export default function DeckBuilder() {
       </p>
 
       {/* URL Input */}
-      <div className="flex gap-2">
-        <DeckSearchInput
-          value={deckUrl}
-          onChange={setDeckUrl}
-          onLoadUrl={handleFetch}
-          onPickDeck={handlePickSearchDeck}
-          loading={loading}
-        />
+      {/* Phones: search on its own row, deck buttons below it */}
+      <div className="flex flex-wrap sm:flex-nowrap gap-2">
+        <div className="flex basis-full sm:basis-0 flex-1 min-w-0">
+          <DeckSearchInput
+            value={deckUrl}
+            onChange={setDeckUrl}
+            onLoadUrl={handleFetch}
+            onPickDeck={handlePickSearchDeck}
+            loading={loading}
+          />
+        </div>
         {user && (
           <button
             onClick={() => { setShowMyDecks((v) => !v); if (!showMyDecks) fetchMyDecks(deckSearch) }}
@@ -2258,7 +2264,27 @@ export default function DeckBuilder() {
             My Decks
           </button>
         )}
+        {user && (fourCoresAccount?.enabled || fourCoresAccount?.linked) && (
+          <button
+            onClick={() => setShowFourCores((v) => !v)}
+            className="px-4 py-2 bg-bg-elevated border border-border rounded font-medium text-sm hover:border-secondary transition-colors whitespace-nowrap"
+          >
+            Four Cores
+          </button>
+        )}
       </div>
+
+      {showFourCores && user && (
+        <FourCoresDecksPanel
+          account={fourCoresAccount}
+          onClose={() => setShowFourCores(false)}
+          onLoaded={(data) => {
+            applyFetchedDeck(data)
+            setDeckUrl('')
+            setShowFourCores(false)
+          }}
+        />
+      )}
 
       {/* My Decks panel */}
       {showMyDecks && user && (

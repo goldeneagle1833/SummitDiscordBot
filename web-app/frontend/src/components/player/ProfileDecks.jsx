@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react'
 import { getAvatarImageFiles } from '@/api/cards'
 import { getWinRateColor } from '@/utils/winRateColor'
 import AvatarArtCard from './AvatarArtCard'
-import { DeckListModal } from './FeaturedDeck'
-import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
+import { Link } from 'react-router-dom'
 import { getProfileFourCoresDecks, setFourCoresDeckShown, fourCoresLinkHref } from '@/api/fourCores'
 
 const ELEMENT_COLORS = {
@@ -27,12 +26,12 @@ export function useAvatarImageFiles() {
 const count = (rows = []) => rows.reduce((n, c) => n + (Number(c.quantity ?? c.qty) || 0), 0)
 
 /** One deck as a tile in the same style as the Featured Deck: avatar art, name, record. */
-function DeckTile({ deck: d, imageFiles, onOpen, toggle }) {
+function DeckTile({ deck: d, imageFiles, to, toggle }) {
   const rec = d.record
   return (
     <section aria-label={d.name} className="relative">
       {toggle}
-      <button type="button" onClick={onOpen} aria-label={`Show the cards in ${d.name}`} className="block w-full h-full text-left">
+      <Link to={to} aria-label={`Show the cards in ${d.name}`} className="block w-full h-full text-left">
         <AvatarArtCard name={d.avatar || ''} imageFiles={imageFiles} className="h-full min-h-[170px] hover:border-secondary/60 transition-colors">
           <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-300 pr-36">
             {d.elements?.length ? d.elements.map((el) => (
@@ -60,7 +59,7 @@ function DeckTile({ deck: d, imageFiles, onOpen, toggle }) {
             <span className="text-sm font-semibold text-secondary">View cards &rarr;</span>
           </div>
         </AvatarArtCard>
-      </button>
+      </Link>
     </section>
   )
 }
@@ -86,10 +85,9 @@ export const hasProfileDecksTab = (data) =>
 /**
  * Decks tab. The owner sees every Four Cores deck with a "Show on profile"
  * switch (private Four Cores decks can't be shown); visitors see only the
- * decks the owner shared. Tapping a deck opens its list.
+ * decks the owner shared. Tapping a deck opens its deck page (Deck Rec layout).
  */
 export default function ProfileDecks({ playerId, data, onChanged }) {
-  const [open, setOpen] = useState(null)
   const [busy, setBusy] = useState(null)
   const [error, setError] = useState(null)
   const [shown, setShown] = useState({})
@@ -115,7 +113,6 @@ export default function ProfileDecks({ playerId, data, onChanged }) {
   }
 
   const decks = data.decks || []
-  const openDeck = decks.find((d) => d.id === open)
   const isShown = (d) => (d.id in shown ? shown[d.id] : d.shown)
 
   const toggle = async (d) => {
@@ -155,7 +152,7 @@ export default function ProfileDecks({ playerId, data, onChanged }) {
             key={d.id}
             deck={d}
             imageFiles={imageFiles}
-            onOpen={() => setOpen(d.id)}
+            to={`/player/${encodeURIComponent(playerId)}/decks/${encodeURIComponent(d.id)}`}
             toggle={owner ? (
               <label
                 className={`absolute top-3 right-3 z-10 flex items-center gap-2 h-8 px-3 rounded-lg border border-white/20 bg-black/60 text-xs whitespace-nowrap ${d.is_private ? 'text-gray-400' : 'text-gray-200'}`}
@@ -174,21 +171,6 @@ export default function ProfileDecks({ playerId, data, onChanged }) {
           />
         ))}
       </div>
-      {openDeck && (
-        <DeckListModal
-          label="Four Cores Deck"
-          deck={{ name: openDeck.name, avatar: openDeck.avatar, spellbook: openDeck.spellbook, atlas: openDeck.atlas, sideboard: openDeck.collection }}
-          onClose={() => setOpen(null)}
-          actions={(
-            <PsoDeckBuilderLink
-              deckName={openDeck.name}
-              avatarName={openDeck.avatar}
-              spellbook={openDeck.spellbook}
-              atlas={openDeck.atlas}
-              collection={openDeck.collection}
-              fourCoresUrl={openDeck.url}
-            />
-          )}
         />
       )}
     </div>

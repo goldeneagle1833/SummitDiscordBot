@@ -6,6 +6,7 @@ GET    /api/four-cores/decks                the player's Four Cores decks (saved
 GET    /api/four-cores/decks/<id>           one deck in the Deck Visualizer's shape
 PUT    /api/four-cores/decks/<id>/shown     owner: show / hide a deck on their profile
 GET    /api/four-cores/profile/<player_id>  a profile's Decks tab (public: shown decks only)
+GET    /api/four-cores/profile/<player_id>/decks/<deck_id>/info|recommendations  deck page (same privacy)
 
 All need a signed-in player; an API key alone gets 401 because these are
 about the person in the browser. Nobody can read another player's link.
@@ -125,3 +126,53 @@ def profile_decks(player_id):
         for section in ("spellbook", "atlas", "collection"):
             deck[section] = [_enrich_card(c) for c in deck[section]]
     return jsonify({"success": True, **result}), 200
+
+
+def _profile_deck_or_404(player_id, deck_id):
+    """One deck from a profile's Decks tab, with the same privacy as the tab."""
+    if not _PLAYER_ID_RE.match(player_id) or not _DECK_ID_RE.match(deck_id):
+        return None, (jsonify({"success": False, "error": "Bad id"}), 400)
+    try:
+        result = four_cores.profile_decks(player_id, _me())
+    except four_cores.FourCoresError as e:
+        return None, _fail(e)
+    deck = next((d for d in result["decks"] if d["id"] == deck_id), None)
+    if deck is None:
+        return None, (jsonify({"success": False, "error": "Deck not found"}), 404)
+    return deck, None
+
+
+def _deck_page(player_id, deck_id, with_archetype):
+    from routes.api.deck_recommendations import deck_page_for_cards
+
+    deck, error = _profile_deck_or_404(player_id, deck_id)
+    if error:
+        return error
+    try:
+        page = deck_page_for_cards(
+            deck["id"], deck["name"], deck["avatar"], "",
+            deck["spellbook"], deck["atlas"], deck["collection"], with_archetype,
+        )
+    except Exception:
+        logger.exception("four_cores: deck page failed for %s/%s", player_id, deck_id)
+        return jsonify({"success": False, "error": "Could not load this deck"}), 500
+    page["seed"].update({
+        "fourcores_url": deck["url"],
+        "player_id": player_id,
+        "record": deck.get("record"),
+        "elements": deck.get("elements") or [],
+        "format": deck.get("format"),
+    })
+    return jsonify({"success": True, **page}), 200
+
+
+@four_cores_bp.route("/profile/<player_id>/decks/<deck_id>/info", methods=["GET"])
+def profile_deck_info(player_id, deck_id):
+    """Public: one profile deck for its deck page (same privacy as the Decks tab)."""
+    return _deck_page(player_id, deck_id, with_archetype=False)
+
+
+@four_cores_bp.route("/profile/<player_id>/decks/<deck_id>/recommendations", methods=["GET"])
+def profile_deck_recommendations(player_id, deck_id):
+    """Public: community builds like this profile deck (card tiers, similar Top 8 decks)."""
+    return _deck_page(player_id, deck_id, with_archetype=True)

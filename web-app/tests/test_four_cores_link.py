@@ -321,3 +321,29 @@ def test_profile_deck_cards_show_game_records(client, fc, match_db, monkeypatch)
     _login(client, "456")
     seen = client.get("/api/four-cores/profile/123").get_json()["decks"]
     assert [d["name"] for d in seen] == ["Wolves"] and seen[0]["record"]["games"] == 4
+
+
+def test_profile_deck_page_follows_decks_tab_privacy(client, fc, monkeypatch):
+    import routes.api.deck_recommendations as rec
+
+    monkeypatch.setattr(rec, "_archetype_for", lambda corpus, seed: {"cluster_size": 0, "similar_seeds": [],
+                                                                      "names": sorted(seed.card_names)})
+    monkeypatch.setattr(rec, "_load_and_cluster", lambda: None)
+    _link(client)
+    mine = client.get("/api/four-cores/profile/123/decks/d1/info")
+    assert mine.status_code == 200
+    body = mine.get_json()
+    assert body["seed"]["deck_name"] == "Wolves" and body["seed"]["fourcores_url"] == "https://fourcores.gg/deck/d1"
+    assert {c["name"] for c in body["seed_spellbook"]} == {"Death Dealer", "Spire"}
+    assert [c["name"] for c in body["seed_sideboard"]] == ["Vile Imp"]
+    recs = client.get("/api/four-cores/profile/123/decks/d1/recommendations").get_json()
+    assert recs["names"] == ["death dealer"] and recs["cluster_size"] == 0
+
+    # Not shown yet: visitors get 404, never the list
+    _login(client, "456")
+    assert client.get("/api/four-cores/profile/123/decks/d1/info").status_code == 404
+    _login(client)
+    client.put("/api/four-cores/decks/d1/shown", json={"shown": True})
+    _login(client, "456")
+    assert client.get("/api/four-cores/profile/123/decks/d1/info").status_code == 200
+    assert client.get("/api/four-cores/profile/123/decks/..%2Fx/info").status_code in (400, 404)

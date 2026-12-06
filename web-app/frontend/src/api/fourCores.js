@@ -22,3 +22,13 @@ export const getProfileFourCoresDecks = (playerId) =>
 /** Owner: show or hide one deck on their profile. */
 export const setFourCoresDeckShown = (deckId, shown) =>
   put(`/api/four-cores/decks/${encodeURIComponent(deckId)}/shown`, { shown })
+
+const profileDeckPath = (playerId, deckId) =>
+  `/api/four-cores/profile/${encodeURIComponent(playerId)}/decks/${encodeURIComponent(deckId)}`
+
+/** One deck shown on a profile, in the Deck Rec page's shape (fast part). */
+export const getProfileDeckInfo = (playerId, deckId) => get(`${profileDeckPath(playerId, deckId)}/info`)
+
+/** The same deck plus community builds like it (slow part, loaded after). */
+export const getProfileDeckRecommendations = (playerId, deckId) =>
+  get(`${profileDeckPath(playerId, deckId)}/recommendations`)

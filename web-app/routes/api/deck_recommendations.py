@@ -601,6 +601,104 @@ def _fetch_curiosa_deck_info(deck_id: str):
         return jsonify({"error": f"Deck '{deck_id}' not found"}), 404
 
 
+def _archetype_for(corpus: "DeckCorpus", seed: DeckRecord) -> dict:
+    """Community builds like seed: card tiers, win rate and similar Top 8 decks."""
+    # Use inclusive matching so admin picks and tournament seeds are treated
+    # identically — show all community decks above the threshold, not just
+    # those whose single best-match seed happens to be this one.
+    scored_members = similar_members(
+        seed, corpus.community, corpus.community_index, corpus.community_lengths
+    )
+    members = [deck for deck, _score in scored_members]
+    tiers = aggregate_archetype(members)
+    avg_sim = (
+        round(sum(score for _deck, score in scored_members) / len(scored_members), 4)
+        if scored_members
+        else 0.0
+    )
+    win_data = corpus.repo.compute_cluster_win_rate(seed, corpus.outcomes)
+
+    # Find similar tournament seed decks (>= 60% Jaccard similarity)
+    SIMILAR_SEED_THRESHOLD = 0.6
+    similar_seeds = []
+    for other in corpus.seeds:
+        if other.deck_id == seed.deck_id:
+            continue
+        score = jaccard(seed.card_names, other.card_names)
+        if score >= SIMILAR_SEED_THRESHOLD:
+            similar_seeds.append({
+                "deck_id": other.deck_id,
+                "deck_name": other.deck_name,
+                "avatar_name": other.avatar_name,
+                "player_name": other.player_name,
+                "event_name": other.event_name,
+                "similarity": round(score, 3),
+            })
+    similar_seeds.sort(key=lambda x: x["similarity"], reverse=True)
+
+    return {
+        "cluster_size": len(members),
+        "avg_similarity": avg_sim,
+        "wins": win_data["wins"],
+        "losses": win_data["losses"],
+        "win_rate": win_data["win_rate"],
+        "core_cards": _attach_images(tiers["core"]),
+        "common_cards": _attach_images(tiers["common"]),
+        "tech_cards": _attach_images(tiers["tech"]),
+        "fringe_cards": _attach_images(tiers["fringe"]),
+        "similar_seeds": similar_seeds,
+    }
+
+
+def deck_page_for_cards(deck_id: str, deck_name: str, avatar_name: str, player_name: str,
+                        spellbook: list, atlas: list, sideboard: list, with_archetype: bool) -> dict:
+    """The Deck Rec page's data for a deck we hold as a plain card list (not a Top 8 seed).
+
+    Used for players' own Four Cores decks shown on their profile. Each list
+    is [{name, qty}]; the archetype (community card tiers, similar Top 8 decks)
+    is worked out from the cards the same way as for a seed deck.
+    """
+    detail_source = _get_card_details(spellbook, atlas)
+    sideboard_source = _get_card_details(sideboard)
+
+    def rich(cards):
+        return [
+            _enrich_card({
+                "name": c["name"], "qty": c["qty"], "type": c["type"],
+                "threshold": c["threshold"], "image": resolve_card_image(c["name"]),
+            })
+            for c in cards
+        ]
+
+    out = {
+        "seed": {
+            "deck_id": deck_id,
+            "deck_name": deck_name,
+            "avatar_name": avatar_name or "Unknown",
+            "player_name": player_name or "",
+            "event_name": "",
+            "card_count": sum(c["qty"] for c in detail_source),
+            "curiosa_url": "",
+            "event_url": "",
+            "event_deck_url": "",
+            "primer": "",
+        },
+        "seed_cards": [{"name": c["name"], "qty": c["qty"]} for c in detail_source],
+        "seed_spellbook": rich(detail_source),
+        "seed_sideboard": rich(sideboard_source),
+    }
+    if with_archetype:
+        card_names = frozenset(
+            str(c.get("name")).strip().lower() for c in spellbook if isinstance(c, dict) and c.get("name"))
+        seed = DeckRecord(
+            deck_id=f"fourcores:{deck_id}", deck_name=deck_name, avatar_name=avatar_name or "Unknown",
+            player_name=player_name or "", event_name="", is_seed=False, card_names=card_names,
+            card_count=len(card_names), curiosa_url="",
+        )
+        out.update(_archetype_for(_load_and_cluster(), seed))
+    return out
+
+
 _DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -643,38 +741,7 @@ def get_recommendations(deck_id: str):
             # Non-seed deck (e.g. event page link) — no recommendations available
             return jsonify({"tiers": [], "avg_similarity": 0, "similar_seeds": [], "cluster_size": 0})
 
-        # Use inclusive matching so admin picks and tournament seeds are treated
-        # identically — show all community decks above the threshold, not just
-        # those whose single best-match seed happens to be this one.
-        scored_members = similar_members(
-            seed, corpus.community, corpus.community_index, corpus.community_lengths
-        )
-        members = [deck for deck, _score in scored_members]
-        tiers = aggregate_archetype(members)
-        avg_sim = (
-            round(sum(score for _deck, score in scored_members) / len(scored_members), 4)
-            if scored_members
-            else 0.0
-        )
-        win_data = corpus.repo.compute_cluster_win_rate(seed, corpus.outcomes)
-
-        # Find similar tournament seed decks (>= 60% Jaccard similarity)
-        SIMILAR_SEED_THRESHOLD = 0.6
-        similar_seeds = []
-        for other in seeds:
-            if other.deck_id == seed.deck_id:
-                continue
-            score = jaccard(seed.card_names, other.card_names)
-            if score >= SIMILAR_SEED_THRESHOLD:
-                similar_seeds.append({
-                    "deck_id": other.deck_id,
-                    "deck_name": other.deck_name,
-                    "avatar_name": other.avatar_name,
-                    "player_name": other.player_name,
-                    "event_name": other.event_name,
-                    "similarity": round(score, 3),
-                })
-        similar_seeds.sort(key=lambda x: x["similarity"], reverse=True)
+        archetype = _archetype_for(corpus, seed)
 
         # For admin/staff decks (or any seed missing card details), fetch live from Curiosa
         detail_source = seed.card_details
@@ -720,16 +787,7 @@ def get_recommendations(deck_id: str):
                 },
                 "seed_cards": seed_cards,
                 "seed_spellbook": seed_spellbook,
-                "cluster_size": len(members),
-                "avg_similarity": avg_sim,
-                "wins": win_data["wins"],
-                "losses": win_data["losses"],
-                "win_rate": win_data["win_rate"],
-                "core_cards": _attach_images(tiers["core"]),
-                "common_cards": _attach_images(tiers["common"]),
-                "tech_cards": _attach_images(tiers["tech"]),
-                "fringe_cards": _attach_images(tiers["fringe"]),
-                "similar_seeds": similar_seeds,
+                **archetype,
             }
         )
 

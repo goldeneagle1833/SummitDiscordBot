@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { getDeckInfo, getDeckRecommendations, recordDeckRecView } from '@/api/decks'
+import { getProfileDeckInfo, getProfileDeckRecommendations } from '@/api/fourCores'
+import { getWinRateColor } from '@/utils/winRateColor'
 import { getAvatarImageFiles } from '@/api/cards'
 import ViewCount from '@/components/ui/ViewCount'
 import Spinner from '@/components/ui/Spinner'
@@ -204,7 +206,10 @@ function SimilarSeeds({ seeds, imageFiles }) {
 
 /* ---- Main Page ---- */
 export default function DeckDetail() {
-  const { deckId } = useParams()
+  const { deckId: recDeckId, playerId, fcDeckId } = useParams()
+  // A player's own Four Cores deck shown on their profile: same page, its own data
+  const fourCores = Boolean(playerId && fcDeckId)
+  const deckId = fourCores ? fcDeckId : recDeckId
   const [info, setInfo] = useState(null)
   const [recs, setRecs] = useState(null)
   const [imageFiles, setImageFiles] = useState([])
@@ -231,10 +236,11 @@ export default function DeckDetail() {
     setViews(null)
 
     // Fast: load deck info + avatar images
-    Promise.all([getDeckInfo(deckId), getAvatarImageFiles()])
+    Promise.all([fourCores ? getProfileDeckInfo(playerId, deckId) : getDeckInfo(deckId), getAvatarImageFiles()])
       .then(([infoData, imgs]) => {
         setInfo(infoData)
         setImageFiles(imgs || [])
+        if (fourCores) return
         recordDeckRecView(deckId, infoData?.seed?.deck_name)
           .then((r) => setViews(typeof r?.views === 'number' ? r.views : null))
           .catch(() => {})
@@ -243,11 +249,11 @@ export default function DeckDetail() {
       .finally(() => setLoading(false))
 
     // Slow: load recommendations in background
-    getDeckRecommendations(deckId)
+    ;(fourCores ? getProfileDeckRecommendations(playerId, deckId) : getDeckRecommendations(deckId))
       .then(setRecs)
       .catch(() => {}) // info already loaded, non-critical
       .finally(() => setRecsLoading(false))
-  }, [deckId])
+  }, [deckId, playerId, fourCores])
 
   const handleHover = useCallback((image, rect) => setPopup({ image, rect }), [])
   const handleLeave = useCallback(() => setPopup({ image: null, rect: null }), [])
@@ -257,7 +263,11 @@ export default function DeckDetail() {
     return (
       <div className="text-center py-8">
         <p className="text-accent-red mb-4">{error}</p>
-        <Link to="/deck-rec" className="text-secondary hover:underline">&larr; Back to Deck Rec</Link>
+        {fourCores ? (
+          <Link to={`/player/${encodeURIComponent(playerId)}?tab=decks`} className="text-secondary hover:underline">&larr; Back to profile</Link>
+        ) : (
+          <Link to="/deck-rec" className="text-secondary hover:underline">&larr; Back to Deck Rec</Link>
+        )}
       </div>
     )
   }
@@ -269,9 +279,15 @@ export default function DeckDetail() {
 
   return (
     <div>
-      <Link to="/deck-rec" className="text-sm text-text-muted hover:text-secondary mb-4 inline-block">
-        &larr; Back to Sorcery Deck Recs
-      </Link>
+      {fourCores ? (
+        <Link to={`/player/${encodeURIComponent(playerId)}?tab=decks`} className="text-sm text-text-muted hover:text-secondary mb-4 inline-block">
+          &larr; Back to profile
+        </Link>
+      ) : (
+        <Link to="/deck-rec" className="text-sm text-text-muted hover:text-secondary mb-4 inline-block">
+          &larr; Back to Sorcery Deck Recs
+        </Link>
+      )}
 
       {/* Header */}
       <div className="bg-bg-surface rounded-lg p-5 border border-border mb-6">
@@ -287,10 +303,21 @@ export default function DeckDetail() {
                 {seed.avatar_name}
               </span>
             </div>
-            <div className="text-sm text-text-muted mb-1">Event: <span className="text-text-primary">{seed.event_name}</span></div>
-            <div className="text-sm text-text-muted mb-2">Player: <span className="text-text-primary">{seed.player_name}</span></div>
+            {!fourCores && (
+              <>
+                <div className="text-sm text-text-muted mb-1">Event: <span className="text-text-primary">{seed.event_name}</span></div>
+                <div className="text-sm text-text-muted mb-2">Player: <span className="text-text-primary">{seed.player_name}</span></div>
+              </>
+            )}
+            {fourCores && seed.record?.games > 0 && (
+              <div className="text-sm text-text-muted mb-2" data-testid="deck-record">
+                Record with this deck:{' '}
+                <strong className="tabular-nums" style={{ color: getWinRateColor(seed.record.win_rate) }}>{Math.round(seed.record.win_rate)}%</strong>
+                <span className="tabular-nums"> ({seed.record.wins}W · {seed.record.losses}L)</span>
+              </div>
+            )}
             {views != null && <div className="mb-2"><ViewCount count={views} title="Each visitor counts once a day." /></div>}
-            {(seed.curiosa_url || seed.event_deck_url) ? (
+            {fourCores ? null : (seed.curiosa_url || seed.event_deck_url) ? (
               <a
                 href={seed.curiosa_url || seed.event_deck_url}
                 target="_blank"
@@ -312,7 +339,8 @@ export default function DeckDetail() {
                 avatarName={seed.avatar_name}
                 cards={data.seed_spellbook}
                 collection={data.seed_sideboard}
-                source={typeof window !== 'undefined' ? window.location.origin + window.location.pathname : undefined}
+                source={fourCores || typeof window === 'undefined' ? undefined : window.location.origin + window.location.pathname}
+                fourCoresUrl={fourCores ? seed.fourcores_url : undefined}
               />
             </div>
           </div>
@@ -333,11 +361,13 @@ export default function DeckDetail() {
             )}
             <CardmarketButton cards={data.seed_cards} />
             <ShareLinkButton
-              path={`/deck-rec/${encodeURIComponent(seed.deck_id || deckId)}`}
+              path={fourCores
+                ? `/player/${encodeURIComponent(playerId)}/decks/${encodeURIComponent(deckId)}`
+                : `/deck-rec/${encodeURIComponent(seed.deck_id || deckId)}`}
               hint="Share a link to this deck"
               nativeShare
               shareTitle={seed.deck_name || 'Sorcery deck'}
-              shareText={[seed.avatar_name, seed.player_name && `by ${seed.player_name}`].filter(Boolean).join(' ')}
+              shareText={[seed.avatar_name, !fourCores && seed.player_name && `by ${seed.player_name}`].filter(Boolean).join(' ')}
               className="text-sm bg-bg-raised text-text-primary px-4 py-2 border border-border hover:text-secondary"
             />
           </div>

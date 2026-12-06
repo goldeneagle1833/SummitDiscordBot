@@ -10,8 +10,8 @@ import { getWinRateColor } from '@/utils/winRateColor'
 // Fills one cell of the header's showcase row
 const SLOT = 'w-full'
 
-/** The full list, opened from the tile. Pass actions to swap the deck links. */
-export function DeckListModal({ deck, onClose, label = 'Featured Deck', actions }) {
+/** The full list, opened from the tile. */
+function DeckListModal({ deck, onClose }) {
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose()
     document.addEventListener('keydown', onKey)
@@ -28,12 +28,11 @@ export function DeckListModal({ deck, onClose, label = 'Featured Deck', actions 
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-text-muted">{label}</h2>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-text-muted">Featured Deck</h2>
             <p className="text-xl font-display text-text-primary break-words">{deck.name}</p>
             {deck.avatar && <p className="text-sm text-text-muted">{deck.avatar}</p>}
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            {actions || (<>
+          <div className="flex items-center gap-4">
             <a href={deck.url} target="_blank" rel="noopener noreferrer" className="text-sm text-secondary hover:underline">
               View on {getDeckSourceLabel(deck.url)} &rarr;
             </a>
@@ -46,7 +45,6 @@ export function DeckListModal({ deck, onClose, label = 'Featured Deck', actions 
                 collection={deck.sideboard}
               />
             )}
-            </>)}
             <button
               type="button"
               onClick={onClose}

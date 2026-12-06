@@ -180,20 +180,14 @@ export default function ProfileDecks({ playerId, data, onChanged }) {
           deck={{ name: openDeck.name, avatar: openDeck.avatar, spellbook: openDeck.spellbook, atlas: openDeck.atlas, sideboard: openDeck.collection }}
           onClose={() => setOpen(null)}
           actions={(
-            <>
-              {openDeck.url && (
-                <a href={openDeck.url} target="_blank" rel="noopener noreferrer" className="text-sm text-secondary hover:underline">
-                  View on Four Cores &rarr;
-                </a>
-              )}
-              <PsoDeckBuilderLink
-                deckName={openDeck.name}
-                avatarName={openDeck.avatar}
-                spellbook={openDeck.spellbook}
-                atlas={openDeck.atlas}
-                collection={openDeck.collection}
-              />
-            </>
+            <PsoDeckBuilderLink
+              deckName={openDeck.name}
+              avatarName={openDeck.avatar}
+              spellbook={openDeck.spellbook}
+              atlas={openDeck.atlas}
+              collection={openDeck.collection}
+              fourCoresUrl={openDeck.url}
+            />
           )}
         />
       )}

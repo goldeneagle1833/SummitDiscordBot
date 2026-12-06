@@ -75,10 +75,12 @@ export const PHONE_QUERY = '(max-width: 767px), (hover: none) and (pointer: coar
  * "Open this deck elsewhere" links. On a computer the main link is Play
  * Sorcery Online's deck builder with a small Four Cores link beside it; on a
  * phone it is the other way round. `source` (the page's own https link) is
- * passed to Four Cores only on public Top 8 pages.
+ * passed to Four Cores only on public Top 8 pages. `fourCoresUrl` is for a
+ * deck that already lives on Four Cores: the Four Cores link opens it there
+ * instead of importing a copy.
  */
 export default function PsoDeckBuilderLink({
-  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label, source, fourCores = true,
+  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label, source, fourCores = true, fourCoresUrl,
 }) {
   const decklist = useMemo(
     () => psoDecklist({ deckName, avatarName, cards, spellbook, atlas, collection }),
@@ -87,7 +89,10 @@ export default function PsoDeckBuilderLink({
   const hasCards = Boolean(decklist.avatar) || decklist.atlas.length > 0 || decklist.spellbook.length > 0
   const plain = useMemo(() => psoPlainLink(decklist), [decklist])
   const [href, setHref] = useState(plain)
-  const fourCoresHref = useMemo(() => fourCoresLink(decklist, { source }), [decklist, source])
+  const fourCoresHref = useMemo(
+    () => (fourCoresUrl && fourCoresUrl.startsWith('https://fourcores.gg/') ? fourCoresUrl : fourCoresLink(decklist, { source })),
+    [decklist, source, fourCoresUrl],
+  )
   const isPhone = useMediaQuery(PHONE_QUERY)
 
   useEffect(() => {
@@ -125,7 +130,7 @@ export default function PsoDeckBuilderLink({
       href={fourCoresHref}
       target="_blank"
       rel="noopener noreferrer"
-      title="Opens this list in Four Cores, where you can save it to your decks"
+      title={fourCoresUrl ? 'Opens this deck on Four Cores' : 'Opens this list in Four Cores, where you can save it to your decks'}
       className={main ? mainClass : smallClass}
       onClick={() => beacon('four_cores_deck')}
     >

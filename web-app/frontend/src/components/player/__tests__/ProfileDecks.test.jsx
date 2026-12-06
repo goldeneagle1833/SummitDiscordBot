@@ -54,12 +54,13 @@ describe('ProfileDecks', () => {
 })
 
 describe('ProfileDecks deck window', () => {
-  it('tapping a tile opens the list with View on Four Cores and the phone/desktop deck builder link', () => {
+  it('tapping a tile opens the list with one Four Cores link and the phone/desktop deck builder link', () => {
     render(<ProfileDecks playerId="123" data={{ is_owner: false, linked: true, decks: [deck('a', { shown: true, url: 'https://fourcores.gg/deck/a' })] }} />)
     fireEvent.click(screen.getByLabelText('Show the cards in Deck a'))
     expect(screen.getByRole('dialog')).toBeTruthy()
-    expect(screen.getByText(/View on Four Cores/)).toBeTruthy()
-    // desktop in tests: PSO is the main link with Four Cores beside it, same as Top 8
-    expect(screen.getByText(/or Four Cores/)).toBeTruthy()
+    expect(screen.queryByText(/View on Four Cores/)).toBeNull()
+    // desktop in tests: PSO is the main link with Four Cores beside it, same as Top 8,
+    // and the Four Cores link opens the deck itself rather than a copy
+    expect(screen.getByText(/or Four Cores/).getAttribute('href')).toBe('https://fourcores.gg/deck/a')
   })
 })

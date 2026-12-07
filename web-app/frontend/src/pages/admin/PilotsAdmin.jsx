@@ -17,7 +17,6 @@ const WHERE_LABEL = {
 // Pilots that are worth a preview link while off
 const PREVIEW = {
   deck_page_layout: { text: 'Open a deck from Deck Rec and add ?layout=new to preview it' },
-  deck_stats_layout: { text: 'Open one of your decks from your profile and add &layout=new to preview it' },
 }
 
 function Switch({ on, busy, onChange, label }) {

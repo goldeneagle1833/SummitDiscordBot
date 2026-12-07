@@ -25,15 +25,11 @@ vi.mock('@/api/cards', () => ({
   getAvatarImageFiles: vi.fn(() => Promise.resolve([])),
   getAvatars: vi.fn(() => Promise.resolve([])),
 }))
-const pilots = { deck_stats_layout: false }
-vi.mock('@/api/pilots', () => ({ getPilots: vi.fn(() => Promise.resolve({ pilots })) }))
-vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null, loading: false }) }))
 vi.mock('@/components/deck/PsoDeckBuilderLink', () => ({ default: () => <a href="#pso">Open in Four Cores</a> }))
 vi.mock('@/components/deck/DeckVisualizer', () => ({ default: () => <div>visualizer</div> }))
 vi.mock('@/components/deck/DeckCardStats', () => ({ default: () => <div>card stats</div> }))
 
 import DeckStats from '../DeckStats'
-import { resetPilotCache } from '@/hooks/usePilot'
 
 const renderPage = () => render(
   <MemoryRouter initialEntries={['/deck-stats/123?url=https%3A%2F%2Fcuriosa.io%2Fdecks%2Fabc']}>
@@ -41,19 +37,8 @@ const renderPage = () => render(
   </MemoryRouter>,
 )
 
-describe('deck_stats_layout pilot', () => {
-  it('shows the classic page while the pilot is off', async () => {
-    pilots.deck_stats_layout = false
-    resetPilotCache()
-    renderPage()
-    await waitFor(() => expect(screen.getByText('Bearslam')).toBeTruthy())
-    expect(screen.getByText('Matchups vs Avatars')).toBeTruthy()
-    expect(screen.queryByRole('tablist')).toBeNull()
-  })
-
-  it('shows the new layout with everything the classic page has', async () => {
-    pilots.deck_stats_layout = true
-    resetPilotCache()
+describe('DeckStats page', () => {
+  it('shows the deck with everything the old page had', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByRole('tablist')).toBeTruthy())
     expect(screen.getByText('Bearslam')).toBeTruthy()

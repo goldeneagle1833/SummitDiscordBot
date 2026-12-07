@@ -240,11 +240,15 @@ export default function DeckDetail() {
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div className="min-w-0">
               <h1 className="text-2xl sm:text-4xl font-display text-text-primary leading-tight break-words drop-shadow">
-                {seed.deck_name || 'Unnamed Deck'}
+                <span>{seed.deck_name || 'Unnamed Deck'}</span>
+                {/* One icon per element the deck uses, right after the name */}
+                <span className="inline-flex align-middle ml-3 -mt-1" data-testid="deck-elements">
+                  <ThresholdIcons
+                    thresholds={Object.fromEntries(Object.entries(threshold).map(([el, n]) => [el, n > 0 ? 1 : 0]))}
+                    size="w-5 h-5 sm:w-6 sm:h-6"
+                  />
+                </span>
               </h1>
-              <div className="mt-2 flex items-center gap-3 flex-wrap">
-                <ThresholdIcons thresholds={threshold} size="w-4 h-4" />
-              </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">
                 <span className="inline-flex items-center gap-1.5 text-text-primary font-semibold">
                   {avatarImg && (

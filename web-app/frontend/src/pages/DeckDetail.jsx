@@ -372,6 +372,18 @@ export default function DeckDetail() {
                 </div>
                 {/* Deck stats live under the avatar for both the Visual and List views */}
                 <DeckStatsBar cards={data.seed_spellbook} spellbookCards={data.seed_spellbook} compact />
+                <p className="rounded-lg border border-secondary/50 bg-secondary/10 px-3 py-2 text-xs text-text-muted" data-testid="layout-credit">
+                  This deck page layout was inspired by{' '}
+                  <a
+                    href="https://compendium.sadkinglabs.com/explore"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-secondary hover:underline"
+                  >
+                    Compendium ↗
+                  </a>
+                  .
+                </p>
               </aside>
               {viewMode === 'deck' ? (
                 <DeckList cards={data.seed_spellbook} sideboard={data.seed_sideboard} onHover={handleHover} onLeave={handleLeave} />

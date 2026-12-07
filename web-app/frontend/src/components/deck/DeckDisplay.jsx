@@ -6,6 +6,7 @@ import DeckList, { splitDeck } from '@/components/deck/DeckList'
 import CardBrowser from '@/components/deck/CardBrowser'
 import { DeckEditContext } from '@/components/deck/deckEdit'
 import CopyToBuilderButton from '@/components/deck/CopyToBuilderButton'
+import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { getAvatarImageFiles } from '@/api/cards'
 import { sizedImage } from '@/utils/sizedImage'
@@ -65,7 +66,8 @@ function useAvatarFiles(given) {
  * listNote: shown under the deck stats on the List tab only.
  * stacked: always one column (for modals and side panels).
  * actions: shown at the right end of the tab row. Without edit, a
- *   "Copy to deck builder" button (named deckName) is always there.
+ *   "Copy to deck builder" button (named deckName) shows while the
+ *   deck_builder_layout pilot is on (admins always).
  * edit: deck builder mode, { onAdd(card, section), onRemove(card, section),
  *   allCards, loadingCards }: − / + on every card and an "Add cards" tab with
  *   the full card list in the middle and the deck list on the right.
@@ -74,6 +76,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
   const [view, setView] = useState(edit && !cards?.length ? 'add' : 'visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
   const files = useAvatarFiles(imageFiles)
+  const builderOn = useDeckBuilderPilot()
   const handleHover = useCallback((image, rect) => setPopup({ image, rect }), [])
   const handleLeave = useCallback(() => setPopup({ image: null, rect: null }), [])
 
@@ -113,10 +116,10 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
           </button>
         ))}
       </div>
-      {(actions || !edit) && (
+      {(actions || (!edit && builderOn)) && (
         <div className="pb-2 shrink-0 flex items-center gap-2">
           {actions}
-          {!edit && <CopyToBuilderButton name={deckName} avatarName={avatarName} cards={main} sideboard={side} />}
+          {!edit && builderOn && <CopyToBuilderButton name={deckName} avatarName={avatarName} cards={main} sideboard={side} />}
         </div>
       )}
       </div>

@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { QtyButtons } from './deckEdit'
+import { QtyButtons, useDeckEdit } from './deckEdit'
 
 /*
  * Read-only deck list laid out for easy reading: SPELLBOOK / ATLAS /
@@ -77,6 +77,7 @@ export function ThresholdIcons({ thresholds, size = 'w-3.5 h-3.5' }) {
 function CardLine({ card, showCost, section, onHover, onLeave }) {
   const ref = useRef(null)
   const cost = cardCost(card)
+  const editing = Boolean(useDeckEdit())
   return (
     <li
       ref={ref}
@@ -87,8 +88,11 @@ function CardLine({ card, showCost, section, onHover, onLeave }) {
       }}
       onMouseLeave={onLeave}
     >
-      <QtyButtons card={card} section={section} />
-      <span className="w-5 text-right text-sm tabular-nums text-text-muted shrink-0">{card.qty}</span>
+      {editing ? (
+        <QtyButtons card={card} section={section} />
+      ) : (
+        <span className="w-5 text-right text-sm tabular-nums text-text-muted shrink-0">{card.qty}</span>
+      )}
       <span className="flex-1 min-w-0 truncate text-[15px] text-text-primary">{card.name}</span>
       <ThresholdIcons thresholds={card.thresholds} />
       {showCost && (

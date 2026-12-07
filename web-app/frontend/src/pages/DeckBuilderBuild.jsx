@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import DeckDisplay from '@/components/deck/DeckDisplay'
 import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
@@ -7,6 +7,9 @@ import { BUILDER_DECK_KEY } from '@/components/deck/CopyToBuilderButton'
 import { getAvatarImageFiles } from '@/api/cards'
 import { fetchAllCards } from '@/api/deckBuilder'
 import usePageTitle from '@/hooks/usePageTitle'
+import usePilot from '@/hooks/usePilot'
+import { useAuth } from '@/context/AuthContext'
+import Spinner from '@/components/ui/Spinner'
 import { sizedImage } from '@/utils/sizedImage'
 
 /*
@@ -42,6 +45,10 @@ export default function DeckBuilderBuild() {
   const [files, setFiles] = useState([])
   const [copied, setCopied] = useState(false)
 
+  const pilotOn = usePilot('deck_builder_layout')
+  const { user, loading: authLoading } = useAuth()
+  const allowed = pilotOn || user?.is_admin
+
   usePageTitle(deck?.name || 'Deck Builder')
 
   useEffect(() => {
@@ -61,6 +68,12 @@ export default function DeckBuilderBuild() {
         : { ...d, cards: bump(d.cards || [], card, -1) }
   )), [update])
   const edit = useMemo(() => ({ onAdd, onRemove, allCards, loadingCards }), [onAdd, onRemove, allCards, loadingCards])
+
+  // Behind the deck_builder_layout pilot (Admin > Pilots); admins always see it
+  if (!allowed) {
+    if (pilotOn === null || authLoading) return <Spinner className="py-20" />
+    return <Navigate to="/deck-builder" replace />
+  }
 
   if (!deck) {
     return (

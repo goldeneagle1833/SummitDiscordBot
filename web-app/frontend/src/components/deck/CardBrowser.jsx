@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ThresholdIcons, cardType, cardCost } from './DeckList'
+import { QtyStepper } from './deckEdit'
 
 /*
  * Deck builder "Add cards" tab: every card, searchable, with − / + under each.
@@ -76,17 +77,10 @@ export default function CardBrowser({ allCards, loading, countOf, onAdd, onRemov
                     {card.name}
                   </div>
                 )}
-                {n > 0 && (
-                  <span className="absolute top-1 right-1 bg-secondary text-black text-xs font-bold px-1.5 py-0.5 rounded">x{n}</span>
-                )}
               </div>
               <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
-              <div className="flex justify-center gap-1 mt-1">
-                <button type="button" aria-label={`Remove one ${card.name}`} disabled={!n} onClick={() => onRemove(card, 'main')}
-                  className="w-8 h-8 rounded-md border border-border bg-bg-raised text-base disabled:opacity-30 hover:border-secondary hover:text-secondary">−</button>
-                <button type="button" aria-label={`Add one ${card.name}`} onClick={() => onAdd(card, 'main')}
-                  className="w-8 h-8 rounded-md border border-border bg-bg-raised text-base hover:border-secondary hover:text-secondary">+</button>
-              </div>
+              <QtyStepper name={card.name} count={n} onAdd={() => onAdd(card, 'main')} onRemove={() => onRemove(card, 'main')}
+                className="w-full justify-center mt-1" />
             </div>
           )
         })}

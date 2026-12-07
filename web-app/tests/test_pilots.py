@@ -29,13 +29,14 @@ def _bot_table(path, rows):
 def test_public_pilots_off_without_table(client, elo_db):
     r = client.get("/api/pilots")
     assert r.status_code == 200
-    assert r.get_json()["pilots"] == {}
+    assert r.get_json()["pilots"] == {"deck_builder_layout": False}
 
 
 def test_public_pilots_reads_bot_table(client, elo_db):
     _bot_table(elo_db, [("deck_page_layout", 1), ("RankedQueue", 1)])
     pilots = client.get("/api/pilots").get_json()["pilots"]
-    assert pilots == {}  # queue pilots are not exposed; deck_page_layout is retired
+    # queue pilots are not exposed; deck_page_layout is retired
+    assert pilots == {"deck_builder_layout": False}
 
 
 def test_admin_list_includes_known_and_saved(admin_session, elo_db):

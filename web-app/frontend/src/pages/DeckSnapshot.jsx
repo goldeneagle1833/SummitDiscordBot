@@ -1,40 +1,16 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import Spinner from '@/components/ui/Spinner'
-import CardImagePopup from '@/components/deck/CardImagePopup'
-import DeckVisualizer from '@/components/deck/DeckVisualizer'
-import DeckCardStats from '@/components/deck/DeckCardStats'
+import DeckDisplay, { deckSections, deckTotals } from '@/components/deck/DeckDisplay'
+import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
+import { getAvatarImagePath, buildTcgPlayerUrl } from '@/components/deck/deckPageHelpers'
+import { getAvatarImageFiles } from '@/api/cards'
 import { get } from '@/api/client'
 import usePageTitle from '@/hooks/usePageTitle'
 import { psoDeckUrl } from '@/utils/deckLinks'
-
-const TCGPLAYER_IMPACT_LINK = 'https://partner.tcgplayer.com/c/5746741/1780961/21018'
-const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
-
-function getManaCost(card) {
-  return card.threshold || card.cost || card.mana || card.mana_cost || 0
-}
-
-function getCardType(card) {
-  const type = (card.type || '').toLowerCase()
-  if (type.includes('minion')) return 'Minion'
-  if (type.includes('magic')) return 'Magic'
-  if (type.includes('artifact')) return 'Artifact'
-  if (type.includes('aura')) return 'Aura'
-  if (type.includes('site')) return 'Site'
-  return 'Other'
-}
-
-function buildTcgPlayerUrl(cards) {
-  if (!cards?.length) return null
-  const cardList = cards.map((c) => `${c.quantity || 1} ${c.name}`).join('||')
-  const massEntryUrl =
-    'https://www.tcgplayer.com/massentry?productline=Sorcery+Contested+Realm&c=' +
-    encodeURIComponent(cardList)
-  return TCGPLAYER_IMPACT_LINK + '?u=' + encodeURIComponent(massEntryUrl)
-}
+import { sizedImage } from '@/utils/sizedImage'
 
 // Snapshots store the deck id they were scraped from. A Curiosa id can be
 // handed to Play Sorcery Online to preload a table, so those decks get the launch
@@ -53,224 +29,151 @@ function getPsoDeckLink(deck) {
   return id ? psoDeckUrl(id) : null
 }
 
-function collectAllCards(deck) {
-  const all = []
-  for (const section of ['spellbook', 'atlas', 'sideboard']) {
-    if (deck[section]) all.push(...deck[section])
-  }
-  return all
-}
-
-function groupByType(cards) {
-  const groups = {}
-  CARD_TYPE_ORDER.forEach((t) => { groups[t] = [] })
-  cards.forEach((card) => {
-    const type = getCardType(card)
-    if (!groups[type]) groups[type] = []
-    groups[type].push(card)
-  })
-  for (const type of Object.keys(groups)) {
-    groups[type].sort((a, b) => getManaCost(a) - getManaCost(b))
-  }
-  return groups
-}
-
-/* ---- Card Row with hover ---- */
-function CardItem({ card, onHover, onLeave }) {
-  const ref = useRef(null)
-  const qty = card.quantity || 1
-  const cost = getManaCost(card)
-  return (
-    <li
-      ref={ref}
-      className="flex items-center gap-2 text-sm hover:bg-bg-raised rounded px-2 py-1.5 transition-colors"
-      style={{ cursor: card.image ? 'pointer' : 'default' }}
-      onMouseEnter={() => {
-        if (card.image && ref.current) onHover(card.image, ref.current.getBoundingClientRect())
-      }}
-      onMouseLeave={onLeave}
-    >
-      <span className="text-text-muted w-5 text-right">{qty}x</span>
-      <span className="text-text-primary flex-1">{card.name}</span>
-      {cost > 0 && <span className="text-xs text-text-muted bg-bg-raised px-1.5 py-0.5 rounded">{cost}</span>}
-    </li>
-  )
-}
-
-/* ---- Card Section ---- */
-function CardSection({ title, cards, onHover, onLeave }) {
-  if (!cards?.length) return null
-  const totalQty = cards.reduce((sum, c) => sum + (c.quantity || 1), 0)
-  return (
-    <div className="bg-bg-surface border border-border rounded-lg p-4">
-      <h3 className="text-sm font-semibold text-text-muted mb-2 uppercase tracking-wider">
-        {title} ({totalQty})
-      </h3>
-      <ul className="space-y-0.5">
-        {cards.map((card, i) => (
-          <CardItem key={`${card.name}-${i}`} card={card} onHover={onHover} onLeave={onLeave} />
-        ))}
-      </ul>
-    </div>
-  )
-}
-
+/**
+ * The deck a player used in one match (from profile Match History > Snapshot).
+ * Same layout as the Deck Rec / profile deck page: art banner, Visual / List /
+ * Card stats tabs, avatar and deck stats on the left.
+ */
 export default function DeckSnapshot() {
   const { matchId, playerId } = useParams()
   // Limited games have their own match ids, so their snapshot links say so
   const [searchParams] = useSearchParams()
   const mode = searchParams.get('mode') === 'limited' ? 'limited' : null
   const [data, setData] = useState(null)
+  const [imageFiles, setImageFiles] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [viewMode, setViewMode] = useState('visual')
-  const [hoverCard, setHoverCard] = useState({ image: null, rect: null })
 
   usePageTitle(data ? `${data.deck?.name || 'Deck'} - Snapshot` : 'Deck Snapshot')
 
   useEffect(() => {
     setLoading(true)
+    setError(null)
     get(`/api/deck-snapshot/${matchId}/${playerId}${mode ? `?mode=${mode}` : ''}`)
       .then(setData)
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false))
+    getAvatarImageFiles().then((imgs) => setImageFiles(imgs || [])).catch(() => {})
   }, [matchId, playerId, mode])
 
-  const handleHover = useCallback((image, rect) => setHoverCard({ image, rect }), [])
-  const handleLeave = useCallback(() => setHoverCard({ image: null, rect: null }), [])
+  const backLink = (
+    <Link to={`/player/${encodeURIComponent(playerId)}`} className="text-sm text-text-muted hover:text-secondary inline-block">
+      &larr; Back to profile
+    </Link>
+  )
 
   if (loading) return <Spinner className="py-20" />
-  if (error) return <p className="text-center text-accent-red py-8">{error}</p>
+  if (error) {
+    return (
+      <div className="text-center py-8">
+        <p className="text-accent-red mb-4">{error}</p>
+        {backLink}
+      </div>
+    )
+  }
   if (!data) return null
 
   const deck = data.deck || {}
-  const spellbook = deck.spellbook || []
   const deckName = deck.name || 'Unnamed Deck'
   const avatarName = deck.avatar?.[0]?.name || ''
   const date = data.date ? new Date(data.date).toLocaleDateString() : ''
-  const allCards = collectAllCards(deck)
-  const tcgUrl = buildTcgPlayerUrl(allCards)
+  const { cards, sideboard } = deckSections(deck)
   const curiosaDeckId = getCuriosaDeckId(deck)
   const psoDeckLink = getPsoDeckLink(deck)
-  const spellbookGroups = groupByType(spellbook)
+  const tcgUrl = buildTcgPlayerUrl([...cards, ...sideboard])
+  const avatarImg = getAvatarImagePath(avatarName, imageFiles)
+  const heroArt = avatarImg ? sizedImage(`/avatar-images/${avatarImg}`, 800) : null
+
+  const { spellbook: spellTotal, atlas: atlasTotal, collection: collectionTotal } = deckTotals(cards, sideboard)
+  const threshold = deckThreshold(cards)
+  const actionBtn = 'text-sm px-3 py-1.5'
 
   return (
-    <div className="space-y-6">
-      <Link to={`/player/${playerId}`} className="text-sm text-secondary hover:underline">&larr; Back to Profile</Link>
-
-      {/* Header */}
-      <div className="bg-bg-surface border border-border rounded-lg p-5">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-display text-text-primary">{deckName}</h1>
-            {avatarName && <p className="text-sm text-text-muted mt-1">{avatarName}</p>}
-            {!psoDeckLink && (
-              <div className="mt-1">
-                <PsoDeckBuilderLink
-                  deckName={deckName}
-                  avatarName={avatarName}
-                  spellbook={deck.spellbook}
-                  atlas={deck.atlas}
-                  collection={deck.sideboard}
-                />
+    <div>
+      {/* Hero: blurred avatar art behind the deck name */}
+      <div className="relative -mx-4 sm:mx-0 sm:rounded-xl overflow-hidden border-y sm:border border-border mb-4" data-testid="deck-hero">
+        {heroArt && (
+          <img
+            src={heroArt}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-[center_30%] scale-105 blur-sm opacity-70"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-b from-bg-base/10 via-bg-base/55 to-bg-base" />
+        <div className="relative px-4 sm:px-6 pt-4 pb-5 sm:pt-5 sm:pb-6">
+          <div className="mb-6 sm:mb-10">{backLink}</div>
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-4xl font-display text-text-primary leading-tight break-words drop-shadow">
+                <span>{deckName}</span>
+                <span className="inline-flex align-middle ml-3 -mt-1" data-testid="deck-elements">
+                  <ThresholdIcons
+                    thresholds={Object.fromEntries(Object.entries(threshold).map(([el, n]) => [el, n > 0 ? 1 : 0]))}
+                    size="w-5 h-5 sm:w-6 sm:h-6"
+                  />
+                </span>
+              </h1>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">
+                {avatarName && (
+                  <span className="inline-flex items-center gap-1.5 text-text-primary font-semibold">
+                    {avatarImg && (
+                      <img src={sizedImage(`/avatar-images/${avatarImg}`, 96)} alt="" className="w-5 h-5 rounded-full object-cover" loading="lazy" />
+                    )}
+                    {avatarName}
+                  </span>
+                )}
+                <span className="tabular-nums">{spellTotal} / {atlasTotal}{collectionTotal > 0 ? ` / ${collectionTotal}` : ''}</span>
               </div>
-            )}
-            <p className="text-sm mt-1">
-              <span className={data.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}>{data.result}</span>
-              {' vs '}
-              <span className="text-text-primary">{data.opponent_name}</span>
-              {date && <span className="text-text-muted"> on {date}</span>}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-start gap-2">
-            {curiosaDeckId && <TryDeckButton deckId={curiosaDeckId} />}
-            {psoDeckLink && (
-              <a
-                href={psoDeckLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Opens this deck in the Play Sorcery Online deckbuilder"
-                className="inline-flex items-center gap-1 bg-secondary hover:bg-secondary/80 text-black font-medium text-sm px-4 py-2 rounded transition-colors whitespace-nowrap"
-              >
-                Open in Play Sorcery Online &#8599;
-              </a>
-            )}
-            {tcgUrl && (
-              <a
-                href={tcgUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white text-sm px-4 py-2 rounded transition-colors whitespace-nowrap"
-                onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
-                  new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
-              >
-                Buy on TCGPlayer &#8599;
-              </a>
-            )}
+              <p className="mt-1 text-sm" data-testid="snapshot-result">
+                <span className={`font-semibold ${data.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}`}>{data.result}</span>
+                {' vs '}
+                <span className="text-text-primary">{data.opponent_name}</span>
+                {date && <span className="text-text-muted"> on {date}</span>}
+              </p>
+              {!psoDeckLink && (
+                <div className="mt-2">
+                  <PsoDeckBuilderLink
+                    deckName={deckName}
+                    avatarName={avatarName}
+                    spellbook={deck.spellbook}
+                    atlas={deck.atlas}
+                    collection={deck.sideboard}
+                  />
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-start lg:justify-end gap-2 shrink-0">
+              {curiosaDeckId && <TryDeckButton deckId={curiosaDeckId} />}
+              {psoDeckLink && (
+                <a
+                  href={psoDeckLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Opens this deck in the Play Sorcery Online deckbuilder"
+                  className={`inline-flex items-center gap-1 bg-secondary hover:bg-secondary/80 text-black font-medium rounded transition-colors whitespace-nowrap ${actionBtn}`}
+                >
+                  Open in Play Sorcery Online ↗
+                </a>
+              )}
+              {tcgUrl && (
+                <a
+                  href={tcgUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`inline-flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white rounded transition-colors whitespace-nowrap ${actionBtn}`}
+                  onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
+                    new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
+                >
+                  Buy on TCGPlayer ↗
+                </a>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* View Mode Toggle */}
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-text-muted">View:</span>
-        <div className="inline-flex bg-bg-raised border border-border rounded-lg overflow-hidden">
-          <button
-            onClick={() => setViewMode('list')}
-            className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-              viewMode === 'list' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-            }`}
-          >
-            List
-          </button>
-          <button
-            onClick={() => setViewMode('visual')}
-            className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-              viewMode === 'visual' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-            }`}
-          >
-            Visual
-          </button>
-          <button
-            onClick={() => setViewMode('stats')}
-            className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-              viewMode === 'stats' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-            }`}
-          >
-            Card stats
-          </button>
-        </div>
-      </div>
-
-      {/* List View */}
-      {viewMode === 'list' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {CARD_TYPE_ORDER.filter((t) => t !== 'Site').map((type) => (
-            <CardSection
-              key={type}
-              title={type + 's'}
-              cards={spellbookGroups[type]}
-              onHover={handleHover}
-              onLeave={handleLeave}
-            />
-          ))}
-          <CardSection title="Atlas" cards={[...(spellbookGroups.Site || []), ...(deck.atlas || [])]} onHover={handleHover} onLeave={handleLeave} />
-          <CardSection title="Collection" cards={deck.sideboard} onHover={handleHover} onLeave={handleLeave} />
-        </div>
-      )}
-
-      {/* Visual View (Deck Visualizer) */}
-      {viewMode === 'visual' && (
-        <DeckVisualizer spellbook={deck.spellbook} atlas={deck.atlas} sideboard={deck.sideboard} />
-      )}
-
-      {/* Card Stats (Card Win Rates for this deck's cards) */}
-      {viewMode === 'stats' && (
-        <DeckCardStats cards={[...(deck.spellbook || []), ...(deck.atlas || [])]} avatarName={avatarName} />
-      )}
-
-      {/* Card Image Popup */}
-      <CardImagePopup imageFile={hoverCard.image} anchorRect={hoverCard.rect} />
+      <DeckDisplay cards={cards} sideboard={sideboard} avatarName={avatarName} imageFiles={imageFiles} />
     </div>
   )
 }

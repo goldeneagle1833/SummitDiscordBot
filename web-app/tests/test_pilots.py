@@ -29,32 +29,38 @@ def _bot_table(path, rows):
 def test_public_pilots_off_without_table(client, elo_db):
     r = client.get("/api/pilots")
     assert r.status_code == 200
-    assert r.get_json()["pilots"] == {"deck_page_layout": False}
+    assert r.get_json()["pilots"] == {}
 
 
 def test_public_pilots_reads_bot_table(client, elo_db):
     _bot_table(elo_db, [("deck_page_layout", 1), ("RankedQueue", 1)])
     pilots = client.get("/api/pilots").get_json()["pilots"]
-    assert pilots == {"deck_page_layout": True}  # queue pilots are not exposed
+    assert pilots == {}  # queue pilots are not exposed; deck_page_layout is retired
 
 
 def test_admin_list_includes_known_and_saved(admin_session, elo_db):
-    _bot_table(elo_db, [("RankedQueue", 1), ("SomeOldPilot", 0)])
+    _bot_table(elo_db, [("RankedQueue", 1), ("SomeOldPilot", 0), ("deck_page_layout", 1)])
     r = admin_session.get("/api/admin/pilots")
     assert r.status_code == 200
     by_name = {p["name"]: p for p in r.get_json()["pilots"]}
     assert by_name["RankedQueue"]["enabled"] is True
-    assert by_name["deck_page_layout"]["enabled"] is False
-    assert by_name["deck_page_layout"]["saved"] is False
+    assert by_name["limited_leaderboard"]["enabled"] is False
+    assert by_name["limited_leaderboard"]["saved"] is False
     assert by_name["SomeOldPilot"]["where"] == "unknown"
+    # The new deck page is live for everyone; its old switch is not listed
+    assert "deck_page_layout" not in by_name
 
 
 def test_admin_switch_on_and_off(admin_session, elo_db):
-    r = admin_session.post("/api/admin/pilots", json={"name": "deck_page_layout", "enabled": True})
+    def enabled():
+        pilots = admin_session.get("/api/admin/pilots").get_json()["pilots"]
+        return {p["name"]: p["enabled"] for p in pilots}["limited_leaderboard"]
+
+    r = admin_session.post("/api/admin/pilots", json={"name": "limited_leaderboard", "enabled": True})
     assert r.status_code == 200
-    assert admin_session.get("/api/pilots").get_json()["pilots"]["deck_page_layout"] is True
-    admin_session.post("/api/admin/pilots", json={"name": "deck_page_layout", "enabled": False})
-    assert admin_session.get("/api/pilots").get_json()["pilots"]["deck_page_layout"] is False
+    assert enabled() is True
+    admin_session.post("/api/admin/pilots", json={"name": "limited_leaderboard", "enabled": False})
+    assert enabled() is False
 
 
 def test_switch_rejects_bad_input(admin_session, elo_db):

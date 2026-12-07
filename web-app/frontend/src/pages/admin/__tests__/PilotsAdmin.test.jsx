@@ -3,7 +3,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const list = [
-  { name: 'deck_page_layout', enabled: false, saved: false, label: 'New deck page layout', description: 'x', where: 'website' },
+  { name: 'limited_leaderboard', enabled: false, saved: false, label: 'Limited leaderboard', description: 'x', where: 'website' },
   { name: 'RankedQueue', enabled: true, saved: true, label: 'Ranked queue', description: 'y', where: 'bot' },
 ]
 vi.mock('@/api/pilots', () => ({
@@ -20,14 +20,14 @@ import { setPilot } from '@/api/pilots'
 describe('PilotsAdmin', () => {
   it('lists pilots by where they are used and turns one on', async () => {
     render(<MemoryRouter><PilotsAdmin /></MemoryRouter>)
-    await waitFor(() => expect(screen.getByText('New deck page layout')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Limited leaderboard')).toBeTruthy())
     expect(screen.getByText('Website')).toBeTruthy()
     expect(screen.getByText('Discord bot')).toBeTruthy()
-    const sw = screen.getByRole('switch', { name: 'New deck page layout on or off' })
+    const sw = screen.getByRole('switch', { name: 'Limited leaderboard on or off' })
     expect(sw.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(sw)
-    await waitFor(() => expect(setPilot).toHaveBeenCalledWith('deck_page_layout', true))
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'New deck page layout on or off' }).getAttribute('aria-checked')).toBe('true'))
+    await waitFor(() => expect(setPilot).toHaveBeenCalledWith('limited_leaderboard', true))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Limited leaderboard on or off' }).getAttribute('aria-checked')).toBe('true'))
   })
 
   it('asks before turning off a bot queue', async () => {

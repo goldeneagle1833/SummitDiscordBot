@@ -24,21 +24,13 @@ vi.mock('@/api/decks', () => ({
   recordDeckRecView: vi.fn(() => Promise.resolve({})),
 }))
 vi.mock('@/api/cards', () => ({ getAvatarImageFiles: vi.fn(() => Promise.resolve([])) }))
-const pilots = { deck_page_layout: false }
-vi.mock('@/api/pilots', () => ({ getPilots: vi.fn(() => Promise.resolve({ pilots })) }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null, loading: false }) }))
 
 import DeckDetail from '../DeckDetail'
 import { recordDeckRecView } from '@/api/decks'
-import { resetPilotCache } from '@/hooks/usePilot'
 
-describe.each([
-  ['classic layout (pilot off)', false],
-  ['new layout (pilot on)', true],
-])('DeckDetail for a profile Four Cores deck, %s', (_label, on) => {
-  it('loads the profile deck, shows its record and one Four Cores link to the deck itself', async () => {
-    pilots.deck_page_layout = on
-    resetPilotCache()
+describe('DeckDetail for a profile Four Cores deck', () => {
+  it('uses the new layout and loads the profile deck, its record and one Four Cores link to the deck itself', async () => {
     recordDeckRecView.mockClear()
     render(
       <MemoryRouter initialEntries={['/player/123/decks/d1']}>
@@ -46,6 +38,8 @@ describe.each([
       </MemoryRouter>,
     )
     await waitFor(() => expect(screen.getByText('Wolves')).toBeTruthy())
+    expect(screen.getByTestId('deck-hero')).toBeTruthy()
+    expect(screen.queryByText('Deck Contents')).toBeNull()
     expect(screen.getByTestId('deck-record').textContent).toContain('75%')
     expect(screen.getByText(/Back to profile/).getAttribute('href')).toBe('/player/123?tab=decks')
     const fc = screen.getAllByText(/Four Cores/).filter((el) => el.tagName === 'A')
@@ -53,30 +47,5 @@ describe.each([
     expect(fc[0].getAttribute('href')).toBe('https://fourcores.gg/deck/d1')
     expect(screen.queryByText(/View on Curiosa/)).toBeNull()
     expect(recordDeckRecView).not.toHaveBeenCalled()
-  })
-})
-
-describe('deck_page_layout pilot', () => {
-  const renderDeck = () => render(
-    <MemoryRouter initialEntries={['/player/123/decks/d1']}>
-      <Routes><Route path="/player/:playerId/decks/:fcDeckId" element={<DeckDetail />} /></Routes>
-    </MemoryRouter>,
-  )
-
-  it('shows the classic page while the pilot is off', async () => {
-    pilots.deck_page_layout = false
-    resetPilotCache()
-    renderDeck()
-    await waitFor(() => expect(screen.getByText('Wolves')).toBeTruthy())
-    expect(screen.queryByTestId('deck-hero')).toBeNull()
-    expect(screen.getByText('Deck Contents')).toBeTruthy()
-  })
-
-  it('shows the new layout when the pilot is on', async () => {
-    pilots.deck_page_layout = true
-    resetPilotCache()
-    renderDeck()
-    await waitFor(() => expect(screen.getByTestId('deck-hero')).toBeTruthy())
-    expect(screen.queryByText('Deck Contents')).toBeNull()
   })
 })

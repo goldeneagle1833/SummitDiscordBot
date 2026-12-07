@@ -15,12 +15,6 @@ logger = logging.getLogger(__name__)
 # Pilots the code knows about, so they show on the admin page even before
 # anyone has switched them. "where" says what reads it.
 KNOWN_PILOTS = {
-    "deck_page_layout": {
-        "label": "New deck page layout",
-        "description": "Deck Rec and profile deck pages use the new layout (art banner, List tab, "
-                       "stats beside the avatar). Off = the old deck page.",
-        "where": "website",
-    },
     "limited_leaderboard": {
         "label": "Limited leaderboard",
         "description": "Shows the Limited leaderboard to everyone (admins always see it).",
@@ -40,7 +34,11 @@ KNOWN_PILOTS = {
 }
 
 # Pilots any visitor's browser may ask about (front-end switches)
-PUBLIC_PILOTS = ("deck_page_layout",)
+PUBLIC_PILOTS: tuple[str, ...] = ()
+
+# Pilots whose feature is now live for everyone and whose switch is gone.
+# A leftover row in the pilots table is not listed on Admin > Pilots.
+RETIRED_PILOTS = ("deck_page_layout", "deck_stats_layout")
 
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,63}$")
 
@@ -63,7 +61,7 @@ def admin_list() -> list[dict]:
     """Known pilots plus any others saved in the table, with their state."""
     saved = {p["name"]: p["enabled"] for p in pilots_repo.list_pilots()}
     out = []
-    for name in list(KNOWN_PILOTS) + sorted(n for n in saved if n not in KNOWN_PILOTS):
+    for name in list(KNOWN_PILOTS) + sorted(n for n in saved if n not in KNOWN_PILOTS and n not in RETIRED_PILOTS):
         meta = KNOWN_PILOTS.get(name, {})
         out.append({
             "name": name,

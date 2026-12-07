@@ -7,7 +7,7 @@ import {
   adminDeleteBracketDeck,
 } from '@/api/brackets'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
-import DeckVisualizer from '@/components/deck/DeckVisualizer'
+import DeckDisplay, { deckSections } from '@/components/deck/DeckDisplay'
 import Spinner from '@/components/ui/Spinner'
 import { avatarUrl } from '@/utils/avatar'
 
@@ -101,7 +101,7 @@ function DeckDetail({ slug, seed }) {
           collection={deck.sideboard}
         />
       )}
-      <DeckVisualizer spellbook={deck.spellbook} atlas={deck.atlas} sideboard={deck.sideboard} />
+      <DeckDisplay {...deckSections(deck)} avatarName={deck.avatar?.[0]?.name || ''} stacked />
     </div>
   )
 }

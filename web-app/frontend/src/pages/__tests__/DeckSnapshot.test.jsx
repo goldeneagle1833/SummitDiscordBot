@@ -12,6 +12,8 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useParams: () => ({ matchId: '1000013521', playerId: '296846802924208130' }) }
 })
 
+vi.mock('@/api/cards', () => ({ getAvatarImageFiles: vi.fn(() => Promise.resolve(['imposter.png'])) }))
+
 vi.mock('@/components/deck/DeckCardStats', () => ({
   default: ({ cards, avatarName }) => (
     <div data-testid="deck-card-stats">{avatarName}: {cards.map((c) => c.name).join(', ')}</div>
@@ -82,7 +84,34 @@ describe('DeckSnapshot', () => {
 
     renderWithRouter(<DeckSnapshot />)
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Card stats' }))
+    await userEvent.click(await screen.findByRole('tab', { name: 'Card stats' }))
     expect(screen.getByTestId('deck-card-stats')).toHaveTextContent('Imposter: Vile Imp, Oasis')
+  })
+
+  it('uses the new deck page layout: art banner, result line, Visual / List / Card stats tabs', async () => {
+    get.mockResolvedValue(snapshot({ ...CARDS, name: 'Steamed Imposter' }))
+
+    renderWithRouter(<DeckSnapshot />)
+
+    const hero = await screen.findByTestId('deck-hero')
+    expect(hero).toHaveTextContent('Steamed Imposter')
+    expect(hero).toHaveTextContent('Imposter')
+    expect(hero).toHaveTextContent('3 / 3')
+    expect(screen.getByTestId('snapshot-result')).toHaveTextContent('Win vs Bob')
+    expect(screen.getByRole('link', { name: /Back to profile/i })).toHaveAttribute('href', '/player/296846802924208130')
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Visual', 'List6', 'Card stats'])
+    expect(screen.getByRole('tab', { name: 'Visual' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('List tab shows the spellbook and atlas sections', async () => {
+    get.mockResolvedValue(snapshot({ ...CARDS, name: 'Steamed Imposter' }))
+
+    renderWithRouter(<DeckSnapshot />)
+
+    await userEvent.click(await screen.findByRole('tab', { name: /List/ }))
+    expect(screen.getByText('Vile Imp')).toBeInTheDocument()
+    expect(screen.getByText('Oasis')).toBeInTheDocument()
+    expect(screen.getAllByText(/spellbook/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/atlas/i).length).toBeGreaterThan(0)
   })
 })

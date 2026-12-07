@@ -33,6 +33,7 @@ from utils.profile_pictures import (
     save as save_picture_file,
 )
 from utils.card_images import attach_images, resolve_card_image
+from utils.card_thresholds import add_card_thresholds
 from utils.profile_pictures import picture_url
 from services.curiosa import deck_url_source, is_deck_url, normalize_deck_url
 from services.avatar_elo import (
@@ -378,6 +379,7 @@ def deck_snapshot(match_id, player_id):
             for card in deck.get(section, []) or []:
                 if card and card.get("name"):
                     card["image"] = _resolve_card_image(card["name"])
+        add_card_thresholds(deck)
 
         # Find similar tournament decks
         result["similar_decks"] = _find_similar_seeds(deck)
@@ -598,6 +600,7 @@ def get_deck_stats(player_id):
                 for card in deck_data.get(section, []) or []:
                     if card and card.get("name"):
                         card["image"] = _resolve_card_image(card["name"])
+            add_card_thresholds(deck_data)
             deck_data_response = deck_data
         except Exception:
             pass
@@ -3718,6 +3721,7 @@ def _featured_deck_payload(featured: dict) -> dict:
     # Card images resolve against the site's own image set, as in brackets
     for section in ("avatar", "spellbook", "atlas", "sideboard"):
         attach_images(deck.get(section))
+    add_card_thresholds(deck)
     avatar = deck.get("avatar") or []
     return {
         "url": featured["url"],

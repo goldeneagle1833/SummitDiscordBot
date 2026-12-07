@@ -880,3 +880,12 @@ def test_map_history_even_view_uses_saved_even_totals(client, api_repo):
     even = client.get("/api/meta-reports/2026-11-b/map-history?view=even").get_json()["reports"]
     assert [r["slug"] for r in even] == ["2026-11-b"]
     assert even[0]["archetypes"][0]["winRate"] == 47.0
+
+
+def test_ranked_games_count_competitive_unranked_but_not_casual(match_db):
+    """Competitive Unranked plays by Ranked rules: it feeds the Meta Report data."""
+    add_game(match_db, "2026-09-02", ("Sparkmage", "Air"), ("Geomancer", "Earth"))
+    add_game(match_db, "2026-09-03", ("Seer", "Water"), ("Witch", "Fire"), match_type="unranked")
+    add_game(match_db, "2026-09-04", ("Druid", "Earth"), ("Witch", "Fire"), match_type="testing")
+    games = meta_report.ranked_games("2026-09-01", "2026-09-15", match_db)
+    assert sorted(g["winner"][0] for g in games) == ["Seer", "Sparkmage"]

@@ -84,7 +84,7 @@ def decays(games) -> bool:
     return (games or 0) >= DECAY_MIN_GAMES
 
 _SCALE = 173.7178
-_NON_RATED_TYPES = ("testing", "rumble", "points")
+_NON_RATED_TYPES = ("testing", "rumble", "points", "unranked")
 _NON_SEASON_SOURCES = ("Bracket",)
 
 

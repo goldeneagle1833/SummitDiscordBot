@@ -42,6 +42,10 @@ from repositories.elo_repo import (
 
 logger = logging.getLogger("discord_bot")
 
+# Unrated games that still keep both avatars on the record (Avatar-mode
+# seasons), because the Meta Report and Avatar pages count them
+UNRATED_AVATAR_MATCH_TYPES = ("unranked",)
+
 
 # --- Pure ELO Calculations ---
 
@@ -1238,6 +1242,7 @@ async def record_match(
 
     # Per-avatar ladder (Avatar-mode events only; stays None otherwise)
     avatar_event_id = None
+    keep_unrated_avatars = False
     winner_avatar_change = loser_avatar_change = None
     winner_avatar_after = loser_avatar_after = None
 
@@ -1251,6 +1256,17 @@ async def record_match(
         # These won't be written but need names for the INSERT below
         winner_new_elo = winner_new_event_elo = None
         loser_new_elo = loser_new_event_elo = None
+        if match_type in UNRATED_AVATAR_MATCH_TYPES:
+            # Competitive Unranked: no rating moves, but in an Avatar-mode
+            # season the avatars stay on the game for the Meta Report and
+            # Avatar pages
+            unrated_event = get_active_event()
+            if unrated_event and unrated_event.get("elo_mode") == AVATAR_MODE:
+                winner_avatar, loser_avatar = await resolve_match_avatars(
+                    pairing_id, winner_id, loser_id, winner_avatar, loser_avatar,
+                    winner_deck_url, loser_deck_url,
+                )
+                keep_unrated_avatars = bool(winner_avatar and loser_avatar)
     else:
         migrate_to_dual_elo_system()
         active_event = get_active_event()
@@ -1332,7 +1348,7 @@ async def record_match(
                         winner_id, winner_avatar, loser_id, loser_avatar, pairing_id,
                     )
 
-    if avatar_event_id is None:
+    if avatar_event_id is None and not keep_unrated_avatars:
         # Player mode (or unknown avatars): avatars aren't part of the record
         winner_avatar = loser_avatar = None
 

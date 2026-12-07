@@ -17,6 +17,12 @@ import webapp_config
 LEGACY_MATCH_TABLE = "match_records"
 SEASON_MATCH_TABLE = "season_match_records"
 
+# Games the data pages (Meta Report, deck archetypes, Fun Stats) count:
+# Ranked, plus Competitive Unranked, which plays by Ranked rules but moves no
+# rating. Player stats and ratings stay Ranked only. Rows from before
+# match_type existed (NULL) are ranked.
+DATA_MATCH_FILTER = "(match_type IN ('ranked', 'unranked') OR match_type IS NULL)"
+
 
 def live_matches(db_path=None) -> str:
     """The current match table's name (a cheap catalog lookup, never cached)."""

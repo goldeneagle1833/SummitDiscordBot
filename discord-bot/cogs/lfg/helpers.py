@@ -64,6 +64,7 @@ def outstanding_match_tip() -> str:
 _MATCH_TYPE_PRESENTATION = {
     "limited": ("🎲", "Limited"),
     "ranked": ("⚔️", "Ranked"),
+    "unranked": ("🎯", "Competitive Unranked"),
     "rumble": ("💥", "Rumble"),
     "points": ("📊", "Rumble (Omens)"),
     "precon": ("🧙", "Precon (LM/FM)"),

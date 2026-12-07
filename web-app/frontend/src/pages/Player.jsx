@@ -18,7 +18,7 @@ import { FavoriteCardBox, ProfileBio, RivalBox, useShowcase } from '@/components
 import LimitedArena from '@/components/player/LimitedArena'
 import { PreconMatchHistory, PreconStandings, usePreconPlayer, withPreconFilters } from '@/components/player/PlayerPrecon'
 import MatchHistoryTable from '@/components/player/MatchHistoryTable'
-import MatchFilters from '@/components/player/MatchFilters'
+import MatchFilters, { unratedGamesNote } from '@/components/player/MatchFilters'
 import RecordedGames from '@/components/player/RecordedGames'
 import ExternalMatches from '@/components/player/ExternalMatches'
 import PendingMatches from '@/components/player/PendingMatches'
@@ -562,7 +562,7 @@ export default function Player() {
 
           <MatchHistoryTable
             title="Match History"
-            subtitle={data.match_filters?.casual?.wins + data.match_filters?.casual?.losses > 0 ? 'Casual games do not affect ratings.' : undefined}
+            subtitle={unratedGamesNote(data.match_filters)}
             matches={data.matches}
             emptyText={Object.keys(data.match_filters?.active || {}).length ? 'No matches fit these filters.' : undefined}
             pagination={data.pagination}

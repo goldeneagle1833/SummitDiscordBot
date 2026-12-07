@@ -7,7 +7,7 @@ import StatCard from '@/components/player/StatCard'
 import { BigStat, ProfilePicture } from '@/components/player/PlayerHeader'
 import { useAvatarArt } from '@/components/player/AvatarArtCard'
 import AvatarMatchups from '@/components/player/AvatarMatchups'
-import MatchFilters from '@/components/player/MatchFilters'
+import MatchFilters, { unratedGamesNote } from '@/components/player/MatchFilters'
 import MatchHistoryTable from '@/components/player/MatchHistoryTable'
 import ExternalMatches from '@/components/player/ExternalMatches'
 import EditDeckModal from '@/components/player/EditDeckModal'
@@ -411,7 +411,7 @@ export default function PlayerAvatar() {
               <div className={profileLoading ? 'opacity-60 transition-opacity' : undefined}>
                 <MatchHistoryTable
                   title={`Match History on ${data.avatar}`}
-                  subtitle={profile.match_filters?.casual?.wins + profile.match_filters?.casual?.losses > 0 ? 'Casual games do not affect ratings.' : undefined}
+                  subtitle={unratedGamesNote(profile.match_filters)}
                   matches={profile.matches}
                   emptyText={filtersActive ? 'No matches fit these filters.' : `No ${data.avatar} matches in this period.`}
                   pagination={profile.pagination}

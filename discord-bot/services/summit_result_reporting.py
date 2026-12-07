@@ -221,6 +221,7 @@ async def _notify_sorcery_online_match_recorded(
     labels = {
         "limited": "Limited",
         "ranked": "Ranked",
+        "unranked": "Competitive Unranked",
         "rumble": "Rumble",
         "points": "Rumble (Omens)",
         "testing": "Casual",

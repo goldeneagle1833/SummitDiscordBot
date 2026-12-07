@@ -27,8 +27,8 @@ from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users
 
 logger = logging.getLogger("discord_bot")
 
-# Ranked, and Casual (queue type "testing")
-SKILL_QUEUES = ("ranked", "testing")
+# Ranked, Competitive Unranked, and Casual (queue type "testing")
+SKILL_QUEUES = ("ranked", "unranked", "testing")
 START_GAP = 120
 WIDEN_STEP = 10
 WIDEN_EVERY_SECONDS = 10

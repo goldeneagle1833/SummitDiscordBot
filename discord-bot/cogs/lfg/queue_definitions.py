@@ -14,6 +14,16 @@ QUEUE_DEFINITIONS = (
         "status_note": "Seer/Scry is back, LM and FM legal",
     },
     {
+        # Ranked rules and pairing, but no rating, leaderboard or decay change.
+        # Games still count for the Meta Report, Avatar pages and other data.
+        "type": "unranked",
+        "label": "Competitive Unranked",
+        "emoji": "🎯",
+        "status_note": "Ranked rules, your rating doesn't change",
+        "pilot": "UnrankedQueue",
+        "deck_mode": "required",
+    },
+    {
         "type": "testing",
         "label": "Casual",
         "emoji": "⭐",

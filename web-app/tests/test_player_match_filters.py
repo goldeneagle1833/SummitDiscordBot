@@ -274,3 +274,41 @@ def test_avatar_filter_narrows_external_matches(client, filter_matches, monkeypa
     data = client.get("/api/player/100?avatar=pathfinder").get_json()
     assert [m["match_id"] for m in data["external_matches"]] == [1]
     assert data["external_stats"] == {"wins": 1, "losses": 0, "win_rate": 100.0, "total": 1}
+
+
+@pytest.fixture
+def unranked_game(filter_matches, match_db):
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        """INSERT INTO match_records
+           (winner_id, winner_display_name, winner_elo_change,
+            losser_id, losser_display_name, loser_elo_change,
+            timestamp, match_type, json_deck_data_winner, json_deck_data_loser)
+           VALUES ('100', 'Hicham', 0, '300', 'Bob', 0, '2026-10-09 12:00:00', 'unranked', ?, ?)""",
+        (_deck("Druid"), _deck("Seer")),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_unranked_games_show_in_match_history_but_not_the_ranked_record(client, unranked_game):
+    data = client.get("/api/player/100?combined=1").get_json()
+    assert [m["match_type"] for m in data["matches"]][:2] == ["unranked", "casual"]
+    mf = data["match_filters"]
+    assert mf["ranked"] == {"wins": 2, "losses": 2}
+    assert mf["casual"] == {"wins": 0, "losses": 1}
+    assert mf["unranked"] == {"wins": 1, "losses": 0}
+    # Profile stats stay Ranked only
+    assert (data["wins"], data["losses"]) == (2, 2)
+
+
+def test_unranked_type_filter(client, unranked_game):
+    data = client.get("/api/player/100?combined=1&game_type=unranked").get_json()
+    assert [m["match_type"] for m in data["matches"]] == ["unranked"]
+    assert data["match_filters"]["active"] == {"game_type": "unranked"}
+    assert data["match_filters"]["ranked"] == {"wins": 0, "losses": 0}
+    assert data["match_filters"]["casual"] == {"wins": 0, "losses": 0}
+
+    data = client.get("/api/player/100?combined=1&game_type=casual").get_json()
+    assert [m["match_type"] for m in data["matches"]] == ["casual"]
+

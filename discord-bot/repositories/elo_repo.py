@@ -19,7 +19,7 @@ logger = logging.getLogger("discord_bot")
 # ("testing", "rumble") because Omens ("points") still requires a deck.
 # "precon" games never reach match_records (they have their own Glicko-2 ladder);
 # listing it here keeps ranked ELO safe if one ever does.
-NON_ELO_MATCH_TYPES = ("testing", "rumble", "points", "precon")
+NON_ELO_MATCH_TYPES = ("testing", "rumble", "points", "precon", "unranked")
 NON_ELO_MATCH_TYPES_SQL = ", ".join(f"'{t}'" for t in NON_ELO_MATCH_TYPES)
 
 # Sources that are rated but are not season games. Postseason bracket matches

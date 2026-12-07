@@ -82,6 +82,9 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
       <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400">Omens</span>
     ) : m.match_type === 'limited' ? (
       <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400">Limited</span>
+    ) : m.match_type === 'unranked' ? (
+      // Competitive Unranked: Ranked rules, no rating change
+      <span className="text-xs text-text-muted" title="Competitive Unranked: Ranked rules, no rating change">Unranked</span>
     ) : m.match_type === 'casual' || m.match_type === 'testing' ? (
       // 'testing' is the bot's internal name for casual games
       <span className="text-xs text-text-muted">Casual</span>
@@ -105,6 +108,8 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
     ) : <span className="text-text-muted">-</span>
   )
   const ratingChange = (m) => (
+    // Competitive Unranked never moves a rating: a muted dash, not "+0"
+    m.match_type === 'unranked' ? <span className="text-text-muted" title="Competitive Unranked: no rating change">-</span> :
     isHidden(m, 'elo_change') ? <HiddenChange /> : (
       <span className={m.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}>
         {isNum(m.elo_change) ? <>{m.result === 'Win' ? '+' : ''}{m.elo_change}</> : '-'}

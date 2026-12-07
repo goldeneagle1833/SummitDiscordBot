@@ -28,6 +28,12 @@ KNOWN_PILOTS = {
     },
     "RankedQueue": {"label": "Ranked queue", "description": "Discord LFG Ranked queue is open.", "where": "bot"},
     "CasualQueue": {"label": "Casual queue", "description": "Discord LFG Casual queue is open.", "where": "bot"},
+    "UnrankedQueue": {
+        "label": "Competitive Unranked queue",
+        "description": "Discord LFG (and Play Sorcery Online) Competitive Unranked queue is open: "
+                       "Ranked rules, no rating change. Games still count for the Meta Report and Avatar pages.",
+        "where": "bot",
+    },
     "PointsQueue": {"label": "Rumble (Omens) queue", "description": "Discord LFG points queue is open.", "where": "bot"},
     "RumbleQueue": {"label": "Rumble queue", "description": "Discord LFG Rumble queue is open.", "where": "bot"},
     "GrewWolves": {"label": "Limited queue", "description": "Discord LFG Limited queue is open.", "where": "bot"},

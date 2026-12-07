@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 # (key, label) in display order.
 GAME_TYPES = [
     ("ranked", "Ranked"),
+    ("unranked", "Competitive Unranked"),
     ("casual", "Casual"),
     ("limited", "Limited"),
     ("rumble", "Rumble"),
@@ -18,7 +19,7 @@ GAME_TYPES = [
 ]
 
 # match_records.match_type -> game type; anything else (NULL, 'ranked') is ranked.
-_MATCH_TYPE_KEYS = {"testing": "casual", "points": "omens", "limited": "limited", "rumble": "rumble"}
+_MATCH_TYPE_KEYS = {"testing": "casual", "unranked": "unranked", "points": "omens", "limited": "limited", "rumble": "rumble"}
 
 _FMT = "%Y-%m-%d %H:%M:%S"
 

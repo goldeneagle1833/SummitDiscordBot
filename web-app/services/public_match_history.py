@@ -36,7 +36,7 @@ from utils.match_tables import live_matches
 
 ARCHIVE_TABLE = "match_records_archive"
 ARCHIVE_ID_OFFSET = 1_000_000_000
-NON_RANKED_TYPES = ("casual", "testing")
+NON_RANKED_TYPES = ("casual", "testing", "unranked")
 ELEMENTS = ("Air", "Earth", "Fire", "Water")
 
 DEFAULT_PER_PAGE = 25

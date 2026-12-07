@@ -2176,11 +2176,16 @@ def player_api(player_id):
         solo_rows = [r for r in solo_rows if r[6] and str(r[6]) >= reset_cutoff]
         all_rows = rows + solo_rows
 
-    # Split all_rows into ranked and casual for stats computation
+    # Split all_rows into ranked and casual for stats computation.
+    # Competitive Unranked games count toward neither: they never touch a
+    # player's stats (they only show in Match History).
     def _is_casual_row(row):
         return len(row) > 19 and row[19] in ("casual", "testing")
 
-    ranked_stat_rows = [r for r in all_rows if not _is_casual_row(r)]
+    def _is_unranked_row(row):
+        return len(row) > 19 and row[19] == "unranked"
+
+    ranked_stat_rows = [r for r in all_rows if not _is_casual_row(r) and not _is_unranked_row(r)]
     casual_stat_rows = [r for r in all_rows if _is_casual_row(r)]
 
     # Calculate stats (ranked by default)
@@ -2542,8 +2547,11 @@ def player_api(player_id):
     casual_match_history = []
     sorted_rows = sorted(rows, key=lambda x: x[6] if x[6] else "", reverse=True)
 
-    ranked_rows = [r for r in sorted_rows if not (len(r) > 19 and r[19] in ("casual", "testing"))]
-    casual_rows = [r for r in sorted_rows if len(r) > 19 and r[19] in ("casual", "testing")]
+    # Competitive Unranked ("unranked") goes with the non-ranked list, so it
+    # never shows as a Ranked game; the Type filter can pick it out on its own.
+    NON_RANKED_LIST_TYPES = ("casual", "testing", "unranked")
+    ranked_rows = [r for r in sorted_rows if not (len(r) > 19 and r[19] in NON_RANKED_LIST_TYPES)]
+    casual_rows = [r for r in sorted_rows if len(r) > 19 and r[19] in NON_RANKED_LIST_TYPES]
 
     def _player_on_play(row):
         """True on the play, False on the draw, None when the match never recorded it."""
@@ -2654,12 +2662,17 @@ def player_api(player_id):
         ranked_rows = [r for r in ranked_rows if _passes_filters(r)]
         casual_rows = [r for r in casual_rows if _passes_filters(r)]
 
-    # Game type filter (ranked includes Omens; casual includes testing)
+    # Game type filter (ranked includes Omens; casual includes testing;
+    # unranked = Competitive Unranked only)
     game_type = (request.args.get("game_type") or "").strip().lower()
     if game_type == "ranked":
         casual_rows = []
     elif game_type == "casual":
         ranked_rows = []
+        casual_rows = [r for r in casual_rows if r[19] != "unranked"]
+    elif game_type == "unranked":
+        ranked_rows = []
+        casual_rows = [r for r in casual_rows if r[19] == "unranked"]
     else:
         game_type = ""
     if game_type:
@@ -3327,7 +3340,8 @@ def player_api(player_id):
                 "options": filter_options,
                 "active": match_filters,
                 "ranked": _record(ranked_rows),
-                "casual": _record(casual_rows),
+                "casual": _record([r for r in casual_rows if r[19] != "unranked"]),
+                "unranked": _record([r for r in casual_rows if r[19] == "unranked"]),
             },
             "casual_pagination": {
                 "current_page": casual_page,
@@ -4237,7 +4251,7 @@ def player_card_stats(player_id):
     Private by default: the owner and admins always see it, everyone else
     only when the player turned on the "card_stats" profile section.
     Query parameters: event = 'lifetime' (default), 'current', or an event id;
-    queue = 'all' (default), 'ranked', or 'casual'.
+    queue = 'all' (default), 'ranked', 'unranked', or 'casual'.
     """
     from routes.api.cards import (
         _build_card_image_lookup, _find_card_image, _get_event_date_range, _load_card_elements,

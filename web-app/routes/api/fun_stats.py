@@ -1,6 +1,6 @@
 """Fun Stats API routes."""
 
-from utils.match_tables import live_matches
+from utils.match_tables import DATA_MATCH_FILTER, live_matches
 import json
 import logging
 import sqlite3
@@ -159,8 +159,8 @@ def _collect_match_rows(event_filter, source_filter):
             where_parts.append("source = ?")
             params.append(source_filter)
 
-        # Match type filter (exclude testing)
-        where_parts.append("(match_type = 'ranked' OR match_type IS NULL)")
+        # Match type filter: Ranked + Competitive Unranked (exclude casual "testing")
+        where_parts.append(DATA_MATCH_FILTER)
 
         if not event_filter or event_filter == "all":
             # No filter — all data from both tables

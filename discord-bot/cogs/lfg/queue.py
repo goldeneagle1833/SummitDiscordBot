@@ -54,6 +54,7 @@ from services.limited_service import auto_start_arena_run
 from services.sorcery_online_matchmaking import provision_sorcery_online_match
 from services.avatar_mode import (
     check_join_deck,
+    AVATAR_QUEUE_TYPES,
     is_avatar_mode,
     lock_match_avatar,
     needs_avatar,
@@ -276,7 +277,7 @@ def add_voice_select(modal, last_answers=None):
 
 # Season rules shown under the title of the Ranked/Casual join modal.
 SEASON_RULES_NOTICE = "For Gothic Season 9 **(Seer/Scry is back. LM and FM are legal)**"
-SEASON_RULES_QUEUES = ("ranked", "testing")
+SEASON_RULES_QUEUES = ("ranked", "unranked", "testing")
 
 
 def add_season_rules_notice(modal):
@@ -721,7 +722,8 @@ async def _process_queue_join(
         return
 
     # Brand-new players play a couple of games elsewhere before ranked
-    if queue_type == "ranked":
+    # (Competitive Unranked plays by the same rules)
+    if queue_type in ("ranked", "unranked"):
         new_player_message = ranked_block_message(interaction.user.id)
         if new_player_message:
             await interaction.followup.send(new_player_message, ephemeral=True)
@@ -741,7 +743,7 @@ async def _process_queue_join(
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
             await interaction.followup.send(
-                f"You're already in the {queue_type.capitalize()} queue!", ephemeral=True
+                f"You're already in the {match_type_presentation(queue_type)[1] if queue_type == 'unranked' else queue_type.capitalize()} queue!", ephemeral=True
             )
             return
 
@@ -909,7 +911,7 @@ async def _process_queue_join(
         # Avatar-mode season: pair on the avatars read at join time; finish_pairing
         # re-reads both decks afterwards and updates the pairing if they changed.
         joiner_avatar = matched_avatar = None
-        if match_type == "ranked" and is_avatar_mode():
+        if match_type in AVATAR_QUEUE_TYPES and is_avatar_mode():
             joiner_avatar, matched_avatar = join_avatar, matched_join_avatar
         elif match_type == "precon":
             # Coin flip: one player gets Lavamancer, the other Frostmage. The
@@ -992,7 +994,7 @@ async def _process_queue_join(
                 voice=bool(match_voice),
             )
 
-            if match_type == "ranked" and is_avatar_mode():
+            if match_type in AVATAR_QUEUE_TYPES and is_avatar_mode():
                 locked = await asyncio.gather(
                     lock_match_avatar(deck_url, join_avatar),
                     lock_match_avatar(matched_user_deck_url, matched_join_avatar),
@@ -1132,7 +1134,10 @@ async def _process_queue_join(
                 logger.error(f"Failed to assign active player role: {e}")
         run_in_background(finish_pairing(), f"finish pairing {pairing_id}")
     else:
-        queue_label = match_type_presentation(queue_type)[1] if queue_type in ("points", "precon") else queue_type.capitalize()
+        queue_label = (
+            match_type_presentation(queue_type)[1]
+            if queue_type in ("points", "precon", "unranked") else queue_type.capitalize()
+        )
         deck_msg = f"\n**Deck:** {deck_url}" if deck_url else ""
         if queue_type == "precon":
             deck_msg += f"\n**Precon:** {PRECON_RANDOM_NOTE}"
@@ -1207,6 +1212,7 @@ class JoinQueueButtons(discord.ui.View):
         buttons = {
             "points": self.join_points_button,
             "ranked": self.join_ranked_button,
+            "unranked": self.join_unranked_button,
             "testing": self.join_testing_button,
             "limited": self.join_limited_button,
             "rumble": self.join_rumble_button,
@@ -1230,10 +1236,10 @@ class JoinQueueButtons(discord.ui.View):
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
             await interaction.response.send_message(
-                f"You're already in the {queue_type.capitalize()} queue!", ephemeral=True
+                f"You're already in the {match_type_presentation(queue_type)[1] if queue_type == 'unranked' else queue_type.capitalize()} queue!", ephemeral=True
             )
             return
-        if queue_type == "ranked":
+        if queue_type in ("ranked", "unranked"):
             new_player_message = ranked_block_message(interaction.user.id)
             if new_player_message:
                 await interaction.response.send_message(new_player_message, ephemeral=True)
@@ -1284,6 +1290,21 @@ class JoinQueueButtons(discord.ui.View):
             )
             return
         await self._handle_join(interaction, "ranked")
+
+    @discord.ui.button(
+        label="🎯 Join Competitive Unranked",
+        style=discord.ButtonStyle.primary,
+        custom_id="join_lfg_unranked",
+    )
+    async def join_unranked_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if not queue_is_enabled("unranked"):
+            await interaction.response.send_message(
+                "Competitive Unranked queue is not currently available.", ephemeral=True
+            )
+            return
+        await self._handle_join(interaction, "unranked")
 
     @discord.ui.button(
         label="⭐ Join Casual",

@@ -26,7 +26,7 @@ JOINER = 999
 BLOCKED = 111
 OTHER = 222
 
-ALL_QUEUES = ["ranked", "testing", "rumble", "limited", "points", "precon"]
+ALL_QUEUES = ["ranked", "unranked", "testing", "rumble", "limited", "points", "precon"]
 
 
 @pytest.fixture(autouse=True)

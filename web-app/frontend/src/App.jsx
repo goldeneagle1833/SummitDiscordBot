@@ -103,6 +103,7 @@ const ExplorerStandings = lazyPage(() => import('@/pages/ExplorerStandings'))
 
 // Phase 7: Admin
 const AdminHub = lazyPage(() => import('@/pages/admin/AdminHub'))
+const PilotsAdmin = lazyPage(() => import('@/pages/admin/PilotsAdmin'))
 const AuditLog = lazyPage(() => import('@/pages/admin/AuditLog'))
 const StoreAdmin = lazyPage(() => import('@/pages/admin/StoreAdmin'))
 const ModTools = lazyPage(() => import('@/pages/ModTools'))
@@ -357,6 +358,7 @@ const router = createBrowserRouter([
       { path: '/mod-tools/player/:userId', element: <ModeratorGuard><ModPlayer /></ModeratorGuard> },
       { path: '/admin', element: <AdminGuard><AdminHub /></AdminGuard> },
       { path: '/admin/audit-log', element: <AdminGuard><AuditLog /></AdminGuard> },
+      { path: '/admin/pilots', element: <AdminGuard><PilotsAdmin /></AdminGuard> },
       { path: '/admin/active-connections', element: <AdminGuard><ActiveConnections /></AdminGuard> },
       { path: '/admin/unique-users', element: <AdminGuard><UniqueUsers /></AdminGuard> },
       { path: '/admin/session-analytics', element: <AdminGuard><SessionAnalytics /></AdminGuard> },

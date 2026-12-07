@@ -9,6 +9,7 @@ const SECTIONS = [
     heading: 'Site',
     tools: [
       { to: '/admin/audit-log', label: 'Admin Log', blurb: 'Who changed what, and when.' },
+      { to: '/admin/pilots', label: 'Pilots', blurb: 'Turn new features and test layouts on or off.' },
       { to: '/admin/monitoring', label: 'Monitoring', blurb: 'Site health and traffic.' },
       { to: '/admin/views', label: 'View Counts', blurb: 'Most viewed profiles, articles, decks, events, cards and Avatars.' },
       { to: '/admin/searches', label: 'Saved Searches', blurb: 'What people search for, and searches that found nothing.' },

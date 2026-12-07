@@ -64,6 +64,7 @@ from routes.api.precon import precon_bp
 from routes.api.standings_hub import standings_hub_bp
 from routes.api.site_search import site_search_bp
 from routes.api.mod_tools import mod_tools_bp
+from routes.api.pilots import pilots_bp
 
 api_bp.register_blueprint(leaderboard_bp)
 api_bp.register_blueprint(matches_bp)
@@ -82,6 +83,7 @@ api_bp.register_blueprint(partner_match_corrections_bp)
 api_bp.register_blueprint(partner_replay_posts_bp)
 api_bp.register_blueprint(admin_bp)
 api_bp.register_blueprint(mod_tools_bp)
+api_bp.register_blueprint(pilots_bp)
 api_bp.register_blueprint(match_reporting_bp, url_prefix="/match-report")
 api_bp.register_blueprint(curios_bp, url_prefix="/curios")
 api_bp.register_blueprint(limited_bp, url_prefix="/limited")

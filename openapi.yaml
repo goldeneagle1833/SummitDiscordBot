@@ -104,6 +104,88 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/admin/pilots:
+    get:
+      tags:
+      - admin
+      summary: List pilots (feature flags) with label, description and on/off (admin only).
+      operationId: pilots_list_pilots
+      description: Admin access required (admin session or API key)
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pilots:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: {type: string}
+                        enabled: {type: boolean}
+                        saved: {type: boolean}
+                        label: {type: string}
+                        description: {type: string}
+                        where: {type: string, enum: [website, bot, unknown]}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - admin
+      summary: Turn a pilot on or off; a new name creates it (admin only).
+      operationId: pilots_set_pilot
+      description: Admin access required (admin session or API key)
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, enabled]
+              properties:
+                name: {type: string, pattern: '^[A-Za-z][A-Za-z0-9_]{1,63}$'}
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: Saved; returns the updated list
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Bad name or enabled value
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/pilots:
+    get:
+      tags:
+      - misc
+      summary: On/off for the website's front-end pilots (no login needed).
+      operationId: pilots_public_pilots
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pilots:
+                    type: object
+                    additionalProperties: {type: boolean}
   /api/admin/avatar-image-settings:
     get:
       tags:

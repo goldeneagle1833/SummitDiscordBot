@@ -1,7 +1,7 @@
 """Deck snapshot cards get threshold icons/cost from card_catalog for the new deck page."""
 
 import routes.api.deck_recommendations as deck_recs
-import routes.api.players as players_routes
+from utils.card_thresholds import add_card_thresholds
 
 
 def test_snapshot_cards_get_thresholds_and_missing_cost(monkeypatch):
@@ -18,7 +18,8 @@ def test_snapshot_cards_get_thresholds_and_missing_cost(monkeypatch):
         "atlas": [{"name": "Oasis", "quantity": 2}],
         "sideboard": None,
     }
-    players_routes._add_card_thresholds(deck)
+    add_card_thresholds(deck)
+    add_card_thresholds(None)  # hidden bracket decks come back as None
     imp, unknown = deck["spellbook"]
     assert imp["thresholds"]["fire"] == 1
     assert imp["cost"] == 5  # what the snapshot saved wins

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import DeckVisualizer from '@/components/deck/DeckVisualizer'
+import DeckDisplay, { deckSections } from '@/components/deck/DeckDisplay'
 import AvatarArtCard from './AvatarArtCard'
 import { getFeaturedDeck } from '@/api/players'
 import { getAvatarImageFiles } from '@/api/cards'
@@ -55,7 +55,7 @@ function DeckListModal({ deck, onClose }) {
             </button>
           </div>
         </div>
-        <DeckVisualizer spellbook={deck.spellbook} atlas={deck.atlas} sideboard={deck.sideboard} />
+        <DeckDisplay {...deckSections(deck)} avatarName={deck.avatar || ''} />
       </div>
     </div>
   )

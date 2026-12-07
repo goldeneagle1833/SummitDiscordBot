@@ -18,7 +18,8 @@ vi.mock('@/api/brackets', () => ({
 }))
 
 vi.mock('@/components/deck/DeckVisualizer', () => ({
-  default: ({ spellbook }) => <div data-testid="deck-visualizer">{spellbook?.length} cards</div>,
+  default: ({ cards }) => <div data-testid="deck-visualizer">{cards?.length} cards</div>,
+  DeckStatsBar: () => null,
 }))
 
 function roster(overrides = {}) {

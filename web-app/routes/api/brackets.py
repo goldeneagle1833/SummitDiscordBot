@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request, session
 
 from repositories.brackets import BracketRepository
 from repositories.user_profiles import UserProfileRepository
+from utils.card_thresholds import add_card_thresholds
 from utils.profile_pictures import picture_url
 from services.brackets import BracketError, BracketService, is_community
 from services.ticket_holders import TicketHolderError, is_configured, sync_roster
@@ -204,6 +205,7 @@ def get_bracket_deck(slug, seed):
         )
     except BracketError as e:
         return jsonify({"success": False, "error": str(e)}), 403
+    add_card_thresholds((result or {}).get("deck"))
     return jsonify({"success": True, **result}), 200
 
 

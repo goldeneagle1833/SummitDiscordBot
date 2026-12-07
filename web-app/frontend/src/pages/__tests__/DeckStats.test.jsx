@@ -26,7 +26,7 @@ vi.mock('@/api/cards', () => ({
   getAvatars: vi.fn(() => Promise.resolve([])),
 }))
 vi.mock('@/components/deck/PsoDeckBuilderLink', () => ({ default: () => <a href="#pso">Open in Four Cores</a> }))
-vi.mock('@/components/deck/DeckVisualizer', () => ({ default: () => <div>visualizer</div> }))
+vi.mock('@/components/deck/DeckVisualizer', () => ({ default: () => <div>visualizer</div>, DeckStatsBar: () => null }))
 vi.mock('@/components/deck/DeckCardStats', () => ({ default: () => <div>card stats</div> }))
 
 import DeckStats from '../DeckStats'
@@ -55,10 +55,12 @@ describe('DeckStats page', () => {
     expect(screen.getByText('vs Sorcerer')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Deck' }))
-    expect(screen.getByText('Gift of the Wolf')).toBeTruthy()
-    fireEvent.click(screen.getByText('Visual'))
+    // The shared deck display: Visual first, then List and Card stats
+    expect(screen.getByTestId('deck-display')).toBeTruthy()
     expect(screen.getByText('visualizer')).toBeTruthy()
-    fireEvent.click(screen.getByText('Card stats'))
+    fireEvent.click(screen.getByRole('tab', { name: /^List/ }))
+    expect(screen.getByText('Gift of the Wolf')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Card stats' }))
     expect(screen.getByText('card stats')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('tab', { name: /Matches/ }))

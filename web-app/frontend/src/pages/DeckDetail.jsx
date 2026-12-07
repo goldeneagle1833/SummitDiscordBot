@@ -7,13 +7,12 @@ import { getAvatarImageFiles } from '@/api/cards'
 import ViewCount from '@/components/ui/ViewCount'
 import Spinner from '@/components/ui/Spinner'
 import CardImagePopup from '@/components/deck/CardImagePopup'
-import DeckVisualizer, { DeckStatsBar } from '@/components/deck/DeckVisualizer'
+import DeckDisplay from '@/components/deck/DeckDisplay'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
-import DeckCardStats from '@/components/deck/DeckCardStats'
-import DeckList, { ThresholdIcons, deckThreshold, splitDeck } from '@/components/deck/DeckList'
+import { ThresholdIcons, deckThreshold, splitDeck } from '@/components/deck/DeckList'
 import usePageTitle from '@/hooks/usePageTitle'
 import { sizedImage } from '../utils/sizedImage'
 import { getAvatarImagePath, buildTcgPlayerUrl } from '@/components/deck/deckPageHelpers'
@@ -114,7 +113,6 @@ export default function DeckDetail() {
   const [recsLoading, setRecsLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showFringe, setShowFringe] = useState(false)
-  const [viewMode, setViewMode] = useState('visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
   const [views, setViews] = useState(null)
 
@@ -183,11 +181,6 @@ export default function DeckDetail() {
   const threshold = deckThreshold(data.seed_spellbook)
   const heroArt = avatarImg ? sizedImage(`/avatar-images/${avatarImg}`, 800) : null
   const hasList = data.seed_spellbook?.length > 0
-  const tabs = [
-    { key: 'visual', label: 'Visual' },
-    { key: 'deck', label: 'List', count: spellTotal + atlasTotal },
-    { key: 'stats', label: 'Card stats' },
-  ]
   const actionBtn = 'text-sm px-3 py-1.5'
 
   return (
@@ -301,76 +294,28 @@ export default function DeckDetail() {
         </div>
       </div>
 
-      {/* Deck: tabs, then avatar on the left and the list beside it */}
+      {/* Deck: the shared deck display (Visual / List / Card stats) */}
       {hasList && (
-        <>
-          <div className="flex items-end gap-5 border-b border-border mb-5 overflow-x-auto" role="tablist">
-            {tabs.map((t) => (
-              <button
-                key={t.key}
-                role="tab"
-                aria-selected={viewMode === t.key}
-                onClick={() => setViewMode(t.key)}
-                className={`pb-2 -mb-px border-b-2 text-sm font-medium whitespace-nowrap transition-colors ${
-                  viewMode === t.key ? 'border-secondary text-secondary' : 'border-transparent text-text-muted hover:text-text-primary'
-                }`}
+        <DeckDisplay
+          cards={data.seed_spellbook}
+          sideboard={data.seed_sideboard}
+          avatarName={seed.avatar_name}
+          imageFiles={imageFiles}
+          listNote={(
+            <p className="rounded-lg border border-secondary/50 bg-secondary/10 px-3 py-2 text-xs text-text-muted" data-testid="layout-credit">
+              This deck page layout was inspired by{' '}
+              <a
+                href="https://compendium.sadkinglabs.com/explore"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-secondary hover:underline"
               >
-                {t.label}
-                {t.count != null && <span className="ml-1.5 text-xs tabular-nums opacity-70">{t.count}</span>}
-              </button>
-            ))}
-          </div>
-          {viewMode === 'stats' ? (
-            <DeckCardStats cards={data.seed_spellbook} avatarName={seed.avatar_name} />
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-5 lg:gap-8 mb-8">
-              <aside className="flex flex-col gap-4 self-start">
-                <div className="flex lg:flex-col items-center lg:items-stretch gap-4 lg:gap-3">
-                  {avatarImg ? (
-                    <img
-                      src={sizedImage(`/avatar-images/${avatarImg}`, 400)}
-                      alt={seed.avatar_name}
-                      className="w-28 sm:w-36 lg:w-full rounded-xl border border-border shadow-lg shrink-0"
-                      loading="lazy"
-                    />
-                  ) : null}
-                  <div className="min-w-0 flex-1 lg:flex-none">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-display text-text-primary text-lg lg:text-base">{seed.avatar_name}</span>
-                      <span className="text-[11px] uppercase tracking-[0.2em] text-secondary">Avatar</span>
-                    </div>
-                    <div className="mt-2 inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-bg-surface px-3 py-1.5 text-xs text-text-muted">
-                      <span><strong className="text-text-primary tabular-nums">{spellTotal}</strong> spellbook</span>
-                      <span><strong className="text-text-primary tabular-nums">{atlasTotal}</strong> atlas</span>
-                      {collectionTotal > 0 && <span><strong className="text-text-primary tabular-nums">{collectionTotal}</strong> collection</span>}
-                    </div>
-                  </div>
-                </div>
-                {/* Deck stats live under the avatar for both the Visual and List views */}
-                <DeckStatsBar cards={data.seed_spellbook} spellbookCards={data.seed_spellbook} compact />
-                {viewMode === 'deck' && (
-                <p className="rounded-lg border border-secondary/50 bg-secondary/10 px-3 py-2 text-xs text-text-muted" data-testid="layout-credit">
-                  This deck page layout was inspired by{' '}
-                  <a
-                    href="https://compendium.sadkinglabs.com/explore"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-secondary hover:underline"
-                  >
-                    Compendium ↗
-                  </a>
-                  .
-                </p>
-                )}
-              </aside>
-              {viewMode === 'deck' ? (
-                <DeckList cards={data.seed_spellbook} sideboard={data.seed_sideboard} onHover={handleHover} onLeave={handleLeave} />
-              ) : (
-                <DeckVisualizer cards={data.seed_spellbook} sideboard={data.seed_sideboard} showStats={false} />
-              )}
-            </div>
+                Compendium ↗
+              </a>
+              .
+            </p>
           )}
-        </>
+        />
       )}
 
       {/* Community Recommendations — lazy loaded */}

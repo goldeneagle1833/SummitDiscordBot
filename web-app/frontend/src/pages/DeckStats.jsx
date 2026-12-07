@@ -1,9 +1,7 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import Spinner from '@/components/ui/Spinner'
-import CardImagePopup from '@/components/deck/CardImagePopup'
-import DeckVisualizer from '@/components/deck/DeckVisualizer'
-import DeckCardStats from '@/components/deck/DeckCardStats'
+import DeckDisplay, { deckSections } from '@/components/deck/DeckDisplay'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import AvatarMatchups from '@/components/player/AvatarMatchups'
 import { useAvatarArt } from '@/components/player/AvatarArtCard'
@@ -15,13 +13,7 @@ import { getWinRateColor } from '@/utils/winRateColor'
 import { getDeckSource, getDeckSourceLabel } from '@/utils/deckLinks'
 import { get } from '@/api/client'
 import usePageTitle from '@/hooks/usePageTitle'
-import {
-  CARD_TYPE_ORDER,
-  CardSection,
-  buildTcgPlayerUrl,
-  collectAllCards,
-  groupByType,
-} from '@/components/deck/deckStatsHelpers'
+import { buildTcgPlayerUrl, collectAllCards } from '@/components/deck/deckStatsHelpers'
 
 const FORM_LENGTH = 10
 
@@ -66,26 +58,6 @@ function Tile({ label, value, sub, color, colorClass = '', rate }) {
           </div>
         )}
       </div>
-    </div>
-  )
-}
-
-function ViewSwitch({ value, onChange }) {
-  const opts = [['list', 'List'], ['visual', 'Visual'], ['stats', 'Card stats']]
-  return (
-    <div className="inline-flex bg-bg-raised border border-border rounded-lg overflow-hidden">
-      {opts.map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() => onChange(id)}
-          className={`min-h-9 px-3 text-xs font-medium transition-colors ${
-            value === id ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-          }`}
-        >
-          {label}
-        </button>
-      ))}
     </div>
   )
 }
@@ -148,8 +120,6 @@ export default function DeckStats() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [viewMode, setViewMode] = useState('list')
-  const [hoverCard, setHoverCard] = useState({ image: null, rect: null })
   const { imageFiles } = useAvatarArt()
 
   usePageTitle(data ? `${data.deck_name || 'Deck'} - Stats` : 'Deck Stats')
@@ -167,9 +137,6 @@ export default function DeckStats() {
       .finally(() => setLoading(false))
   }, [playerId, deckUrl])
 
-  const handleHover = useCallback((image, rect) => setHoverCard({ image, rect }), [])
-  const handleLeave = useCallback(() => setHoverCard({ image: null, rect: null }), [])
-
   const matches = useMemo(
     () => [...(data?.matches || [])].sort((a, b) => matchTime(b) - matchTime(a)),
     [data],
@@ -180,8 +147,6 @@ export default function DeckStats() {
   if (!data) return null
 
   const deck = data.deck || {}
-  const spellbook = deck.spellbook || []
-  const spellbookGroups = groupByType(spellbook)
   const avatarName = data.avatar !== 'Unknown' ? data.avatar : (deck.avatar?.[0]?.name || '')
   const onPlay = data.on_play || {}
   const onDraw = data.on_draw || {}
@@ -191,7 +156,7 @@ export default function DeckStats() {
   const knownMatchups = (data.matchups || [])
     .filter((m) => m.opponent_avatar !== 'Unknown')
     .map((m) => ({ ...m, total_games: m.total }))
-  const hasDeck = spellbook.length > 0 || deck.atlas?.length > 0
+  const hasDeck = deck.spellbook?.length > 0 || deck.atlas?.length > 0
 
   const tabs = [
     knownMatchups.length > 0 && { id: 'matchups', label: 'Matchups' },
@@ -321,34 +286,8 @@ export default function DeckStats() {
       {activeTab === 'matchups' && <AvatarMatchups matchups={knownMatchups} />}
 
       {activeTab === 'deck' && (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-text-muted">Deck contents</h2>
-            <ViewSwitch value={viewMode} onChange={setViewMode} />
-          </div>
-
-          {viewMode === 'list' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {CARD_TYPE_ORDER.filter((t) => t !== 'Site').map((type) => (
-                <CardSection key={type} title={type + 's'} cards={spellbookGroups[type]} onHover={handleHover} onLeave={handleLeave} />
-              ))}
-              <CardSection
-                title="Atlas"
-                cards={[...(spellbookGroups.Site || []), ...(deck.atlas || [])]}
-                onHover={handleHover}
-                onLeave={handleLeave}
-              />
-              <CardSection title="Collection" cards={deck.sideboard} onHover={handleHover} onLeave={handleLeave} />
-            </div>
-          )}
-
-          {viewMode === 'visual' && (
-            <DeckVisualizer spellbook={deck.spellbook} atlas={deck.atlas} sideboard={deck.sideboard} />
-          )}
-
-          {viewMode === 'stats' && (
-            <DeckCardStats cards={[...(deck.spellbook || []), ...(deck.atlas || [])]} avatarName={avatarName} />
-          )}
+        <section>
+          <DeckDisplay {...deckSections(deck)} avatarName={avatarName} imageFiles={imageFiles} />
         </section>
       )}
 
@@ -361,7 +300,6 @@ export default function DeckStats() {
         </section>
       )}
 
-      <CardImagePopup imageFile={hoverCard.image} anchorRect={hoverCard.rect} />
     </div>
   )
 }

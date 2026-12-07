@@ -1,10 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import Spinner from '@/components/ui/Spinner'
-import CardImagePopup from '@/components/deck/CardImagePopup'
-import DeckVisualizer, { DeckStatsBar } from '@/components/deck/DeckVisualizer'
-import DeckCardStats from '@/components/deck/DeckCardStats'
-import DeckList, { ThresholdIcons, deckThreshold, splitDeck } from '@/components/deck/DeckList'
+import DeckDisplay, { deckSections, deckTotals } from '@/components/deck/DeckDisplay'
+import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { getAvatarImagePath, buildTcgPlayerUrl } from '@/components/deck/deckPageHelpers'
@@ -31,11 +29,6 @@ function getPsoDeckLink(deck) {
   return id ? psoDeckUrl(id) : null
 }
 
-// Snapshot cards carry "quantity"; the deck list reads "qty". Atlas cards are
-// sites even when the saved copy has no type on them.
-const withQty = (card) => ({ ...card, qty: Number(card.quantity ?? card.qty) || 1 })
-const asSite = (card) => (/site/i.test(card.type || '') ? card : { ...card, type: 'Site' })
-
 /**
  * The deck a player used in one match (from profile Match History > Snapshot).
  * Same layout as the Deck Rec / profile deck page: art banner, Visual / List /
@@ -50,8 +43,6 @@ export default function DeckSnapshot() {
   const [imageFiles, setImageFiles] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [viewMode, setViewMode] = useState('visual')
-  const [popup, setPopup] = useState({ image: null, rect: null })
 
   usePageTitle(data ? `${data.deck?.name || 'Deck'} - Snapshot` : 'Deck Snapshot')
 
@@ -64,9 +55,6 @@ export default function DeckSnapshot() {
       .finally(() => setLoading(false))
     getAvatarImageFiles().then((imgs) => setImageFiles(imgs || [])).catch(() => {})
   }, [matchId, playerId, mode])
-
-  const handleHover = useCallback((image, rect) => setPopup({ image, rect }), [])
-  const handleLeave = useCallback(() => setPopup({ image: null, rect: null }), [])
 
   const backLink = (
     <Link to={`/player/${encodeURIComponent(playerId)}`} className="text-sm text-text-muted hover:text-secondary inline-block">
@@ -89,24 +77,15 @@ export default function DeckSnapshot() {
   const deckName = deck.name || 'Unnamed Deck'
   const avatarName = deck.avatar?.[0]?.name || ''
   const date = data.date ? new Date(data.date).toLocaleDateString() : ''
-  const cards = [...(deck.spellbook || []).map(withQty), ...(deck.atlas || []).map(withQty).map(asSite)]
-  const sideboard = (deck.sideboard || []).map(withQty)
+  const { cards, sideboard } = deckSections(deck)
   const curiosaDeckId = getCuriosaDeckId(deck)
   const psoDeckLink = getPsoDeckLink(deck)
   const tcgUrl = buildTcgPlayerUrl([...cards, ...sideboard])
   const avatarImg = getAvatarImagePath(avatarName, imageFiles)
   const heroArt = avatarImg ? sizedImage(`/avatar-images/${avatarImg}`, 800) : null
 
-  const { spellbook: spellCards, atlas: atlasCards } = splitDeck(cards)
-  const spellTotal = spellCards.reduce((n, c) => n + c.qty, 0)
-  const atlasTotal = atlasCards.reduce((n, c) => n + c.qty, 0)
-  const collectionTotal = sideboard.reduce((n, c) => n + c.qty, 0)
+  const { spellbook: spellTotal, atlas: atlasTotal, collection: collectionTotal } = deckTotals(cards, sideboard)
   const threshold = deckThreshold(cards)
-  const tabs = [
-    { key: 'visual', label: 'Visual' },
-    { key: 'deck', label: 'List', count: spellTotal + atlasTotal },
-    { key: 'stats', label: 'Card stats' },
-  ]
   const actionBtn = 'text-sm px-3 py-1.5'
 
   return (
@@ -194,60 +173,7 @@ export default function DeckSnapshot() {
         </div>
       </div>
 
-      {/* Tabs, then avatar + deck stats on the left and the deck beside it */}
-      <div className="flex items-end gap-5 border-b border-border mb-5 overflow-x-auto" role="tablist">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            role="tab"
-            aria-selected={viewMode === t.key}
-            onClick={() => setViewMode(t.key)}
-            className={`pb-2 -mb-px border-b-2 text-sm font-medium whitespace-nowrap transition-colors ${
-              viewMode === t.key ? 'border-secondary text-secondary' : 'border-transparent text-text-muted hover:text-text-primary'
-            }`}
-          >
-            {t.label}
-            {t.count != null && <span className="ml-1.5 text-xs tabular-nums opacity-70">{t.count}</span>}
-          </button>
-        ))}
-      </div>
-      {viewMode === 'stats' ? (
-        <DeckCardStats cards={cards} avatarName={avatarName} />
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-5 lg:gap-8 mb-8">
-          <aside className="flex flex-col gap-4 self-start">
-            <div className="flex lg:flex-col items-center lg:items-stretch gap-4 lg:gap-3">
-              {avatarImg ? (
-                <img
-                  src={sizedImage(`/avatar-images/${avatarImg}`, 400)}
-                  alt={avatarName}
-                  className="w-28 sm:w-36 lg:w-full rounded-xl border border-border shadow-lg shrink-0"
-                  loading="lazy"
-                />
-              ) : null}
-              <div className="min-w-0 flex-1 lg:flex-none">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-display text-text-primary text-lg lg:text-base">{avatarName || 'Avatar'}</span>
-                  <span className="text-[11px] uppercase tracking-[0.2em] text-secondary">Avatar</span>
-                </div>
-                <div className="mt-2 inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-bg-surface px-3 py-1.5 text-xs text-text-muted">
-                  <span><strong className="text-text-primary tabular-nums">{spellTotal}</strong> spellbook</span>
-                  <span><strong className="text-text-primary tabular-nums">{atlasTotal}</strong> atlas</span>
-                  {collectionTotal > 0 && <span><strong className="text-text-primary tabular-nums">{collectionTotal}</strong> collection</span>}
-                </div>
-              </div>
-            </div>
-            {cards.length > 0 && <DeckStatsBar cards={cards} spellbookCards={spellCards} compact />}
-          </aside>
-          {viewMode === 'deck' ? (
-            <DeckList cards={cards} sideboard={sideboard} onHover={handleHover} onLeave={handleLeave} />
-          ) : (
-            <DeckVisualizer cards={cards} sideboard={sideboard} showStats={false} />
-          )}
-        </div>
-      )}
-
-      <CardImagePopup imageFile={popup.image} anchorRect={popup.rect} />
+      <DeckDisplay cards={cards} sideboard={sideboard} avatarName={avatarName} imageFiles={imageFiles} />
     </div>
   )
 }

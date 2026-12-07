@@ -14,6 +14,7 @@ import logging
 import config
 from cogs.lfg import voice as voice_settings
 from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users
+from cogs.lfg.queue_waits import wait_start
 from cogs.lfg.voice import (
     VOICE,
     entry_voice_flexible,
@@ -141,6 +142,7 @@ async def release_voice_holds(bot):
                 alert_avatar=entry.get("alert_avatar", False),
                 deck_avatar=entry.get("deck_avatar"),
                 queued_since=entry.get("queued_since") or entry["timestamp"],
+                wait_since=wait_start(entry),
             )
         except Exception as e:
             logger.error(f"Voice hold: re-join failed for {user_id} in {queue_type}: {e}", exc_info=True)

@@ -92,3 +92,8 @@ export const getMonitoring = (hours = 24) => get(`/api/admin/monitoring?hours=${
 export const getBotTraffic = (hours = 24) => get(`/api/admin/bots?hours=${hours}`)
 export const blockClient = (kind, pattern, reason = '') => post('/api/admin/bots/blocks', { kind, pattern, reason })
 export const unblockClient = (id) => del(`/api/admin/bots/blocks/${id}`)
+
+// Queue wait times: { matched, median_seconds, p90_seconds, queues: [...], by_hour: [...], by_day: [...] }
+// days 0 = all time; queue = one queue type or '' for all; tz = minutes east of UTC
+export const getQueueWaitTimes = ({ days = 30, queue = '', tz = 0 } = {}) =>
+  get(`/api/admin/queue-wait-times?days=${days}&tz=${tz}${queue ? `&queue=${encodeURIComponent(queue)}` : ''}`)

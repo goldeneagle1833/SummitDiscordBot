@@ -26,6 +26,7 @@ from cogs.lfg.voice import (
     willing_voice_choices,
 )
 from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users, pending_web_matches
+from cogs.lfg.queue_waits import log_user_left
 from repositories.turn_order_repo import normalize_choice, save_choice, winner_went_first_from_choice
 from repositories.limited_repo import get_active_arena_run
 from repositories.pairing_bans_repo import get_pairing_ban, pairing_ban_message
@@ -390,7 +391,7 @@ async def start_matchmaking_api(bot):
         if not member:
             raise web.HTTPForbidden(text="Summit membership is required")
         async with lfg_queue_lock:
-            lfg_queue.pop(user_id, None)
+            log_user_left(user_id, lfg_queue.pop(user_id, None))
             matching_web_users.pop(user_id, None)
         cog = bot.get_cog("LFGCog")
         if cog:

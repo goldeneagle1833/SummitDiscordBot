@@ -46,6 +46,7 @@ from cogs.lfg.avatar_alert import add_avatar_alert_checkbox, alert_ticked, send_
 from utils.database import save_pairing, set_pairing_avatars, get_pairing_ban, pairing_ban_message
 from repositories.recent_decks_repo import get_recent_decks, recent_deck_summary
 from repositories.queue_voice_log_repo import record_queue_voice_choice
+from cogs.lfg.queue_waits import log_entry_ended, log_queue_wait, log_user_left
 from repositories.voice_answers_repo import get_voice_answers, save_voice_answers
 from repositories.elo_repo import set_pairing_replay, set_pairing_table
 from repositories.limited_repo import save_limited_pairing, get_active_arena_run
@@ -668,7 +669,7 @@ class PreconQueueModal(discord.ui.Modal, title="Join Precon (LM/FM) Queue"):
 async def _process_queue_join(
     bot, interaction, queue_type, timeframe_value, deck_url, run_id=None, origin="discord",
     voice=DEFAULT_VOICE, alert_avatar=False, deck_avatar=None, voice_flexible=False, voice_hold=True,
-    precon=None, queued_since=None, record_voice_choice=False,
+    precon=None, queued_since=None, record_voice_choice=False, wait_since=None,
 ):
     """Handle queue join flow after modal validation.
 
@@ -679,6 +680,11 @@ async def _process_queue_join(
 
     ``queued_since``: when a sweep re-joins a waiting player, the time they
     first joined, so Skill matching keeps widening their range from then.
+
+    ``wait_since``: when the player's wait began, for Admin > Queue Wait
+    Times, when the bot re-joins them (defaults to ``queued_since``). Kept
+    apart from ``queued_since`` so a no-voice offer doesn't change Skill
+    matching.
 
     ``alert_avatar``: the player ticked "Alert my avatar's channel"; when the
     match is made the bot posts in that avatar's channel. ``deck_avatar`` is
@@ -753,8 +759,10 @@ async def _process_queue_join(
             joiner_avatar=join_avatar, joiner_since=queued_since,
         )
 
+        wait_ended = None
         if matched_user_id and matched_user_id != interaction.user.id:
             matched_entry = lfg_queue.get(matched_user_id, {}).get("queues", {}).get(queue_type, {})
+            wait_ended = (matched_entry, datetime.datetime.now())
             matched_user_deck_url = matched_entry.get("deck_url")
             matched_queue_type = queue_type
             matched_ladder_info = matched_entry.get("ladder_info")
@@ -846,12 +854,22 @@ async def _process_queue_join(
                 voice_flexible=voice_flexible,
                 precon=precon,
                 queued_since=queued_since,
+                wait_since=wait_since,
             )
             # Who's waiting with which voice answer, so a "we didn't pair" report can be checked
             logger.info(
                 f"LFG join {interaction.user.id} queued for {queue_type} via {origin}: "
                 f"voice={voice} voice_flexible={voice_flexible} voice_hold={voice_hold}"
             )
+
+    # Paired from the queue: log both players' waits for Admin > Queue Wait Times
+    # (the joiner's wait is 0 unless the bot re-joined them after a hold)
+    if matched_user_id and wait_ended:
+        waited_entry, ended = wait_ended
+        log_entry_ended(matched_user_id, queue_type, waited_entry, "matched", ended)
+        log_queue_wait(
+            interaction.user.id, queue_type, origin, "matched", wait_since or queued_since or ended, ended,
+        )
 
     # The player is now paired or queued: log which voice boxes they ticked
     if record_voice_choice and queue_has_voice_choice(queue_type):
@@ -1551,7 +1569,7 @@ class ActiveQueueButtons(JoinQueueButtons):
         async with lfg_queue_lock:
             was_in_queue = interaction.user.id in lfg_queue
             if was_in_queue:
-                lfg_queue.pop(interaction.user.id)
+                log_user_left(interaction.user.id, lfg_queue.pop(interaction.user.id))
 
         if was_in_queue:
             # Send ephemeral confirmation

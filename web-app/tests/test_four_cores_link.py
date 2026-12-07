@@ -360,3 +360,21 @@ def test_link_bar_dismissed_for_good(client, fc):
     with client.session_transaction() as sess:
         sess.clear()
     assert client.post("/api/four-cores/account/dismiss-prompt").status_code == 401
+
+
+def test_profile_deck_page_fills_type_and_cost_from_catalog(client, fc, monkeypatch):
+    """Four Cores sends names and counts only; the deck page needs type and cost
+    for its Type groups and mana curve, like a Top 8 deck."""
+    import routes.api.deck_builder as builder
+
+    monkeypatch.setattr(builder, "_get_card_metadata", lambda: {
+        "deathdealer": {"type": "Minion", "cost": 4},
+        "spire": {"type": "Site", "cost": None},
+        "vileimp": {"type": "Minion", "cost": 1},
+    })
+    _link(client)
+    body = client.get("/api/four-cores/profile/123/decks/d1/info").get_json()
+    cards = {c["name"]: c for c in body["seed_spellbook"]}
+    assert cards["Death Dealer"]["type"] == "Minion" and cards["Death Dealer"]["threshold"] == 4
+    assert cards["Spire"]["type"] == "Site"
+    assert body["seed_sideboard"][0]["type"] == "Minion"

@@ -101,7 +101,7 @@ function DeckDetail({ slug, seed }) {
           collection={deck.sideboard}
         />
       )}
-      <DeckDisplay {...deckSections(deck)} avatarName={deck.avatar?.[0]?.name || ''} stacked />
+      <DeckDisplay {...deckSections(deck)} avatarName={deck.avatar?.[0]?.name || ''} deckName={deck.name} stacked />
     </div>
   )
 }

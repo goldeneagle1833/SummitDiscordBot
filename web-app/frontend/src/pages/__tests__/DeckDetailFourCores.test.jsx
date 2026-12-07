@@ -24,7 +24,7 @@ vi.mock('@/api/decks', () => ({
   recordDeckRecView: vi.fn(() => Promise.resolve({})),
 }))
 vi.mock('@/api/cards', () => ({ getAvatarImageFiles: vi.fn(() => Promise.resolve([])) }))
-vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null, loading: false }) }))
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null, loading: false }), useOptionalAuth: () => null }))
 
 import DeckDetail from '../DeckDetail'
 import { recordDeckRecView } from '@/api/decks'

@@ -15,6 +15,12 @@ logger = logging.getLogger(__name__)
 # Pilots the code knows about, so they show on the admin page even before
 # anyone has switched them. "where" says what reads it.
 KNOWN_PILOTS = {
+    "deck_builder_layout": {
+        "label": "New deck builder",
+        "description": "Copy to deck builder button on every deck view and the new builder page "
+                       "(/deck-builder/build: − count + on cards, Add cards tab). Admins always see it.",
+        "where": "website",
+    },
     "limited_leaderboard": {
         "label": "Limited leaderboard",
         "description": "Shows the Limited leaderboard to everyone (admins always see it).",
@@ -34,7 +40,7 @@ KNOWN_PILOTS = {
 }
 
 # Pilots any visitor's browser may ask about (front-end switches)
-PUBLIC_PILOTS: tuple[str, ...] = ()
+PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout",)
 
 # Pilots whose feature is now live for everyone and whose switch is gone.
 # A leftover row in the pilots table is not listed on Admin > Pilots.

@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { QtyButtons, useDeckEdit } from './deckEdit'
 
 /*
  * Read-only deck list laid out for easy reading: SPELLBOOK / ATLAS /
@@ -73,9 +74,10 @@ export function ThresholdIcons({ thresholds, size = 'w-3.5 h-3.5' }) {
   return <span className="inline-flex items-center gap-0.5 shrink-0">{icons}</span>
 }
 
-function CardLine({ card, showCost, onHover, onLeave }) {
+function CardLine({ card, showCost, section, onHover, onLeave }) {
   const ref = useRef(null)
   const cost = cardCost(card)
+  const editing = Boolean(useDeckEdit())
   return (
     <li
       ref={ref}
@@ -86,7 +88,11 @@ function CardLine({ card, showCost, onHover, onLeave }) {
       }}
       onMouseLeave={onLeave}
     >
-      <span className="w-5 text-right text-sm tabular-nums text-text-muted shrink-0">{card.qty}</span>
+      {editing ? (
+        <QtyButtons card={card} section={section} />
+      ) : (
+        <span className="w-5 text-right text-sm tabular-nums text-text-muted shrink-0">{card.qty}</span>
+      )}
       <span className="flex-1 min-w-0 truncate text-[15px] text-text-primary">{card.name}</span>
       <ThresholdIcons thresholds={card.thresholds} />
       {showCost && (
@@ -101,7 +107,7 @@ function CardLine({ card, showCost, onHover, onLeave }) {
   )
 }
 
-function Group({ label, cards, showCost, onHover, onLeave }) {
+function Group({ label, cards, showCost, section, onHover, onLeave }) {
   return (
     <div className="break-inside-avoid mb-5">
       <div className="flex items-center gap-3 mb-1 px-2">
@@ -111,14 +117,14 @@ function Group({ label, cards, showCost, onHover, onLeave }) {
       </div>
       <ul className="bg-bg-surface/60 rounded-lg border border-border/60">
         {cards.map((card) => (
-          <CardLine key={card.name} card={card} showCost={showCost} onHover={onHover} onLeave={onLeave} />
+          <CardLine key={card.name} card={card} showCost={showCost} section={section} onHover={onHover} onLeave={onLeave} />
         ))}
       </ul>
     </div>
   )
 }
 
-function Section({ title, total, groups, showCost, onHover, onLeave }) {
+function Section({ title, total, groups, showCost, section = 'main', narrow = false, onHover, onLeave }) {
   if (!groups.length) return null
   return (
     <section className="mb-6">
@@ -127,9 +133,9 @@ function Section({ title, total, groups, showCost, onHover, onLeave }) {
         <span className="flex-1 h-px bg-secondary/30" />
         <span className="text-sm tabular-nums text-secondary font-semibold">{total}</span>
       </div>
-      <div className="md:columns-2 md:gap-6">
+      <div className={narrow ? '' : 'md:columns-2 md:gap-6'}>
         {groups.map((g) => (
-          <Group key={g.key} label={g.label} cards={g.cards} showCost={showCost} onHover={onHover} onLeave={onLeave} />
+          <Group key={g.key} label={g.label} cards={g.cards} showCost={showCost} section={section} onHover={onHover} onLeave={onLeave} />
         ))}
       </div>
     </section>
@@ -167,13 +173,14 @@ function collectionGroups(cards) {
   return [{ key: 'collection', label: 'Cards', cards: [...cards].sort(byCostThenName) }]
 }
 
-export default function DeckList({ cards, sideboard, onHover, onLeave }) {
+/** narrow: one column (the builder's side list). */
+export default function DeckList({ cards, sideboard, onHover, onLeave, narrow = false }) {
   const { spellbook, atlas } = splitDeck(cards)
   return (
     <div data-testid="deck-list">
-      <Section title="Spellbook" total={sumQty(spellbook)} groups={spellbookGroups(spellbook)} showCost onHover={onHover} onLeave={onLeave} />
-      <Section title="Atlas" total={sumQty(atlas)} groups={atlasGroups(atlas)} onHover={onHover} onLeave={onLeave} />
-      <Section title="Collection" total={sumQty(sideboard || [])} groups={collectionGroups(sideboard)} showCost onHover={onHover} onLeave={onLeave} />
+      <Section title="Spellbook" total={sumQty(spellbook)} groups={spellbookGroups(spellbook)} showCost narrow={narrow} onHover={onHover} onLeave={onLeave} />
+      <Section title="Atlas" total={sumQty(atlas)} groups={atlasGroups(atlas)} narrow={narrow} onHover={onHover} onLeave={onLeave} />
+      <Section title="Collection" total={sumQty(sideboard || [])} groups={collectionGroups(sideboard)} showCost section="collection" narrow={narrow} onHover={onHover} onLeave={onLeave} />
     </div>
   )
 }

@@ -55,7 +55,7 @@ function DeckListModal({ deck, onClose }) {
             </button>
           </div>
         </div>
-        <DeckDisplay {...deckSections(deck)} avatarName={deck.avatar || ''} />
+        <DeckDisplay {...deckSections(deck)} avatarName={deck.avatar || ''} deckName={deck.name} />
       </div>
     </div>
   )

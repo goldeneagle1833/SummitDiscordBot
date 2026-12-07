@@ -185,7 +185,7 @@ def create_app() -> Flask:
     @app.context_processor
     def inject_globals():
         """Make current user and app version available to all templates."""
-        from services.pilots import is_pilot_active
+        from services.pilots import is_pilot_active_for_viewer
 
         admin = is_admin()
         return {
@@ -193,7 +193,7 @@ def create_app() -> Flask:
             "app_version": APP_VERSION,
             "is_admin": admin,
             "is_curio_editor": is_curio_editor(),
-            "show_limited_leaderboard": admin or is_pilot_active("limited_leaderboard"),
+            "show_limited_leaderboard": admin or is_pilot_active_for_viewer("limited_leaderboard"),
         }
 
     logger.info(f"Application initialized, version: {APP_VERSION}")

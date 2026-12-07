@@ -75,3 +75,48 @@ def test_admin_routes_need_admin(client, user_session, elo_db):
 
 def test_admin_routes_logged_out(client, elo_db):
     assert client.get("/api/admin/pilots").status_code in (401, 403)
+
+
+def test_pilot_on_for_added_player_only(client, admin_session, elo_db):
+    _bot_table(elo_db, [("limited_leaderboard", 0)])
+    r = admin_session.post("/api/admin/pilots/limited_leaderboard/users",
+                           json={"user_id": "555", "display_name": "Tester"})
+    assert r.status_code == 200
+    row = {p["name"]: p for p in r.get_json()["pilots"]}["limited_leaderboard"]
+    assert row["enabled"] is False
+    assert [u["user_id"] for u in row["users"]] == ["555"]
+    assert row["users"][0]["display_name"] == "Tester"
+
+    from services import pilots as svc
+    assert svc.is_pilot_active("limited_leaderboard", "555") is True
+    assert svc.is_pilot_active("limited_leaderboard", "556") is False
+    assert svc.is_pilot_active("limited_leaderboard") is False
+
+    # Adding twice keeps one row; removing turns it back off for them
+    admin_session.post("/api/admin/pilots/limited_leaderboard/users", json={"user_id": "555", "display_name": "T2"})
+    row = {p["name"]: p for p in admin_session.get("/api/admin/pilots").get_json()["pilots"]}["limited_leaderboard"]
+    assert len(row["users"]) == 1 and row["users"][0]["display_name"] == "T2"
+    r = admin_session.delete("/api/admin/pilots/limited_leaderboard/users/555")
+    assert r.status_code == 200
+    assert svc.is_pilot_active("limited_leaderboard", "555") is False
+
+
+def test_public_pilots_follow_signed_in_player(client, elo_db, monkeypatch):
+    from services import pilots as svc
+    monkeypatch.setattr(svc, "PUBLIC_PILOTS", ("some_pilot",))
+    svc.add_user("some_pilot", "777", "P")
+    assert client.get("/api/pilots").get_json()["pilots"] == {"some_pilot": False}
+    with client.session_transaction() as s:
+        s["user_id"] = "777"
+    assert client.get("/api/pilots").get_json()["pilots"] == {"some_pilot": True}
+
+
+def test_pilot_user_routes_need_admin(client, user_session, elo_db):
+    assert user_session.post("/api/admin/pilots/x_y/users", json={"user_id": "1"}).status_code in (401, 403)
+    assert user_session.delete("/api/admin/pilots/x_y/users/1").status_code in (401, 403)
+    assert client.post("/api/admin/pilots/x_y/users", json={"user_id": "1"}).status_code in (401, 403)
+
+
+def test_add_user_rejects_bad_input(admin_session, elo_db):
+    assert admin_session.post("/api/admin/pilots/bad name!/users", json={"user_id": "1"}).status_code in (400, 404)
+    assert admin_session.post("/api/admin/pilots/ok_name/users", json={}).status_code == 400

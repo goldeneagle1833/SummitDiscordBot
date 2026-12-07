@@ -24,6 +24,7 @@ import logging
 import sqlite3
 
 from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users
+from cogs.lfg.queue_waits import wait_start
 
 logger = logging.getLogger("discord_bot")
 
@@ -256,6 +257,7 @@ async def release_skill_waits(bot):
                 alert_avatar=entry.get("alert_avatar", False),
                 deck_avatar=entry.get("deck_avatar"),
                 queued_since=entry.get("queued_since") or entry["timestamp"],
+                wait_since=wait_start(entry),
             )
         except Exception as e:
             logger.error(f"Skill matching: re-join failed for {user_id}: {e}", exc_info=True)

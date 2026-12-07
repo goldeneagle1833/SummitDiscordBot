@@ -2185,6 +2185,23 @@ def queue_voice_choices_summary():
     })
 
 
+@admin_bp.route("/admin/queue-wait-times", methods=["GET"])
+@require_admin
+def queue_wait_times_summary():
+    """How long players wait in each queue before a game (admin only).
+
+    ``days`` (0 = all time, default 30), ``queue`` (one queue type, or all),
+    ``tz`` (viewer's minutes east of UTC, for hour of day and days). Read from
+    the bot's queue_waits log; counts start from when the bot began logging.
+    """
+    from services.queue_waits import queue_wait_summary
+
+    days = max(0, request.args.get("days", 30, type=int))
+    queue = (request.args.get("queue") or "").strip().lower() or None
+    tz = request.args.get("tz", 0, type=int)
+    return jsonify({"success": True, **queue_wait_summary(days=days, queue=queue, tz_offset_minutes=tz)})
+
+
 def _with_server_zone(stamp):
     """Naive server-local ISO timestamp -> ISO with the server's UTC offset."""
     if not stamp:

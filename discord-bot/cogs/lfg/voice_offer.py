@@ -23,6 +23,7 @@ import discord
 import config
 from cogs.lfg.queue_definitions import queue_definition
 from cogs.lfg.state import lfg_queue, lfg_queue_lock
+from cogs.lfg.queue_waits import wait_start
 from cogs.lfg.voice import NO_VOICE, VOICE, normalize_voice_preference, queue_has_voice_choice
 from repositories.voice_only_repo import set_voice_only, voice_only_ids
 from utils.player_ids import is_summit_player_number
@@ -200,6 +201,7 @@ class NoVoiceOfferView(discord.ui.View):
             voice=NO_VOICE,
             alert_avatar=entry.get("alert_avatar", False),
             deck_avatar=entry.get("deck_avatar"),
+            wait_since=wait_start(entry),
         )
 
     @discord.ui.button(label="No thanks", style=discord.ButtonStyle.secondary)

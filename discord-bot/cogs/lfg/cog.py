@@ -22,6 +22,7 @@ from cogs.lfg.state import (
     matching_web_users,
 )
 from cogs.lfg.helpers import send_milestone_announcement
+from cogs.lfg.queue_waits import log_entry_ended, log_queue_wait
 from cogs.lfg.match_reporting import LFGReportButtons, _apply_ladder_elo, LimitedReportView
 from cogs.lfg.persistent_confirm import create_match_card_view
 from cogs.lfg.challenge import ChallengeInitView, ChallengerDeckModal
@@ -1488,7 +1489,7 @@ class LFGCog(commands.Cog):
     def add_to_lfg_queue(
         self, ctx, timeframe, deck_url=None, queue_type="ranked", ladder_info=None, run_id=None,
         origin="discord", voice=DEFAULT_VOICE, avatar=None, alert_avatar=False, deck_avatar=None,
-        voice_flexible=False, precon=None, queued_since=None,
+        voice_flexible=False, precon=None, queued_since=None, wait_since=None,
     ):
         queue_entry = {
             "timestamp": datetime.datetime.now(),
@@ -1517,6 +1518,9 @@ class LFGCog(commands.Cog):
         if queued_since:
             # Re-joined by a sweep: when they first joined (Skill matching widens from then)
             queue_entry["queued_since"] = queued_since
+        if wait_since:
+            # Re-joined by the bot: when their wait began (Admin > Queue Wait Times)
+            queue_entry["wait_since"] = wait_since
 
         if ctx.author.id not in lfg_queue:
             lfg_queue[ctx.author.id] = {"queues": {}}
@@ -1550,7 +1554,7 @@ class LFGCog(commands.Cog):
                 if (now - entry["timestamp"]).total_seconds() > entry["timeframe"] * 60
             ]
             for qt in expired_types:
-                queues.pop(qt)
+                log_entry_ended(user_id, qt, queues.pop(qt), "expired", now)
             if not queues:
                 users_to_remove.append(user_id)
         for user_id in users_to_remove:
@@ -1938,6 +1942,9 @@ class LFGCog(commands.Cog):
                     # Remove both players from all queues
                     lfg_queue.pop(matched_user_id, None)
                     lfg_queue.pop(user_id, None)
+                    matched_at = datetime.datetime.now()
+                    log_entry_ended(matched_user_id, "ranked", matched_entry, "matched", matched_at)
+                    log_queue_wait(user_id, "ranked", "discord", "matched", matched_at, matched_at)
                     if matched_user_origin == "sorcery_online":
                         matching_web_users[matched_user_id] = "ranked"
                     logger.info(

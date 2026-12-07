@@ -104,6 +104,45 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/admin/queue-wait-times:
+    get:
+      tags:
+      - admin
+      summary: How long players wait in each LFG queue before a game (admin only).
+      operationId: admin_queue_wait_times
+      description: Admin access required (admin session or API key). Median, 90% and average wait for matched waits, left/expired counts, per queue, by hour of day and by day, from the bot's queue_waits log.
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      parameters:
+      - name: days
+        in: query
+        schema:
+          type: integer
+          default: 30
+        description: Days back to include (0 = all time)
+      - name: queue
+        in: query
+        schema:
+          type: string
+        description: One queue type (ranked, unranked, testing, limited, points, rumble, precon); all queues when left out
+      - name: tz
+        in: query
+        schema:
+          type: integer
+          default: 0
+        description: Viewer's offset east of UTC in minutes, for hour of day and days
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/admin/pilots:
     get:
       tags:

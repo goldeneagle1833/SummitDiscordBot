@@ -84,6 +84,9 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.creator.get_creator_popular_cards",
     "api.creator.get_card_history",
 
+    # -- Pilots (public on/off of front-end feature flags, no secrets) --
+    "api.pilots.public_pilots",
+
     # -- Card points (public, pilot-gated) --
     "api.card_points.get_card_points_public",
     "api.card_points.get_card_points_history",

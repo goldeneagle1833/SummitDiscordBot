@@ -205,7 +205,7 @@ function RarityDonut({ title, segments }) {
 }
 
 /* ---- Deck Stats ---- */
-function DeckStatsBar({ cards, spellbookCards }) {
+export function DeckStatsBar({ cards, spellbookCards, compact = false }) {
   const stats = useMemo(() => {
     if (!cards.length) return null
 
@@ -346,11 +346,12 @@ function DeckStatsBar({ cards, spellbookCards }) {
   if (!stats) return null
 
   return (
-    <div className="bg-bg-surface border border-border rounded-lg p-4 mb-4">
+    <div className={`bg-bg-surface border border-border rounded-lg p-4 ${compact ? '' : 'mb-4'}`} data-testid="deck-stats">
       <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-3">Deck Stats</h4>
 
-      {/* Main layout: left column (stats + mana curve), right column (donuts) */}
-      <div className="flex flex-col lg:flex-row gap-4">
+      {/* Main layout: left column (stats + mana curve), right column (donuts).
+          Compact (a narrow side column) stacks everything. */}
+      <div className={`flex flex-col gap-4 ${compact ? '' : 'lg:flex-row'}`}>
         {/* Left side: stats numbers + mana curve */}
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm mb-4">
@@ -443,7 +444,7 @@ function DeckStatsBar({ cards, spellbookCards }) {
  *
  * Each card object should have: name, image (filename), quantity/qty, type (optional).
  */
-export default function DeckVisualizer({ cards, spellbook, atlas, sideboard }) {
+export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, showStats = true }) {
   const [groupBy, setGroupBy] = useState('type')
 
   // Merge main deck sources (spellbook + atlas) into one list; keep sideboard separate
@@ -484,7 +485,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard }) {
       {/* Deck Stats: main deck only (Spellbook + Atlas). Collection cards are
           shown below but are not part of the deck, so they stay out of every
           count, donut and average. Mana uses the Spellbook alone. */}
-      <DeckStatsBar cards={mainCards} spellbookCards={spellbookCards} />
+      {showStats && <DeckStatsBar cards={mainCards} spellbookCards={spellbookCards} />}
 
       {/* Group By Controls */}
       <div className="flex items-center gap-2">

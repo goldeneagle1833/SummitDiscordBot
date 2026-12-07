@@ -7,7 +7,7 @@ import { getAvatarImageFiles } from '@/api/cards'
 import ViewCount from '@/components/ui/ViewCount'
 import Spinner from '@/components/ui/Spinner'
 import CardImagePopup from '@/components/deck/CardImagePopup'
-import DeckVisualizer from '@/components/deck/DeckVisualizer'
+import DeckVisualizer, { DeckStatsBar } from '@/components/deck/DeckVisualizer'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import CuriosaCopyButton from '@/components/deck/CuriosaCopyButton'
@@ -140,7 +140,7 @@ export default function DeckDetail() {
   const [recsLoading, setRecsLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showFringe, setShowFringe] = useState(false)
-  const [viewMode, setViewMode] = useState('deck')
+  const [viewMode, setViewMode] = useState('visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
   const [views, setViews] = useState(null)
 
@@ -208,8 +208,8 @@ export default function DeckDetail() {
   const heroArt = avatarImg ? sizedImage(`/avatar-images/${avatarImg}`, 800) : null
   const hasList = data.seed_spellbook?.length > 0
   const tabs = [
-    { key: 'deck', label: 'Deck', count: spellTotal + atlasTotal },
     { key: 'visual', label: 'Visual' },
+    { key: 'deck', label: 'List', count: spellTotal + atlasTotal },
     { key: 'stats', label: 'Card stats' },
   ]
   const actionBtn = 'text-sm px-3 py-1.5'
@@ -223,7 +223,7 @@ export default function DeckDetail() {
             src={heroArt}
             alt=""
             aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover object-top scale-110 blur-lg opacity-70"
+            className="absolute inset-0 w-full h-full object-cover object-[center_30%] scale-105 blur-sm opacity-70"
           />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-bg-base/10 via-bg-base/55 to-bg-base" />
@@ -344,35 +344,41 @@ export default function DeckDetail() {
               </button>
             ))}
           </div>
-          {viewMode === 'deck' ? (
-            <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-5 lg:gap-8 mb-8">
-              <aside className="flex lg:flex-col items-center lg:items-stretch gap-4 lg:gap-3 lg:sticky lg:top-4 self-start">
-                {avatarImg ? (
-                  <img
-                    src={sizedImage(`/avatar-images/${avatarImg}`, 400)}
-                    alt={seed.avatar_name}
-                    className="w-28 sm:w-36 lg:w-full rounded-xl border border-border shadow-lg shrink-0"
-                    loading="lazy"
-                  />
-                ) : null}
-                <div className="min-w-0 flex-1 lg:flex-none">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-display text-text-primary text-lg lg:text-base">{seed.avatar_name}</span>
-                    <span className="text-[11px] uppercase tracking-[0.2em] text-secondary">Avatar</span>
-                  </div>
-                  <div className="mt-2 inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-bg-surface px-3 py-1.5 text-xs text-text-muted">
-                    <span><strong className="text-text-primary tabular-nums">{spellTotal}</strong> spellbook</span>
-                    <span><strong className="text-text-primary tabular-nums">{atlasTotal}</strong> atlas</span>
-                    {collectionTotal > 0 && <span><strong className="text-text-primary tabular-nums">{collectionTotal}</strong> collection</span>}
-                  </div>
-                </div>
-              </aside>
-              <DeckList cards={data.seed_spellbook} sideboard={data.seed_sideboard} onHover={handleHover} onLeave={handleLeave} />
-            </div>
-          ) : viewMode === 'stats' ? (
+          {viewMode === 'stats' ? (
             <DeckCardStats cards={data.seed_spellbook} avatarName={seed.avatar_name} />
           ) : (
-            <DeckVisualizer cards={data.seed_spellbook} sideboard={data.seed_sideboard} />
+            <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-5 lg:gap-8 mb-8">
+              <aside className="flex flex-col gap-4 self-start">
+                <div className="flex lg:flex-col items-center lg:items-stretch gap-4 lg:gap-3">
+                  {avatarImg ? (
+                    <img
+                      src={sizedImage(`/avatar-images/${avatarImg}`, 400)}
+                      alt={seed.avatar_name}
+                      className="w-28 sm:w-36 lg:w-full rounded-xl border border-border shadow-lg shrink-0"
+                      loading="lazy"
+                    />
+                  ) : null}
+                  <div className="min-w-0 flex-1 lg:flex-none">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-display text-text-primary text-lg lg:text-base">{seed.avatar_name}</span>
+                      <span className="text-[11px] uppercase tracking-[0.2em] text-secondary">Avatar</span>
+                    </div>
+                    <div className="mt-2 inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-bg-surface px-3 py-1.5 text-xs text-text-muted">
+                      <span><strong className="text-text-primary tabular-nums">{spellTotal}</strong> spellbook</span>
+                      <span><strong className="text-text-primary tabular-nums">{atlasTotal}</strong> atlas</span>
+                      {collectionTotal > 0 && <span><strong className="text-text-primary tabular-nums">{collectionTotal}</strong> collection</span>}
+                    </div>
+                  </div>
+                </div>
+                {/* Deck stats live under the avatar for both the Visual and List views */}
+                <DeckStatsBar cards={data.seed_spellbook} spellbookCards={data.seed_spellbook} compact />
+              </aside>
+              {viewMode === 'deck' ? (
+                <DeckList cards={data.seed_spellbook} sideboard={data.seed_sideboard} onHover={handleHover} onLeave={handleLeave} />
+              ) : (
+                <DeckVisualizer cards={data.seed_spellbook} sideboard={data.seed_sideboard} showStats={false} />
+              )}
+            </div>
           )}
         </>
       )}

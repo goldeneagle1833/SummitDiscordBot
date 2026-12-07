@@ -186,6 +186,14 @@ describe('MatchHistoryTable type column', () => {
     expect(typeCell(rows[2])).toHaveTextContent('Omens')
     expect(typeCell(rows[3])).toHaveTextContent('Ranked')
   })
+
+  it('labels Competitive Unranked games as Unranked', () => {
+    renderWithRouter(
+      <MatchHistoryTable title="Match History" matches={[{ ...match(1, true), match_type: 'unranked' }]} isOwner={false} />
+    )
+    const row = screen.getAllByRole('row')[1]
+    expect(within(row).getAllByRole('cell')[1]).toHaveTextContent('Unranked')
+  })
 })
 
 describe('MatchHistoryTable Change Result button', () => {

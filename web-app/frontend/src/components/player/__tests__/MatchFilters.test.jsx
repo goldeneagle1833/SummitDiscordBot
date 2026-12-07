@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import MatchFilters from '../MatchFilters'
+import MatchFilters, { unratedGamesNote } from '../MatchFilters'
 
 const data = {
   options: {
@@ -89,5 +89,28 @@ describe('MatchFilters game type', () => {
     const record = screen.getByTestId('filter-record')
     expect(record).toHaveTextContent('Casual: 2W - 0L (100%)')
     expect(record).not.toHaveTextContent('Ranked')
+  })
+})
+
+describe('MatchFilters Unranked type', () => {
+  it('filters to Competitive Unranked games and shows only their record', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<MatchFilters filters={{}} data={data} onChange={onChange} />)
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'unranked')
+    expect(onChange).toHaveBeenCalledWith({ game_type: 'unranked' })
+
+    rerender(<MatchFilters filters={{ game_type: 'unranked' }} data={{ ...data, unranked: { wins: 3, losses: 1 } }} onChange={onChange} />)
+    const record = screen.getByTestId('filter-record')
+    expect(record).toHaveTextContent('Unranked: 3W - 1L (75%)')
+    expect(record).not.toHaveTextContent('Ranked:')
+    expect(record).not.toHaveTextContent('Casual')
+  })
+
+  it('says which games do not affect ratings', () => {
+    expect(unratedGamesNote({ casual: { wins: 1, losses: 0 } })).toBe('Casual games do not affect ratings.')
+    expect(unratedGamesNote({ unranked: { wins: 0, losses: 2 } })).toBe('Unranked games do not affect ratings.')
+    expect(unratedGamesNote({ casual: { wins: 1, losses: 0 }, unranked: { wins: 1, losses: 0 } }))
+      .toBe('Casual and Unranked games do not affect ratings.')
+    expect(unratedGamesNote({ casual: { wins: 0, losses: 0 } })).toBeUndefined()
   })
 })

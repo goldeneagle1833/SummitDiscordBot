@@ -26,6 +26,7 @@ from services.data_release import release_info
 from services.shared_stats_cache import SharedStatsCache
 from services.tournament_normalization import GOTHIC_START
 from webapp_config import MATCH_RECORDS_DB_PATH
+from utils.match_tables import DATA_MATCH_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,7 @@ def monthly_ranked_trends(db_path=None, through=None):
                 continue
             match_id = id_column if id_column in columns else "NULL"
             ranked_filter = (
-                " AND (match_type = 'ranked' OR match_type IS NULL)"
+                f" AND {DATA_MATCH_FILTER}"
                 if "match_type" in columns else ""
             )
             rows = conn.execute(

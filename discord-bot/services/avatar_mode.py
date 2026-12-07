@@ -31,8 +31,10 @@ from utils.deck_checker import get_pso_deck_id
 
 logger = logging.getLogger("discord_bot")
 
-# Queue types whose games move the event ladder and so need an avatar.
-AVATAR_QUEUE_TYPES = ("ranked",)
+# Queue types that read each player's avatar from their deck in an Avatar-mode
+# season: Ranked (moves the avatar ladder) and Competitive Unranked (same rules,
+# no rating change, but the avatars are kept on the game for the data pages).
+AVATAR_QUEUE_TYPES = ("ranked", "unranked")
 
 DECK_REQUIRED_MESSAGE = (
     "This season rates every avatar separately, so ranked games need a deck link. "

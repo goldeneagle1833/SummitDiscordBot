@@ -1347,6 +1347,8 @@ class LFGCog(commands.Cog):
             return "precon"
         if type_a == "testing" or type_b == "testing":
             return "testing"
+        if type_a == "unranked" or type_b == "unranked":
+            return "unranked"
         return "ranked"
 
     def check_if_someone_is_lfg(

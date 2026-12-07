@@ -48,6 +48,7 @@ import webapp_config
 from repositories.meta_reports import MetaReportRepository
 from services import rating_parity
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
+from utils.match_tables import DATA_MATCH_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +239,8 @@ def ranked_games(period_from: str, period_through: str, db_path=None) -> list[di
                 continue
             if not {"json_deck_data_winner", "json_deck_data_loser", "timestamp"} <= cols:
                 continue
-            ranked = " AND (match_type = 'ranked' OR match_type IS NULL)" if "match_type" in cols else ""
+            # Ranked + Competitive Unranked (same rules, no rating change)
+            ranked = f" AND {DATA_MATCH_FILTER}" if "match_type" in cols else ""
             ident = id_col if id_col in cols else "NULL"
             minutes = "match_time" if "match_time" in cols else "NULL"
             first = "winner_went_first" if "winner_went_first" in cols else "NULL"

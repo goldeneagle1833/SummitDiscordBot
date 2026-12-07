@@ -26,6 +26,7 @@ def test_types_and_windows():
     conn.executemany("INSERT INTO match_records VALUES (?, ?, ?)", [
         ("2026-10-18T11:00:00.123456", "ranked", "Discord"),   # last 24h, ISO format
         ("2026-10-18 01:00:00", None, None),                   # last 24h, ranked by default
+        ("2026-10-18 02:00:00", "unranked", "Discord"),        # last 24h, Competitive Unranked
         ("2026-10-17T06:00:00", "testing", "Discord"),         # previous 24h, casual
         ("2026-10-17 10:00:00", "points", "Discord"),          # previous 24h, omens
         ("2026-10-16 10:00:00", "ranked", "Bracket"),          # earlier this week, postseason
@@ -38,7 +39,7 @@ def test_types_and_windows():
 
     w = _run(conn)
     assert w["day"]["current"] == {
-        "ranked": 2, "casual": 0, "limited": 1, "rumble": 0, "omens": 0, "postseason": 0, "paper": 1,
+        "ranked": 2, "unranked": 1, "casual": 0, "limited": 1, "rumble": 0, "omens": 0, "postseason": 0, "paper": 1,
     }
     assert w["day"]["previous"]["casual"] == 1
     assert w["day"]["previous"]["omens"] == 1
@@ -46,7 +47,7 @@ def test_types_and_windows():
 
     assert w["week"]["current"]["ranked"] == 2
     assert w["week"]["current"]["postseason"] == 1
-    assert sum(w["week"]["current"].values()) == 7
+    assert sum(w["week"]["current"].values()) == 8
     assert w["week"]["previous"]["ranked"] == 1
     assert w["week"]["previous"]["rumble"] == 1
     assert sum(w["week"]["previous"].values()) == 2

@@ -21,6 +21,13 @@ KNOWN_PILOTS = {
                        "stats beside the avatar). Off = the old deck page.",
         "where": "website",
     },
+    "deck_stats_layout": {
+        "label": "New player deck stats layout",
+        "description": "A player's own deck stats page (opened from their profile) uses the new layout "
+                       "(avatar art banner, square stat tiles, art matchup tiles, Matchups/Deck/Matches tabs). "
+                       "Off = the old deck stats page.",
+        "where": "website",
+    },
     "limited_leaderboard": {
         "label": "Limited leaderboard",
         "description": "Shows the Limited leaderboard to everyone (admins always see it).",
@@ -34,7 +41,7 @@ KNOWN_PILOTS = {
 }
 
 # Pilots any visitor's browser may ask about (front-end switches)
-PUBLIC_PILOTS = ("deck_page_layout",)
+PUBLIC_PILOTS = ("deck_page_layout", "deck_stats_layout")
 
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,63}$")
 

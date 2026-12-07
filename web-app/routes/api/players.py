@@ -323,6 +323,29 @@ def _attach_replays(entries: list[dict], player_id: str) -> None:
             entry["replay_url"] = own[entry["match_id"]]
 
 
+def _add_card_thresholds(deck: dict) -> None:
+    """Give snapshot cards their threshold (and any missing cost, rarity,
+    elements, attack, defence) from card_catalog, for the deck list's
+    threshold icons and the deck stats. Values already on a card are kept.
+    """
+    from routes.api.deck_recommendations import _get_card_metadata
+
+    meta = _get_card_metadata()
+    for section in ("spellbook", "atlas", "sideboard"):
+        for card in deck.get(section, []) or []:
+            if not card or not card.get("name"):
+                continue
+            info = meta.get(card["name"].strip().lower())
+            if not info:
+                continue
+            card["thresholds"] = info.get("thresholds") or {}
+            if card.get("cost") is None and info.get("cost") is not None:
+                card["cost"] = info["cost"]
+            for key in ("rarity", "elements", "attack", "defence"):
+                if card.get(key) is None and info.get(key) is not None:
+                    card[key] = info[key]
+
+
 @players_bp.route("/deck-snapshot/<int:match_id>/<player_id>")
 def deck_snapshot(match_id, player_id):
     """Get deck snapshot for a specific player in a match."""
@@ -378,6 +401,7 @@ def deck_snapshot(match_id, player_id):
             for card in deck.get(section, []) or []:
                 if card and card.get("name"):
                     card["image"] = _resolve_card_image(card["name"])
+        _add_card_thresholds(deck)
 
         # Find similar tournament decks
         result["similar_decks"] = _find_similar_seeds(deck)

@@ -15,9 +15,7 @@ const WHERE_LABEL = {
 }
 
 // Pilots that are worth a preview link while off
-const PREVIEW = {
-  deck_page_layout: { text: 'Open a deck from Deck Rec and add ?layout=new to preview it' },
-}
+const PREVIEW = {}
 
 function Switch({ on, busy, onChange, label }) {
   return (

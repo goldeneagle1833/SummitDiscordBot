@@ -173,7 +173,7 @@ export default function DeckSnapshot() {
         </div>
       </div>
 
-      <DeckDisplay cards={cards} sideboard={sideboard} avatarName={avatarName} imageFiles={imageFiles} />
+      <DeckDisplay cards={cards} sideboard={sideboard} avatarName={avatarName} deckName={deckName} imageFiles={imageFiles} />
     </div>
   )
 }

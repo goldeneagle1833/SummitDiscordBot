@@ -3,6 +3,9 @@ import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckVisualizer, { DeckStatsBar } from '@/components/deck/DeckVisualizer'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import DeckList, { splitDeck } from '@/components/deck/DeckList'
+import CardBrowser from '@/components/deck/CardBrowser'
+import { DeckEditContext } from '@/components/deck/deckEdit'
+import CopyToBuilderButton from '@/components/deck/CopyToBuilderButton'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { getAvatarImageFiles } from '@/api/cards'
 import { sizedImage } from '@/utils/sizedImage'
@@ -61,9 +64,14 @@ function useAvatarFiles(given) {
  * imageFiles: avatar image list, if the page already has it.
  * listNote: shown under the deck stats on the List tab only.
  * stacked: always one column (for modals and side panels).
+ * actions: shown at the right end of the tab row. Without edit, a
+ *   "Copy to deck builder" button (named deckName) is always there.
+ * edit: deck builder mode, { onAdd(card, section), onRemove(card, section),
+ *   allCards, loadingCards }: − / + on every card and an "Add cards" tab with
+ *   the full card list in the middle and the deck list on the right.
  */
-export default function DeckDisplay({ cards, sideboard = [], avatarName = '', imageFiles, listNote = null, stacked = false }) {
-  const [view, setView] = useState('visual')
+export default function DeckDisplay({ cards, sideboard = [], avatarName = '', imageFiles, listNote = null, stacked = false, actions = null, edit = null, deckName = '' }) {
+  const [view, setView] = useState(edit && !cards?.length ? 'add' : 'visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
   const files = useAvatarFiles(imageFiles)
   const handleHover = useCallback((image, rect) => setPopup({ image, rect }), [])
@@ -71,7 +79,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
 
   const main = (cards || []).map(withQty)
   const side = (sideboard || []).map(withQty)
-  if (!main.length && !side.length) return null
+  if (!main.length && !side.length && !edit) return null
 
   const { spellbook: spellCards } = splitDeck(main)
   const totals = deckTotals(main, side)
@@ -80,12 +88,15 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
     { key: 'visual', label: 'Visual' },
     { key: 'deck', label: 'List', count: totals.spellbook + totals.atlas },
     { key: 'stats', label: 'Card stats' },
+    ...(edit ? [{ key: 'add', label: '+ Add cards' }] : []),
   ]
   const lg = (cls) => (stacked ? '' : cls)
+  const countOf = (card) => main.filter((c) => c.name === card.name).reduce((n, c) => n + c.qty, 0)
 
-  return (
+  const body = (
     <div data-testid="deck-display">
-      <div className="flex items-end gap-5 border-b border-border mb-5 overflow-x-auto" role="tablist">
+      <div className="flex items-end gap-5 border-b border-border mb-5">
+      <div className="flex items-end gap-5 overflow-x-auto flex-1 min-w-0" role="tablist">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -102,7 +113,29 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
           </button>
         ))}
       </div>
-      {view === 'stats' ? (
+      {(actions || !edit) && (
+        <div className="pb-2 shrink-0 flex items-center gap-2">
+          {actions}
+          {!edit && <CopyToBuilderButton name={deckName} avatarName={avatarName} cards={main} sideboard={side} />}
+        </div>
+      )}
+      </div>
+      {view === 'add' && edit ? (
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 lg:gap-8 mb-8">
+          <CardBrowser allCards={edit.allCards} loading={edit.loadingCards} countOf={countOf} onAdd={edit.onAdd} onRemove={edit.onRemove} />
+          <aside className="lg:sticky lg:top-20 self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto rounded-xl border border-border bg-bg-surface/40 p-3" data-testid="builder-side-list">
+            <div className="flex items-baseline justify-between mb-3 px-1">
+              <span className="font-display text-text-primary">Your deck</span>
+              <span className="text-xs text-text-muted tabular-nums">{totals.spellbook} spellbook · {totals.atlas} atlas</span>
+            </div>
+            {main.length || side.length ? (
+              <DeckList cards={main} sideboard={side} onHover={handleHover} onLeave={handleLeave} narrow />
+            ) : (
+              <p className="text-sm text-text-muted px-1">Tap + on a card to add it.</p>
+            )}
+          </aside>
+        </div>
+      ) : view === 'stats' ? (
         <DeckCardStats cards={main} avatarName={avatarName} />
       ) : (
         <div className={`grid grid-cols-1 ${lg('lg:grid-cols-[260px_minmax(0,1fr)]')} gap-5 ${lg('lg:gap-8')} mb-8`}>
@@ -141,4 +174,5 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
       <CardImagePopup imageFile={popup.image} anchorRect={popup.rect} />
     </div>
   )
+  return edit ? <DeckEditContext.Provider value={edit}>{body}</DeckEditContext.Provider> : body
 }

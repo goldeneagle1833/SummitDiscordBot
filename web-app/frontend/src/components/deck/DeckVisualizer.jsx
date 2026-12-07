@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { QtyButtons } from './deckEdit'
 
 const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
 const GROUP_BY_OPTIONS = [
@@ -530,6 +531,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                           {qty > 1 && <span className="block text-text-muted/70">x{qty}</span>}
                         </span>
                       </div>
+                      <QtyButtons card={card} className="w-full justify-center mt-1" />
                     </div>
                   )
                 }
@@ -575,6 +577,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                       })}
                     </div>
                     <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
+                    <QtyButtons card={card} className="w-full justify-center mt-1" />
                   </div>
                 )
               })}
@@ -634,6 +637,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                     })}
                   </div>
                   <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
+                  <QtyButtons card={card} section="collection" className="w-full justify-center mt-1" />
                 </div>
               )
             })}

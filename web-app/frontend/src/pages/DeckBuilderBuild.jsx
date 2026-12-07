@@ -1,0 +1,136 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import DeckDisplay from '@/components/deck/DeckDisplay'
+import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
+import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
+import { BUILDER_DECK_KEY } from '@/components/deck/CopyToBuilderButton'
+import { getAvatarImageFiles } from '@/api/cards'
+import { fetchAllCards } from '@/api/deckBuilder'
+import usePageTitle from '@/hooks/usePageTitle'
+import { sizedImage } from '@/utils/sizedImage'
+
+/*
+ * Deck builder on the shared deck layout (mockup). Starts from a deck copied
+ * with "Copy to deck builder", or empty with "Start building". Every card
+ * has − / +, and the "Add cards" tab shows the full card list in the middle
+ * with the deck on the right.
+ */
+
+const isAvatar = (card) => /avatar/i.test(card.type || '')
+
+function readCopiedDeck() {
+  try {
+    const raw = sessionStorage.getItem(BUILDER_DECK_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+function bump(list, card, delta) {
+  const i = list.findIndex((c) => c.name === card.name)
+  if (i === -1) return delta > 0 ? [...list, { ...card, qty: delta, quantity: delta }] : list
+  const qty = (Number(list[i].qty ?? list[i].quantity) || 1) + delta
+  if (qty <= 0) return list.filter((_, j) => j !== i)
+  return list.map((c, j) => (j === i ? { ...c, qty, quantity: qty } : c))
+}
+
+export default function DeckBuilderBuild() {
+  const [deck, setDeck] = useState(() => readCopiedDeck())
+  const [allCards, setAllCards] = useState([])
+  const [loadingCards, setLoadingCards] = useState(true)
+  const [files, setFiles] = useState([])
+  const [copied, setCopied] = useState(false)
+
+  usePageTitle(deck?.name || 'Deck Builder')
+
+  useEffect(() => {
+    fetchAllCards().then((c) => setAllCards(c || [])).catch(() => {}).finally(() => setLoadingCards(false))
+    getAvatarImageFiles().then((f) => setFiles(f || [])).catch(() => {})
+  }, [])
+
+  const update = useCallback((fn) => setDeck((d) => fn(d || { name: 'New deck', avatarName: '', cards: [], sideboard: [] })), [])
+  const onAdd = useCallback((card, section) => update((d) => (
+    isAvatar(card) ? { ...d, avatarName: card.name }
+      : section === 'collection' ? { ...d, sideboard: bump(d.sideboard || [], card, 1) }
+        : { ...d, cards: bump(d.cards || [], card, 1) }
+  )), [update])
+  const onRemove = useCallback((card, section) => update((d) => (
+    isAvatar(card) ? (d.avatarName === card.name ? { ...d, avatarName: '' } : d)
+      : section === 'collection' ? { ...d, sideboard: bump(d.sideboard || [], card, -1) }
+        : { ...d, cards: bump(d.cards || [], card, -1) }
+  )), [update])
+  const edit = useMemo(() => ({ onAdd, onRemove, allCards, loadingCards }), [onAdd, onRemove, allCards, loadingCards])
+
+  if (!deck) {
+    return (
+      <div className="max-w-xl mx-auto text-center py-16">
+        <h1 className="text-3xl font-display text-text-primary mb-3">Deck Builder</h1>
+        <p className="text-text-muted mb-6">Build a deck from scratch, or open any deck on the site and tap “Copy to deck builder”.</p>
+        <button
+          type="button"
+          onClick={() => update((d) => d)}
+          className="rounded-lg bg-secondary text-black font-semibold px-6 py-3 hover:bg-secondary/80"
+        >
+          Start building
+        </button>
+        <p className="mt-6 text-sm"><Link to="/deck-rec" className="text-secondary hover:underline">Browse Deck Recs →</Link></p>
+      </div>
+    )
+  }
+
+  const avatarImg = getAvatarImagePath(deck.avatarName, files)
+  const heroArt = avatarImg ? sizedImage(`/avatar-images/${avatarImg}`, 800) : null
+  const threshold = deckThreshold(deck.cards)
+  const listText = [
+    deck.avatarName && `1 ${deck.avatarName}`,
+    ...(deck.cards || []).map((c) => `${c.qty ?? c.quantity} ${c.name}`),
+    ...((deck.sideboard || []).length ? ['', 'Collection', ...deck.sideboard.map((c) => `${c.qty ?? c.quantity} ${c.name}`)] : []),
+  ].filter((l) => l !== false && l !== undefined).join('\n')
+
+  return (
+    <div>
+      <div className="relative -mx-4 sm:mx-0 sm:rounded-xl overflow-hidden border-y sm:border border-border mb-4" data-testid="deck-hero">
+        {heroArt && <img src={heroArt} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover object-[center_30%] scale-105 blur-sm opacity-70" />}
+        <div className="absolute inset-0 bg-gradient-to-b from-bg-base/10 via-bg-base/55 to-bg-base" />
+        <div className="relative px-4 sm:px-6 pt-4 pb-5 sm:pt-5 sm:pb-6">
+          <span className="text-[11px] uppercase tracking-[0.25em] text-secondary">Deck Builder</span>
+          <div className="mt-3 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-3">
+                <input
+                  value={deck.name || ''}
+                  onChange={(e) => update((d) => ({ ...d, name: e.target.value }))}
+                  aria-label="Deck name"
+                  className="min-w-0 flex-1 bg-transparent border-b border-dashed border-border focus:border-secondary outline-none text-2xl sm:text-4xl font-display text-text-primary"
+                />
+                <ThresholdIcons thresholds={Object.fromEntries(Object.entries(threshold).map(([el, n]) => [el, n > 0 ? 1 : 0]))} size="w-5 h-5 sm:w-6 sm:h-6" />
+              </div>
+              <p className="mt-2 text-sm text-text-muted">
+                {deck.avatarName ? <>Avatar: <span className="text-text-primary font-semibold">{deck.avatarName}</span></> : 'No Avatar yet: add one from Add cards (Avatar filter).'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigator.clipboard?.writeText(listText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) })}
+                className="text-sm px-3 py-1.5 rounded border border-border bg-bg-raised/80 text-text-primary hover:text-secondary"
+              >
+                {copied ? 'Copied ✓' : 'Copy list'}
+              </button>
+              <button type="button" className="text-sm px-3 py-1.5 rounded bg-secondary text-black font-medium hover:bg-secondary/80">Save deck</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <DeckDisplay
+        cards={deck.cards || []}
+        sideboard={deck.sideboard || []}
+        avatarName={deck.avatarName || ''}
+        imageFiles={files}
+        edit={edit}
+      />
+    </div>
+  )
+}

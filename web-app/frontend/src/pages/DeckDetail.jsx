@@ -300,6 +300,7 @@ export default function DeckDetail() {
           cards={data.seed_spellbook}
           sideboard={data.seed_sideboard}
           avatarName={seed.avatar_name}
+          deckName={seed.deck_name}
           imageFiles={imageFiles}
           listNote={(
             <p className="rounded-lg border border-secondary/50 bg-secondary/10 px-3 py-2 text-xs text-text-muted" data-testid="layout-credit">

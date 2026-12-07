@@ -287,7 +287,7 @@ export default function DeckStats() {
 
       {activeTab === 'deck' && (
         <section>
-          <DeckDisplay {...deckSections(deck)} avatarName={avatarName} imageFiles={imageFiles} />
+          <DeckDisplay {...deckSections(deck)} avatarName={avatarName} deckName={data.deck_name} imageFiles={imageFiles} />
         </section>
       )}
 

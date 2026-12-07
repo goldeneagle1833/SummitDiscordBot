@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
-import { getAdminPilots, setPilot } from '@/api/pilots'
+import { getAdminPilots, setPilot, addPilotUser, removePilotUser } from '@/api/pilots'
+import PlayerPicker from '@/components/admin/PlayerPicker'
 import { resetPilotCache } from '@/hooks/usePilot'
 
 // Admin > Pilots: every feature flag, with a switch. Changes save straight
@@ -16,6 +17,33 @@ const WHERE_LABEL = {
 
 // Pilots that are worth a preview link while off
 const PREVIEW = {}
+
+/** Players added to one pilot: chips with × and a player search to add more. */
+function PilotPlayers({ pilot, busy, onAdd, onRemove }) {
+  const users = pilot.users || []
+  return (
+    <div className="mt-2" data-testid={`pilot-users-${pilot.name}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-text-muted">{pilot.enabled ? 'On for everyone.' : users.length ? 'On for:' : 'Only for players you add:'}</span>
+        {users.map((u) => (
+          <span key={u.user_id} className="inline-flex items-center gap-1 rounded-full border border-border bg-bg-raised pl-2.5 pr-1 py-0.5 text-xs text-text-primary">
+            {u.display_name || u.user_id}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onRemove(u)}
+              aria-label={`Remove ${u.display_name || u.user_id} from ${pilot.label}`}
+              className="w-5 h-5 rounded-full text-text-muted hover:text-accent-red"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        {!pilot.enabled && <PlayerPicker label="+ Add player" buttonClassName="text-xs rounded-full" onPick={(p) => onAdd(p)} />}
+      </div>
+    </div>
+  )
+}
 
 function Switch({ on, busy, onChange, label }) {
   return (
@@ -64,6 +92,20 @@ export default function PilotsAdmin() {
     }
   }, [])
 
+  const changeUsers = useCallback(async (p, fn) => {
+    setBusy(p.name)
+    setError(null)
+    try {
+      const r = await fn()
+      setPilots(r.pilots || [])
+      resetPilotCache()
+    } catch (e) {
+      setError(e.message || 'Could not save')
+    } finally {
+      setBusy(null)
+    }
+  }, [])
+
   const addPilot = async (e) => {
     e.preventDefault()
     const name = newName.trim()
@@ -82,8 +124,9 @@ export default function PilotsAdmin() {
         <Link to="/admin" className="text-sm text-text-muted hover:text-secondary">&larr; Admin</Link>
         <h1 className="text-2xl font-display text-secondary mt-1">Pilots</h1>
         <p className="text-sm text-text-muted mt-1">
-          Turn new features on or off for everyone. Changes save straight away. These are the same
-          switches as the bot&apos;s <code>!pilot_on</code> / <code>!pilot_off</code>.
+          Turn new features on or off for everyone, or add single players to a website pilot to let
+          just them try it. Changes save straight away. The switches are the same as the
+          bot&apos;s <code>!pilot_on</code> / <code>!pilot_off</code>.
         </p>
       </div>
 
@@ -104,6 +147,14 @@ export default function PilotsAdmin() {
                   {p.description && <p className="text-sm text-text-muted mt-0.5">{p.description}</p>}
                   {!p.enabled && PREVIEW[p.name] && (
                     <p className="text-xs text-text-muted mt-1">Admins: {PREVIEW[p.name].text}.</p>
+                  )}
+                  {p.where === 'website' && (
+                    <PilotPlayers
+                      pilot={p}
+                      busy={busy === p.name}
+                      onAdd={(player) => changeUsers(p, () => addPilotUser(p.name, player.user_id, player.display_name))}
+                      onRemove={(u) => changeUsers(p, () => removePilotUser(p.name, u.user_id))}
+                    />
                   )}
                 </div>
                 <div className="flex items-center gap-2 pt-0.5">

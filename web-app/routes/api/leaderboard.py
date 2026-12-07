@@ -117,9 +117,9 @@ def get_limited_leaderboard():
         view: "lifetime" (default) or "season"
     """
     from utils.auth import is_admin
-    from services.pilots import is_pilot_active
+    from services.pilots import is_pilot_active_for_viewer
 
-    if not is_admin() and not is_pilot_active("limited_leaderboard"):
+    if not is_admin() and not is_pilot_active_for_viewer("limited_leaderboard"):
         return jsonify({"error": "Limited leaderboard is not currently available."}), 403
     try:
         from repositories.limited_repo import get_trophy_runs, get_limited_leaderboard_stats

@@ -49,23 +49,48 @@ RETIRED_PILOTS = ("deck_page_layout", "deck_stats_layout")
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,63}$")
 
 
-def is_pilot_active(name: str) -> bool:
-    """Check if a pilot is active. Returns False if pilot doesn't exist."""
+def _player_key(user_id) -> str:
+    """One id per player (a Google login and its Summit number match)."""
+    from services.summit_player_numbers import bot_player_id
+
+    return bot_player_id(user_id)
+
+
+def is_pilot_active(name: str, user_id=None) -> bool:
+    """Whether a pilot is on: on for everyone, or (given user_id) for a player
+    added to it on Admin > Pilots. False if the pilot doesn't exist."""
     try:
-        return pilots_repo.get_enabled(name)
+        if pilots_repo.get_enabled(name):
+            return True
+        if user_id is not None and str(user_id).strip():
+            return pilots_repo.has_user(name, _player_key(user_id))
+        return False
     except Exception:
         logger.warning("pilot lookup failed for %s", name, exc_info=True)
         return False
 
 
-def public_pilots() -> dict:
-    """On/off for the pilots the React app switches on."""
-    return {name: is_pilot_active(name) for name in PUBLIC_PILOTS}
+def is_pilot_active_for_viewer(name: str) -> bool:
+    """is_pilot_active for whoever is signed in on this request."""
+    from flask import has_request_context, session
+
+    user_id = session.get("user_id") if has_request_context() else None
+    return is_pilot_active(name, user_id)
+
+
+def public_pilots(user_id=None) -> dict:
+    """On/off for the pilots the React app switches on, for this viewer."""
+    return {name: is_pilot_active(name, user_id) for name in PUBLIC_PILOTS}
 
 
 def admin_list() -> list[dict]:
     """Known pilots plus any others saved in the table, with their state."""
     saved = {p["name"]: p["enabled"] for p in pilots_repo.list_pilots()}
+    users: dict[str, list] = {}
+    for u in pilots_repo.list_users():
+        users.setdefault(u["pilot"], []).append(
+            {"user_id": u["user_id"], "display_name": u["display_name"], "added_at": u["added_at"]}
+        )
     out = []
     for name in list(KNOWN_PILOTS) + sorted(n for n in saved if n not in KNOWN_PILOTS and n not in RETIRED_PILOTS):
         meta = KNOWN_PILOTS.get(name, {})
@@ -76,9 +101,18 @@ def admin_list() -> list[dict]:
             "label": meta.get("label", name),
             "description": meta.get("description", ""),
             "where": meta.get("where", "unknown"),
+            "users": users.get(name, []),
         })
     return out
 
 
 def set_pilot(name: str, enabled: bool) -> None:
     pilots_repo.set_enabled(name, enabled)
+
+
+def add_user(name: str, user_id, display_name: str | None, added_by=None) -> None:
+    pilots_repo.add_user(name, _player_key(user_id), display_name, str(added_by) if added_by else None)
+
+
+def remove_user(name: str, user_id) -> bool:
+    return pilots_repo.remove_user(name, str(user_id))

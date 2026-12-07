@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 @pilots_bp.route("/pilots", methods=["GET"])
 def public_pilots():
     """On/off for the front-end pilots (no login needed)."""
-    return jsonify({"pilots": pilots_service.public_pilots()})
+    # A pilot is also on for players added to it one by one
+    return jsonify({"pilots": pilots_service.public_pilots(session.get("user_id"))})
 
 
 @pilots_bp.route("/admin/pilots", methods=["GET"])
@@ -46,4 +47,42 @@ def set_pilot():
         )
     except Exception:
         logger.warning("pilot audit log failed", exc_info=True)
+    return jsonify({"success": True, "pilots": pilots_service.admin_list()})
+
+
+def _audit(action, name, target_id, target_name, state):
+    try:
+        AuditRepository().log_action(
+            session.get("user_id", 0), session.get("username", "API/localhost"),
+            action, target_id=target_id, target_name=target_name, new_state=state,
+        )
+    except Exception:
+        logger.warning("pilot audit log failed", exc_info=True)
+
+
+@pilots_bp.route("/admin/pilots/<name>/users", methods=["POST"])
+@require_admin
+def add_pilot_user(name):
+    """Add one player to a pilot: {user_id, display_name}. It is on for them
+    even while it is off for everyone else."""
+    if not pilots_service.NAME_RE.match(name):
+        return jsonify({"error": "Unknown pilot"}), 400
+    data = request.get_json(silent=True) or {}
+    user_id = str(data.get("user_id") or "").strip()
+    display_name = str(data.get("display_name") or "").strip()[:100] or None
+    if not user_id or len(user_id) > 64:
+        return jsonify({"error": "Pick a player"}), 400
+    pilots_service.add_user(name, user_id, display_name, session.get("user_id"))
+    _audit("web_pilot_add_user", name, user_id, display_name or user_id, {"pilot": name})
+    return jsonify({"success": True, "pilots": pilots_service.admin_list()})
+
+
+@pilots_bp.route("/admin/pilots/<name>/users/<user_id>", methods=["DELETE"])
+@require_admin
+def remove_pilot_user(name, user_id):
+    """Take one player off a pilot."""
+    if not pilots_service.NAME_RE.match(name):
+        return jsonify({"error": "Unknown pilot"}), 400
+    pilots_service.remove_user(name, user_id)
+    _audit("web_pilot_remove_user", name, user_id, user_id, {"pilot": name})
     return jsonify({"success": True, "pilots": pilots_service.admin_list()})

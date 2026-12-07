@@ -91,6 +91,11 @@ def _get_card_metadata() -> dict[str, dict]:
                 "rarity": card.get("rarity", "Unknown"),
                 "attack": card.get("attack"),
                 "defence": card.get("defence"),
+                "cost": card.get("cost"),
+                "thresholds": {
+                    el: int(card.get(f"threshold_{el}") or 0)
+                    for el in ("air", "earth", "fire", "water")
+                },
             }
     except Exception as e:
         logger.warning("Failed to load card metadata: %s", e)
@@ -107,6 +112,10 @@ def _enrich_card(card_dict: dict) -> dict:
     card_dict["rarity"] = info.get("rarity", "Unknown")
     card_dict["attack"] = info.get("attack")
     card_dict["defence"] = info.get("defence")
+    # Elemental threshold (e.g. {"fire": 2}) for the icons on each deck list row
+    card_dict["thresholds"] = info.get("thresholds") or {}
+    if info.get("cost") is not None:
+        card_dict["cost"] = info.get("cost")
     return card_dict
 
 

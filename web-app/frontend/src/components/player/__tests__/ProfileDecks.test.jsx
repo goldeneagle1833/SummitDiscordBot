@@ -62,3 +62,10 @@ describe('ProfileDecks deck tiles', () => {
     expect(screen.getByLabelText('Show the cards in Deck a').getAttribute('href')).toBe('/player/123/decks/a')
   })
 })
+
+describe('ProfileDecks leftover markup', () => {
+  it('renders no stray JSX text', () => {
+    const { container } = render(<ProfileDecks playerId="123" data={{ is_owner: true, linked: true, decks: [deck('a')] }} />)
+    expect(container.textContent).not.toMatch(/\/>|\)\}/)
+  })
+})

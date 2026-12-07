@@ -659,6 +659,29 @@ def _archetype_for(corpus: "DeckCorpus", seed: DeckRecord) -> dict:
     }
 
 
+def _with_catalog_fields(cards: list) -> list:
+    """Fill each card's type and cost from our card catalog.
+
+    Four Cores sends only names and counts; the deck page groups by type and
+    draws the mana curve from cost, the way Top 8 decks carry them.
+    """
+    from routes.api.deck_builder import _get_card_metadata as builder_metadata
+
+    meta = builder_metadata()
+    out = []
+    for card in cards or []:
+        if not isinstance(card, dict) or not card.get("name"):
+            continue
+        info = meta.get(normalize_card_name(card["name"]).replace("_", ""), {})
+        filled = dict(card)
+        if not filled.get("type"):
+            filled["type"] = info.get("type") or ""
+        if filled.get("cost") is None and filled.get("threshold") is None:
+            filled["cost"] = info.get("cost") or 0
+        out.append(filled)
+    return out
+
+
 def deck_page_for_cards(deck_id: str, deck_name: str, avatar_name: str, player_name: str,
                         spellbook: list, atlas: list, sideboard: list, with_archetype: bool) -> dict:
     """The Deck Rec page's data for a deck we hold as a plain card list (not a Top 8 seed).
@@ -667,6 +690,7 @@ def deck_page_for_cards(deck_id: str, deck_name: str, avatar_name: str, player_n
     is [{name, qty}]; the archetype (community card tiers, similar Top 8 decks)
     is worked out from the cards the same way as for a seed deck.
     """
+    spellbook, atlas, sideboard = (_with_catalog_fields(cards) for cards in (spellbook, atlas, sideboard))
     detail_source = _get_card_details(spellbook, atlas)
     sideboard_source = _get_card_details(sideboard)
 

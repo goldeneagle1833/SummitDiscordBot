@@ -34,7 +34,18 @@ TIMEOUT_S = 10
 REFRESH_AFTER_S = 60  # Four Cores asks partners to poll no more than once a minute
 
 # Four Cores zone -> the deck section names the Deck Visualizer uses
-_ZONES = {"avatar": "avatar", "spellbook": "spellbook", "atlas": "atlas", "collection": "sideboard"}
+_ZONES = {"avatar": "avatar", "spellbook": "spellbook", "atlas": "atlas", "collection": "sideboard",
+          "sideboard": "sideboard"}
+
+
+def _zone(card) -> str | None:
+    """Our section for a Four Cores card row (zone names in any case)."""
+    return _ZONES.get(str((card or {}).get("zone") or "").strip().lower())
+
+
+def _qty(card) -> int:
+    card = card or {}
+    return _count(card.get("count", card.get("quantity", card.get("qty"))))
 
 
 class FourCoresError(Exception):
@@ -216,7 +227,7 @@ def deck_summaries(user_id: str) -> list[dict]:
     out = []
     for d in _decks(user_id):
         avatar = d.get("avatar") if isinstance(d.get("avatar"), dict) else next(
-            (c for c in d.get("cards") or [] if (c or {}).get("zone") == "avatar"), None)
+            (c for c in d.get("cards") or [] if _zone(c) == "avatar"), None)
         out.append({
             "id": str(d.get("id") or ""),
             "name": d.get("name") or "Untitled deck",
@@ -238,11 +249,11 @@ def deck_raw(user_id: str, deck_id: str) -> dict | None:
     raw = {"id": str(deck.get("id")), "name": deck.get("name") or "Untitled deck", "url": url,
            "avatar": [], "spellbook": [], "atlas": [], "sideboard": []}
     for card in deck.get("cards") or []:
-        section = _ZONES.get((card or {}).get("zone") or "")
+        section = _zone(card)
         name = (card or {}).get("name")
         if not section or not name:
             continue  # maybeboard and unnamed rows stay on Four Cores
-        raw[section].append({"name": name, "quantity": _count(card.get("count"))})
+        raw[section].append({"name": name, "quantity": _qty(card)})
     return raw
 
 
@@ -256,10 +267,10 @@ _SECTION_ORDER = ("avatar", "spellbook", "atlas", "sideboard")
 def _profile_deck(d: dict, shown: bool) -> dict:
     raw = {"avatar": [], "spellbook": [], "atlas": [], "sideboard": []}
     for card in d.get("cards") or []:
-        section = _ZONES.get((card or {}).get("zone") or "")
+        section = _zone(card)
         name = (card or {}).get("name")
         if section and name:
-            raw[section].append({"name": name, "qty": _count(card.get("count"))})
+            raw[section].append({"name": name, "qty": _qty(card)})
     avatar = raw["avatar"][0]["name"] if raw["avatar"] else (
         (d.get("avatar") or {}).get("name") if isinstance(d.get("avatar"), dict) else None)
     elements = [e for e in (d.get("elements") or []) if isinstance(e, str)]

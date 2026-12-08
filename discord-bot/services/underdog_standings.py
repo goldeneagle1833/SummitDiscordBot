@@ -20,7 +20,7 @@ import config
 
 logger = logging.getLogger("discord_bot")
 
-STANDINGS_URL = "http://127.0.0.1:5000/api/brackets/underdog-standings"
+STANDINGS_PATH = "/api/brackets/underdog-standings"
 CARD_TITLE = "Underdog Bracket Standings"
 # Bruce's Season 8 call: Frostmage and Lavamancer stay out of the underdog bracket.
 DEFAULT_LEFT_OUT = {"season 8": ("Frostmage", "Lavamancer")}
@@ -48,9 +48,11 @@ async def fetch_standings(event_id, exclude) -> dict | None:
     if api_key:
         headers["X-API-Key"] = api_key
     try:
-        async with aiohttp.ClientSession() as session:
+        from services.local_web import local_web_session
+        session, base_url = local_web_session()
+        async with session:
             async with session.get(
-                STANDINGS_URL, params=params, headers=headers,
+                f"{base_url}{STANDINGS_PATH}", params=params, headers=headers,
                 timeout=aiohttp.ClientTimeout(total=15),
             ) as resp:
                 if resp.status != 200:

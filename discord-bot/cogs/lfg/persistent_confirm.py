@@ -2571,7 +2571,10 @@ async def _pso_call_web_api(endpoint: str, confirmation_id: int, user_id: str, e
     """Call the web app's match-report API on behalf of a Discord user."""
     import aiohttp
 
-    url = f"http://127.0.0.1:5000/api/match-report/{endpoint}/{confirmation_id}"
+    from services.local_web import local_web_session
+
+    session, base_url = local_web_session()
+    url = f"{base_url}/api/match-report/{endpoint}/{confirmation_id}"
     headers = {"Content-Type": "application/json"}
     try:
         api_key = config.WEB_APP_API_KEY
@@ -2584,7 +2587,7 @@ async def _pso_call_web_api(endpoint: str, confirmation_id: int, user_id: str, e
         body.update(extra)
 
     try:
-        async with aiohttp.ClientSession() as session:
+        async with session:
             async with session.post(url, json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=15)) as resp:
                 data = await resp.json()
                 data["_status"] = resp.status

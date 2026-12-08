@@ -187,8 +187,8 @@ class _ClientStats:
     last_path: str = ""
 
 
-def connect(db_path=None) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path or webapp_config.MONITORING_DB_PATH), timeout=5)
+def connect(db_path=None, timeout: float = 5) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path or webapp_config.MONITORING_DB_PATH), timeout=timeout)
     conn.row_factory = sqlite3.Row
     return conn
 

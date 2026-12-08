@@ -520,7 +520,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
 
                 if (!card.image) {
                   return (
-                    <div key={`${card.name}-${i}`}>
+                    <div key={`${card.name}-${i}`} className="flex flex-col">
                       <div
                         className="w-full rounded border border-dashed border-border bg-bg-raised flex items-center justify-center text-center p-2"
                         style={{ aspectRatio: '5 / 7' }}
@@ -531,13 +531,13 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                           {qty > 1 && <span className="block text-text-muted/70">x{qty}</span>}
                         </span>
                       </div>
-                      <QtyButtons card={card} className="w-full justify-center mt-1" />
+                      <QtyButtons card={card} className="w-full justify-center mt-auto pt-1" />
                     </div>
                   )
                 }
 
                 return (
-                  <div key={`${card.name}-${i}`}>
+                  <div key={`${card.name}-${i}`} className="flex flex-col">
                     <div className="relative" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }}>
                       <img
                         src={`/card-images/${card.image}`}
@@ -577,7 +577,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                       })}
                     </div>
                     <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
-                    <QtyButtons card={card} className="w-full justify-center mt-1" />
+                    <QtyButtons card={card} className="w-full justify-center mt-auto pt-1" />
                   </div>
                 )
               })}
@@ -597,7 +597,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
               const qty = card.quantity || card.qty || 1
               const stackCount = Math.min(qty, 4)
               return (
-                <div key={`sb-${card.name}-${i}`}>
+                <div key={`sb-${card.name}-${i}`} className="flex flex-col">
                   <div className="relative" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }}>
                     <img
                       src={`/card-images/${card.image}`}
@@ -637,7 +637,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                     })}
                   </div>
                   <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
-                  <QtyButtons card={card} section="collection" className="w-full justify-center mt-1" />
+                  <QtyButtons card={card} section="collection" className="w-full justify-center mt-auto pt-1" />
                 </div>
               )
             })}

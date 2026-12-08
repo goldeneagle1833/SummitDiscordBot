@@ -89,7 +89,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
   const avatarImg = getAvatarImagePath(avatarName, files)
   const tabs = [
     { key: 'visual', label: 'Visual' },
-    { key: 'deck', label: 'List', count: totals.spellbook + totals.atlas },
+    { key: 'deck', label: 'List', count: totals.spellbook + totals.atlas + totals.collection },
     { key: 'stats', label: 'Card stats' },
     ...(edit ? [{ key: 'add', label: '+ Add cards' }] : []),
   ]
@@ -125,12 +125,14 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
       </div>
       {view === 'add' && edit ? (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 lg:gap-8 mb-8">
-          <CardBrowser allCards={edit.allCards} loading={edit.loadingCards} countOf={countOf} onAdd={edit.onAdd} onRemove={edit.onRemove} />
+          <CardBrowser allCards={edit.allCards} loading={edit.loadingCards} countOf={countOf} onAdd={edit.onAdd} onRemove={edit.onRemove}
+            avatarName={avatarName} onSetAvatar={edit.onSetAvatar || null} />
           <aside className="lg:sticky lg:top-20 self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto rounded-xl border border-border bg-bg-surface/40 p-3" data-testid="builder-side-list">
             <div className="flex items-baseline justify-between mb-3 px-1">
               <span className="font-display text-text-primary">Your deck</span>
               <span className="text-xs text-text-muted tabular-nums">{totals.spellbook} spellbook · {totals.atlas} atlas</span>
             </div>
+            {edit.avatarPanel && <div className="mb-3">{edit.avatarPanel}</div>}
             {main.length || side.length ? (
               <DeckList cards={main} sideboard={side} onHover={handleHover} onLeave={handleLeave} narrow />
             ) : (
@@ -164,6 +166,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
                 </div>
               </div>
             </div>
+            {edit?.avatarPanel}
             {main.length > 0 && <DeckStatsBar cards={main} spellbookCards={spellCards} compact />}
             {view === 'deck' && listNote}
           </aside>

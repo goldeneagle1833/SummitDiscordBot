@@ -33,7 +33,7 @@ describe('DeckDisplay', () => {
   it('shows Visual / List / Card stats tabs, Visual first, and the avatar panel', () => {
     render(<DeckDisplay {...deckSections(saved)} avatarName="Imposter" />)
     const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['Visual', 'List9', 'Card stats'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['Visual', 'List10', 'Card stats'])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('Imposter')).toBeTruthy()
     expect(screen.getByText('spellbook').parentElement.textContent).toContain('5')

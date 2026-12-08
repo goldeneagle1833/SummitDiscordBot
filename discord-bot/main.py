@@ -246,6 +246,11 @@ async def setup_cogs():
 
 async def main():
     async with bot:
+        # One idle connection per shared db so SQLite never runs the long,
+        # exclusive last-close WAL checkpoint (see utils/db_keepalive.py).
+        from utils.db_keepalive import hold_open
+        hold_open(getattr(config, "MATCH_RECORDS_DB", "match_records.db"),
+                  getattr(config, "ELO_DB", "elo.db"))
         # Run DB schema migrations before handling any interactions
         migrate_to_dual_elo_system()
         ensure_pending_confirmations_table()

@@ -172,6 +172,11 @@ def create_app() -> Flask:
     # Request timing, outbound API timing and resource sampling
     init_monitoring(app)
 
+    # Keep one idle connection open so the last-close WAL checkpoint (an
+    # exclusive lock that can last minutes on the big shared dbs) never runs.
+    from utils.db_keepalive import hold_open
+    hold_open(webapp_config.MATCH_RECORDS_DB_PATH, webapp_config.ELO_DB_PATH)
+
     # API gate: /api/* needs an API key or a same-site token (utils/site_gate.py)
     init_site_gate(app)
 

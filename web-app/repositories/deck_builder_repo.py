@@ -7,6 +7,34 @@ from pathlib import Path
 from webapp_config import DECK_BUILDER_DB_PATH
 
 
+def _loads(raw, default):
+    try:
+        value = json.loads(raw) if raw else default
+    except (TypeError, ValueError):
+        return default
+    return value if value is not None else default
+
+
+def _qty(card) -> int:
+    try:
+        return int(card.get("quantity") or card.get("qty") or 1)
+    except (TypeError, ValueError, AttributeError):
+        return 0
+
+
+def _summary(row: dict) -> dict:
+    """Swap the raw JSON columns for an Avatar name and card counts."""
+    avatar = _loads(row.pop("avatar_json", None), None)
+    mainboard = _loads(row.pop("mainboard_json", None), [])
+    sideboard = _loads(row.pop("sideboard_json", None), [])
+    is_site = lambda c: isinstance(c, dict) and "site" in str(c.get("type") or "").lower()
+    row["avatar"] = avatar.get("name") if isinstance(avatar, dict) else (avatar or None)
+    row["spellbook_count"] = sum(_qty(c) for c in mainboard if isinstance(c, dict) and not is_site(c))
+    row["atlas_count"] = sum(_qty(c) for c in mainboard if is_site(c))
+    row["collection_count"] = sum(_qty(c) for c in sideboard if isinstance(c, dict))
+    return row
+
+
 class DeckBuilderRepository:
     def __init__(self, db_path: Path | str | None = None):
         self._db_path = str(db_path or DECK_BUILDER_DB_PATH)
@@ -51,23 +79,29 @@ class DeckBuilderRepository:
         return updated
 
     def list_decks(self, user_id: str, search: str | None = None) -> list[dict]:
-        """List all decks for a user, optionally filtered by name search."""
+        """List all decks for a user, optionally filtered by name search.
+
+        Each row also carries the Avatar name and spellbook / atlas /
+        collection card counts so lists (profile My decks) can show them
+        without loading every deck.
+        """
         conn = self._conn()
         cursor = conn.cursor()
+        cols = "id, name, source_url, created_at, updated_at, avatar_json, mainboard_json, sideboard_json"
         if search:
             cursor.execute(
-                """SELECT id, name, source_url, created_at, updated_at
+                f"""SELECT {cols}
                    FROM saved_decks WHERE user_id = ? AND name LIKE ?
                    ORDER BY updated_at DESC""",
                 (str(user_id), f"%{search}%"),
             )
         else:
             cursor.execute(
-                """SELECT id, name, source_url, created_at, updated_at
+                f"""SELECT {cols}
                    FROM saved_decks WHERE user_id = ? ORDER BY updated_at DESC""",
                 (str(user_id),),
             )
-        rows = [dict(r) for r in cursor.fetchall()]
+        rows = [_summary(dict(r)) for r in cursor.fetchall()]
         conn.close()
         return rows
 

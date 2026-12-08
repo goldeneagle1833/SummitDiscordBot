@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, Navigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import DeckDisplay from '@/components/deck/DeckDisplay'
 import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { BUILDER_DECK_KEY } from '@/components/deck/CopyToBuilderButton'
 import { getAvatarImageFiles } from '@/api/cards'
-import { fetchAllCards } from '@/api/deckBuilder'
+import { fetchAllCards, saveNewDeck, updateSavedDeck, loadSavedDeck } from '@/api/deckBuilder'
 import usePageTitle from '@/hooks/usePageTitle'
 import usePilot from '@/hooks/usePilot'
 import { useAuth } from '@/context/AuthContext'
@@ -38,8 +38,43 @@ function bump(list, card, delta) {
   return list.map((c, j) => (j === i ? { ...c, qty, quantity: qty } : c))
 }
 
+/** Builder deck -> the saved_decks payload (same shape the Deck Visualizer saves). */
+export function savePayload(deck) {
+  const strip = (c) => {
+    const qty = Number(c.qty ?? c.quantity) || 1
+    return { ...c, qty, quantity: qty }
+  }
+  return {
+    name: (deck.name || '').trim() || 'Untitled deck',
+    avatar: deck.avatarName ? { name: deck.avatarName, quantity: 1, type: 'Avatar' } : null,
+    mainboard: (deck.cards || []).map(strip),
+    sideboard: (deck.sideboard || []).map(strip),
+    card_tags: deck.cardTags || {},
+    source_url: deck.sourceUrl || null,
+  }
+}
+
+/** A saved deck (GET /api/deck-builder/<id>) -> builder deck. */
+export function fromSaved(saved) {
+  return {
+    name: saved.name || 'Untitled deck',
+    avatarName: saved.avatar?.name || '',
+    cards: saved.mainboard || [],
+    sideboard: saved.sideboard || [],
+    cardTags: saved.card_tags || {},
+    sourceUrl: saved.source_url || '',
+    savedId: saved.id,
+  }
+}
+
 export default function DeckBuilderBuild() {
-  const [deck, setDeck] = useState(() => readCopiedDeck())
+  const [searchParams, setSearchParams] = useSearchParams()
+  const savedParam = searchParams.get('deck')
+  const [deck, setDeck] = useState(() => (savedParam ? null : readCopiedDeck()))
+  const [saving, setSaving] = useState(false)
+  const [saveMsg, setSaveMsg] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const justSavedId = useRef(null)
   const [allCards, setAllCards] = useState([])
   const [loadingCards, setLoadingCards] = useState(true)
   const [files, setFiles] = useState([])
@@ -50,6 +85,55 @@ export default function DeckBuilderBuild() {
   const allowed = pilotOn || user?.is_admin
 
   usePageTitle(deck?.name || 'Deck Builder')
+
+  // Open a saved deck: /deck-builder/build?deck=<id> (profile My decks)
+  useEffect(() => {
+    if (!savedParam || !user) return undefined
+    // Already showing it (the URL changed because we just saved it)
+    if (justSavedId.current === String(savedParam)) return undefined
+    let alive = true
+    setLoadError(null)
+    loadSavedDeck(savedParam)
+      .then((d) => alive && setDeck(fromSaved(d)))
+      .catch((err) => alive && setLoadError(err.message || 'Could not open that deck'))
+    return () => { alive = false }
+  }, [savedParam, user])
+
+  // Keep the work in progress across a refresh
+  useEffect(() => {
+    if (!deck) return
+    try { sessionStorage.setItem(BUILDER_DECK_KEY, JSON.stringify(deck)) } catch { /* full or blocked */ }
+  }, [deck])
+
+  const save = async () => {
+    if (!user) {
+      setSaveMsg('Log in to save decks')
+      return
+    }
+    const payload = savePayload(deck)
+    if (!payload.mainboard.length) {
+      setSaveMsg('Add some cards first')
+      return
+    }
+    setSaving(true)
+    setSaveMsg(null)
+    try {
+      if (deck.savedId) {
+        await updateSavedDeck(deck.savedId, payload)
+      } else {
+        const res = await saveNewDeck(payload)
+        setDeck((d) => ({ ...d, savedId: res.id }))
+        justSavedId.current = String(res.id)
+        setSearchParams({ deck: String(res.id) }, { replace: true })
+      }
+      setSaveMsg('Saved ✓ Find it under Decks on your profile.')
+      setTimeout(() => setSaveMsg(null), 4000)
+    } catch (err) {
+      setSaveMsg(err.message || 'Could not save')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   useEffect(() => {
     fetchAllCards().then((c) => setAllCards(c || [])).catch(() => {}).finally(() => setLoadingCards(false))
@@ -73,6 +157,13 @@ export default function DeckBuilderBuild() {
   if (!allowed) {
     if (pilotOn === null || authLoading) return <Spinner className="py-20" />
     return <Navigate to="/deck-builder" replace />
+  }
+
+  if (!deck && savedParam) {
+    if (!user) return <p className="text-center text-text-muted py-16">Log in to open your saved decks.</p>
+    return loadError
+      ? <p className="text-center text-accent-red py-16">{loadError}</p>
+      : <Spinner className="py-20" />
   }
 
   if (!deck) {
@@ -123,7 +214,19 @@ export default function DeckBuilderBuild() {
                 {deck.avatarName ? <>Avatar: <span className="text-text-primary font-semibold">{deck.avatarName}</span></> : 'No Avatar yet: add one from Add cards (Avatar filter).'}
               </p>
             </div>
-            <div className="flex flex-wrap gap-2 shrink-0">
+            <div className="shrink-0 flex flex-col items-start lg:items-end gap-1.5">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  try { sessionStorage.removeItem(BUILDER_DECK_KEY) } catch { /* blocked */ }
+                  setSearchParams({}, { replace: true })
+                  setDeck({ name: 'New deck', avatarName: '', cards: [], sideboard: [] })
+                }}
+                className="text-sm px-3 py-1.5 rounded border border-border bg-bg-raised/80 text-text-primary hover:text-secondary"
+              >
+                New deck
+              </button>
               <button
                 type="button"
                 onClick={() => navigator.clipboard?.writeText(listText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) })}
@@ -131,7 +234,22 @@ export default function DeckBuilderBuild() {
               >
                 {copied ? 'Copied ✓' : 'Copy list'}
               </button>
-              <button type="button" className="text-sm px-3 py-1.5 rounded bg-secondary text-black font-medium hover:bg-secondary/80">Save deck</button>
+              <button
+                type="button"
+                onClick={save}
+                disabled={saving}
+                className="text-sm px-3 py-1.5 rounded bg-secondary text-black font-medium hover:bg-secondary/80 disabled:opacity-60"
+              >
+                {saving ? 'Saving...' : deck.savedId ? 'Save changes' : 'Save deck'}
+              </button>
+            </div>
+            {saveMsg && (
+              <p role="status" className="text-xs text-text-muted">
+                {saveMsg.startsWith('Saved') && user?.user_id
+                  ? <>Saved ✓ <Link to={`/player/${encodeURIComponent(user.user_id)}?tab=decks`} className="text-secondary hover:underline">See it on your profile</Link></>
+                  : saveMsg}
+              </p>
+            )}
             </div>
           </div>
         </div>

@@ -42,6 +42,7 @@ import SorceryAccountModal from '@/components/player/SorceryAccountModal'
 import FourCoresAccountModal from '@/components/player/FourCoresAccountModal'
 import FourCoresLinkBanner from '@/components/player/FourCoresLinkBanner'
 import ProfileDecks, { useProfileDecks, hasProfileDecksTab } from '@/components/player/ProfileDecks'
+import MyBuilderDecks, { useMyBuilderDecks } from '@/components/player/MyBuilderDecks'
 import { getFourCoresAccount } from '@/api/fourCores'
 import PaperEvents, { usePaperEvents } from '@/components/player/PaperEvents'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
@@ -174,6 +175,8 @@ export default function Player() {
   const paperEvents = usePaperEvents(playerId, paperEventsKey)
   const precon = usePreconPlayer(playerId)
   const profileDecks = useProfileDecks(playerId, profileDecksKey)
+  const [myDecksKey, setMyDecksKey] = useState(0)
+  const myDecks = useMyBuilderDecks(isSelf, myDecksKey)
   const bracketMarks = useBracketMarks(playerId)
   const hasPostseason =
     Boolean(bracketMarks?.entries?.length) || avatarHonours.length > 0 || paperFinishes.length > 0
@@ -291,7 +294,7 @@ export default function Player() {
     data.limited?.has_data && { id: 'limited', label: 'Limited' },
     precon?.seasons?.length > 0 && { id: 'precon', label: 'LM / FM' },
     { id: 'matches', label: 'Matches' },
-    (hasProfileDecksTab(profileDecks) || showRecentDecks) && { id: 'decks', label: 'Decks' },
+    (myDecks?.length > 0 || hasProfileDecksTab(profileDecks) || showRecentDecks) && { id: 'decks', label: 'Decks' },
     hasPostseason && { id: 'postseason', label: 'Postseason' },
   ].filter(Boolean)
   const activeTab = tabs.some((t) => t.id === tab) ? tab : 'matches'
@@ -547,6 +550,7 @@ export default function Player() {
 
       {activeTab === 'decks' && (
         <div className="space-y-6">
+          {myDecks?.length > 0 && <MyBuilderDecks decks={myDecks} onChanged={() => setMyDecksKey((k) => k + 1)} />}
           {hasProfileDecksTab(profileDecks) && <ProfileDecks playerId={playerId} data={profileDecks} />}
           {showRecentDecks && (
             <div className="ph-no-capture">{/* ranked deck links: never in session replays */}

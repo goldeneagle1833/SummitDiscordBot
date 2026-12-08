@@ -28,7 +28,7 @@ _PUBLIC_COLS = (
     "author_name", "author_provider", "author_avatar", "word_count",
     "reading_minutes", "view_count", "published_at", "updated_at",
     "pdf_size", "external_url", "external_site", "external_image",
-    "header_card", "header_image",
+    "header_card", "header_image", "event_folder", "event_name",
 )
 
 
@@ -171,6 +171,13 @@ class ArticleRepository:
             # editor (body_md then holds the cleaned HTML)
             if "body_format" not in cols:
                 conn.execute("ALTER TABLE articles ADD COLUMN body_format TEXT NOT NULL DEFAULT 'md'")
+            # Tournament reports can point at a Top 8 page event (folder name)
+            # plus its display name at the time it was picked
+            for col in ("event_folder", "event_name"):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE articles ADD COLUMN {col} TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_articles_event ON articles(event_folder)")
             conn.commit()
         finally:
             conn.close()
@@ -276,6 +283,32 @@ class ArticleRepository:
                 (card, image if card else None, article_id),
             )
             conn.commit()
+        finally:
+            conn.close()
+
+    def set_event(self, article_id: int, folder: str | None,
+                  name: str | None = None) -> None:
+        """Tie the article to a Top 8 page event (None clears it)."""
+        conn = self._conn()
+        try:
+            conn.execute(
+                "UPDATE articles SET event_folder = ?, event_name = ? WHERE id = ?",
+                (folder, name if folder else None, article_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def list_for_event(self, folder: str, limit: int = 20) -> list[dict]:
+        """Published articles tied to a Top 8 event, newest first."""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                """SELECT * FROM articles WHERE event_folder = ? AND status = 'approved'
+                   ORDER BY published_at DESC, id DESC LIMIT ?""",
+                (folder, limit),
+            ).fetchall()
+            return [self._public(r) for r in rows]
         finally:
             conn.close()
 

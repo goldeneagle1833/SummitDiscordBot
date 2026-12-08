@@ -6,6 +6,7 @@ import { getEvent, updateEventMetadata, updateEventDecks, refreshEvent, deleteEv
 import { getAvatarImageFiles } from '@/api/cards'
 import { getEventProfiles } from '@/api/paperFinishes'
 import LinkEventBanner from '@/components/events/LinkEventBanner'
+import EventArticlesNotice from '@/components/events/EventArticlesNotice'
 import Top8Profile from '@/components/deck/Top8Profile'
 import ParticipantFilters, { EMPTY_PARTICIPANT_FILTERS, filterParticipants, hasParticipantFilters } from '@/components/events/ParticipantFilters'
 import AwardAvatarBadgesModal from '@/components/admin/AwardAvatarBadgesModal'
@@ -1089,6 +1090,8 @@ export default function EventDetail() {
         {event_date_display && <span>{event_date_display} · </span>}
         {eventFormat || "Constructed"}
       </p>
+
+      <EventArticlesNotice articles={data?.articles} />
 
       <LinkEventBanner folder={folder} />
 

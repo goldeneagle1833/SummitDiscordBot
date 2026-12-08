@@ -5,6 +5,7 @@ import {
 } from '@/api/articles'
 import { ArticleBody, LinkedArticleTile, StatusBadge } from '@/components/articles/ArticleBits'
 import CardHeaderPicker from '@/components/articles/CardHeaderPicker'
+import TournamentEventPicker from '@/components/articles/TournamentEventPicker'
 import RichTextEditor from '@/components/articles/RichTextEditor'
 import { cleanHtml, htmlTextLength } from '@/utils/articleHtml'
 import Spinner from '@/components/ui/Spinner'
@@ -13,6 +14,7 @@ import usePageTitle from '@/hooks/usePageTitle'
 const PDF_MAX = 10 * 1024 * 1024
 const TEXT_FILE_MAX = 500 * 1024
 const BODY_MAX = 40000
+const TOURNAMENT_REPORT = 'Tournament Report'
 const inputCls = 'w-full bg-bg-elevated border border-border rounded px-3 py-2 text-sm focus:border-secondary/70 outline-none'
 
 export default function ArticleEditor() {
@@ -40,6 +42,8 @@ export default function ArticleEditor() {
   const [linkBusy, setLinkBusy] = useState(false)
   const [linkMsg, setLinkMsg] = useState(null)
   const [headerCard, setHeaderCard] = useState(null)
+  // Top 8 page event folder a tournament report is about ('' = none)
+  const [eventFolder, setEventFolder] = useState('')
   const [tab, setTab] = useState('visual')
   const [preview, setPreview] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -62,6 +66,7 @@ export default function ArticleEditor() {
         // HTML it was turned into, which keeps every bit of formatting.
         else setBody(a.body_format === 'html' ? a.body_md || '' : a.body_html || '')
         if (a.header_card && a.header_image) setHeaderCard({ name: a.header_card, image: a.header_image })
+        setEventFolder(a.event_folder || '')
         if (a.external_url) {
           setMode('link')
           setLinkUrl(a.external_url)
@@ -168,6 +173,7 @@ export default function ArticleEditor() {
       body_format: linking ? 'md' : 'html',
       external_url: linking ? linkUrl.trim() : '',
       header_card: !linking && headerCard ? headerCard.name : '',
+      event_folder: category === TOURNAMENT_REPORT ? eventFolder : '',
       pdf: !linking && pdf ? pdf : undefined,
       remove_pdf: removePdf || (linking && existing?.has_pdf) ? '1' : undefined,
     }
@@ -302,6 +308,9 @@ export default function ArticleEditor() {
               <input id="a-tags" value={tags} onChange={(e) => setTags(e.target.value)} maxLength={150} className={inputCls} placeholder="frogs, tempo, season 8" />
             </div>
           </div>
+          {category === TOURNAMENT_REPORT && (
+            <TournamentEventPicker value={eventFolder} onChange={setEventFolder} className={inputCls} />
+          )}
           <div>
             <label htmlFor="a-summary" className="flex justify-between text-xs text-text-muted mb-1">
               <span>Summary (shown on the blog card)</span>

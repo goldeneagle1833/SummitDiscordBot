@@ -194,10 +194,43 @@ def _read_form():
         if error:
             return None, None, (error, 400)
 
+    event, error = _resolve_event(form.get("event_folder"), category)
+    if error:
+        return None, None, (error, 400)
+
     fields = dict(title=title, summary=summary, category=category, body=body,
                   body_format=body_format, tags=tags, remove_pdf=remove_pdf, pdf_name=pdf_name,
-                  external_url=external_url, header_card=header_card)
+                  external_url=external_url, header_card=header_card, event=event)
     return fields, pdf_bytes, None
+
+
+TOURNAMENT_REPORT = "Tournament Report"
+
+
+def _resolve_event(raw, category: str) -> tuple[tuple[str, str] | None, str | None]:
+    """The Top 8 page event a tournament report is about -> ((folder, name), error).
+    Optional: blank means the event isn't on the Top 8 page.  Other
+    categories never keep an event."""
+    folder = content.clean_text(raw)[:200]
+    if not folder or category != TOURNAMENT_REPORT:
+        return None, None
+    try:
+        from repositories.events import EventRepository
+        events = EventRepository().get_all_events()
+    except Exception:
+        logger.exception("Could not load Top 8 events for an article")
+        return None, "Couldn't check the event list right now. Try again in a minute."
+    match = next((e for e in events if e.get("folder") == folder), None)
+    if not match:
+        return None, "That event isn't on the Top 8 page. Pick another one or leave it blank."
+    return (folder, match.get("name") or folder), None
+
+
+def _save_event(repo, article_id: int, event):
+    if event:
+        repo.set_event(article_id, event[0], event[1])
+    else:
+        repo.set_event(article_id, None)
 
 
 _card_names: list[str] | None = None
@@ -514,12 +547,15 @@ def submit_article():
     if fields["external_url"]:
         _save_external(repo, repo.get(article_id), fields["external_url"])
     _save_header_card(repo, article_id, fields["header_card"])
+    _save_event(repo, article_id, fields["event"])
 
     article = repo.get(article_id)
     repo.add_comment(article_id, uid, article["author_name"], "author", "", kind="submitted")
     pdf_note = " A PDF is attached." if pdf_bytes is not None else ""
     if article.get("external_url"):
         pdf_note += f" Links to an article on {article['external_site']}: {article['external_url']}"
+    if article.get("event_name"):
+        pdf_note += f" Report on the Top 8 event: {article['event_name']}."
     _notify_reviewers(
         repo, article, "New player article to review",
         f"**{article['title']}** by {article['author_name']}\n"
@@ -561,6 +597,7 @@ def edit_article(article_id):
             repo.set_pdf(article_id, None, None, None)
     _save_external(repo, article, fields["external_url"])
     _save_header_card(repo, article_id, fields["header_card"])
+    _save_event(repo, article_id, fields["event"])
 
     article = repo.get(article_id)
     repo.add_comment(article_id, article["author_id"], article["author_name"], "author", "", kind="submitted")

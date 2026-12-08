@@ -78,6 +78,14 @@ export default function ArticleDetail() {
           </div>
           <h1 className="mt-3 text-3xl sm:text-4xl font-display text-text-primary leading-tight break-words">{article.title}</h1>
           <p className="mt-3 text-lg text-text-muted break-words">{article.summary}</p>
+          {article.event_folder && (
+            <p className="mt-2 text-sm text-text-muted">
+              Tournament:{' '}
+              <Link to={`/top-8/${encodeURIComponent(article.event_folder)}`} className="text-secondary hover:underline">
+                {article.event_name || 'See the Top 8 page'}
+              </Link>
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <AuthorChip article={article} size="md" />
             <span className="text-text-muted">

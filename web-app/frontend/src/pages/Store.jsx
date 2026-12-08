@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { getProducts, getStorefronts, formatMoney } from '@/api/store'
+import { DEFAULT_SHIP_AREA, SHIP_AREA_HEADLINE } from '@/utils/storeShipArea'
 import useStoreCart, {
   DEFAULT_STOREFRONT, cartCount, isRoleOnly, isRoleProduct, maxQuantity, reconcileCart,
 } from '@/hooks/useStoreCart'
@@ -154,6 +155,7 @@ export default function Store({ storefrontSlug = null }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showLoginPrompt, setShowLoginPrompt] = useState(false)
+  const [shipArea, setShipArea] = useState(DEFAULT_SHIP_AREA)
 
   const active =
     storefronts.find((s) => s.slug === params.get('storefront')) || storefronts[0] ||
@@ -172,6 +174,7 @@ export default function Store({ storefrontSlug = null }) {
     ])
       .then(([data, sf]) => {
         setAllProducts(data.products || [])
+        if (data.ship_area) setShipArea(data.ship_area)
         if (sf?.storefronts?.length) setStorefronts(sf.storefronts)
       })
       .catch((err) => setError(err.message))
@@ -263,8 +266,9 @@ export default function Store({ storefrontSlug = null }) {
             <circle cx="5.5" cy="18.5" r="2.5" />
             <circle cx="18.5" cy="18.5" r="2.5" />
           </svg>
-          US shipping only. We can't ship outside the United States.
+          {SHIP_AREA_HEADLINE}
         </p>
+        <p className="mt-1 text-sm text-text-muted">{shipArea.detail}</p>
         {active.shipping_note && (
           <p className="mt-1.5 text-sm text-text-muted whitespace-pre-line">{active.shipping_note}</p>
         )}

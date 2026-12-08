@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { QtyButtons } from './deckEdit'
+import { QtyButtons, useDeckEdit } from './deckEdit'
 
 const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
 const GROUP_BY_OPTIONS = [
@@ -446,6 +446,9 @@ export function DeckStatsBar({ cards, spellbookCards, compact = false }) {
  * Each card object should have: name, image (filename), quantity/qty, type (optional).
  */
 export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, showStats = true }) {
+  // Deck builder: 3 across on phones so − count + fits under each card
+  const editing = Boolean(useDeckEdit())
+  const gridCls = `grid ${editing ? 'grid-cols-3' : 'grid-cols-4'} sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2`
   const [groupBy, setGroupBy] = useState('type')
 
   // Merge main deck sources (spellbook + atlas) into one list; keep sideboard separate
@@ -513,7 +516,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
             <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
               {label} ({totalQty})
             </h4>
-            <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2">
+            <div className={gridCls}>
               {groupCards.map((card, i) => {
                 const qty = card.quantity || card.qty || 1
                 const stackCount = Math.min(qty, 4)
@@ -592,7 +595,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
           <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
             Collection ({sideboardCards.reduce((sum, c) => sum + (c.quantity || c.qty || 1), 0)})
           </h4>
-          <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2">
+          <div className={gridCls}>
             {sideboardCards.map((card, i) => {
               const qty = card.quantity || card.qty || 1
               const stackCount = Math.min(qty, 4)

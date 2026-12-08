@@ -65,6 +65,32 @@ option {
   display: none;
 }
 
+/* Summit scroll bar for inner panels: thin, dark track, gold on hover */
+.summit-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #30363d transparent;
+}
+.summit-scrollbar:hover {
+  scrollbar-color: #ffd700 transparent;
+}
+.summit-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.summit-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.summit-scrollbar::-webkit-scrollbar-thumb {
+  background: #30363d;
+  border-radius: 9999px;
+}
+.summit-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: #ffd700;
+}
+.summit-scrollbar::-webkit-scrollbar-button {
+  display: none;
+}
+
 /* Player articles: server-rendered, sanitised HTML (services/article_content.py) */
 .article-body {
   color: #e6edf3;

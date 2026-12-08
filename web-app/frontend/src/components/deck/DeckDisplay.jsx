@@ -99,7 +99,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
   const body = (
     <div data-testid="deck-display">
       <div className={`flex items-end gap-x-5 border-b border-border mb-5 ${edit ? 'flex-wrap sm:flex-nowrap sticky top-16 z-30 -mx-4 px-4 sm:mx-0 sm:px-0 pt-2 bg-bg-base/95 backdrop-blur' : ''}`} data-testid="deck-tabs">
-      <div className="flex items-end gap-5 overflow-x-auto flex-1 min-w-0" role="tablist">
+      <div className="flex items-end gap-5 overflow-x-auto overflow-y-hidden no-scrollbar flex-1 min-w-0" role="tablist">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -134,7 +134,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 lg:gap-8 mb-8">
           <CardBrowser allCards={edit.allCards} loading={edit.loadingCards} countOf={countOf} onAdd={edit.onAdd} onRemove={edit.onRemove}
             avatarName={avatarName} onSetAvatar={edit.onSetAvatar || null} />
-          <aside className="lg:sticky lg:top-32 self-start lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto rounded-xl border border-border bg-bg-surface/40 p-3" data-testid="builder-side-list">
+          <aside className="lg:sticky lg:top-32 self-start lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto summit-scrollbar rounded-xl border border-border bg-bg-surface/40 p-3" data-testid="builder-side-list">
             <div className="flex items-baseline justify-between mb-3 px-1">
               <span className="font-display text-text-primary">Your deck</span>
               <span className="text-xs text-text-muted tabular-nums">{totals.spellbook} spellbook · {totals.atlas} atlas</span>

@@ -38,7 +38,9 @@ def hold_open(*db_paths) -> list[str]:
                 continue
             try:
                 conn = sqlite3.connect(key, timeout=1, check_same_thread=False)
-                conn.execute("SELECT 1").fetchone()  # open the file; no transaction left open
+                # SELECT 1 never touches the file; reading the schema really opens it
+                # (and the -wal/-shm) and leaves no transaction open
+                conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
             except sqlite3.Error as e:
                 logger.warning("db keepalive: could not open %s: %s", key, e)
                 continue

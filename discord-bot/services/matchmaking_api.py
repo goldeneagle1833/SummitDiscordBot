@@ -350,7 +350,7 @@ async def start_matchmaking_api(bot):
             deck_url = None
         if definition["deck_mode"] == "required" and not deck_url:
             raise web.HTTPBadRequest(text="A deck is required for this queue")
-        if queue_type in ("ranked", "unranked"):
+        if queue_type == "ranked":  # new-player gate is Ranked only
             new_player_message = ranked_block_message(user_id)
             if new_player_message:
                 raise web.HTTPForbidden(text=new_player_message.replace("**", ""))

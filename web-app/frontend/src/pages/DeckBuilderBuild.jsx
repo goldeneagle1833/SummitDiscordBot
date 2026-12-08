@@ -85,7 +85,7 @@ export function ChampionPicker({ dragons, value, onChange, loading }) {
   const card = dragons.find((d) => d.name === value)
   return (
     <div className="rounded-xl border border-secondary/40 bg-bg-surface/60 p-3" data-testid="champion-picker">
-      <label className="block text-[11px] uppercase tracking-[0.2em] text-secondary mb-1" htmlFor="champion-select">Champion</label>
+      <label className="block text-[11px] uppercase tracking-[0.2em] text-secondary mb-1" htmlFor="champion-select">Dragonlord&apos;s Dragon</label>
       <p className="text-xs text-text-muted mb-2">Dragonlord sets aside a Unique Dragon before setup. It isn&apos;t part of the deck.</p>
       <select
         id="champion-select"
@@ -244,7 +244,7 @@ export default function DeckBuilderBuild() {
   const threshold = deckThreshold(deck.cards)
   const listText = [
     deck.avatarName && `1 ${deck.avatarName}`,
-    deck.avatarName === CHAMPION_AVATAR && deck.champion && `Champion: ${deck.champion}`,
+    deck.avatarName === CHAMPION_AVATAR && deck.champion && `Dragonlord's Dragon: ${deck.champion}`,
     ...(deck.cards || []).map((c) => `${c.qty ?? c.quantity} ${c.name}`),
     ...((deck.sideboard || []).length ? ['', 'Collection', ...deck.sideboard.map((c) => `${c.qty ?? c.quantity} ${c.name}`)] : []),
   ].filter((l) => l !== false && l !== undefined).join('\n')
@@ -270,7 +270,7 @@ export default function DeckBuilderBuild() {
               <p className="mt-2 text-sm text-text-muted">
                 {deck.avatarName ? <>Avatar: <span className="text-text-primary font-semibold">{deck.avatarName}</span></> : 'No Avatar yet: tap Set on one in Add cards (Avatar filter).'}
                 {deck.avatarName === CHAMPION_AVATAR && (
-                  <> · Champion: <span className={deck.champion ? 'text-text-primary font-semibold' : 'text-secondary'}>{deck.champion || 'pick a Unique Dragon'}</span></>
+                  <> · Dragonlord&apos;s Dragon: <span className={deck.champion ? 'text-text-primary font-semibold' : 'text-secondary'}>{deck.champion || 'pick a Unique Dragon'}</span></>
                 )}
               </p>
             </div>

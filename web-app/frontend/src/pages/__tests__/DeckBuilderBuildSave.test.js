@@ -29,3 +29,22 @@ describe('deck builder save payload', () => {
     expect(savePayload({ name: '', cards: [] }).name).toBe('Untitled deck')
   })
 })
+
+import { isUniqueDragon, CHAMPION_AVATAR } from '../DeckBuilderBuild'
+
+describe('Dragonlord champion', () => {
+  it('only Unique Dragon minions can be the champion', () => {
+    expect(isUniqueDragon({ type: 'Minion', rarity: 'Unique', sub_types: 'Dragon' })).toBe(true)
+    expect(isUniqueDragon({ type: 'Minion', rarity: 'Unique', sub_types: 'Dragon, Spirit' })).toBe(true)
+    expect(isUniqueDragon({ type: 'Minion', rarity: 'Elite', sub_types: 'Dragon' })).toBe(false)
+    expect(isUniqueDragon({ type: 'Artifact', rarity: 'Unique', sub_types: 'Relic' })).toBe(false)
+    expect(isUniqueDragon({ type: 'Minion', rarity: 'Unique', sub_types: 'Dragonfly' })).toBe(false)
+  })
+
+  it('saves and loads the champion with the Avatar, only for Dragonlord', () => {
+    const p = savePayload({ name: 'D', avatarName: CHAMPION_AVATAR, champion: 'Adtonitum', cards: [] })
+    expect(p.avatar.champion).toBe('Adtonitum')
+    expect(fromSaved({ id: 1, avatar: p.avatar }).champion).toBe('Adtonitum')
+    expect(savePayload({ name: 'D', avatarName: 'Sparkmage', champion: 'Adtonitum', cards: [] }).avatar.champion).toBeUndefined()
+  })
+})

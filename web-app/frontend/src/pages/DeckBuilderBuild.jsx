@@ -21,6 +21,11 @@ import { sizedImage } from '@/utils/sizedImage'
 
 const isAvatar = (card) => /avatar/i.test(card.type || '')
 
+// Dragonlord: "Before setup, set aside a Unique Dragon." The champion isn't in the deck.
+export const CHAMPION_AVATAR = 'Dragonlord'
+export const isUniqueDragon = (card) =>
+  /minion/i.test(card.type || '') && /unique/i.test(card.rarity || '') && /\bdragon\b/i.test(card.sub_types || '')
+
 function readCopiedDeck() {
   try {
     const raw = sessionStorage.getItem(BUILDER_DECK_KEY)
@@ -46,7 +51,14 @@ export function savePayload(deck) {
   }
   return {
     name: (deck.name || '').trim() || 'Untitled deck',
-    avatar: deck.avatarName ? { name: deck.avatarName, quantity: 1, type: 'Avatar' } : null,
+    avatar: deck.avatarName
+      ? {
+        name: deck.avatarName,
+        quantity: 1,
+        type: 'Avatar',
+        ...(deck.avatarName === CHAMPION_AVATAR && deck.champion ? { champion: deck.champion } : {}),
+      }
+      : null,
     mainboard: (deck.cards || []).map(strip),
     sideboard: (deck.sideboard || []).map(strip),
     card_tags: deck.cardTags || {},
@@ -59,12 +71,37 @@ export function fromSaved(saved) {
   return {
     name: saved.name || 'Untitled deck',
     avatarName: saved.avatar?.name || '',
+    champion: saved.avatar?.champion || '',
     cards: saved.mainboard || [],
     sideboard: saved.sideboard || [],
     cardTags: saved.card_tags || {},
     sourceUrl: saved.source_url || '',
     savedId: saved.id,
   }
+}
+
+/** Dragonlord's set-aside Unique Dragon: a picker plus the card. */
+export function ChampionPicker({ dragons, value, onChange, loading }) {
+  const card = dragons.find((d) => d.name === value)
+  return (
+    <div className="rounded-xl border border-secondary/40 bg-bg-surface/60 p-3" data-testid="champion-picker">
+      <label className="block text-[11px] uppercase tracking-[0.2em] text-secondary mb-1" htmlFor="champion-select">Champion</label>
+      <p className="text-xs text-text-muted mb-2">Dragonlord sets aside a Unique Dragon before setup. It isn&apos;t part of the deck.</p>
+      <select
+        id="champion-select"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={loading}
+        className="w-full rounded-lg border border-border bg-bg-surface px-2 py-1.5 text-sm text-text-primary focus:outline-none focus:border-secondary"
+      >
+        <option value="">{loading ? 'Loading dragons…' : 'Pick a Unique Dragon'}</option>
+        {dragons.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+      </select>
+      {card?.image && (
+        <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy" className="mt-3 w-32 mx-auto rounded" />
+      )}
+    </div>
+  )
 }
 
 export default function DeckBuilderBuild() {
@@ -151,7 +188,26 @@ export default function DeckBuilderBuild() {
       : section === 'collection' ? { ...d, sideboard: bump(d.sideboard || [], card, -1) }
         : { ...d, cards: bump(d.cards || [], card, -1) }
   )), [update])
-  const edit = useMemo(() => ({ onAdd, onRemove, allCards, loadingCards }), [onAdd, onRemove, allCards, loadingCards])
+  // "Set" on an Avatar card: makes it the deck's Avatar (not a card in the deck)
+  const onSetAvatar = useCallback((card) => update((d) => ({
+    ...d,
+    avatarName: card?.name || '',
+    champion: card?.name === CHAMPION_AVATAR ? d.champion || '' : '',
+  })), [update])
+  const setChampion = useCallback((name) => update((d) => ({ ...d, champion: name })), [update])
+  const dragons = useMemo(
+    () => allCards.filter(isUniqueDragon).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
+    [allCards],
+  )
+  const avatarName = deck?.avatarName || ''
+  const champion = deck?.champion || ''
+  const avatarPanel = useMemo(() => (avatarName === CHAMPION_AVATAR ? (
+    <ChampionPicker dragons={dragons} value={champion} onChange={setChampion} loading={loadingCards} />
+  ) : null), [avatarName, champion, dragons, setChampion, loadingCards])
+  const edit = useMemo(
+    () => ({ onAdd, onRemove, onSetAvatar, avatarPanel, allCards, loadingCards }),
+    [onAdd, onRemove, onSetAvatar, avatarPanel, allCards, loadingCards],
+  )
 
   // Behind the deck_builder_layout pilot (Admin > Pilots); admins always see it
   if (!allowed) {
@@ -188,6 +244,7 @@ export default function DeckBuilderBuild() {
   const threshold = deckThreshold(deck.cards)
   const listText = [
     deck.avatarName && `1 ${deck.avatarName}`,
+    deck.avatarName === CHAMPION_AVATAR && deck.champion && `Champion: ${deck.champion}`,
     ...(deck.cards || []).map((c) => `${c.qty ?? c.quantity} ${c.name}`),
     ...((deck.sideboard || []).length ? ['', 'Collection', ...deck.sideboard.map((c) => `${c.qty ?? c.quantity} ${c.name}`)] : []),
   ].filter((l) => l !== false && l !== undefined).join('\n')
@@ -211,7 +268,10 @@ export default function DeckBuilderBuild() {
                 <ThresholdIcons thresholds={Object.fromEntries(Object.entries(threshold).map(([el, n]) => [el, n > 0 ? 1 : 0]))} size="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <p className="mt-2 text-sm text-text-muted">
-                {deck.avatarName ? <>Avatar: <span className="text-text-primary font-semibold">{deck.avatarName}</span></> : 'No Avatar yet: add one from Add cards (Avatar filter).'}
+                {deck.avatarName ? <>Avatar: <span className="text-text-primary font-semibold">{deck.avatarName}</span></> : 'No Avatar yet: tap Set on one in Add cards (Avatar filter).'}
+                {deck.avatarName === CHAMPION_AVATAR && (
+                  <> · Champion: <span className={deck.champion ? 'text-text-primary font-semibold' : 'text-secondary'}>{deck.champion || 'pick a Unique Dragon'}</span></>
+                )}
               </p>
             </div>
             <div className="shrink-0 flex flex-col items-start lg:items-end gap-1.5">

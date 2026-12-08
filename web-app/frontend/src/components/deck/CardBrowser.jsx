@@ -16,7 +16,7 @@ function typeOf(card) {
   return cardType(card)
 }
 
-export default function CardBrowser({ allCards, loading, countOf, onAdd, onRemove }) {
+export default function CardBrowser({ allCards, loading, countOf, onAdd, onRemove, avatarName = '', onSetAvatar = null }) {
   const [q, setQ] = useState('')
   const [type, setType] = useState('All')
   const [els, setEls] = useState([])
@@ -65,7 +65,9 @@ export default function CardBrowser({ allCards, loading, countOf, onAdd, onRemov
       </div>
       <div className="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-5 gap-3">
         {shown.slice(0, limit).map((card) => {
-          const n = countOf(card)
+          const avatar = onSetAvatar && typeOf(card) === 'Avatar'
+          const isCurrent = avatar && card.name === avatarName
+          const n = avatar ? (isCurrent ? 1 : 0) : countOf(card)
           return (
             <div key={card.name} className="min-w-0">
               <div className="relative">
@@ -79,8 +81,23 @@ export default function CardBrowser({ allCards, loading, countOf, onAdd, onRemov
                 )}
               </div>
               <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
-              <QtyStepper name={card.name} count={n} onAdd={() => onAdd(card, 'main')} onRemove={() => onRemove(card, 'main')}
-                className="w-full justify-center mt-1" />
+              {avatar ? (
+                <div className="flex justify-center mt-1">
+                  <button
+                    type="button"
+                    onClick={() => onSetAvatar(isCurrent ? null : card)}
+                    aria-pressed={isCurrent}
+                    aria-label={isCurrent ? `${card.name} is your Avatar` : `Set ${card.name} as your Avatar`}
+                    className={`h-7 px-3 rounded-full border bg-transparent text-xs font-medium transition ${
+                      isCurrent ? 'border-secondary text-secondary' : 'border-text-muted/40 text-text-primary hover:border-secondary hover:text-secondary'}`}
+                  >
+                    {isCurrent ? '✓ Avatar' : 'Set'}
+                  </button>
+                </div>
+              ) : (
+                <QtyStepper name={card.name} count={n} onAdd={() => onAdd(card, 'main')} onRemove={() => onRemove(card, 'main')}
+                  className="w-full justify-center mt-1" />
+              )}
             </div>
           )
         })}

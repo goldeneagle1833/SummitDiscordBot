@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ARTICLE_CATEGORIES, editArticle, fetchLinkPreview, getArticle, previewArticle, submitArticle,
 } from '@/api/articles'
@@ -49,6 +49,14 @@ export default function ArticleEditor() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const textFileRef = useRef(null)
+  // "Write a tournament report" on a Top 8 event page opens /articles/new?event=<folder>
+  const [searchParams] = useSearchParams()
+  const startEvent = editing ? '' : searchParams.get('event') || ''
+  useEffect(() => {
+    if (!startEvent) return
+    setCategory(TOURNAMENT_REPORT)
+    setEventFolder(startEvent)
+  }, [startEvent])
   const pdfRef = useRef(null)
 
   useEffect(() => {

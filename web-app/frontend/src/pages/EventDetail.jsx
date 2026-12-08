@@ -1091,7 +1091,7 @@ export default function EventDetail() {
         {eventFormat || "Constructed"}
       </p>
 
-      <EventArticlesNotice articles={data?.articles} />
+      <EventArticlesNotice folder={folder} articles={data?.articles} />
 
       <LinkEventBanner folder={folder} />
 

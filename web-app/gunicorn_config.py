@@ -22,8 +22,11 @@ keepalive = 5
 # memory back to the OS, so a worker's RSS only ever ratchets up to the biggest
 # request it has served; recycling resets it on our schedule instead of the
 # OOM killer's. Jitter keeps both workers from restarting together.
-max_requests = 2000
-max_requests_jitter = 400
+# Was 2000: background polling used that up every 15-90 min, and each new
+# worker spends 1-2 min rebuilding the deck corpus, which set off the
+# 2026-12-08 slowdowns. 10000 is roughly every few hours.
+max_requests = 10000
+max_requests_jitter = 1000
 
 # Logging
 errorlog = "/var/log/summit-web/error.log"

@@ -125,7 +125,8 @@ Ranked opens after a player's **first two games**. Any games count: Casual, Rumb
 Limited, games reported on the website, and games from past seasons. A brand-new player
 who tries to join Ranked (or to send or accept a `!challenge`) is told to play a couple of
 Casual games first. This applies in both season types and never affects anyone with a
-match history.
+match history. Only Ranked (and ranked `!challenge` games) has this rule: Casual,
+Unranked, Limited and every other queue are open to brand-new players.
 
 ## Top cut
 

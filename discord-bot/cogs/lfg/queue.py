@@ -727,9 +727,10 @@ async def _process_queue_join(
         await interaction.followup.send(pairing_ban_message(ban), ephemeral=True)
         return
 
-    # Brand-new players play a couple of games elsewhere before ranked
-    # (Competitive Unranked plays by the same rules)
-    if queue_type in ("ranked", "unranked"):
+    # Brand-new players play a couple of games elsewhere before Ranked.
+    # Only Ranked has this gate: Unranked, Limited and the rest are open
+    # to everyone (Bruce, 2026-12-08).
+    if queue_type == "ranked":
         new_player_message = ranked_block_message(interaction.user.id)
         if new_player_message:
             await interaction.followup.send(new_player_message, ephemeral=True)
@@ -1257,7 +1258,7 @@ class JoinQueueButtons(discord.ui.View):
                 f"You're already in the {match_type_presentation(queue_type)[1] if queue_type == 'unranked' else queue_type.capitalize()} queue!", ephemeral=True
             )
             return
-        if queue_type in ("ranked", "unranked"):
+        if queue_type == "ranked":  # new-player gate is Ranked only
             new_player_message = ranked_block_message(interaction.user.id)
             if new_player_message:
                 await interaction.response.send_message(new_player_message, ephemeral=True)

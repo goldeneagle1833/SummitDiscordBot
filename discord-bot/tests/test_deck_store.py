@@ -25,7 +25,13 @@ DECK_B = json.dumps({"avatar": [{"name": "Witch"}], "spellbook": [{"name": "Hex"
 
 
 @pytest.fixture(autouse=True)
-def fresh_decks_db():
+def fresh_decks_db(monkeypatch):
+    # record_match starts a background deck fetch that would write '{}' decks
+    # over the ones these tests save; the tests call the deck write themselves.
+    async def no_fetch(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(elo_service, "_update_deck_data", no_fetch)
     for suffix in ("", "-wal", "-shm"):
         if os.path.exists("decks.db" + suffix):
             os.remove("decks.db" + suffix)

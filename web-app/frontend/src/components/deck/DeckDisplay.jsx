@@ -89,7 +89,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
   const avatarImg = getAvatarImagePath(avatarName, files)
   const tabs = [
     { key: 'visual', label: 'Visual' },
-    { key: 'deck', label: 'List', count: totals.spellbook + totals.atlas },
+    { key: 'deck', label: 'List', count: totals.spellbook + totals.atlas + totals.collection },
     { key: 'stats', label: 'Card stats' },
     ...(edit ? [{ key: 'add', label: '+ Add cards' }] : []),
   ]

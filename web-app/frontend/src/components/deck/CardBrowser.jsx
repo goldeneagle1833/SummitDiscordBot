@@ -30,7 +30,8 @@ export default function CardBrowser({ allCards, loading, countOf, onAdd, onRemov
       if (els.length) {
         const th = c.thresholds || {}
         const text = String(c.elements || '').toLowerCase()
-        if (!els.every((el) => (th[el] || 0) > 0 || text.includes(el))) return false
+        // Any of the picked elements (Earth + Air = Earth cards, Air cards and both)
+        if (!els.some((el) => (th[el] || 0) > 0 || text.includes(el))) return false
       }
       return true
     }).sort((a, b) => cardCost(a) - cardCost(b) || (a.name || '').localeCompare(b.name || ''))

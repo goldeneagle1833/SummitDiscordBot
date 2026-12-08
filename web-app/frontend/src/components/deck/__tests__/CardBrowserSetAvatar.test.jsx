@@ -19,3 +19,19 @@ describe('CardBrowser Avatar Set button', () => {
     expect(screen.getByRole('button', { name: 'Add one Pit Vipers' })).toBeInTheDocument()
   })
 })
+
+describe('CardBrowser element filter', () => {
+  it('two elements show cards with either one', () => {
+    const list = [
+      { name: 'Mud', type: 'Minion', thresholds: { earth: 1 } },
+      { name: 'Wind', type: 'Minion', thresholds: { air: 1 } },
+      { name: 'Both', type: 'Minion', thresholds: { earth: 1, air: 1 } },
+      { name: 'Flame', type: 'Minion', thresholds: { fire: 1 } },
+    ]
+    render(<CardBrowser allCards={list} countOf={() => 0} onAdd={vi.fn()} onRemove={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Earth/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Air/ }))
+    expect(screen.getByText('3 cards')).toBeInTheDocument()
+    expect(screen.queryByText('Flame')).toBeNull()
+  })
+})

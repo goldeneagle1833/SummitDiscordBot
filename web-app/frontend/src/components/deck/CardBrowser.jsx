@@ -31,9 +31,9 @@ export function outlineKind(inDeck, inColl) {
 // A soft glow behind the card; split left gold / right blue when in both.
 function outlineShadow(inDeck, inColl) {
   switch (outlineKind(inDeck, inColl)) {
-    case 'both': return `-8px 0 18px 0 ${GOLD}, 8px 0 18px 0 ${BLUE}`
-    case 'collection': return `0 0 14px 4px ${BLUE}`
-    case 'deck': return `0 0 14px 4px ${GOLD}`
+    case 'both': return `-6px 0 12px -2px ${GOLD}aa, 6px 0 12px -2px ${BLUE}aa`
+    case 'collection': return `0 0 10px 0 ${BLUE}99`
+    case 'deck': return `0 0 10px 0 ${GOLD}99`
     default: return 'none'
   }
 }
@@ -122,12 +122,6 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
                   <div className="w-full rounded border border-dashed border-border bg-bg-raised flex items-center justify-center p-2 text-[11px] text-text-muted text-center" style={{ aspectRatio: '5 / 7' }}>
                     {card.name}
                   </div>
-                )}
-                {!avatar && (inDeck > 0 || inColl > 0) && (
-                  <span className="absolute bottom-1 left-1 flex gap-1 text-[10px] font-bold pointer-events-none">
-                    {inDeck > 0 && <span className="px-1.5 rounded bg-secondary text-black">Deck {inDeck}</span>}
-                    {inColl > 0 && <span className="px-1.5 rounded bg-primary text-black">Coll. {inColl}</span>}
-                  </span>
                 )}
               </div>
               <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>

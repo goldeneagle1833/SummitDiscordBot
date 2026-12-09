@@ -46,6 +46,7 @@ const DeckSnapshot = lazyPage(() => import('@/pages/DeckSnapshot'))
 const DeckBuilderBuild = lazyPage(() => import('@/pages/DeckBuilderBuild'))
 const DeckBuilderNew = lazyPage(() => import('@/pages/DeckBuilderNew'))
 const SavedDeckView = lazyPage(() => import('@/pages/SavedDeckView'))
+const TokenCreator = lazyPage(() => import('@/pages/TokenCreator'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
@@ -338,6 +339,8 @@ const router = createBrowserRouter([
       { path: '/deck-builder/build', element: <DeckBuilderBuild /> },
       { path: '/deck-builder/new', element: <DeckBuilderNew /> },
       { path: '/decks/:deckId', element: <SavedDeckView /> },
+      // Summit Token Creator, behind the token_creator pilot
+      { path: '/token-creator', element: <TokenCreator /> },
       { path: '/secret-fart-leaderboard', element: <FartLeaderboard /> },
       { path: '/feedback', element: <Feedback /> },
       // Post-season survey: unlisted, the link goes out in the announcement

@@ -21,6 +21,12 @@ KNOWN_PILOTS = {
                        "(/deck-builder/build: − count + on cards, Add cards tab). Admins always see it.",
         "where": "website",
     },
+    "token_creator": {
+        "label": "Summit Token Creator",
+        "description": "Token creator page (/token-creator): upload art, pick a format and colours, "
+                       "download a community token PNG. Placeholder frames for now. Admins always see it.",
+        "where": "website",
+    },
     "limited_leaderboard": {
         "label": "Limited leaderboard",
         "description": "Shows the Limited leaderboard to everyone (admins always see it).",
@@ -40,7 +46,7 @@ KNOWN_PILOTS = {
 }
 
 # Pilots any visitor's browser may ask about (front-end switches)
-PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout",)
+PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout", "token_creator")
 
 # Pilots whose feature is now live for everyone and whose switch is gone.
 # A leftover row in the pilots table is not listed on Admin > Pilots.

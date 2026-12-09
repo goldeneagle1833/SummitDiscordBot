@@ -375,6 +375,7 @@ export default function Player() {
         onEventChange={(val) => refetch(val, 1, undefined, 1)}
         canSeeLifetime={canSeeLifetime}
         onReport={data.is_owner ? () => setShowReportModal(true) : undefined}
+        createDeckHref={isSelf && builderOn ? '/deck-builder/new' : null}
         views={profileViews}
         viewsAreOwn={isSelf}
         settingsItems={data.is_owner ? settingsItems : []}

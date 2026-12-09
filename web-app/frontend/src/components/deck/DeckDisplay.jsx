@@ -76,12 +76,10 @@ function useAvatarFiles(given) {
  *   the full card list in the middle and the deck list on the right.
  */
 /**
- * Full stats from the old Deck Visualizer, kept out of the way:
- * "More stats" opens them in the left bar; the pop-out button shows them
- * full width in a window.
+ * Full stats from the old Deck Visualizer, kept out of the way: a button
+ * under Deck Stats opens them full width in a window.
  */
 function MoreStats({ cards, avatarName }) {
-  const [open, setOpen] = useState(false)
   const [popped, setPopped] = useState(false)
   useEffect(() => {
     if (!popped) return undefined
@@ -90,23 +88,12 @@ function MoreStats({ cards, avatarName }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [popped])
   return (
-    <div className="rounded-lg border border-border bg-bg-surface" data-testid="more-stats">
-      <div className="flex items-center">
-        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-          className="flex-1 flex items-center justify-between px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-text-muted hover:text-secondary">
-          More stats
-          <span aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`}>▾</span>
-        </button>
-        <button type="button" onClick={() => setPopped(true)} aria-label="Open full stats in a window" title="Open full stats in a window"
-          className="px-3 py-2.5 border-l border-border text-text-muted hover:text-secondary">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 2h5v5M14 2 8 8M7 3H3v10h10V9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </button>
-      </div>
-      {open && (
-        <div className="border-t border-border p-3">
-          <DeckFullStats cards={cards} avatarName={avatarName} narrow bare />
-        </div>
-      )}
+    <>
+      <button type="button" onClick={() => setPopped(true)} data-testid="more-stats"
+        className="w-full flex items-center justify-between rounded-lg border border-border bg-bg-surface px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-text-muted hover:text-secondary hover:border-secondary/60 transition-colors">
+        Full stats
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 2h5v5M14 2 8 8M7 3H3v10h10V9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
       {popped && (
         <div className="fixed inset-0 z-[1100] flex items-start justify-center overflow-y-auto bg-black/70 p-3 sm:p-8" onClick={() => setPopped(false)} role="dialog" aria-modal="true" aria-label="Full deck stats">
           <div className="w-full max-w-6xl rounded-2xl border border-border bg-bg-surface p-4 sm:p-6" onClick={(e) => e.stopPropagation()} data-testid="full-stats-window">
@@ -118,7 +105,7 @@ function MoreStats({ cards, avatarName }) {
           </div>
         </div>
       )}
-    </div>
+    </>
   )
 }
 

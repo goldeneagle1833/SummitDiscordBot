@@ -1,5 +1,6 @@
 /*
- * Draws a Summit community token on a canvas (816 x 1110, 300 dpi poker).
+ * Draws a Summit community token on a canvas: portrait 816 x 1110 or
+ * landscape 1110 x 816 (site tokens), poker size with bleed at 300 dpi.
  * Everything runs in the browser; uploaded art never leaves the device.
  * Looks come from tokenTemplates.js (placeholders for now).
  */
@@ -7,9 +8,31 @@ import {
   CARD_W, CARD_H, SAFE, FONTS, FORMATS, FRAME_COLORS, ELEMENTS, TEXT_LAYOUT, byId,
 } from './tokenTemplates'
 
+/** Card size for the token's orientation, plus its print safe line. */
+export function cardDims(token) {
+  const land = token?.orientation === 'landscape'
+  const W = land ? CARD_H : CARD_W
+  const H = land ? CARD_W : CARD_H
+  const m = SAFE.left
+  return { W, H, safe: { left: m, top: m, right: W - m, bottom: H - m } }
+}
+
 /** Where the art sits (whole card; also used for dragging). */
-export function artRect() {
-  return { x: 0, y: 0, w: CARD_W, h: CARD_H }
+export function artRect(token) {
+  const { W, H } = cardDims(token)
+  return { x: 0, y: 0, w: W, h: H }
+}
+
+/** Smallest zoom: the whole picture fits on the card (zoom 1 = fills it). */
+export function minZoom(img, token) {
+  if (!img) return 1
+  const iw = img.naturalWidth || img.width
+  const ih = img.naturalHeight || img.height
+  if (!iw || !ih) return 1
+  const r = artRect(token)
+  const cover = Math.max(r.w / iw, r.h / ih)
+  const contain = Math.min(r.w / iw, r.h / ih)
+  return Math.min(1, contain / cover)
 }
 
 /** Cover-fit the image in rect, then apply zoom and offset. */
@@ -41,6 +64,9 @@ function drawArt(ctx, img, token) {
   const rect = artRect(token)
   ctx.save()
   if (img) {
+    // Behind a zoomed-out picture: the frame colour
+    ctx.fillStyle = byId(FRAME_COLORS, token.frameColor).fill
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h)
     const p = artPlacement(img, rect, token)
     ctx.filter = token.brightness && token.brightness !== 100 ? `brightness(${token.brightness}%)` : 'none'
     if (token.flip) {
@@ -146,10 +172,10 @@ function drawLogo(ctx, logo, cx, cy, box, tint, opacity) {
 }
 
 /** Power number over the player's logo. */
-function drawPower(ctx, token, assets, cfg, inkColor) {
+function drawPower(ctx, token, assets, cfg, inkColor, D) {
   const elem = byId(ELEMENTS, token.element)
   const right = token.powerSide !== 'left'
-  const cx = right ? CARD_W - cfg.inset : cfg.inset
+  const cx = right ? D.W - cfg.inset : cfg.inset
   if (token.showPower) {
     const box = cfg.markWidth * ((token.logoSize || 100) / 100)
     const opacity = (token.logoOpacity ?? 70) / 100
@@ -170,55 +196,62 @@ function drawPower(ctx, token, assets, cfg, inkColor) {
   }
 }
 
-function drawCredit(ctx, token, cfg, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.9)') {
+function drawCredit(ctx, token, cfg, D, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.9)') {
   if (!token.artist) return
-  text(ctx, 'ILLUS.', SAFE.right - 14, cfg.y1, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
-  text(ctx, token.artist, SAFE.right - 14, cfg.y2, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
+  const dy = D.H - CARD_H
+  text(ctx, 'ILLUS.', D.safe.right - 14, cfg.y1 + dy, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
+  text(ctx, token.artist, D.safe.right - 14, cfg.y2 + dy, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
 }
 
-function drawRules(ctx, token, cfg, color, x = CARD_W / 2, align = 'center', shadow) {
+function drawRules(ctx, token, cfg, color, x, y, align = 'center', shadow) {
   const font = `600 ${cfg.size}px ${FONTS.bodyBold}`
   const lines = wrapLines(ctx, token.rules, font, cfg.width, cfg.maxLines)
   const lh = cfg.size * cfg.lineGap
-  lines.forEach((ln, i) => text(ctx, ln, x, cfg.y + i * lh, { font, color, align, blur: 4, shadow }))
+  lines.forEach((ln, i) => text(ctx, ln, x, y + i * lh, { font, color, align, blur: 4, shadow }))
 }
 
 // ---------- layouts ----------
 
 function fullArt(ctx, token, assets) {
   const L = TEXT_LAYOUT.fullArt
+  const D = cardDims(token)
+  const { W, H } = D
+  // Text block sits the same distance from the bottom in both orientations
+  const dy = H - CARD_H
+  const cx = W / 2
   const frame = byId(FRAME_COLORS, token.frameColor)
   drawArt(ctx, assets.art, token)
   // bottom fade into the frame colour
-  const g = ctx.createLinearGradient(0, 640, 0, CARD_H)
+  const fadeTop = 640 + dy
+  const g = ctx.createLinearGradient(0, fadeTop, 0, H)
   g.addColorStop(0, rgba(frame.fill, 0))
   g.addColorStop(0.35, rgba(frame.fill, 0.72))
   g.addColorStop(1, rgba(frame.fill, 0.96))
   ctx.fillStyle = g
-  ctx.fillRect(0, 640, CARD_W, CARD_H - 640)
+  ctx.fillRect(0, fadeTop, W, H - fadeTop)
   // soft top shade so the power reads
   const t = ctx.createLinearGradient(0, 0, 0, 240)
   t.addColorStop(0, rgba(frame.fill, 0.55))
   t.addColorStop(1, rgba(frame.fill, 0))
   ctx.fillStyle = t
-  ctx.fillRect(0, 0, CARD_W, 240)
+  ctx.fillRect(0, 0, W, 240)
 
-  const nameFont = fitFont(ctx, token.name, `400 {s}px ${FONTS.title}`, L.name.size, SAFE.right - SAFE.left - 20)
-  text(ctx, token.name, CARD_W / 2, L.name.y, { font: nameFont, color: frame.ink, blur: 8 })
-  text(ctx, token.typeLine, CARD_W / 2, L.typeLine.y, { font: `500 ${L.typeLine.size}px ${FONTS.body}`, color: rgba(frame.ink, 0.85), blur: 3 })
+  const nameFont = fitFont(ctx, token.name, `400 {s}px ${FONTS.title}`, L.name.size, D.safe.right - D.safe.left - 20)
+  text(ctx, token.name, cx, L.name.y + dy, { font: nameFont, color: frame.ink, blur: 8 })
+  text(ctx, token.typeLine, cx, L.typeLine.y + dy, { font: `500 ${L.typeLine.size}px ${FONTS.body}`, color: rgba(frame.ink, 0.85), blur: 3 })
   if (token.rules) {
     ctx.save()
     ctx.strokeStyle = rgba(frame.ink, 0.6)
     ctx.lineWidth = 2
     ctx.beginPath()
-    ctx.moveTo(CARD_W / 2 - L.divider.half, L.divider.y)
-    ctx.lineTo(CARD_W / 2 + L.divider.half, L.divider.y)
+    ctx.moveTo(cx - L.divider.half, L.divider.y + dy)
+    ctx.lineTo(cx + L.divider.half, L.divider.y + dy)
     ctx.stroke()
     ctx.restore()
-    drawRules(ctx, token, L.rules, frame.ink)
+    drawRules(ctx, token, L.rules, frame.ink, cx, L.rules.y + dy)
   }
-  drawPower(ctx, token, assets, L.power, '#faf6ec')
-  drawCredit(ctx, token, L.credit)
+  drawPower(ctx, token, assets, L.power, '#faf6ec', D)
+  drawCredit(ctx, token, L.credit, D)
 }
 
 const LAYOUTS = { fullArt }
@@ -230,18 +263,20 @@ const LAYOUTS = { fullArt }
 export function drawToken(canvas, token, assets = {}, { guides = false } = {}) {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  canvas.width = CARD_W
-  canvas.height = CARD_H
-  ctx.clearRect(0, 0, CARD_W, CARD_H)
+  const D = cardDims(token)
+  canvas.width = D.W
+  canvas.height = D.H
+  ctx.clearRect(0, 0, D.W, D.H)
   const fmt = byId(FORMATS, token.format)
   ;(LAYOUTS[fmt.layout] || fullArt)(ctx, token, assets)
-  if (assets.overlay) ctx.drawImage(assets.overlay, 0, 0, CARD_W, CARD_H)
+  if (assets.overlay) ctx.drawImage(assets.overlay, 0, 0, D.W, D.H)
   if (guides) {
+    const sf = D.safe
     ctx.save()
     ctx.setLineDash([10, 8])
     ctx.strokeStyle = 'rgba(255,255,255,0.35)'
     ctx.lineWidth = 2
-    ctx.strokeRect(SAFE.left, SAFE.top, SAFE.right - SAFE.left, SAFE.bottom - SAFE.top)
+    ctx.strokeRect(sf.left, sf.top, sf.right - sf.left, sf.bottom - sf.top)
     ctx.restore()
   }
 }

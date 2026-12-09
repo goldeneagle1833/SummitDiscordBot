@@ -14,7 +14,8 @@
  * out until Summit's own are designed.
  */
 
-// Poker size with bleed at 300 dpi (same template as the printed tokens)
+// Poker size with bleed at 300 dpi (same template as the printed tokens).
+// Portrait size; landscape cards swap the two (drawToken cardDims).
 export const CARD_W = 816
 export const CARD_H = 1110
 // Keep text inside this line (print safe area)
@@ -78,6 +79,7 @@ export const TEXT_LAYOUT = {
 
 export const DEFAULT_TOKEN = {
   format: 'full-art',
+  orientation: 'portrait', // or 'landscape' (site tokens)
   frameColor: 'night',
   element: 'none',
   name: 'Token',

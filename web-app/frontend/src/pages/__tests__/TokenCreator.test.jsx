@@ -7,7 +7,7 @@ vi.mock('@/api/pilots', () => ({ getPilots: vi.fn(() => Promise.resolve({ pilots
 
 import TokenCreator from '../TokenCreator'
 import { resetPilotCache } from '@/hooks/usePilot'
-import { safeFileName } from '@/components/tokens/drawToken'
+import { cardDims, minZoom, safeFileName } from '@/components/tokens/drawToken'
 import { FORMATS, FRAME_COLORS, ELEMENTS } from '@/components/tokens/tokenTemplates'
 
 const page = () => render(<MemoryRouter><TokenCreator /></MemoryRouter>)
@@ -43,6 +43,32 @@ describe('TokenCreator', () => {
     expect(screen.getByRole('button', { name: 'Parchment' }).getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('switches to a landscape card for site tokens', async () => {
+    pilots.token_creator = true
+    page()
+    const canvas = await screen.findByTestId('token-canvas')
+    expect(canvas.style.aspectRatio).toBe('816 / 1110')
+    fireEvent.click(screen.getByRole('button', { name: 'Landscape' }))
+    expect(screen.getByRole('button', { name: 'Landscape' }).getAttribute('aria-pressed')).toBe('true')
+    expect(canvas.style.aspectRatio).toBe('1110 / 816')
+    expect(screen.getByText(/1110 × 816 px/)).toBeTruthy()
+  })
+})
+
+describe('cardDims / minZoom', () => {
+  it('swaps width and height for landscape cards', () => {
+    expect(cardDims({ orientation: 'portrait' })).toMatchObject({ W: 816, H: 1110 })
+    const land = cardDims({ orientation: 'landscape' })
+    expect(land).toMatchObject({ W: 1110, H: 816 })
+    expect(land.safe.right).toBe(1110 - 66)
+  })
+
+  it('lets a wide picture zoom out until the whole picture fits', () => {
+    const wide = { naturalWidth: 2000, naturalHeight: 1000 }
+    // Portrait card: cover = 1110/1000, contain = 816/2000
+    expect(minZoom(wide, { orientation: 'portrait' })).toBeCloseTo((816 / 2000) / (1110 / 1000))
+    expect(minZoom(null, {})).toBe(1)
+  })
 })
 
 describe('safeFileName', () => {

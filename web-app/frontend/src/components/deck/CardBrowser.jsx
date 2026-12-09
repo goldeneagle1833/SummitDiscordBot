@@ -16,6 +16,27 @@ function typeOf(card) {
   return cardType(card)
 }
 
+const GOLD = '#ffd700'
+const BLUE = '#58a6ff'
+
+// Outline for a card in the Add cards grid: gold = in the deck, blue = in the
+// Collection, split down the middle when it is in both.
+export function outlineKind(inDeck, inColl) {
+  if (inDeck > 0 && inColl > 0) return 'both'
+  if (inColl > 0) return 'collection'
+  if (inDeck > 0) return 'deck'
+  return 'none'
+}
+
+function outlineBg(inDeck, inColl) {
+  switch (outlineKind(inDeck, inColl)) {
+    case 'both': return `linear-gradient(90deg, ${GOLD} 50%, ${BLUE} 50%)`
+    case 'collection': return BLUE
+    case 'deck': return GOLD
+    default: return 'transparent'
+  }
+}
+
 export default function CardBrowser({ allCards, loading, countOf, collectionCountOf = () => 0, onAdd, onRemove, avatarName = '', onSetAvatar = null }) {
   // A: where + / − go (Deck or Collection). D: tap a card for a panel with both.
   const [target, setTarget] = useState('main')
@@ -90,8 +111,11 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
               <div className="relative">
                 {card.image ? (
                   <button type="button" onClick={() => !avatar && setSheet(card)} aria-label={`Details for ${card.name}`} className="block w-full">
-                    <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy"
-                      className={`w-full rounded ${n ? (target === 'collection' ? 'ring-2 ring-primary' : 'ring-2 ring-secondary') : ''}`} />
+                    <span className="block rounded-md p-[2px]" data-testid="card-outline"
+                      data-outline={outlineKind(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl)}
+                      style={{ background: outlineBg(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl) }}>
+                      <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy" className="block w-full rounded" />
+                    </span>
                   </button>
                 ) : (
                   <div className="w-full rounded border border-dashed border-border bg-bg-raised flex items-center justify-center p-2 text-[11px] text-text-muted text-center" style={{ aspectRatio: '5 / 7' }}>

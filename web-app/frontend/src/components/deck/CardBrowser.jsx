@@ -55,6 +55,19 @@ export function CopyBar({ card, inDeck, inColl }) {
   )
 }
 
+/**
+ * A site card turned 90 degrees to the right so it reads landscape.
+ * The box keeps a 7:5 shape and the portrait image is rotated inside it.
+ */
+export function SiteImage({ src, alt, className = '' }) {
+  return (
+    <span className={`relative block w-full overflow-hidden ${className}`} style={{ aspectRatio: '7 / 5' }} data-testid="site-landscape">
+      <img src={src} alt={alt} loading="lazy" className="absolute left-1/2 top-1/2 max-w-none rounded"
+        style={{ width: `${(5 / 7) * 100}%`, transform: 'translate(-50%, -50%) rotate(90deg)' }} />
+    </span>
+  )
+}
+
 export default function CardBrowser({ allCards, loading, countOf, collectionCountOf = () => 0, onAdd, onRemove, avatarName = '', onSetAvatar = null }) {
   // A: where + / − go (Deck or Collection). D: tap a card for a panel with both.
   const [target, setTarget] = useState('main')
@@ -78,6 +91,9 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
       return true
     }).sort((a, b) => cardCost(a) - cardCost(b) || (a.name || '').localeCompare(b.name || ''))
   }, [allCards, q, type, els])
+
+  // Sites turn landscape when they are the only cards showing.
+  const sitesOnly = shown.length > 0 && shown.every((c) => typeOf(c) === 'Site')
 
   const chip = (on) => `px-3 py-1.5 rounded-full border text-xs font-medium transition-colors ${
     on ? 'bg-secondary text-black border-secondary' : 'border-border text-text-muted hover:text-text-primary'}`
@@ -117,7 +133,7 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
           </div>
         </div>
       </div>
-      <div className="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-5 gap-3">
+      <div className={`grid gap-3 ${sitesOnly ? 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-4' : 'grid-cols-3 sm:grid-cols-4 xl:grid-cols-5'}`}>
         {shown.slice(0, limit).map((card) => {
           const avatar = onSetAvatar && typeOf(card) === 'Avatar'
           const isCurrent = avatar && card.name === avatarName
@@ -131,7 +147,9 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
                 {card.image ? (
                   <button type="button" onClick={() => !avatar && setSheet(card)} aria-label={`Details for ${card.name}`} className="block w-full">
                     <span className="relative block" data-testid="card-outline" data-outline={kind}>
-                      <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy" className="block w-full rounded" />
+                      {sitesOnly
+                        ? <SiteImage src={`/card-images/${card.image}`} alt={card.name} />
+                        : <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy" className="block w-full rounded" />}
                     </span>
                   </button>
                 ) : (
@@ -190,7 +208,9 @@ function CardSheet({ card, deck, coll, onAdd, onRemove, onClose }) {
   return (
     <div className="fixed inset-0 z-[1100] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label={card.name}>
       <div className="w-full sm:max-w-2xl bg-bg-surface border border-border rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row gap-5" onClick={(e) => e.stopPropagation()} data-testid="card-sheet">
-        {card.image && <img src={`/card-images/${card.image}`} alt={card.name} className="w-48 sm:w-64 mx-auto sm:mx-0 rounded-lg shadow-lg shrink-0" />}
+        {card.image && (typeOf(card) === 'Site'
+          ? <SiteImage src={`/card-images/${card.image}`} alt={card.name} className="max-w-xs sm:w-80 mx-auto sm:mx-0 shrink-0 self-center rounded-lg shadow-lg" />
+          : <img src={`/card-images/${card.image}`} alt={card.name} className="w-48 sm:w-64 mx-auto sm:mx-0 rounded-lg shadow-lg shrink-0" />)}
         <div className="flex-1 min-w-0 flex flex-col gap-3">
           <div className="flex items-start justify-between gap-3">
             <div>

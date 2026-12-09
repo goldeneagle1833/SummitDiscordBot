@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckVisualizer, { DeckStatsBar } from '@/components/deck/DeckVisualizer'
+import DeckFullStats from '@/components/deck/DeckFullStats'
 import DeckCardStats from '@/components/deck/DeckCardStats'
 import DeckList, { splitDeck } from '@/components/deck/DeckList'
 import CardBrowser from '@/components/deck/CardBrowser'
@@ -74,6 +75,40 @@ function useAvatarFiles(given) {
  *   allCards, loadingCards }: − / + on every card and an "Add cards" tab with
  *   the full card list in the middle and the deck list on the right.
  */
+/**
+ * Full stats from the old Deck Visualizer, kept out of the way: a button
+ * under Deck Stats opens them full width in a window.
+ */
+function MoreStats({ cards, avatarName }) {
+  const [popped, setPopped] = useState(false)
+  useEffect(() => {
+    if (!popped) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setPopped(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [popped])
+  return (
+    <>
+      <button type="button" onClick={() => setPopped(true)} data-testid="more-stats"
+        className="w-full flex items-center justify-between rounded-lg border border-border bg-bg-surface px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-text-muted hover:text-secondary hover:border-secondary/60 transition-colors">
+        Full stats
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 2h5v5M14 2 8 8M7 3H3v10h10V9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      {popped && (
+        <div className="fixed inset-0 z-[1100] flex items-start justify-center overflow-y-auto bg-black/70 p-3 sm:p-8" onClick={() => setPopped(false)} role="dialog" aria-modal="true" aria-label="Full deck stats">
+          <div className="w-full max-w-6xl rounded-2xl border border-border bg-bg-surface p-4 sm:p-6" onClick={(e) => e.stopPropagation()} data-testid="full-stats-window">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-display text-xl text-text-primary">Deck stats</h3>
+              <button type="button" onClick={() => setPopped(false)} aria-label="Close" className="text-text-muted hover:text-text-primary text-xl leading-none">×</button>
+            </div>
+            <DeckFullStats cards={cards} avatarName={avatarName} bare />
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
 export default function DeckDisplay({ cards, sideboard = [], avatarName = '', imageFiles, listNote = null, stacked = false, actions = null, edit = null, deckName = '' }) {
   const [view, setView] = useState(edit && !cards?.length ? 'add' : 'visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
@@ -188,6 +223,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
             </div>
             {edit?.avatarPanel}
             {main.length > 0 && <DeckStatsBar cards={main} spellbookCards={spellCards} compact />}
+            {main.length > 0 && <MoreStats cards={main} avatarName={avatarName} />}
             {view === 'deck' && listNote}
           </aside>
           {view === 'deck' ? (

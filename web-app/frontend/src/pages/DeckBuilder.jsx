@@ -3,7 +3,7 @@ import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { fetchDeckFromUrl, fetchDeckFromSearch, fetchAllCards, saveNewDeck, updateSavedDeck, listMyDecks, loadSavedDeck, deleteSavedDeck } from '@/api/deckBuilder'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
-import DeckFullStats from '@/components/deck/DeckFullStats'
+import DeckDisplay from '@/components/deck/DeckDisplay'
 import DeckSearchInput from '@/components/deck/DeckSearchInput'
 import FourCoresDecksPanel, { useFourCoresAccount } from '@/components/deck/FourCoresDecksPanel'
 
@@ -1628,6 +1628,7 @@ export default function DeckBuilder() {
   }, [])
 
   const hasDeck = mainboard.length > 0 || sideboard.length > 0
+  const [showTools, setShowTools] = useState(false)
 
   return (
     <div className="space-y-4">
@@ -1779,9 +1780,57 @@ export default function DeckBuilder() {
             )}
           </div>
 
-          {/* Stats: mainboard only, the sideboard is not part of the deck */}
-          <DeckFullStats cards={mainboard} avatarName={avatar?.name || ''} />
+          {/* The deck in the shared deck view (Visual / List / Card stats,
+              Full stats pop-out, Export), like every other deck page */}
+          <DeckDisplay
+            cards={mainboard}
+            sideboard={sideboard}
+            avatarName={avatar?.name || ''}
+            deckName={deckName}
+            actions={(
+              <>
+                {tcgUrl && (
+                  <a
+                    href={tcgUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white text-xs font-medium px-3 py-1.5 rounded transition-colors whitespace-nowrap"
+                    onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
+                      new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
+                  >
+                    Buy on TCGPlayer ↗
+                  </a>
+                )}
+                <PsoDeckBuilderLink
+                  deckName={deckName}
+                  avatarName={avatar?.name}
+                  cards={mainboard}
+                  collection={sideboard}
+                  label="Open in PSO ↗"
+                  className="inline-flex items-center gap-1 bg-secondary hover:bg-secondary/80 text-black text-xs font-medium px-3 py-1.5 rounded transition-colors whitespace-nowrap"
+                />
+              </>
+            )}
+          />
 
+          {/* The Visualizer's own tools, out of the way until wanted */}
+          <div className="rounded-lg border border-border bg-bg-surface/40" data-testid="visualizer-tools">
+            <button
+              type="button"
+              onClick={() => setShowTools((v) => !v)}
+              aria-expanded={showTools}
+              className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left"
+            >
+              <span>
+                <span className="block text-sm font-semibold text-text-primary">Tools</span>
+                <span className="block text-xs text-text-muted">Filters, add cards, group and sort, Grid / List / Pile / Sandbox, tags, drag to sideboard</span>
+              </span>
+              <span aria-hidden="true" className={`text-text-muted transition-transform ${showTools ? 'rotate-180' : ''}`}>▾</span>
+            </button>
+          </div>
+
+          {showTools && (
+          <>
           {/* Filter panel */}
           <FilterPanel filters={filters} setFilter={setFilter} resetFilters={resetFilters} allCards={allCards} />
 
@@ -1848,26 +1897,6 @@ export default function DeckBuilder() {
               >
                 {exportCopied ? 'Copied!' : 'Export List'}
               </button>
-              {tcgUrl && (
-                <a
-                  href={tcgUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white text-xs font-medium px-3 py-1.5 rounded transition-colors whitespace-nowrap"
-                  onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
-                    new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
-                >
-                  Buy on TCGPlayer ↗
-                </a>
-              )}
-              <PsoDeckBuilderLink
-                deckName={deckName}
-                avatarName={avatar?.name}
-                cards={mainboard}
-                collection={sideboard}
-                label="Open in PSO ↗"
-                className="inline-flex items-center gap-1 bg-secondary hover:bg-secondary/80 text-black text-xs font-medium px-3 py-1.5 rounded transition-colors whitespace-nowrap"
-              />
             </div>
           </div>
 
@@ -1917,6 +1946,8 @@ export default function DeckBuilder() {
                 onCardClick={setSelectedCard}
               />
             </>
+          )}
+          </>
           )}
         </>
       )}

@@ -174,6 +174,25 @@ class TestSummitPairedResultsUseBotPipeline:
         assert resp.status_code == 200, resp.get_json()
         assert req.call_args.kwargs["json"]["replay_url"] == replay
 
+    @pytest.mark.parametrize(("key", "value"), [("voiceType", "voice"), ("voice", True)])
+    def test_reported_voice_is_passed_to_bot(self, client, match_db, key, value):
+        _seed_pairing(match_db)
+        with patch("routes.api.matchmaking.requests.request", return_value=_bot_ok()) as req:
+            resp = client.post(
+                "/api/report-external-match",
+                json=_payload(**{key: value}),
+                headers=HEADERS,
+            )
+        assert resp.status_code == 200, resp.get_json()
+        assert req.call_args.kwargs["json"][key] == value
+
+    def test_no_voice_field_sends_nothing(self, client, match_db):
+        _seed_pairing(match_db)
+        with patch("routes.api.matchmaking.requests.request", return_value=_bot_ok()) as req:
+            client.post("/api/report-external-match", json=_payload(), headers=HEADERS)
+        sent = req.call_args.kwargs["json"]
+        assert not {"voiceType", "voice_type", "voice"} & set(sent)
+
     def test_reversed_player_order_still_matches_pairing(self, client, match_db):
         _seed_pairing(match_db, p1=20, p2=10)
         with patch("routes.api.matchmaking.requests.request", return_value=_bot_ok()) as req:

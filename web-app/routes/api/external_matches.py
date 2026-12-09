@@ -569,6 +569,11 @@ def _record_via_bot(pairing: dict, data: dict, winner_id: str, loser_id: str, so
     replay_url = data.get("replay_url") or data.get("replayUrl")
     if replay_url:
         payload["replay_url"] = str(replay_url).strip()
+    # Played with voice after all (the bot only ever upgrades no-voice -> voice)
+    for key in ("voiceType", "voice_type", "voice"):
+        if data.get(key) is not None and data.get(key) != "":
+            payload[key] = data[key]
+            break
 
     body, status = relay_to_bot(
         "POST",

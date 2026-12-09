@@ -349,13 +349,6 @@ export default function PlayerHeader({
         </label>
         {onReport && (
           <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={onReport}
-              className="h-11 px-4 rounded-lg bg-secondary text-black text-sm font-semibold hover:opacity-90 transition-opacity"
-            >
-              Report a game
-            </button>
             {createDeckHref && (
               <Link
                 to={createDeckHref}
@@ -364,6 +357,13 @@ export default function PlayerHeader({
                 + Create deck
               </Link>
             )}
+            <button
+              type="button"
+              onClick={onReport}
+              className="h-11 px-4 rounded-lg bg-secondary text-black text-sm font-semibold hover:opacity-90 transition-opacity"
+            >
+              Report a game
+            </button>
             {settingsItems.length > 0 && <SettingsMenu items={settingsItems} />}
           </div>
         )}

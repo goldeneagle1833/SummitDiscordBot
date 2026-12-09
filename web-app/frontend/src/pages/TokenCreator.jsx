@@ -4,7 +4,7 @@ import usePageTitle from '@/hooks/usePageTitle'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import Spinner from '@/components/ui/Spinner'
 import {
-  CARD_W, DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS, SUMMIT_MARK,
+  CARD_W, DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS,
 } from '@/components/tokens/tokenTemplates'
 import { drawToken, safeFileName } from '@/components/tokens/drawToken'
 
@@ -85,13 +85,14 @@ export default function TokenCreator() {
   const allowed = useTokenCreatorPilot()
   const [token, setToken] = useState(DEFAULT_TOKEN)
   const [art, setArt] = useState(null)
-  const [assets, setAssets] = useState({ mark: null })
+  const [logo, setLogo] = useState(null)
   const [fontsLoaded, setFontsLoaded] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [guides, setGuides] = useState(false)
   const canvasRef = useRef(null)
   const fileRef = useRef(null)
+  const logoRef = useRef(null)
   const pointers = useRef(new Map())
   const gesture = useRef(null)
 
@@ -99,31 +100,40 @@ export default function TokenCreator() {
 
   useEffect(() => {
     loadFonts().then(() => setFontsLoaded(true))
-    loadImage(SUMMIT_MARK).then((mark) => setAssets((a) => ({ ...a, mark }))).catch(() => {})
   }, [])
 
   // Redraw on every change
   useEffect(() => {
-    if (canvasRef.current) drawToken(canvasRef.current, token, { ...assets, art }, { guides })
-  }, [token, assets, art, guides, fontsLoaded, allowed])
+    if (canvasRef.current) drawToken(canvasRef.current, token, { art, logo }, { guides })
+  }, [token, art, logo, guides, fontsLoaded, allowed])
 
-  // Let go of the old picture's memory when it changes
+  // Let go of the old pictures' memory when they change
   useEffect(() => () => { if (art?.src?.startsWith('blob:')) URL.revokeObjectURL(art.src) }, [art])
+  useEffect(() => () => { if (logo?.src?.startsWith('blob:')) URL.revokeObjectURL(logo.src) }, [logo])
 
-  const onFile = async (e) => {
+  const pickImage = async (e) => {
     const file = e.target.files?.[0]
     e.target.value = ''
-    if (!file) return
+    if (!file) return null
     setError(null)
-    if (!file.type.startsWith('image/')) { setError('That file is not an image.'); return }
-    if (file.size > MAX_FILE_MB * 1024 * 1024) { setError(`Pick an image under ${MAX_FILE_MB} MB.`); return }
+    if (!file.type.startsWith('image/')) { setError('That file is not an image.'); return null }
+    if (file.size > MAX_FILE_MB * 1024 * 1024) { setError(`Pick an image under ${MAX_FILE_MB} MB.`); return null }
     try {
-      const img = await loadImage(URL.createObjectURL(file))
-      setArt(img)
-      set({ zoom: 1, offsetX: 0, offsetY: 0 })
+      return await loadImage(URL.createObjectURL(file))
     } catch {
       setError('Could not open that image. Try a JPG or PNG.')
+      return null
     }
+  }
+  const onArtFile = async (e) => {
+    const img = await pickImage(e)
+    if (!img) return
+    setArt(img)
+    set({ zoom: 1, offsetX: 0, offsetY: 0 })
+  }
+  const onLogoFile = async (e) => {
+    const img = await pickImage(e)
+    if (img) setLogo(img)
   }
 
   // ---- drag to move, pinch / wheel to zoom (in card pixels) ----
@@ -178,7 +188,7 @@ export default function TokenCreator() {
 
   const renderBlob = () => new Promise((resolve, reject) => {
     const c = document.createElement('canvas')
-    drawToken(c, token, { ...assets, art })
+    drawToken(c, token, { art, logo })
     c.toBlob((b) => (b ? resolve(b) : reject(new Error('Export failed'))), 'image/png')
   })
 
@@ -237,8 +247,8 @@ export default function TokenCreator() {
       <div className="mb-4">
         <h1 className="text-3xl font-display text-text-primary">Summit Token Creator</h1>
         <p className="text-text-muted text-sm mt-1">
-          Add your own art, pick colours, then download your community token.
-          Your picture stays on your device; nothing is uploaded.
+          Add your main image and your logo, pick colours, then download your community token.
+          Your images stay on your device; nothing is uploaded to Summit.
         </p>
         <p className="mt-2 text-xs rounded-lg border border-secondary/40 bg-secondary/10 text-secondary px-3 py-2 inline-block">
           Pilot preview: the frame and text layout are placeholders until Summit&apos;s own are ready.
@@ -260,7 +270,7 @@ export default function TokenCreator() {
               onPointerCancel={onPointerUp}
             />
             <p className="text-xs text-text-muted text-center mt-2">
-              {art ? 'Drag the picture to move it. Pinch or scroll to zoom.' : 'Upload a picture to start.'}
+              {art ? 'Drag the picture to move it. Pinch or scroll to zoom.' : 'Upload a main image to start.'}
             </p>
             <div className="flex flex-wrap gap-2 justify-center mt-3">
               <button
@@ -294,14 +304,14 @@ export default function TokenCreator() {
         <div className="space-y-4">
           {error && <p className="text-sm text-accent-red" role="alert">{error}</p>}
 
-          <Section title="Art">
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} data-testid="token-file" />
+          <Section title="Main image">
+            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onArtFile} data-testid="token-file" />
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
               className="w-full rounded-lg border border-dashed border-secondary/70 text-secondary font-semibold px-4 py-3 hover:bg-secondary/10"
             >
-              {art ? 'Change picture' : 'Upload picture'}
+              {art ? 'Change main image' : 'Upload main image'}
             </button>
             {art && (
               <div className="mt-4 space-y-3">
@@ -325,6 +335,41 @@ export default function TokenCreator() {
             )}
           </Section>
 
+          <Section title="Logo">
+            <p className="text-xs text-text-muted mb-2">Your logo sits behind the power number. A PNG with a see-through background works best.</p>
+            <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={onLogoFile} data-testid="token-logo-file" />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => logoRef.current?.click()}
+                className="flex-1 rounded-lg border border-dashed border-secondary/70 text-secondary font-semibold px-4 py-3 hover:bg-secondary/10"
+              >
+                {logo ? 'Change logo' : 'Upload logo'}
+              </button>
+              {logo && <Choice active={false} onClick={() => setLogo(null)}>Remove</Choice>}
+            </div>
+            {logo && (
+              <div className="mt-4 space-y-3">
+                <Field label={`Size ${token.logoSize}%`}>
+                  <input
+                    type="range" min="40" max="160" step="1" value={token.logoSize}
+                    onChange={(e) => set({ logoSize: Number(e.target.value) })} className="w-full accent-secondary"
+                  />
+                </Field>
+                <Field label={`Opacity ${token.logoOpacity}%`}>
+                  <input
+                    type="range" min="10" max="100" step="1" value={token.logoOpacity}
+                    onChange={(e) => set({ logoOpacity: Number(e.target.value) })} className="w-full accent-secondary"
+                  />
+                </Field>
+                <label className="flex items-center gap-2 text-sm text-text-primary">
+                  <input type="checkbox" checked={token.logoTint} onChange={(e) => set({ logoTint: e.target.checked })} />
+                  One colour (tint with the element colour below)
+                </label>
+              </div>
+            )}
+          </Section>
+
           <Section title="Colours">
             <p className="text-xs text-text-muted mb-2">Frame</p>
             <div className="flex flex-wrap gap-2 mb-4">
@@ -341,7 +386,7 @@ export default function TokenCreator() {
                 </button>
               ))}
             </div>
-            <p className="text-xs text-text-muted mb-2">Element (tints the Summit mark behind the power)</p>
+            <p className="text-xs text-text-muted mb-2">Element (colour for a one-colour logo)</p>
             <div className="flex flex-wrap gap-2">
               {ELEMENTS.map((el) => (
                 <button
@@ -400,7 +445,7 @@ export default function TokenCreator() {
 
           <button
             type="button"
-            onClick={() => { setToken(DEFAULT_TOKEN); setArt(null); setError(null) }}
+            onClick={() => { setToken(DEFAULT_TOKEN); setArt(null); setLogo(null); setError(null) }}
             className="text-sm text-text-muted hover:text-accent-red"
           >
             Start over

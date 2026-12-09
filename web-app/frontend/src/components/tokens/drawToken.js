@@ -118,33 +118,42 @@ function wrapLines(ctx, str, font, maxWidth, maxLines) {
   return out
 }
 
-/** Tinted silhouette of the Summit mark (behind the power number). */
-function drawMark(ctx, mark, cx, cy, w, color, opacity) {
-  if (!mark) return
-  const h = Math.round((mark.naturalHeight || mark.height) * w / (mark.naturalWidth || mark.width))
+/** The player's logo behind the power number: fitted inside a box x box
+ *  square, in its own colours or (tint) as a one-colour silhouette. */
+function drawLogo(ctx, logo, cx, cy, box, tint, opacity) {
+  if (!logo) return
+  const iw = logo.naturalWidth || logo.width
+  const ih = logo.naturalHeight || logo.height
+  if (!iw || !ih) return
+  const k = Math.min(box / iw, box / ih)
+  const w = Math.max(1, Math.round(iw * k))
+  const h = Math.max(1, Math.round(ih * k))
   const off = document.createElement('canvas')
   off.width = w
   off.height = h
   const o = off.getContext('2d')
-  o.drawImage(mark, 0, 0, w, h)
-  o.globalCompositeOperation = 'source-in'
-  o.fillStyle = color
-  o.fillRect(0, 0, w, h)
+  if (!o) return
+  o.drawImage(logo, 0, 0, w, h)
+  if (tint) {
+    o.globalCompositeOperation = 'source-in'
+    o.fillStyle = tint
+    o.fillRect(0, 0, w, h)
+  }
   ctx.save()
   ctx.globalAlpha = opacity
   ctx.drawImage(off, Math.round(cx - w / 2), Math.round(cy - h / 2))
   ctx.restore()
-  return h
 }
 
-/** Power number over the faint Summit mark. */
+/** Power number over the player's logo. */
 function drawPower(ctx, token, assets, cfg, inkColor) {
   const elem = byId(ELEMENTS, token.element)
   const right = token.powerSide !== 'left'
   const cx = right ? CARD_W - cfg.inset : cfg.inset
   if (token.showPower) {
-    const opacity = elem.id === 'none' ? 0.3 : 0.62
-    const h = drawMark(ctx, assets.mark, cx, cfg.y, cfg.markWidth, elem.color, opacity) || 0
+    const box = cfg.markWidth * ((token.logoSize || 100) / 100)
+    const opacity = (token.logoOpacity ?? 70) / 100
+    drawLogo(ctx, assets.logo, cx, cfg.y, box, token.logoTint ? elem.color : null, opacity)
     ctx.save()
     ctx.font = `700 ${cfg.size}px ${FONTS.number}`
     ctx.textAlign = 'center'
@@ -156,7 +165,7 @@ function drawPower(ctx, token, assets, cfg, inkColor) {
     ctx.lineWidth = 3
     ctx.strokeStyle = inkColor
     ctx.fillStyle = inkColor
-    ctx.fillText(String(token.power ?? ''), cx, cfg.y - h * 0.06)
+    ctx.fillText(String(token.power ?? ''), cx, cfg.y)
     ctx.restore()
   }
 }
@@ -215,7 +224,7 @@ function fullArt(ctx, token, assets) {
 const LAYOUTS = { fullArt }
 
 /**
- * Draw the whole token. assets = { art: HTMLImageElement|null, mark, overlay }
+ * Draw the whole token. assets = { art, logo (HTMLImageElement|null), overlay }
  * guides = true adds the print safe line (preview only, never exported).
  */
 export function drawToken(canvas, token, assets = {}, { guides = false } = {}) {

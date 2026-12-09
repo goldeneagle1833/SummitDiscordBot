@@ -36,8 +36,6 @@ export const FONT_FACES = [
   { family: 'Cinzel', src: '/static/fonts/Cinzel.woff2', weight: '400 900' },
 ]
 
-export const SUMMIT_MARK = '/static/images/token-creator/summit-mark.png'
-
 export const FORMATS = [
   {
     id: 'full-art',
@@ -57,7 +55,7 @@ export const FRAME_COLORS = [
   { id: 'stone', label: 'Stone', fill: '#2c2f36', ink: '#eceae4' },
 ]
 
-// Element colours match the site; `null` = no element (cream mark)
+// Element colours match the site; used to tint the player's logo when asked
 export const ELEMENTS = [
   { id: 'none', label: 'None', color: '#ece8dc' },
   { id: 'air', label: 'Air', color: '#dfe4ec' },
@@ -88,6 +86,10 @@ export const DEFAULT_TOKEN = {
   power: '1',
   showPower: true,
   powerSide: 'right',
+  // logo behind the power (player uploads it)
+  logoSize: 100,
+  logoOpacity: 70,
+  logoTint: false,
   artist: '',
   // art edit
   zoom: 1,

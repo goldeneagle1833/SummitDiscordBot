@@ -4,9 +4,9 @@ import usePageTitle from '@/hooks/usePageTitle'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import Spinner from '@/components/ui/Spinner'
 import {
-  CARD_W, DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS,
+  DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS,
 } from '@/components/tokens/tokenTemplates'
-import { drawToken, safeFileName } from '@/components/tokens/drawToken'
+import { cardDims, drawToken, minZoom, safeFileName } from '@/components/tokens/drawToken'
 
 /*
  * Summit Token Creator (pilot token_creator, Admin > Pilots).
@@ -97,6 +97,9 @@ export default function TokenCreator() {
   const gesture = useRef(null)
 
   const set = useCallback((patch) => setToken((t) => ({ ...t, ...patch })), [])
+  const dims = cardDims(token)
+  const landscape = token.orientation === 'landscape'
+  const setOrientation = (o) => set({ orientation: o, zoom: 1, offsetX: 0, offsetY: 0 })
 
   useEffect(() => {
     loadFonts().then(() => setFontsLoaded(true))
@@ -129,7 +132,9 @@ export default function TokenCreator() {
     const img = await pickImage(e)
     if (!img) return
     setArt(img)
-    set({ zoom: 1, offsetX: 0, offsetY: 0 })
+    // A wide picture starts on a landscape card (site tokens); switchable below
+    const wide = (img.naturalWidth || img.width) > (img.naturalHeight || img.height)
+    set({ zoom: 1, offsetX: 0, offsetY: 0, orientation: wide ? 'landscape' : 'portrait' })
   }
   const onLogoFile = async (e) => {
     const img = await pickImage(e)
@@ -139,9 +144,10 @@ export default function TokenCreator() {
   // ---- drag to move, pinch / wheel to zoom (in card pixels) ----
   const toCard = () => {
     const r = canvasRef.current?.getBoundingClientRect()
-    return r && r.width ? CARD_W / r.width : 1
+    return r && r.width ? cardDims(token).W / r.width : 1
   }
-  const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(1, z))
+  const zoomFloor = minZoom(art, token)
+  const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(zoomFloor, z))
 
   const onPointerDown = (e) => {
     if (!art) return
@@ -258,12 +264,12 @@ export default function TokenCreator() {
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
         {/* Preview */}
         <div className="lg:sticky lg:top-20 self-start">
-          <div className="mx-auto" style={{ maxWidth: 440 }}>
+          <div className="mx-auto" style={{ maxWidth: landscape ? 600 : 440 }}>
             <canvas
               ref={canvasRef}
               data-testid="token-canvas"
               className={`w-full h-auto rounded-xl shadow-harsh bg-bg-surface ${art ? 'cursor-grab active:cursor-grabbing' : ''}`}
-              style={{ touchAction: art ? 'none' : 'auto', aspectRatio: '816 / 1110' }}
+              style={{ touchAction: art ? 'none' : 'auto', aspectRatio: `${dims.W} / ${dims.H}` }}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
@@ -296,7 +302,7 @@ export default function TokenCreator() {
               <input type="checkbox" checked={guides} onChange={(e) => setGuides(e.target.checked)} />
               Show print safe line (not in the download)
             </label>
-            <p className="text-xs text-text-muted text-center mt-1">816 × 1110 px, poker size with bleed at 300 dpi.</p>
+            <p className="text-xs text-text-muted text-center mt-1">{dims.W} × {dims.H} px, poker size with bleed at 300 dpi.</p>
           </div>
         </div>
 
@@ -317,7 +323,7 @@ export default function TokenCreator() {
               <div className="mt-4 space-y-3">
                 <Field label={`Zoom ${token.zoom.toFixed(2)}×`}>
                   <input
-                    type="range" min="1" max={MAX_ZOOM} step="0.01" value={token.zoom}
+                    type="range" min={zoomFloor} max={MAX_ZOOM} step="0.01" value={token.zoom}
                     onChange={(e) => set({ zoom: Number(e.target.value) })} className="w-full accent-secondary"
                   />
                 </Field>
@@ -368,6 +374,14 @@ export default function TokenCreator() {
                 </label>
               </div>
             )}
+          </Section>
+
+          <Section title="Card">
+            <div className="grid grid-cols-2 gap-2">
+              <Choice active={!landscape} onClick={() => setOrientation('portrait')}>Portrait</Choice>
+              <Choice active={landscape} onClick={() => setOrientation('landscape')}>Landscape</Choice>
+            </div>
+            <p className="text-xs text-text-muted mt-2">Landscape is for site tokens. Zoom all the way out to fit a whole picture on the card.</p>
           </Section>
 
           <Section title="Colours">

@@ -198,9 +198,8 @@ function drawPower(ctx, token, assets, cfg, inkColor, D) {
 
 function drawCredit(ctx, token, cfg, D, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.9)') {
   if (!token.artist) return
-  const dy = D.H - CARD_H
-  text(ctx, 'ILLUS.', D.safe.right - 14, cfg.y1 + dy, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
-  text(ctx, token.artist, D.safe.right - 14, cfg.y2 + dy, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
+  text(ctx, 'ILLUS.', D.safe.right - 14, cfg.y1, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
+  text(ctx, token.artist, D.safe.right - 14, cfg.y2, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
 }
 
 function drawRules(ctx, token, cfg, color, x, y, align = 'center', shadow) {
@@ -213,16 +212,14 @@ function drawRules(ctx, token, cfg, color, x, y, align = 'center', shadow) {
 // ---------- layouts ----------
 
 function fullArt(ctx, token, assets) {
-  const L = TEXT_LAYOUT.fullArt
   const D = cardDims(token)
   const { W, H } = D
-  // Text block sits the same distance from the bottom in both orientations
-  const dy = H - CARD_H
+  const L = token.orientation === 'landscape' ? TEXT_LAYOUT.fullArtLandscape : TEXT_LAYOUT.fullArt
   const cx = W / 2
   const frame = byId(FRAME_COLORS, token.frameColor)
   drawArt(ctx, assets.art, token)
   // bottom fade into the frame colour
-  const fadeTop = 640 + dy
+  const { fadeTop } = L
   const g = ctx.createLinearGradient(0, fadeTop, 0, H)
   g.addColorStop(0, rgba(frame.fill, 0))
   g.addColorStop(0.35, rgba(frame.fill, 0.72))
@@ -237,18 +234,18 @@ function fullArt(ctx, token, assets) {
   ctx.fillRect(0, 0, W, 240)
 
   const nameFont = fitFont(ctx, token.name, `400 {s}px ${FONTS.title}`, L.name.size, D.safe.right - D.safe.left - 20)
-  text(ctx, token.name, cx, L.name.y + dy, { font: nameFont, color: frame.ink, blur: 8 })
-  text(ctx, token.typeLine, cx, L.typeLine.y + dy, { font: `500 ${L.typeLine.size}px ${FONTS.body}`, color: rgba(frame.ink, 0.85), blur: 3 })
+  text(ctx, token.name, cx, L.name.y, { font: nameFont, color: frame.ink, blur: 8 })
+  text(ctx, token.typeLine, cx, L.typeLine.y, { font: `500 ${L.typeLine.size}px ${FONTS.body}`, color: rgba(frame.ink, 0.85), blur: 3 })
   if (token.rules) {
     ctx.save()
     ctx.strokeStyle = rgba(frame.ink, 0.6)
     ctx.lineWidth = 2
     ctx.beginPath()
-    ctx.moveTo(cx - L.divider.half, L.divider.y + dy)
-    ctx.lineTo(cx + L.divider.half, L.divider.y + dy)
+    ctx.moveTo(cx - L.divider.half, L.divider.y)
+    ctx.lineTo(cx + L.divider.half, L.divider.y)
     ctx.stroke()
     ctx.restore()
-    drawRules(ctx, token, L.rules, frame.ink, cx, L.rules.y + dy)
+    drawRules(ctx, token, L.rules, frame.ink, cx, L.rules.y)
   }
   drawPower(ctx, token, assets, L.power, '#faf6ec', D)
   drawCredit(ctx, token, L.credit, D)

@@ -65,15 +65,28 @@ export const ELEMENTS = [
   { id: 'water', label: 'Water', color: '#2f7fd8' },
 ]
 
-// PLACEHOLDER text layout (canvas pixels on the 816 x 1110 card)
+// PLACEHOLDER text layout (canvas pixels). The name and text sit in the
+// bottom quarter of the card (Bruce 2026-12-09).
 export const TEXT_LAYOUT = {
+  // portrait 816 x 1110: bottom quarter starts at y 832
   fullArt: {
-    name: { y: 830, size: 112 },
-    typeLine: { y: 906, size: 28 },
-    divider: { y: 940, half: 158 },
-    rules: { y: 980, size: 40, lineGap: 1.15, width: 560, maxLines: 2 },
+    fadeTop: 700,
+    name: { y: 884, size: 104 },
+    typeLine: { y: 946, size: 26 },
+    divider: { y: 974, half: 150 },
+    rules: { y: 1008, size: 36, lineGap: 1.15, width: 520, maxLines: 1 },
     power: { y: 165, inset: 175, size: 112, markWidth: 190 },
-    credit: { y1: CARD_H - 66 - 52, y2: CARD_H - 66 - 28 },
+    credit: { y1: 990, y2: 1014 },
+  },
+  // landscape 1110 x 816 (site tokens): bottom quarter starts at y 612
+  fullArtLandscape: {
+    fadeTop: 470,
+    name: { y: 650, size: 76 },
+    typeLine: { y: 696, size: 22 },
+    divider: { y: 716, half: 150 },
+    rules: { y: 738, size: 28, lineGap: 1.15, width: 640, maxLines: 1 },
+    power: { y: 160, inset: 170, size: 104, markWidth: 176 },
+    credit: { y1: 704, y2: 728 },
   },
 }
 

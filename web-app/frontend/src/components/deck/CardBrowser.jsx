@@ -19,8 +19,7 @@ function typeOf(card) {
 const GOLD = '#ffd700'
 const BLUE = '#58a6ff'
 
-// Glow for a card in the Add cards grid: gold = in the deck, blue = in the
-// Collection, split down the middle when it is in both.
+// Where a card is: gold = in the deck, blue = in the Collection, both = both.
 export function outlineKind(inDeck, inColl) {
   if (inDeck > 0 && inColl > 0) return 'both'
   if (inColl > 0) return 'collection'
@@ -28,19 +27,32 @@ export function outlineKind(inDeck, inColl) {
   return 'none'
 }
 
-// A soft glow behind the card; split left gold / right blue when in both.
-function outlineShadow(inDeck, inColl) {
-  switch (outlineKind(inDeck, inColl)) {
-    case 'both': return `-6px 0 12px -2px ${GOLD}aa, 6px 0 12px -2px ${BLUE}aa`
-    case 'collection': return `0 0 12px 1px ${BLUE}99`
-    case 'deck': return `0 0 12px 1px ${GOLD}99`
-    default: return 'none'
-  }
+// MOCKUP: which marker style to show (localStorage summit:mark = bar | pips).
+const markStyle = () => { try { return localStorage.getItem('summit:mark') || 'bar' } catch { return 'bar' } }
+
+/** Thin bar under the card: gold = deck, blue = Collection, half and half = both. */
+function MarkBar({ kind }) {
+  if (kind === 'none') return <span className="block h-1 mt-1" aria-hidden="true" />
+  const bg = kind === 'both' ? `linear-gradient(90deg, ${GOLD} 50%, ${BLUE} 50%)` : kind === 'deck' ? GOLD : BLUE
+  return <span className="block h-1 mt-1 rounded-full" style={{ background: bg }} aria-hidden="true" />
 }
+
+/** Small dots on the card's lower-right corner: gold = deck, blue = Collection. */
+function MarkPips({ kind }) {
+  if (kind === 'none') return null
+  return (
+    <span className="absolute bottom-1.5 right-1.5 flex gap-1 pointer-events-none" aria-hidden="true">
+      {(kind === 'deck' || kind === 'both') && <span className="w-2.5 h-2.5 rounded-full ring-2 ring-black/70" style={{ background: GOLD }} />}
+      {(kind === 'collection' || kind === 'both') && <span className="w-2.5 h-2.5 rounded-full ring-2 ring-black/70" style={{ background: BLUE }} />}
+    </span>
+  )
+}
+
 
 export default function CardBrowser({ allCards, loading, countOf, collectionCountOf = () => 0, onAdd, onRemove, avatarName = '', onSetAvatar = null }) {
   // A: where + / − go (Deck or Collection). D: tap a card for a panel with both.
   const [target, setTarget] = useState('main')
+  const [mark] = useState(markStyle)
   const [sheet, setSheet] = useState(null)
   const [q, setQ] = useState('')
   const [type, setType] = useState('All')
@@ -100,22 +112,22 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
           </div>
         </div>
       </div>
-      <div className="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-5 sm:gap-x-6 sm:gap-y-6 px-1 pt-1">
+      <div className="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-5 gap-3">
         {shown.slice(0, limit).map((card) => {
           const avatar = onSetAvatar && typeOf(card) === 'Avatar'
           const isCurrent = avatar && card.name === avatarName
           const inDeck = countOf(card)
           const inColl = collectionCountOf(card)
           const n = avatar ? (isCurrent ? 1 : 0) : target === 'collection' ? inColl : inDeck
+          const kind = outlineKind(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl)
           return (
             <div key={card.name} className="min-w-0">
               <div className="relative">
                 {card.image ? (
                   <button type="button" onClick={() => !avatar && setSheet(card)} aria-label={`Details for ${card.name}`} className="block w-full">
-                    <span className="block rounded" data-testid="card-outline"
-                      data-outline={outlineKind(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl)}
-                      style={{ boxShadow: outlineShadow(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl) }}>
+                    <span className="relative block" data-testid="card-outline" data-outline={kind}>
                       <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy" className="block w-full rounded" />
+                      {mark === 'pips' && <MarkPips kind={kind} />}
                     </span>
                   </button>
                 ) : (
@@ -124,6 +136,7 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
                   </div>
                 )}
               </div>
+              {mark === 'bar' && <MarkBar kind={kind} />}
               <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
               {avatar ? (
                 <div className="flex justify-center mt-1">

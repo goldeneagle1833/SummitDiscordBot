@@ -352,7 +352,7 @@ export default function PlayerHeader({
             {createDeckHref && (
               <Link
                 to={createDeckHref}
-                className="h-11 px-4 inline-flex items-center rounded-lg border border-secondary/70 text-secondary text-sm font-semibold hover:bg-secondary/10 transition-colors whitespace-nowrap"
+                className="h-11 px-4 inline-flex items-center rounded-lg bg-secondary text-black text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
               >
                 + Create deck
               </Link>
@@ -360,7 +360,7 @@ export default function PlayerHeader({
             <button
               type="button"
               onClick={onReport}
-              className="h-11 px-4 rounded-lg bg-secondary text-black text-sm font-semibold hover:opacity-90 transition-opacity"
+              className="h-11 px-4 rounded-lg border border-secondary/70 text-secondary text-sm font-semibold hover:bg-secondary/10 transition-colors whitespace-nowrap"
             >
               Report a game
             </button>

@@ -5406,6 +5406,14 @@ components:
           description: Duration in seconds
         match_comment:
           type: string
+        voiceType:
+          type: string
+          enum: [voice, no_voice]
+          description: >-
+            Send "voice" when a Summit queue game matched as no-voice was played with
+            voice after all (also accepted as voice_type or voice: true). Summit only
+            upgrades no-voice to voice, and only when at least one player queued
+            willing to voice. Ignored for Limited and for games with no Summit pairing.
     MatchReportSubmission:
       type: object
       required:

@@ -16,6 +16,7 @@ from cogs.lfg.queue_definitions import enabled_queue_definitions, queue_definiti
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
     NO_VOICE,
+    VOICE,
     VOICE_HOLD_SECONDS,
     VOICE_PREFERENCES,
     entry_voice_flexible,
@@ -30,7 +31,7 @@ from cogs.lfg.queue_waits import log_user_left
 from repositories.turn_order_repo import normalize_choice, save_choice, winner_went_first_from_choice
 from repositories.limited_repo import get_active_arena_run
 from repositories.pairing_bans_repo import get_pairing_ban, pairing_ban_message
-from repositories.elo_repo import set_pairing_replay
+from repositories.elo_repo import set_pairing_replay, upgrade_pairing_to_voice
 from services.avatar_mode import (
     AVATAR_QUEUE_TYPES,
     DECK_REQUIRED_MESSAGE,
@@ -227,6 +228,33 @@ def _pick(payload, *keys, default=None):
         if value is not None and value != "":
             return value
     return default
+
+
+def _reported_as_voice(payload) -> bool:
+    """Whether Play Sorcery Online reports the game as played with voice.
+
+    Accepts ``voiceType: "voice"`` (the same field Summit sends when it opens
+    the table), ``voice_type``, or ``voice: true``. Anything else is ignored:
+    a report can turn a no-voice game into a voice game, never the reverse.
+    """
+    value = _pick(payload, "voiceType", "voice_type", "voice")
+    if isinstance(value, bool):
+        return value
+    return isinstance(value, str) and value.strip().lower() == VOICE
+
+
+def _apply_reported_voice(payload, pairing_id, queue_type, outcome="decided"):
+    """Upgrade a no-voice pairing to voice when the report says so; never fails the report."""
+    if not _reported_as_voice(payload) or queue_type == "limited" or outcome != "decided":
+        return None
+    try:
+        status = upgrade_pairing_to_voice(int(pairing_id))
+    except Exception as exc:
+        logger.warning("Could not apply reported voice for pairing %s: %r", pairing_id, exc)
+        return "error"
+    if status not in ("updated", "already_voice"):
+        logger.info("Reported voice for pairing %s not applied: %s", pairing_id, status)
+    return status
 
 
 def _result_fields(payload):
@@ -481,6 +509,12 @@ async def start_matchmaking_api(bot):
                 {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
                 status=500,
             )
+        # After the result is accepted, so a rejected report never changes the pairing
+        voice_status = _apply_reported_voice(
+            payload, request.match_info["pairing_id"], fields["queue_type"], fields["outcome"]
+        )
+        if voice_status is not None and isinstance(result, dict):
+            result = {**result, "voice_update": voice_status}
         return web.json_response(result)
 
     async def standalone_result(request):

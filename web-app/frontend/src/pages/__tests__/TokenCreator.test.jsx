@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const pilots = { token_creator: false }
@@ -22,31 +22,23 @@ describe('TokenCreator', () => {
     expect(screen.queryByTestId('token-canvas')).toBeNull()
   })
 
-  it('shows the editor with formats, colours and export when the pilot is on', async () => {
+  it('shows the full art editor with colours and export when the pilot is on', async () => {
     pilots.token_creator = true
     page()
     expect(await screen.findByTestId('token-canvas')).toBeTruthy()
-    for (const f of FORMATS) expect(screen.getByRole('button', { name: f.label })).toBeTruthy()
+    // Full art only, no threshold symbols (Bruce 2026-12-09)
+    expect(FORMATS.map((f) => f.id)).toEqual(['full-art'])
+    expect(screen.queryByText(/Threshold/)).toBeNull()
     for (const c of FRAME_COLORS) expect(screen.getByRole('button', { name: c.label })).toBeTruthy()
     expect(screen.getAllByRole('button', { name: 'Fire' }).length).toBe(1)
     expect(ELEMENTS.length).toBe(5)
     expect(screen.getByRole('button', { name: 'Download PNG' })).toBeTruthy()
     expect(screen.getByText(/placeholders/)).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Arched window' }))
-    expect(screen.getByRole('button', { name: 'Arched window' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Parchment' }))
+    expect(screen.getByRole('button', { name: 'Parchment' }).getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('caps threshold at 3 per element and 5 in all', async () => {
-    pilots.token_creator = true
-    page()
-    await screen.findByTestId('token-canvas')
-    const more = (k) => fireEvent.click(screen.getByRole('button', { name: `More ${k}` }))
-    for (let i = 0; i < 5; i += 1) more('fire')
-    await waitFor(() => expect(screen.getByText('3 of 5 symbols')).toBeTruthy())
-    more('water'); more('water'); more('water')
-    expect(screen.getByText('5 of 5 symbols')).toBeTruthy()
-  })
 })
 
 describe('safeFileName', () => {

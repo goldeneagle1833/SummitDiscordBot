@@ -4,10 +4,9 @@ import usePageTitle from '@/hooks/usePageTitle'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import Spinner from '@/components/ui/Spinner'
 import {
-  CARD_W, DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FORMATS, FRAME_COLORS,
-  SUMMIT_MARK, THRESHOLD_SYMBOLS, byId,
+  CARD_W, DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS, SUMMIT_MARK,
 } from '@/components/tokens/tokenTemplates'
-import { drawSymbol, drawToken, safeFileName } from '@/components/tokens/drawToken'
+import { drawToken, safeFileName } from '@/components/tokens/drawToken'
 
 /*
  * Summit Token Creator (pilot token_creator, Admin > Pilots).
@@ -80,21 +79,6 @@ function Field({ label, children }) {
 }
 
 const inputCls = 'w-full rounded-lg bg-bg-primary border border-border px-3 py-2 text-text-primary focus:border-secondary focus:outline-none'
-
-function SymbolIcon({ kind, size = 28 }) {
-  const ref = useRef(null)
-  useEffect(() => {
-    const c = ref.current
-    if (!c) return
-    const ctx = c.getContext('2d')
-    if (!ctx) return
-    c.width = size * 2
-    c.height = size * 2
-    ctx.clearRect(0, 0, c.width, c.height)
-    drawSymbol(ctx, kind, size, size, size * 1.8)
-  }, [kind, size])
-  return <canvas ref={ref} style={{ width: size, height: size }} aria-hidden="true" />
-}
 
 export default function TokenCreator() {
   usePageTitle('Summit Token Creator')
@@ -248,18 +232,16 @@ export default function TokenCreator() {
     )
   }
 
-  const thresholdTotal = Object.values(token.threshold).reduce((s, n) => s + n, 0)
-
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-4 py-6">
       <div className="mb-4">
         <h1 className="text-3xl font-display text-text-primary">Summit Token Creator</h1>
         <p className="text-text-muted text-sm mt-1">
-          Add your own art, pick a format and colours, then download your community token.
+          Add your own art, pick colours, then download your community token.
           Your picture stays on your device; nothing is uploaded.
         </p>
         <p className="mt-2 text-xs rounded-lg border border-secondary/40 bg-secondary/10 text-secondary px-3 py-2 inline-block">
-          Pilot preview: the frames, threshold symbols and text layout are placeholders until Summit&apos;s own are ready.
+          Pilot preview: the frame and text layout are placeholders until Summit&apos;s own are ready.
         </p>
       </div>
 
@@ -343,17 +325,6 @@ export default function TokenCreator() {
             )}
           </Section>
 
-          <Section title="Format">
-            <div className="grid grid-cols-3 gap-2">
-              {FORMATS.map((f) => (
-                <Choice key={f.id} active={token.format === f.id} onClick={() => set({ format: f.id })} title={f.hint}>
-                  {f.label}
-                </Choice>
-              ))}
-            </div>
-            <p className="text-xs text-text-muted mt-2">{byId(FORMATS, token.format).hint}</p>
-          </Section>
-
           <Section title="Colours">
             <p className="text-xs text-text-muted mb-2">Frame</p>
             <div className="flex flex-wrap gap-2 mb-4">
@@ -425,36 +396,6 @@ export default function TokenCreator() {
                 </div>
               </div>
             </div>
-          </Section>
-
-          <Section title="Threshold (placeholder symbols)">
-            <div className="grid grid-cols-2 gap-2">
-              {Object.keys(THRESHOLD_SYMBOLS).map((k) => {
-                const n = token.threshold[k]
-                const change = (d) => setToken((t) => {
-                  const total = Object.values(t.threshold).reduce((s, v) => s + v, 0)
-                  const next = Math.max(0, Math.min(3, n + d))
-                  if (d > 0 && total >= 5) return t
-                  return { ...t, threshold: { ...t.threshold, [k]: next } }
-                })
-                return (
-                  <div key={k} className="flex items-center justify-between rounded-lg border border-border px-2 py-1.5">
-                    <span className="flex items-center gap-2 text-sm capitalize text-text-primary">
-                      <SymbolIcon kind={k} size={22} />
-                      {k}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <button type="button" aria-label={`Less ${k}`} onClick={() => change(-1)} className="w-7 h-7 rounded border border-border text-text-primary">−</button>
-                      <span className="w-5 text-center text-text-primary">{n}</span>
-                      <button type="button" aria-label={`More ${k}`} onClick={() => change(1)} className="w-7 h-7 rounded border border-border text-text-primary">+</button>
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-            <p className="text-xs text-text-muted mt-2">
-              {thresholdTotal ? `${thresholdTotal} of 5 symbols` : 'Up to 5 symbols, shown beside the power.'}
-            </p>
           </Section>
 
           <button

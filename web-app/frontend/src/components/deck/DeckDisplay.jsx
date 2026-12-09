@@ -145,7 +145,7 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
       </div>
       {view === 'add' && edit ? (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 lg:gap-8 mb-8">
-          <CardBrowser allCards={edit.allCards} loading={edit.loadingCards} countOf={countOf} onAdd={edit.onAdd} onRemove={edit.onRemove}
+          <CardBrowser allCards={edit.allCards} loading={edit.loadingCards} countOf={countOf} collectionCountOf={(card) => side.filter((c) => c.name === card.name).reduce((n, c) => n + c.qty, 0)} onAdd={edit.onAdd} onRemove={edit.onRemove}
             avatarName={avatarName} onSetAvatar={edit.onSetAvatar || null} />
           <aside className="lg:sticky lg:top-32 self-start lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto summit-scrollbar rounded-xl border border-border bg-bg-surface/40 p-3" data-testid="builder-side-list">
             <div className="flex items-baseline justify-between mb-3 px-1">

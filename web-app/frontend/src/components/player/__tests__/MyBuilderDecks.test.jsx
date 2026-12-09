@@ -3,7 +3,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const del = vi.fn(() => Promise.resolve({}))
-vi.mock('@/api/deckBuilder', () => ({ listMyDecks: vi.fn(() => Promise.resolve([])), deleteSavedDeck: (...a) => del(...a) }))
+const vis = vi.fn(() => Promise.resolve({}))
+vi.mock('@/api/deckBuilder', () => ({ listMyDecks: vi.fn(() => Promise.resolve([])), deleteSavedDeck: (...a) => del(...a), setDeckVisibility: (...a) => vis(...a) }))
 vi.mock('@/hooks/useDeckBuilderPilot', () => ({ default: () => true }))
 vi.mock('../ProfileDecks', () => ({ useAvatarImageFiles: () => [] }))
 vi.mock('../AvatarArtCard', () => ({ default: ({ children }) => <div>{children}</div> }))
@@ -29,5 +30,16 @@ describe('MyBuilderDecks', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tap again to delete' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(del).toHaveBeenCalledWith(7)
+  })
+
+  it('switches a deck Public / Private from the tile', async () => {
+    const onChanged = vi.fn()
+    render(<MemoryRouter><MyBuilderDecks decks={[{ ...DECK, is_public: false }]} onChanged={onChanged} /></MemoryRouter>)
+    expect(screen.getByRole('radio', { name: 'Private' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByRole('radio', { name: 'Public' }))
+    expect(screen.getByRole('radio', { name: 'Public' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('Public deck')).toBeInTheDocument()
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(vis).toHaveBeenCalledWith(7, true)
   })
 })

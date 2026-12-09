@@ -32,8 +32,8 @@ export function outlineKind(inDeck, inColl) {
 function outlineShadow(inDeck, inColl) {
   switch (outlineKind(inDeck, inColl)) {
     case 'both': return `-6px 0 12px -2px ${GOLD}aa, 6px 0 12px -2px ${BLUE}aa`
-    case 'collection': return `0 0 10px 0 ${BLUE}99`
-    case 'deck': return `0 0 10px 0 ${GOLD}99`
+    case 'collection': return `0 0 12px 1px ${BLUE}99`
+    case 'deck': return `0 0 12px 1px ${GOLD}99`
     default: return 'none'
   }
 }
@@ -100,7 +100,7 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
           </div>
         </div>
       </div>
-      <div className="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-5 gap-3">
+      <div className="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-5 sm:gap-x-6 sm:gap-y-6 px-1 pt-1">
         {shown.slice(0, limit).map((card) => {
           const avatar = onSetAvatar && typeOf(card) === 'Avatar'
           const isCurrent = avatar && card.name === avatarName

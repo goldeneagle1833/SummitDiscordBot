@@ -1165,6 +1165,9 @@ function OrderRow({ order, onChanged, showStorefront = false, pairedWith = 0, pr
           {showStorefront && order.storefront_name && (
             <span className="text-xs text-brand-sky">{order.storefront_name}</span>
           )}
+          {order.outside_ship_area && (
+            <span className="text-xs font-semibold text-accent-red">Outside continental US</span>
+          )}
           <span className="text-sm text-secondary font-medium">{formatMoney(order.total_cents, order.currency)}</span>
           <span className="text-sm text-text-muted">
             {order.status}
@@ -1204,7 +1207,13 @@ function OrderRow({ order, onChanged, showStorefront = false, pairedWith = 0, pr
                 <div>{detail.ship_name}</div>
                 <div>{detail.ship_line1}{detail.ship_line2 ? `, ${detail.ship_line2}` : ''}</div>
                 <div>{detail.ship_city}, {detail.ship_state} {detail.ship_postal}</div>
+                {detail.ship_country && detail.ship_country !== 'US' && <div>{detail.ship_country}</div>}
                 {detail.email && <div>{detail.email}</div>}
+                {(detail.outside_ship_area || order.outside_ship_area) && (
+                  <p className="mt-1 text-accent-red font-medium">
+                    We don&apos;t ship to this address (continental US only). Refund it, or contact the buyer.
+                  </p>
+                )}
               </div>
             </>
           ) : (
@@ -1872,7 +1881,7 @@ function StorefrontEditor({ storefront, keyEnvs = [], onSaved }) {
         <input className={inputCls} aria-label={`${storefront.name} name`} value={form.name} onChange={set('name')} />
         <input className={inputCls} aria-label={`${storefront.name} contact email`} placeholder="Contact email for buyers" value={form.contact_email} onChange={set('contact_email')} />
         <textarea className={`${inputCls} sm:col-span-2`} aria-label={`${storefront.name} description`} placeholder="Short description shown under the tab" rows={2} value={form.description} onChange={set('description')} />
-        <textarea className={`${inputCls} sm:col-span-2`} aria-label={`${storefront.name} shipping note`} placeholder="Shipping note shown under the US shipping only banner (optional)" rows={2} value={form.shipping_note} onChange={set('shipping_note')} />
+        <textarea className={`${inputCls} sm:col-span-2`} aria-label={`${storefront.name} shipping note`} placeholder="Shipping note shown under the continental US shipping banner (optional)" rows={2} value={form.shipping_note} onChange={set('shipping_note')} />
         {!storefront.uses_summit_stripe && (
           <label className="text-sm text-text-muted flex items-center gap-2">
             Flat shipping $

@@ -455,7 +455,7 @@ class TestStoreCheckoutService:
                 user_id="u", username="U",
                 items=[{"product_id": pid, "quantity": 2}],
                 shipping_address={"name": "T", "line1": "1",
-                                  "city": "C", "state": "S", "postal": "0"},
+                                  "city": "C", "state": "OH", "postal": "0"},
             )
         # Stock should be restored
         assert repo.get_product(pid)["stock_quantity"] == 5

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
+import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import { useAuth } from '@/context/AuthContext'
 import { getStreamerBanner } from '@/api/streamers'
 import { getNavChecks } from '@/api/nav'
@@ -562,6 +563,7 @@ function LiveIndicator({ streamer }) {
 
 export default function Nav() {
   const builderOn = useDeckBuilderPilot()
+  const tokenOn = useTokenCreatorPilot()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [navLabels, setNavLabels] = useState(() => getNavPrefs() || DEFAULT_NAV_LABELS)
@@ -790,6 +792,7 @@ export default function Nav() {
                   <SidebarLink to="/store/orders" label="My orders" location={location} onClick={close} />
                 )}
                 {builderOn && <SidebarLink to="/deck-builder/new" label="Create deck" location={location} onClick={close} />}
+                {tokenOn && <SidebarLink to="/token-creator" label="Token creator" location={location} onClick={close} />}
                 <SidebarLink to="/articles/mine" label="My articles" location={location} onClick={close} />
                 <a
                   href="/api/logout"
@@ -912,6 +915,7 @@ export default function Nav() {
 // Account menu behind the username in the top bar
 function UserMenu({ user }) {
   const builderOn = useDeckBuilderPilot()
+  const tokenOn = useTokenCreatorPilot()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
@@ -956,6 +960,11 @@ function UserMenu({ user }) {
           {builderOn && (
             <Link role="menuitem" to="/deck-builder/new" className={itemCls} onClick={close}>
               Create deck
+            </Link>
+          )}
+          {tokenOn && (
+            <Link role="menuitem" to="/token-creator" className={itemCls} onClick={close}>
+              Token creator
             </Link>
           )}
           {(STORE_LIVE || user.is_store_admin || user.is_store_staff) && (

@@ -1,0 +1,252 @@
+/*
+ * Draws a Summit community token on a canvas (816 x 1110, 300 dpi poker).
+ * Everything runs in the browser; uploaded art never leaves the device.
+ * Looks come from tokenTemplates.js (placeholders for now).
+ */
+import {
+  CARD_W, CARD_H, SAFE, FONTS, FORMATS, FRAME_COLORS, ELEMENTS, TEXT_LAYOUT, byId,
+} from './tokenTemplates'
+
+/** Where the art sits (whole card; also used for dragging). */
+export function artRect() {
+  return { x: 0, y: 0, w: CARD_W, h: CARD_H }
+}
+
+/** Cover-fit the image in rect, then apply zoom and offset. */
+export function artPlacement(img, rect, token) {
+  const iw = img.naturalWidth || img.width
+  const ih = img.naturalHeight || img.height
+  const cover = Math.max(rect.w / iw, rect.h / ih)
+  const s = cover * (token.zoom || 1)
+  const w = iw * s
+  const h = ih * s
+  return {
+    x: rect.x + (rect.w - w) / 2 + (token.offsetX || 0),
+    y: rect.y + (rect.h - h) / 2 + (token.offsetY || 0),
+    w,
+    h,
+  }
+}
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.replace('#', ''), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+const rgba = (hex, a) => {
+  const [r, g, b] = hexToRgb(hex)
+  return `rgba(${r},${g},${b},${a})`
+}
+
+function drawArt(ctx, img, token) {
+  const rect = artRect(token)
+  ctx.save()
+  if (img) {
+    const p = artPlacement(img, rect, token)
+    ctx.filter = token.brightness && token.brightness !== 100 ? `brightness(${token.brightness}%)` : 'none'
+    if (token.flip) {
+      ctx.translate(p.x + p.w / 2, 0)
+      ctx.scale(-1, 1)
+      ctx.drawImage(img, -p.w / 2, p.y, p.w, p.h)
+    } else {
+      ctx.drawImage(img, p.x, p.y, p.w, p.h)
+    }
+    ctx.filter = 'none'
+  } else {
+    const g = ctx.createLinearGradient(0, rect.y, 0, rect.y + rect.h)
+    g.addColorStop(0, '#3b4660')
+    g.addColorStop(1, '#1b2132')
+    ctx.fillStyle = g
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h)
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'
+    ctx.font = `600 40px ${FONTS.body}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('Upload your art', rect.x + rect.w / 2, rect.y + rect.h * 0.42)
+  }
+  ctx.restore()
+}
+
+function text(ctx, str, x, y, { font, color, align = 'center', blur = 6, shadow = 'rgba(0,0,10,0.85)', baseline = 'middle' }) {
+  if (!str) return
+  ctx.save()
+  ctx.font = font
+  ctx.textAlign = align
+  ctx.textBaseline = baseline
+  ctx.shadowColor = shadow
+  ctx.shadowBlur = blur
+  ctx.fillStyle = color
+  ctx.fillText(str, x, y)
+  ctx.restore()
+}
+
+/** Shrink a font until the text fits maxWidth. */
+function fitFont(ctx, str, weightFamily, size, maxWidth, min = 24) {
+  let s = size
+  ctx.save()
+  for (; s > min; s -= 2) {
+    ctx.font = `${weightFamily.replace('{s}', s)}`
+    if (ctx.measureText(str).width <= maxWidth) break
+  }
+  ctx.restore()
+  return weightFamily.replace('{s}', s)
+}
+
+function wrapLines(ctx, str, font, maxWidth, maxLines) {
+  if (!str) return []
+  ctx.save()
+  ctx.font = font
+  const out = []
+  for (const para of String(str).split('\n')) {
+    let line = ''
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const t = line ? `${line} ${word}` : word
+      if (ctx.measureText(t).width > maxWidth && line) {
+        out.push(line)
+        line = word
+      } else {
+        line = t
+      }
+    }
+    out.push(line)
+  }
+  ctx.restore()
+  if (out.length > maxLines) {
+    const cut = out.slice(0, maxLines)
+    cut[maxLines - 1] = `${cut[maxLines - 1].replace(/\s+\S*$/, '')}…`
+    return cut
+  }
+  return out
+}
+
+/** The player's logo behind the power number: fitted inside a box x box
+ *  square, in its own colours or (tint) as a one-colour silhouette. */
+function drawLogo(ctx, logo, cx, cy, box, tint, opacity) {
+  if (!logo) return
+  const iw = logo.naturalWidth || logo.width
+  const ih = logo.naturalHeight || logo.height
+  if (!iw || !ih) return
+  const k = Math.min(box / iw, box / ih)
+  const w = Math.max(1, Math.round(iw * k))
+  const h = Math.max(1, Math.round(ih * k))
+  const off = document.createElement('canvas')
+  off.width = w
+  off.height = h
+  const o = off.getContext('2d')
+  if (!o) return
+  o.drawImage(logo, 0, 0, w, h)
+  if (tint) {
+    o.globalCompositeOperation = 'source-in'
+    o.fillStyle = tint
+    o.fillRect(0, 0, w, h)
+  }
+  ctx.save()
+  ctx.globalAlpha = opacity
+  ctx.drawImage(off, Math.round(cx - w / 2), Math.round(cy - h / 2))
+  ctx.restore()
+}
+
+/** Power number over the player's logo. */
+function drawPower(ctx, token, assets, cfg, inkColor) {
+  const elem = byId(ELEMENTS, token.element)
+  const right = token.powerSide !== 'left'
+  const cx = right ? CARD_W - cfg.inset : cfg.inset
+  if (token.showPower) {
+    const box = cfg.markWidth * ((token.logoSize || 100) / 100)
+    const opacity = (token.logoOpacity ?? 70) / 100
+    drawLogo(ctx, assets.logo, cx, cfg.y, box, token.logoTint ? elem.color : null, opacity)
+    ctx.save()
+    ctx.font = `700 ${cfg.size}px ${FONTS.number}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const [r, g, b] = hexToRgb(inkColor)
+    const darkInk = r * 0.3 + g * 0.59 + b * 0.11 < 128
+    ctx.shadowColor = darkInk ? 'rgba(255,250,240,0.6)' : 'rgba(0,0,10,0.9)'
+    ctx.shadowBlur = darkInk ? 6 : 10
+    ctx.lineWidth = 3
+    ctx.strokeStyle = inkColor
+    ctx.fillStyle = inkColor
+    ctx.fillText(String(token.power ?? ''), cx, cfg.y)
+    ctx.restore()
+  }
+}
+
+function drawCredit(ctx, token, cfg, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.9)') {
+  if (!token.artist) return
+  text(ctx, 'ILLUS.', SAFE.right - 14, cfg.y1, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
+  text(ctx, token.artist, SAFE.right - 14, cfg.y2, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
+}
+
+function drawRules(ctx, token, cfg, color, x = CARD_W / 2, align = 'center', shadow) {
+  const font = `600 ${cfg.size}px ${FONTS.bodyBold}`
+  const lines = wrapLines(ctx, token.rules, font, cfg.width, cfg.maxLines)
+  const lh = cfg.size * cfg.lineGap
+  lines.forEach((ln, i) => text(ctx, ln, x, cfg.y + i * lh, { font, color, align, blur: 4, shadow }))
+}
+
+// ---------- layouts ----------
+
+function fullArt(ctx, token, assets) {
+  const L = TEXT_LAYOUT.fullArt
+  const frame = byId(FRAME_COLORS, token.frameColor)
+  drawArt(ctx, assets.art, token)
+  // bottom fade into the frame colour
+  const g = ctx.createLinearGradient(0, 640, 0, CARD_H)
+  g.addColorStop(0, rgba(frame.fill, 0))
+  g.addColorStop(0.35, rgba(frame.fill, 0.72))
+  g.addColorStop(1, rgba(frame.fill, 0.96))
+  ctx.fillStyle = g
+  ctx.fillRect(0, 640, CARD_W, CARD_H - 640)
+  // soft top shade so the power reads
+  const t = ctx.createLinearGradient(0, 0, 0, 240)
+  t.addColorStop(0, rgba(frame.fill, 0.55))
+  t.addColorStop(1, rgba(frame.fill, 0))
+  ctx.fillStyle = t
+  ctx.fillRect(0, 0, CARD_W, 240)
+
+  const nameFont = fitFont(ctx, token.name, `400 {s}px ${FONTS.title}`, L.name.size, SAFE.right - SAFE.left - 20)
+  text(ctx, token.name, CARD_W / 2, L.name.y, { font: nameFont, color: frame.ink, blur: 8 })
+  text(ctx, token.typeLine, CARD_W / 2, L.typeLine.y, { font: `500 ${L.typeLine.size}px ${FONTS.body}`, color: rgba(frame.ink, 0.85), blur: 3 })
+  if (token.rules) {
+    ctx.save()
+    ctx.strokeStyle = rgba(frame.ink, 0.6)
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(CARD_W / 2 - L.divider.half, L.divider.y)
+    ctx.lineTo(CARD_W / 2 + L.divider.half, L.divider.y)
+    ctx.stroke()
+    ctx.restore()
+    drawRules(ctx, token, L.rules, frame.ink)
+  }
+  drawPower(ctx, token, assets, L.power, '#faf6ec')
+  drawCredit(ctx, token, L.credit)
+}
+
+const LAYOUTS = { fullArt }
+
+/**
+ * Draw the whole token. assets = { art, logo (HTMLImageElement|null), overlay }
+ * guides = true adds the print safe line (preview only, never exported).
+ */
+export function drawToken(canvas, token, assets = {}, { guides = false } = {}) {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  canvas.width = CARD_W
+  canvas.height = CARD_H
+  ctx.clearRect(0, 0, CARD_W, CARD_H)
+  const fmt = byId(FORMATS, token.format)
+  ;(LAYOUTS[fmt.layout] || fullArt)(ctx, token, assets)
+  if (assets.overlay) ctx.drawImage(assets.overlay, 0, 0, CARD_W, CARD_H)
+  if (guides) {
+    ctx.save()
+    ctx.setLineDash([10, 8])
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(SAFE.left, SAFE.top, SAFE.right - SAFE.left, SAFE.bottom - SAFE.top)
+    ctx.restore()
+  }
+}
+
+export function safeFileName(name) {
+  const base = String(name || 'token').trim().replace(/[^A-Za-z0-9 _-]+/g, '').replace(/\s+/g, '-').slice(0, 60)
+  return `${base || 'token'}-summit-token.png`
+}

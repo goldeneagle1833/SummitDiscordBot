@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import DeckDisplay from '@/components/deck/DeckDisplay'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { getAvatarImageFiles } from '@/api/cards'
@@ -12,6 +12,7 @@ import { sizedImage } from '@/utils/sizedImage'
 /** A saved deck builder deck: public ones for anyone, private ones for the owner. */
 export default function SavedDeckView() {
   const { deckId } = useParams()
+  const navigate = useNavigate()
   const [deck, setDeck] = useState(null)
   const [error, setError] = useState(null)
   const [files, setFiles] = useState([])
@@ -20,7 +21,12 @@ export default function SavedDeckView() {
 
   useEffect(() => {
     let alive = true
-    getPublicDeck(deckId).then((d) => alive && setDeck(d)).catch(() => alive && setError('This deck is private or no longer exists.'))
+    getPublicDeck(deckId).then((d) => {
+      if (!alive) return
+      setDeck(d)
+      // Old number links (/decks/36, owner only) switch to the random link id
+      if (d?.id != null && String(d.id) !== String(deckId)) navigate(`/decks/${d.id}`, { replace: true })
+    }).catch(() => alive && setError('This deck is private or no longer exists.'))
     getAvatarImageFiles().then((f) => alive && setFiles(f || [])).catch(() => {})
     return () => { alive = false }
   }, [deckId])

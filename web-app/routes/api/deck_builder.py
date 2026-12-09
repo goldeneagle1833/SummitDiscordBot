@@ -355,7 +355,7 @@ def _public_flag(data: dict):
     return bool(data.get("is_public"))
 
 
-@deck_builder_bp.route("/<int:deck_id>", methods=["PUT"])
+@deck_builder_bp.route("/<deck_id>", methods=["PUT"])
 @require_auth
 def update_deck(deck_id):
     """Update an existing saved deck."""
@@ -381,7 +381,7 @@ def update_deck(deck_id):
     return jsonify({"message": "Deck updated"})
 
 
-@deck_builder_bp.route("/<int:deck_id>/visibility", methods=["PUT"])
+@deck_builder_bp.route("/<deck_id>/visibility", methods=["PUT"])
 @require_auth
 def set_deck_visibility(deck_id):
     """Quick Public / Private switch (profile My decks)."""
@@ -404,7 +404,7 @@ def list_my_decks():
     return jsonify(decks)
 
 
-@deck_builder_bp.route("/<int:deck_id>", methods=["GET"])
+@deck_builder_bp.route("/<deck_id>", methods=["GET"])
 @require_auth
 def get_saved_deck(deck_id):
     """Load a saved deck by id (only if owned by user)."""
@@ -415,7 +415,7 @@ def get_saved_deck(deck_id):
     return jsonify(deck)
 
 
-@deck_builder_bp.route("/<int:deck_id>", methods=["DELETE"])
+@deck_builder_bp.route("/<deck_id>", methods=["DELETE"])
 @require_auth
 def delete_saved_deck(deck_id):
     """Delete a saved deck."""
@@ -443,10 +443,11 @@ def player_public_decks(player_id):
     return jsonify({"decks": _repo.list_public_decks(account_ids(player_id))})
 
 
-@deck_builder_bp.route("/public-deck/<int:deck_id>", methods=["GET"])
+@deck_builder_bp.route("/public-deck/<deck_id>", methods=["GET"])
 def public_deck(deck_id):
     """One saved deck: anyone when it is Public, otherwise only its owner."""
-    deck = _repo.get_any_deck(deck_id)
+    viewer = session.get("user_id")
+    deck = _repo.get_any_deck(deck_id, str(viewer) if viewer is not None else None)
     if not deck:
         return jsonify({"error": "Deck not found"}), 404
     owner = deck.pop("user_id", None)

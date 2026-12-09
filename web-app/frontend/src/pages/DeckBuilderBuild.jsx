@@ -63,6 +63,7 @@ export function savePayload(deck) {
     sideboard: (deck.sideboard || []).map(strip),
     card_tags: deck.cardTags || {},
     source_url: deck.sourceUrl || null,
+    is_public: Boolean(deck.isPublic),
   }
 }
 
@@ -77,7 +78,19 @@ export function fromSaved(saved) {
     cardTags: saved.card_tags || {},
     sourceUrl: saved.source_url || '',
     savedId: saved.id,
+    isPublic: Boolean(saved.is_public),
   }
+}
+
+/** Private / Public switch: Public decks show on your profile Decks tab for everyone. */
+export function PublicToggle({ value, onChange, className = '' }) {
+  const opt = (on) => `px-3 py-1.5 text-sm transition-colors ${on ? 'bg-secondary text-black font-semibold' : 'text-text-muted hover:text-text-primary'}`
+  return (
+    <div role="radiogroup" aria-label="Who can see this deck" className={`inline-flex rounded-lg border border-border bg-bg-raised/80 overflow-hidden ${className}`}>
+      <button type="button" role="radio" aria-checked={!value} className={opt(!value)} onClick={() => onChange(false)}>Private</button>
+      <button type="button" role="radio" aria-checked={value} className={opt(value)} onClick={() => onChange(true)}>Public</button>
+    </div>
+  )
 }
 
 /** Dragonlord's set-aside Unique Dragon: a picker plus the card. */
@@ -276,6 +289,7 @@ export default function DeckBuilderBuild() {
             </div>
             <div className="shrink-0 flex flex-col items-start lg:items-end gap-1.5">
             <div className="flex flex-wrap gap-2">
+              <PublicToggle value={Boolean(deck.isPublic)} onChange={(v) => update((d) => ({ ...d, isPublic: v }))} />
               <button
                 type="button"
                 onClick={() => {

@@ -44,6 +44,8 @@ const PlayerAvatar = lazyPage(() => import('@/pages/PlayerAvatar'))
 const Matches = lazyPage(() => import('@/pages/Matches'))
 const DeckSnapshot = lazyPage(() => import('@/pages/DeckSnapshot'))
 const DeckBuilderBuild = lazyPage(() => import('@/pages/DeckBuilderBuild'))
+const DeckBuilderNew = lazyPage(() => import('@/pages/DeckBuilderNew'))
+const SavedDeckView = lazyPage(() => import('@/pages/SavedDeckView'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
@@ -334,6 +336,8 @@ const router = createBrowserRouter([
       { path: '/card-points', element: <CardPoints /> },
       { path: '/deck-builder', element: <DeckBuilder /> },
       { path: '/deck-builder/build', element: <DeckBuilderBuild /> },
+      { path: '/deck-builder/new', element: <DeckBuilderNew /> },
+      { path: '/decks/:deckId', element: <SavedDeckView /> },
       { path: '/secret-fart-leaderboard', element: <FartLeaderboard /> },
       { path: '/feedback', element: <Feedback /> },
       // Post-season survey: unlisted, the link goes out in the announcement

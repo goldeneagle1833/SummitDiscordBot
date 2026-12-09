@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { listMyDecks, deleteSavedDeck } from '@/api/deckBuilder'
+import { listMyDecks, deleteSavedDeck, getPlayerPublicDecks } from '@/api/deckBuilder'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import AvatarArtCard from './AvatarArtCard'
 import { useAvatarImageFiles } from './ProfileDecks'
@@ -22,6 +22,23 @@ export function useMyBuilderDecks(isSelf, key = 0) {
   return decks
 }
 
+/** A player's public deck builder decks for visitors, or null while loading. */
+export function usePublicBuilderDecks(playerId, skip) {
+  const [decks, setDecks] = useState(null)
+  useEffect(() => {
+    if (skip) {
+      setDecks(null)
+      return undefined
+    }
+    let alive = true
+    getPlayerPublicDecks(playerId)
+      .then((d) => alive && setDecks(d?.decks || []))
+      .catch(() => alive && setDecks([]))
+    return () => { alive = false }
+  }, [playerId, skip])
+  return decks
+}
+
 const when = (s) => {
   if (!s) return ''
   const d = new Date(`${s.replace(' ', 'T')}Z`)
@@ -32,6 +49,42 @@ const when = (s) => {
  * "My decks" on the owner's own profile Decks tab: every deck saved in the
  * deck builder. Private: only the owner sees this list.
  */
+function SavedTile({ d, imageFiles, to, label, corner }) {
+  return (
+    <section aria-label={d.name} className="relative">
+      {corner}
+      <Link to={to} aria-label={label} className="block w-full h-full text-left">
+        <AvatarArtCard name={d.avatar || ''} imageFiles={imageFiles} className="h-full min-h-[170px] hover:border-secondary/60 transition-colors">
+          <div className="text-xs font-bold uppercase tracking-wider text-gray-300 pr-36">{d.is_public ? 'Public deck' : 'Private deck'}</div>
+          <h3 className="text-xl font-bold text-white leading-tight mt-1 break-words">{d.name}</h3>
+          <div className="text-sm text-gray-300 mt-0.5">
+            {d.avatar}{d.avatar ? ' · ' : ''}{d.spellbook_count ?? 0} spells, {d.atlas_count ?? 0} sites
+            {d.collection_count ? `, ${d.collection_count} collection` : ''}
+          </div>
+          <div className="mt-auto pt-4 flex items-end justify-between gap-3">
+            <span className="text-xs text-gray-400">{when(d.updated_at) && `Updated ${when(d.updated_at)}`}</span>
+            <span className="text-sm font-semibold text-secondary">{label.startsWith('Open') ? 'Open in builder' : 'View deck'} &rarr;</span>
+          </div>
+        </AvatarArtCard>
+      </Link>
+    </section>
+  )
+}
+
+/** Visitors: the player's Public deck builder decks. */
+export function PublicBuilderDecks({ decks }) {
+  const imageFiles = useAvatarImageFiles()
+  if (!decks?.length) return null
+  return (
+    <div className="space-y-3" data-testid="public-builder-decks">
+      <h2 className="text-lg font-display text-text-primary">Built decks</h2>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {decks.map((d) => <SavedTile key={d.id} d={d} imageFiles={imageFiles} to={`/decks/${d.id}`} label={`View ${d.name}`} />)}
+      </div>
+    </div>
+  )
+}
+
 export default function MyBuilderDecks({ decks, onChanged }) {
   const imageFiles = useAvatarImageFiles()
   const newBuilder = useDeckBuilderPilot()
@@ -61,40 +114,43 @@ export default function MyBuilderDecks({ decks, onChanged }) {
     <div className="space-y-3" data-testid="my-builder-decks">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-display text-text-primary">My decks</h2>
-        <span className="text-xs text-text-muted">Saved in the deck builder. Only you can see these.</span>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-text-muted">Public decks show to visitors; private ones only to you.</span>
+          {newBuilder && (
+            <Link to="/deck-builder/new" className="text-sm px-3 py-1.5 rounded-lg bg-secondary text-black font-semibold hover:bg-secondary/80 whitespace-nowrap">
+              + Create deck
+            </Link>
+          )}
+        </div>
       </div>
       {error && <p className="text-sm text-accent-red">{error}</p>}
       {decks.length === 0 ? (
         <p className="text-sm text-text-muted">
-          No saved decks yet. <Link to={newBuilder ? '/deck-builder/build' : '/deck-builder'} className="text-secondary hover:underline">Open the deck builder</Link>
+          No saved decks yet.{' '}
+          <Link to={newBuilder ? '/deck-builder/new' : '/deck-builder'} className="text-secondary hover:underline">
+            {newBuilder ? 'Create your first deck' : 'Open the deck builder'}
+          </Link>
         </p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {decks.map((d) => (
-            <section key={d.id} aria-label={d.name} className="relative">
-              <button
-                type="button"
-                onClick={() => remove(d)}
-                onBlur={() => setConfirm((c) => (c === d.id ? null : c))}
-                className={`absolute top-3 right-3 z-10 h-8 px-3 rounded-lg border text-xs bg-black/60 ${confirm === d.id ? 'border-accent-red text-accent-red' : 'border-white/20 text-gray-300 hover:text-white'}`}
-              >
-                {confirm === d.id ? 'Tap again to delete' : 'Delete'}
-              </button>
-              <Link to={open(d)} aria-label={`Open ${d.name} in the deck builder`} className="block w-full h-full text-left">
-                <AvatarArtCard name={d.avatar || ''} imageFiles={imageFiles} className="h-full min-h-[170px] hover:border-secondary/60 transition-colors">
-                  <div className="text-xs font-bold uppercase tracking-wider text-gray-300 pr-36">Saved deck</div>
-                  <h3 className="text-xl font-bold text-white leading-tight mt-1 break-words">{d.name}</h3>
-                  <div className="text-sm text-gray-300 mt-0.5">
-                    {d.avatar}{d.avatar ? ' · ' : ''}{d.spellbook_count ?? 0} spells, {d.atlas_count ?? 0} sites
-                    {d.collection_count ? `, ${d.collection_count} collection` : ''}
-                  </div>
-                  <div className="mt-auto pt-4 flex items-end justify-between gap-3">
-                    <span className="text-xs text-gray-400">{when(d.updated_at) && `Updated ${when(d.updated_at)}`}</span>
-                    <span className="text-sm font-semibold text-secondary">Open in builder &rarr;</span>
-                  </div>
-                </AvatarArtCard>
-              </Link>
-            </section>
+            <SavedTile
+              key={d.id}
+              d={d}
+              imageFiles={imageFiles}
+              to={open(d)}
+              label={`Open ${d.name} in the deck builder`}
+              corner={(
+                <button
+                  type="button"
+                  onClick={() => remove(d)}
+                  onBlur={() => setConfirm((c) => (c === d.id ? null : c))}
+                  className={`absolute top-3 right-3 z-10 h-8 px-3 rounded-lg border text-xs bg-black/60 ${confirm === d.id ? 'border-accent-red text-accent-red' : 'border-white/20 text-gray-300 hover:text-white'}`}
+                >
+                  {confirm === d.id ? 'Tap again to delete' : 'Delete'}
+                </button>
+              )}
+            />
           ))}
         </div>
       )}

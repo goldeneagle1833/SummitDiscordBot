@@ -1,0 +1,64 @@
+"""Deck builder Public / Private decks: profile list + public deck view."""
+
+import sqlite3
+
+import pytest
+
+import webapp_config
+from routes.api import deck_builder as db_routes
+from repositories.deck_builder_repo import DeckBuilderRepository
+
+
+@pytest.fixture()
+def repo(tmp_path, monkeypatch):
+    path = tmp_path / "deck_builder.db"
+    monkeypatch.setattr(webapp_config, "DECK_BUILDER_DB_PATH", path)
+    import migrations.create_deck_builder_tables as mig
+    monkeypatch.setattr(mig, "DECK_BUILDER_DB_PATH", path)
+    mig.create_deck_builder_tables()
+    mig.create_deck_builder_tables()  # second run: column already there
+    r = DeckBuilderRepository(path)
+    monkeypatch.setattr(db_routes, "_repo", r)
+    return r
+
+
+def test_migration_adds_is_public(repo, tmp_path):
+    cols = {row[1] for row in sqlite3.connect(tmp_path / "deck_builder.db").execute("PRAGMA table_info(saved_decks)")}
+    assert "is_public" in cols
+
+
+def test_create_empty_deck_with_avatar_and_public(user_session, repo):
+    r = user_session.post("/api/deck-builder/save", json={
+        "name": "New one", "mainboard": [], "avatar": {"name": "Sparkmage"}, "is_public": True})
+    assert r.status_code == 201
+    deck_id = r.get_json()["id"]
+    assert user_session.post("/api/deck-builder/save", json={"name": "x", "mainboard": []}).status_code == 400
+    mine = user_session.get("/api/deck-builder/my-decks").get_json()
+    assert mine[0]["id"] == deck_id and mine[0]["is_public"] is True and mine[0]["avatar"] == "Sparkmage"
+
+
+def test_public_list_and_view(client, repo):
+    pub = repo.save_deck("regular_user_1", "Shown", [{"name": "A", "quantity": 2}], [], {}, {"name": "Sparkmage"}, is_public=True)
+    priv = repo.save_deck("regular_user_1", "Hidden", [{"name": "B", "quantity": 1}], [], {}, None, is_public=False)
+
+    decks = client.get("/api/deck-builder/player/regular_user_1/public").get_json()["decks"]
+    assert [d["name"] for d in decks] == ["Shown"]
+
+    shown = client.get(f"/api/deck-builder/public-deck/{pub}")
+    assert shown.status_code == 200
+    body = shown.get_json()
+    assert body["name"] == "Shown" and body["is_owner"] is False and body["mainboard"][0]["name"] == "A"
+    assert "card_tags" not in body
+    assert client.get(f"/api/deck-builder/public-deck/{priv}").status_code == 404
+
+    with client.session_transaction() as sess:
+        sess["user_id"] = "regular_user_1"
+    own = client.get(f"/api/deck-builder/public-deck/{priv}").get_json()
+    assert own["is_owner"] is True
+
+
+def test_update_switches_public(user_session, repo):
+    deck_id = repo.save_deck("regular_user_1", "D", [{"name": "A"}], [], {})
+    r = user_session.put(f"/api/deck-builder/{deck_id}", json={"name": "D", "mainboard": [{"name": "A"}], "is_public": True})
+    assert r.status_code == 200
+    assert repo.list_public_decks({"regular_user_1"})[0]["id"] == deck_id

@@ -41,6 +41,11 @@ def create_deck_builder_tables():
         ON saved_decks(user_id)
     """)
 
+    # Public decks show on the owner's profile Decks tab (deck builder "Public")
+    cols = {row[1] for row in cursor.execute("PRAGMA table_info(saved_decks)")}
+    if "is_public" not in cols:
+        cursor.execute("ALTER TABLE saved_decks ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
+
     conn.commit()
     conn.close()
     logger.info("deck_builder tables ready")

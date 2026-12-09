@@ -381,6 +381,19 @@ def update_deck(deck_id):
     return jsonify({"message": "Deck updated"})
 
 
+@deck_builder_bp.route("/<int:deck_id>/visibility", methods=["PUT"])
+@require_auth
+def set_deck_visibility(deck_id):
+    """Quick Public / Private switch (profile My decks)."""
+    data = request.get_json(silent=True) or {}
+    if "is_public" not in data:
+        return jsonify({"error": "is_public is required"}), 400
+    is_public = bool(data.get("is_public"))
+    if not _repo.set_public(deck_id, str(session["user_id"]), is_public):
+        return jsonify({"error": "Deck not found"}), 404
+    return jsonify({"id": deck_id, "is_public": is_public})
+
+
 @deck_builder_bp.route("/my-decks", methods=["GET"])
 @require_auth
 def list_my_decks():

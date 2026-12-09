@@ -172,6 +172,19 @@ class DeckBuilderRepository:
             return None
         return _full(dict(row))
 
+    def set_public(self, deck_id: int, user_id: str, is_public: bool) -> bool:
+        """Switch a deck between Public and Private without touching its cards."""
+        conn = self._conn()
+        if not self._has_public(conn):
+            conn.close()
+            return False
+        cur = conn.execute("UPDATE saved_decks SET is_public = ? WHERE id = ? AND user_id = ?",
+                           (1 if is_public else 0, deck_id, str(user_id)))
+        changed = cur.rowcount > 0
+        conn.commit()
+        conn.close()
+        return changed
+
     def delete_deck(self, deck_id: int, user_id: str) -> bool:
         """Delete a deck. Returns True if deleted."""
         conn = self._conn()

@@ -32,3 +32,7 @@ export const getPublicDeck = (id) =>
 
 export const deleteSavedDeck = (id) =>
   del(`/api/deck-builder/${id}`)
+
+/** Quick Public / Private switch; the deck's cards are not touched. */
+export const setDeckVisibility = (id, isPublic) =>
+  put(`/api/deck-builder/${id}/visibility`, { is_public: isPublic })

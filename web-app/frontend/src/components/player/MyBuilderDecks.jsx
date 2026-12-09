@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { listMyDecks, deleteSavedDeck, getPlayerPublicDecks } from '@/api/deckBuilder'
+import { listMyDecks, deleteSavedDeck, getPlayerPublicDecks, setDeckVisibility } from '@/api/deckBuilder'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import AvatarArtCard from './AvatarArtCard'
 import { useAvatarImageFiles } from './ProfileDecks'
@@ -55,7 +55,7 @@ function SavedTile({ d, imageFiles, to, label, corner }) {
       {corner}
       <Link to={to} aria-label={label} className="block w-full h-full text-left">
         <AvatarArtCard name={d.avatar || ''} imageFiles={imageFiles} className="h-full min-h-[170px] hover:border-secondary/60 transition-colors">
-          <div className="text-xs font-bold uppercase tracking-wider text-gray-300 pr-36">{d.is_public ? 'Public deck' : 'Private deck'}</div>
+          <div className="text-xs font-bold uppercase tracking-wider text-gray-300 pr-52 min-h-7">{d.is_public ? 'Public deck' : 'Private deck'}</div>
           <h3 className="text-xl font-bold text-white leading-tight mt-1 break-words">{d.name}</h3>
           <div className="text-sm text-gray-300 mt-0.5">
             {d.avatar}{d.avatar ? ' · ' : ''}{d.spellbook_count ?? 0} spells, {d.atlas_count ?? 0} sites
@@ -85,11 +85,31 @@ export function PublicBuilderDecks({ decks }) {
   )
 }
 
+/** Small Private | Public switch on a My decks tile. */
+function VisibilitySwitch({ deck, busy, onPick }) {
+  return (
+    <div role="radiogroup" aria-label={`Who can see ${deck.name}`} className="inline-flex h-8 items-center rounded-lg border border-white/20 bg-black/60 p-0.5 text-xs">
+      {[[false, 'Private'], [true, 'Public']].map(([val, label]) => {
+        const on = Boolean(deck.is_public) === val
+        return (
+          <button key={label} type="button" role="radio" aria-checked={on} disabled={busy}
+            onClick={() => !on && onPick(val)}
+            className={`h-full px-2.5 rounded-md font-semibold transition-colors ${on ? 'bg-secondary text-black' : 'text-gray-300 hover:text-white'}`}>
+            {label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function MyBuilderDecks({ decks, onChanged }) {
   const imageFiles = useAvatarImageFiles()
   const newBuilder = useDeckBuilderPilot()
   const [confirm, setConfirm] = useState(null)
   const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(null)
+  const [publicOverride, setPublicOverride] = useState({})
 
   if (!decks) return <p className="text-sm text-text-muted">Loading your decks...</p>
 
@@ -107,6 +127,21 @@ export default function MyBuilderDecks({ decks, onChanged }) {
       onChanged?.()
     } catch (err) {
       setError(err.message || 'Could not delete that deck')
+    }
+  }
+
+  const setVisibility = async (d, isPublic) => {
+    setError(null)
+    setBusy(d.id)
+    setPublicOverride((o) => ({ ...o, [d.id]: isPublic }))
+    try {
+      await setDeckVisibility(d.id, isPublic)
+      onChanged?.()
+    } catch (err) {
+      setPublicOverride((o) => ({ ...o, [d.id]: !isPublic }))
+      setError(err.message || 'Could not change who can see that deck')
+    } finally {
+      setBusy(null)
     }
   }
 
@@ -133,25 +168,31 @@ export default function MyBuilderDecks({ decks, onChanged }) {
         </p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {decks.map((d) => (
-            <SavedTile
-              key={d.id}
-              d={d}
-              imageFiles={imageFiles}
-              to={open(d)}
-              label={`Open ${d.name} in the deck builder`}
-              corner={(
-                <button
-                  type="button"
-                  onClick={() => remove(d)}
-                  onBlur={() => setConfirm((c) => (c === d.id ? null : c))}
-                  className={`absolute top-3 right-3 z-10 h-8 px-3 rounded-lg border text-xs bg-black/60 ${confirm === d.id ? 'border-accent-red text-accent-red' : 'border-white/20 text-gray-300 hover:text-white'}`}
-                >
-                  {confirm === d.id ? 'Tap again to delete' : 'Delete'}
-                </button>
-              )}
-            />
-          ))}
+          {decks.map((raw) => {
+            const d = raw.id in publicOverride ? { ...raw, is_public: publicOverride[raw.id] } : raw
+            return (
+              <SavedTile
+                key={d.id}
+                d={d}
+                imageFiles={imageFiles}
+                to={open(d)}
+                label={`Open ${d.name} in the deck builder`}
+                corner={(
+                  <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
+                    <VisibilitySwitch deck={d} busy={busy === d.id} onPick={(v) => setVisibility(d, v)} />
+                    <button
+                      type="button"
+                      onClick={() => remove(d)}
+                      onBlur={() => setConfirm((c) => (c === d.id ? null : c))}
+                      className={`h-8 px-3 rounded-lg border text-xs bg-black/60 ${confirm === d.id ? 'border-accent-red text-accent-red' : 'border-white/20 text-gray-300 hover:text-white'}`}
+                    >
+                      {confirm === d.id ? 'Tap again to delete' : 'Delete'}
+                    </button>
+                  </div>
+                )}
+              />
+            )
+          })}
         </div>
       )}
     </div>

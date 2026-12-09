@@ -1814,6 +1814,44 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/deck-builder/{deck_id}/visibility:
+    put:
+      tags:
+      - deck_builder
+      summary: Quick Public / Private switch for a saved deck.
+      operationId: deck_builder_set_deck_visibility
+      description: Session login or API key. Body has is_public (true or false); cards are not changed.
+      parameters:
+      - name: deck_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                is_public:
+                  type: boolean
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Deck not found
   /api/deck-builder/all-cards:
     get:
       tags:

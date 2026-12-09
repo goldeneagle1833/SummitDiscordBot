@@ -62,3 +62,19 @@ def test_update_switches_public(user_session, repo):
     r = user_session.put(f"/api/deck-builder/{deck_id}", json={"name": "D", "mainboard": [{"name": "A"}], "is_public": True})
     assert r.status_code == 200
     assert repo.list_public_decks({"regular_user_1"})[0]["id"] == deck_id
+
+
+def test_quick_visibility_switch(user_session, repo):
+    deck_id = repo.save_deck("regular_user_1", "Mine", [{"name": "A", "quantity": 2}], [], {}, {"name": "Sparkmage"}, is_public=False)
+    r = user_session.put(f"/api/deck-builder/{deck_id}/visibility", json={"is_public": True})
+    assert r.status_code == 200 and r.get_json()["is_public"] is True
+    mine = user_session.get("/api/deck-builder/my-decks").get_json()
+    assert mine[0]["is_public"] is True and mine[0]["spellbook_count"] == 2  # cards untouched
+    assert user_session.put(f"/api/deck-builder/{deck_id}/visibility", json={}).status_code == 400
+    assert user_session.put("/api/deck-builder/99999/visibility", json={"is_public": True}).status_code == 404
+
+
+def test_visibility_switch_refuses_other_players_deck(user_session, repo):
+    other = repo.save_deck("someone_else", "Theirs", [], [], {}, {"name": "Sparkmage"}, is_public=False)
+    assert user_session.put(f"/api/deck-builder/{other}/visibility", json={"is_public": True}).status_code == 404
+    assert repo.list_public_decks(["someone_else"]) == []

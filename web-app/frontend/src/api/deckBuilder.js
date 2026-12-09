@@ -22,5 +22,13 @@ export const listMyDecks = (search) =>
 export const loadSavedDeck = (id) =>
   get(`/api/deck-builder/${id}`)
 
+/** A player's public deck builder decks (profile Decks tab). */
+export const getPlayerPublicDecks = (playerId) =>
+  get(`/api/deck-builder/player/${encodeURIComponent(playerId)}/public`)
+
+/** One saved deck: public ones for anyone, private ones for the owner. */
+export const getPublicDeck = (id) =>
+  get(`/api/deck-builder/public-deck/${id}`)
+
 export const deleteSavedDeck = (id) =>
   del(`/api/deck-builder/${id}`)

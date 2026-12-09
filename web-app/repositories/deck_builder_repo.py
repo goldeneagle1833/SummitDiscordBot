@@ -32,7 +32,17 @@ def _summary(row: dict) -> dict:
     row["spellbook_count"] = sum(_qty(c) for c in mainboard if isinstance(c, dict) and not is_site(c))
     row["atlas_count"] = sum(_qty(c) for c in mainboard if is_site(c))
     row["collection_count"] = sum(_qty(c) for c in sideboard if isinstance(c, dict))
+    row["is_public"] = bool(row.get("is_public"))
     return row
+
+
+def _full(d: dict) -> dict:
+    d["avatar"] = _loads(d.pop("avatar_json", None), None)
+    d["mainboard"] = _loads(d.pop("mainboard_json", None), [])
+    d["sideboard"] = _loads(d.pop("sideboard_json", None), [])
+    d["card_tags"] = _loads(d.pop("card_tags_json", None), {})
+    d["is_public"] = bool(d.get("is_public"))
+    return d
 
 
 class DeckBuilderRepository:
@@ -44,27 +54,44 @@ class DeckBuilderRepository:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _has_public(self, conn) -> bool:
+        return any(row[1] == "is_public" for row in conn.execute("PRAGMA table_info(saved_decks)"))
+
     def save_deck(self, user_id: str, name: str, mainboard: list, sideboard: list,
-                  card_tags: dict, avatar: dict | None = None, source_url: str | None = None) -> int:
+                  card_tags: dict, avatar: dict | None = None, source_url: str | None = None,
+                  is_public: bool | None = None) -> int:
         """Save a new deck. Returns the deck id."""
         conn = self._conn()
         cursor = conn.cursor()
-        cursor.execute(
-            """INSERT INTO saved_decks (user_id, name, source_url, avatar_json, mainboard_json, sideboard_json, card_tags_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (str(user_id), name, source_url, json.dumps(avatar), json.dumps(mainboard),
-             json.dumps(sideboard), json.dumps(card_tags)),
-        )
+        values = (str(user_id), name, source_url, json.dumps(avatar), json.dumps(mainboard),
+                  json.dumps(sideboard), json.dumps(card_tags))
+        if is_public is not None and self._has_public(conn):
+            cursor.execute(
+                """INSERT INTO saved_decks (user_id, name, source_url, avatar_json, mainboard_json, sideboard_json,
+                                           card_tags_json, is_public)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                values + (1 if is_public else 0,),
+            )
+        else:
+            cursor.execute(
+                """INSERT INTO saved_decks (user_id, name, source_url, avatar_json, mainboard_json, sideboard_json, card_tags_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                values,
+            )
         deck_id = cursor.lastrowid
         conn.commit()
         conn.close()
         return deck_id
 
     def update_deck(self, deck_id: int, user_id: str, name: str, mainboard: list,
-                    sideboard: list, card_tags: dict, avatar: dict | None = None) -> bool:
+                    sideboard: list, card_tags: dict, avatar: dict | None = None,
+                    is_public: bool | None = None) -> bool:
         """Update an existing deck. Returns True if updated."""
         conn = self._conn()
         cursor = conn.cursor()
+        if is_public is not None and self._has_public(conn):
+            cursor.execute("UPDATE saved_decks SET is_public = ? WHERE id = ? AND user_id = ?",
+                           (1 if is_public else 0, deck_id, str(user_id)))
         cursor.execute(
             """UPDATE saved_decks
                SET name = ?, avatar_json = ?, mainboard_json = ?, sideboard_json = ?,
@@ -88,6 +115,8 @@ class DeckBuilderRepository:
         conn = self._conn()
         cursor = conn.cursor()
         cols = "id, name, source_url, created_at, updated_at, avatar_json, mainboard_json, sideboard_json"
+        if self._has_public(conn):
+            cols += ", is_public"
         if search:
             cursor.execute(
                 f"""SELECT {cols}
@@ -105,6 +134,33 @@ class DeckBuilderRepository:
         conn.close()
         return rows
 
+    def list_public_decks(self, user_ids) -> list[dict]:
+        """Public decks of one player (any of their id forms), newest first."""
+        ids = [str(u) for u in user_ids if str(u)]
+        if not ids:
+            return []
+        conn = self._conn()
+        if not self._has_public(conn):
+            conn.close()
+            return []
+        marks = ",".join("?" * len(ids))
+        rows = conn.execute(
+            f"""SELECT id, name, source_url, created_at, updated_at, avatar_json, mainboard_json,
+                       sideboard_json, is_public
+                FROM saved_decks WHERE is_public = 1 AND user_id IN ({marks})
+                ORDER BY updated_at DESC""",
+            ids,
+        ).fetchall()
+        conn.close()
+        return [_summary(dict(r)) for r in rows]
+
+    def get_any_deck(self, deck_id: int) -> dict | None:
+        """A deck by id with its owner, whoever owns it (callers check is_public / owner)."""
+        conn = self._conn()
+        row = conn.execute("SELECT * FROM saved_decks WHERE id = ?", (deck_id,)).fetchone()
+        conn.close()
+        return _full(dict(row)) if row else None
+
     def get_deck(self, deck_id: int, user_id: str) -> dict | None:
         """Get a single deck by id, only if owned by user_id."""
         conn = self._conn()
@@ -114,12 +170,7 @@ class DeckBuilderRepository:
         conn.close()
         if not row:
             return None
-        d = dict(row)
-        d["avatar"] = json.loads(d.pop("avatar_json") or "null")
-        d["mainboard"] = json.loads(d.pop("mainboard_json"))
-        d["sideboard"] = json.loads(d.pop("sideboard_json"))
-        d["card_tags"] = json.loads(d.pop("card_tags_json"))
-        return d
+        return _full(dict(row))
 
     def delete_deck(self, deck_id: int, user_id: str) -> bool:
         """Delete a deck. Returns True if deleted."""

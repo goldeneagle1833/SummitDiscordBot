@@ -331,7 +331,8 @@ def save_deck():
         return jsonify({"error": "Deck name is required"}), 400
 
     mainboard = data.get("mainboard", [])
-    if not mainboard:
+    # A new deck from Create deck has a name and an Avatar but no cards yet
+    if not mainboard and not data.get("avatar"):
         return jsonify({"error": "Mainboard cannot be empty"}), 400
 
     deck_id = _repo.save_deck(
@@ -342,8 +343,16 @@ def save_deck():
         card_tags=data.get("card_tags", {}),
         avatar=data.get("avatar"),
         source_url=data.get("source_url"),
+        is_public=_public_flag(data),
     )
     return jsonify({"id": deck_id, "message": "Deck saved"}), 201
+
+
+def _public_flag(data: dict):
+    """is_public from a request body: True / False, or None when not sent."""
+    if "is_public" not in data:
+        return None
+    return bool(data.get("is_public"))
 
 
 @deck_builder_bp.route("/<int:deck_id>", methods=["PUT"])
@@ -365,6 +374,7 @@ def update_deck(deck_id):
         sideboard=data.get("sideboard", []),
         card_tags=data.get("card_tags", {}),
         avatar=data.get("avatar"),
+        is_public=_public_flag(data),
     )
     if not updated:
         return jsonify({"error": "Deck not found"}), 404
@@ -401,3 +411,37 @@ def delete_saved_deck(deck_id):
     if not deleted:
         return jsonify({"error": "Deck not found"}), 404
     return jsonify({"message": "Deck deleted"})
+
+
+# ---------------------------------------------------------------------------
+# Public decks (profile Decks tab): no login needed, only decks set to Public
+# ---------------------------------------------------------------------------
+
+def _viewer_owns(owner_id) -> bool:
+    from services.summit_player_numbers import same_player
+    viewer = session.get("user_id")
+    return viewer is not None and same_player(viewer, owner_id)
+
+
+@deck_builder_bp.route("/player/<player_id>/public", methods=["GET"])
+def player_public_decks(player_id):
+    """A player's public deck builder decks (summaries, no card lists)."""
+    from services.summit_player_numbers import account_ids
+    return jsonify({"decks": _repo.list_public_decks(account_ids(player_id))})
+
+
+@deck_builder_bp.route("/public-deck/<int:deck_id>", methods=["GET"])
+def public_deck(deck_id):
+    """One saved deck: anyone when it is Public, otherwise only its owner."""
+    deck = _repo.get_any_deck(deck_id)
+    if not deck:
+        return jsonify({"error": "Deck not found"}), 404
+    owner = deck.pop("user_id", None)
+    is_owner = _viewer_owns(owner)
+    if not deck.get("is_public") and not is_owner:
+        return jsonify({"error": "Deck not found"}), 404
+    deck["is_owner"] = is_owner
+    from services.summit_player_numbers import bot_player_id
+    deck["owner_id"] = bot_player_id(owner)
+    deck.pop("card_tags", None)
+    return jsonify(deck)

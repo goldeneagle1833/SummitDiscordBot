@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import { useAuth } from '@/context/AuthContext'
 import { getStreamerBanner } from '@/api/streamers'
 import { getNavChecks } from '@/api/nav'
@@ -560,6 +561,7 @@ function LiveIndicator({ streamer }) {
 }
 
 export default function Nav() {
+  const builderOn = useDeckBuilderPilot()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [navLabels, setNavLabels] = useState(() => getNavPrefs() || DEFAULT_NAV_LABELS)
@@ -787,6 +789,7 @@ export default function Nav() {
                 {(STORE_LIVE || user.is_store_admin || user.is_store_staff) && (
                   <SidebarLink to="/store/orders" label="My orders" location={location} onClick={close} />
                 )}
+                {builderOn && <SidebarLink to="/deck-builder/new" label="Create deck" location={location} onClick={close} />}
                 <SidebarLink to="/articles/mine" label="My articles" location={location} onClick={close} />
                 <a
                   href="/api/logout"
@@ -908,6 +911,7 @@ export default function Nav() {
 
 // Account menu behind the username in the top bar
 function UserMenu({ user }) {
+  const builderOn = useDeckBuilderPilot()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
@@ -949,6 +953,11 @@ function UserMenu({ user }) {
           <Link role="menuitem" to={`/player/${user.user_id}`} className={itemCls} onClick={close}>
             My profile
           </Link>
+          {builderOn && (
+            <Link role="menuitem" to="/deck-builder/new" className={itemCls} onClick={close}>
+              Create deck
+            </Link>
+          )}
           {(STORE_LIVE || user.is_store_admin || user.is_store_staff) && (
             <Link role="menuitem" to="/store/orders" className={itemCls} onClick={close}>
               My orders

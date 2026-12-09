@@ -5,6 +5,8 @@ import DeckCardStats from '@/components/deck/DeckCardStats'
 import DeckList, { splitDeck } from '@/components/deck/DeckList'
 import CardBrowser from '@/components/deck/CardBrowser'
 import { DeckEditContext } from '@/components/deck/deckEdit'
+import ExportDeckButton from './ExportDeckButton'
+import { checkLegality } from '@/utils/deckLegality'
 import CopyToBuilderButton from '@/components/deck/CopyToBuilderButton'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
@@ -94,6 +96,15 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
     ...(edit ? [{ key: 'add', label: '+ Add cards' }] : []),
   ]
   const lg = (cls) => (stacked ? '' : cls)
+  const rarityOf = (() => {
+    const map = new Map((edit?.allCards || []).map((c) => [c.name, c.rarity]))
+    return (name) => map.get(name) || ''
+  })()
+  const legality = edit ? checkLegality(main, side, rarityOf) : null
+  if (legality && !avatarName) {
+    legality.problems.unshift('Pick an Avatar')
+    legality.legal = false
+  }
   const countOf = (card) => main.filter((c) => c.name === card.name).reduce((n, c) => n + c.qty, 0)
 
   const body = (
@@ -121,11 +132,13 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
           <span className="text-text-primary font-semibold">{totals.spellbook}</span> spellbook
           <span className="mx-1">·</span><span className="text-text-primary font-semibold">{totals.atlas}</span> atlas
           {totals.collection > 0 && <><span className="mx-1">·</span><span className="text-text-primary font-semibold">{totals.collection}</span> coll.</>}
+          <LegalBadge legality={legality} />
         </div>
       )}
-      {(actions || (!edit && builderOn)) && (
+      {(actions || !edit) && (
         <div className="pb-2 shrink-0 flex items-center gap-2">
           {actions}
+          {!edit && <ExportDeckButton name={deckName} avatarName={avatarName} cards={main} sideboard={side} />}
           {!edit && builderOn && <CopyToBuilderButton name={deckName} avatarName={avatarName} cards={main} sideboard={side} />}
         </div>
       )}
@@ -188,4 +201,32 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
     </div>
   )
   return edit ? <DeckEditContext.Provider value={edit}>{body}</DeckEditContext.Provider> : body
+}
+
+/** Legal / Not legal chip for the builder's sticky totals; tap to see why. */
+function LegalBadge({ legality }) {
+  const [open, setOpen] = useState(false)
+  if (!legality) return null
+  if (legality.legal) {
+    return <span className="ml-2 inline-flex items-center rounded-full border border-accent-green/60 text-accent-green px-2 py-0.5 font-semibold" data-testid="legal-badge">✓ Legal</span>
+  }
+  return (
+    <span className="relative ml-2 inline-block text-left">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex items-center rounded-full border border-accent-red text-accent-red px-2 py-0.5 font-semibold hover:bg-accent-red/10"
+        data-testid="legal-badge"
+      >
+        ⚠ Not legal ({legality.problems.length})
+      </button>
+      {open && (
+        <ul className="absolute right-0 sm:right-0 left-0 sm:left-auto mt-1 w-72 max-h-64 overflow-y-auto summit-scrollbar bg-bg-surface border border-border rounded-lg shadow-lg p-2 space-y-1 z-40 text-xs text-text-primary">
+          {legality.problems.map((p) => <li key={p}>• {p}</li>)}
+          <li className="pt-1 text-text-muted">Max copies: Ordinary 4, Exceptional 3, Elite 2, Unique 1. Min 60 spellbook, 30 atlas, 10 collection.</li>
+        </ul>
+      )}
+    </span>
+  )
 }

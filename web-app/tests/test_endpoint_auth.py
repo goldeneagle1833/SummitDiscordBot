@@ -307,6 +307,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
 
     # -- Deck Builder (public tool) --
     "api.deck_builder.all_cards",
+    "api.deck_builder.player_public_decks",  # only decks the owner set to Public
+    "api.deck_builder.public_deck",  # Public decks, or the owner's own
     "api.deck_builder.fetch_deck",
     "api.deck_builder.deck_from_search",
 

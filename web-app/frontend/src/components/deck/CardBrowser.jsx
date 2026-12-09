@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ThresholdIcons, cardType, cardCost } from './DeckList'
 import { QtyStepper } from './deckEdit'
+import { COPY_LIMITS } from '../../utils/deckLegality'
 
 /*
  * Deck builder "Add cards" tab: every card, searchable, with − / + under each.
@@ -27,32 +28,36 @@ export function outlineKind(inDeck, inColl) {
   return 'none'
 }
 
-// MOCKUP: which marker style to show (localStorage summit:mark = bar | pips).
-const markStyle = () => { try { return localStorage.getItem('summit:mark') || 'bar' } catch { return 'bar' } }
-
-/** Thin bar under the card: gold = deck, blue = Collection, half and half = both. */
-function MarkBar({ kind }) {
-  if (kind === 'none') return <span className="block h-1 mt-1" aria-hidden="true" />
-  const bg = kind === 'both' ? `linear-gradient(90deg, ${GOLD} 50%, ${BLUE} 50%)` : kind === 'deck' ? GOLD : BLUE
-  return <span className="block h-1 mt-1 rounded-full" style={{ background: bg }} aria-hidden="true" />
+/** Max copies of a card by rarity (Ordinary 4, Exceptional 3, Elite 2, Unique 1). */
+export function copyLimit(card) {
+  return COPY_LIMITS[String(card?.rarity || '').toLowerCase()] || COPY_LIMITS.ordinary
 }
 
-/** Small dots on the card's lower-right corner: gold = deck, blue = Collection. */
-function MarkPips({ kind }) {
-  if (kind === 'none') return null
+/**
+ * Bar under each card, one block per copy allowed for its rarity:
+ * gold blocks = copies in the deck, blue = copies in the Collection,
+ * dim = copies still free, red = copies over the limit.
+ */
+export function CopyBar({ card, inDeck, inColl }) {
+  const max = copyLimit(card)
+  const used = inDeck + inColl
+  const blocks = Array.from({ length: Math.max(max, used) }, (_, i) =>
+    i >= max ? 'over' : i < inDeck ? 'deck' : i < used ? 'collection' : 'free')
+  const color = { deck: GOLD, collection: BLUE, over: '#f85149' }
   return (
-    <span className="absolute bottom-1.5 right-1.5 flex gap-1 pointer-events-none" aria-hidden="true">
-      {(kind === 'deck' || kind === 'both') && <span className="w-2.5 h-2.5 rounded-full ring-2 ring-black/70" style={{ background: GOLD }} />}
-      {(kind === 'collection' || kind === 'both') && <span className="w-2.5 h-2.5 rounded-full ring-2 ring-black/70" style={{ background: BLUE }} />}
+    <span className="flex gap-0.5 mt-1" data-testid="copy-bar" role="img"
+      aria-label={`${card.name}: ${inDeck} in deck, ${inColl} in Collection, ${max} allowed`}>
+      {blocks.map((b, i) => (
+        <span key={i} data-block={b} className={`h-1 flex-1 rounded-full ${b === 'free' ? 'bg-border' : ''}`}
+          style={b === 'free' ? undefined : { background: color[b] }} />
+      ))}
     </span>
   )
 }
 
-
 export default function CardBrowser({ allCards, loading, countOf, collectionCountOf = () => 0, onAdd, onRemove, avatarName = '', onSetAvatar = null }) {
   // A: where + / − go (Deck or Collection). D: tap a card for a panel with both.
   const [target, setTarget] = useState('main')
-  const [mark] = useState(markStyle)
   const [sheet, setSheet] = useState(null)
   const [q, setQ] = useState('')
   const [type, setType] = useState('All')
@@ -127,7 +132,6 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
                   <button type="button" onClick={() => !avatar && setSheet(card)} aria-label={`Details for ${card.name}`} className="block w-full">
                     <span className="relative block" data-testid="card-outline" data-outline={kind}>
                       <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy" className="block w-full rounded" />
-                      {mark === 'pips' && <MarkPips kind={kind} />}
                     </span>
                   </button>
                 ) : (
@@ -136,7 +140,7 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
                   </div>
                 )}
               </div>
-              {mark === 'bar' && <MarkBar kind={kind} />}
+              {avatar ? <span className="block h-1 mt-1" aria-hidden="true" /> : <CopyBar card={card} inDeck={inDeck} inColl={inColl} />}
               <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
               {avatar ? (
                 <div className="flex justify-center mt-1">

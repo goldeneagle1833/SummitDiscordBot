@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
-import CardBrowser, { outlineKind } from '../CardBrowser'
+import CardBrowser, { outlineKind, CopyBar, copyLimit } from '../CardBrowser'
 
 const cards = [
   { name: 'Pit Vipers', type: 'Minion', image: 'pit.png' },
@@ -59,5 +59,24 @@ describe('CardBrowser Collection adds', () => {
     expect(p.onAdd).toHaveBeenLastCalledWith(cards[2], 'collection')
     fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }))
     expect(screen.queryByTestId('card-sheet')).toBeNull()
+  })
+})
+
+describe('CopyBar', () => {
+  const blocks = () => screen.getAllByTestId('copy-bar')[0].querySelectorAll('[data-block]')
+  const kinds = () => [...blocks()].map((b) => b.dataset.block)
+  it('one block per copy allowed by rarity, filled deck then Collection', () => {
+    render(<CopyBar card={{ name: 'X', rarity: 'Ordinary' }} inDeck={2} inColl={1} />)
+    expect(kinds()).toEqual(['deck', 'deck', 'collection', 'free'])
+  })
+  it('Unique has one block, Elite two, Exceptional three', () => {
+    expect(copyLimit({ rarity: 'Unique' })).toBe(1)
+    expect(copyLimit({ rarity: 'Elite' })).toBe(2)
+    expect(copyLimit({ rarity: 'Exceptional' })).toBe(3)
+    expect(copyLimit({})).toBe(4)
+  })
+  it('copies over the limit show as extra red blocks', () => {
+    render(<CopyBar card={{ name: 'X', rarity: 'Elite' }} inDeck={2} inColl={1} />)
+    expect(kinds()).toEqual(['deck', 'deck', 'over'])
   })
 })

@@ -78,3 +78,46 @@ def test_visibility_switch_refuses_other_players_deck(user_session, repo):
     other = repo.save_deck("someone_else", "Theirs", [], [], {}, {"name": "Sparkmage"}, is_public=False)
     assert user_session.put(f"/api/deck-builder/{other}/visibility", json={"is_public": True}).status_code == 404
     assert repo.list_public_decks(["someone_else"]) == []
+
+
+def test_deck_ids_are_random_not_row_numbers(user_session, repo):
+    """Deck links use a random id, so ?deck=36, 37, ... can't be walked."""
+    ids = [user_session.post("/api/deck-builder/save", json={"name": f"D{i}", "mainboard": [{"name": "A"}]}).get_json()["id"]
+           for i in range(3)]
+    assert len(set(ids)) == 3
+    for deck_id in ids:
+        assert isinstance(deck_id, str) and not deck_id.isdigit() and len(deck_id) >= 12
+    mine = user_session.get("/api/deck-builder/my-decks").get_json()
+    assert {d["id"] for d in mine} == set(ids)
+    loaded = user_session.get(f"/api/deck-builder/{ids[0]}").get_json()
+    assert loaded["id"] == ids[0] and "public_id" not in loaded
+
+
+def test_old_number_links_only_work_for_owner(client, user_session, repo):
+    link_id = repo.save_deck("regular_user_1", "Mine", [{"name": "A"}], [], {}, is_public=True)
+    row = sqlite3.connect(repo._db_path).execute("SELECT id FROM saved_decks WHERE public_id = ?", (link_id,)).fetchone()[0]
+    # Owner: the old number still opens the deck and answers with the random id
+    assert user_session.get(f"/api/deck-builder/{row}").get_json()["id"] == link_id
+    assert user_session.get(f"/api/deck-builder/public-deck/{row}").get_json()["id"] == link_id
+    # Anyone else: the number finds nothing, even for a Public deck
+    with client.session_transaction() as sess:
+        sess["user_id"] = "someone_else"
+    assert client.get(f"/api/deck-builder/public-deck/{row}").status_code == 404
+    assert client.get(f"/api/deck-builder/public-deck/{link_id}").status_code == 200
+
+
+def test_migration_backfills_link_ids(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE saved_decks (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL,
+                    name TEXT NOT NULL, source_url TEXT, avatar_json TEXT, mainboard_json TEXT NOT NULL,
+                    sideboard_json TEXT NOT NULL DEFAULT '[]', card_tags_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT, updated_at TEXT)""")
+    conn.executemany("INSERT INTO saved_decks (user_id, name, mainboard_json) VALUES (?, ?, '[]')", [("1", "a"), ("2", "b")])
+    conn.commit()
+    conn.close()
+    import migrations.create_deck_builder_tables as mig
+    monkeypatch.setattr(mig, "DECK_BUILDER_DB_PATH", path)
+    mig.create_deck_builder_tables()
+    links = [r[0] for r in sqlite3.connect(path).execute("SELECT public_id FROM saved_decks")]
+    assert len(links) == 2 and all(links) and len(set(links)) == 2

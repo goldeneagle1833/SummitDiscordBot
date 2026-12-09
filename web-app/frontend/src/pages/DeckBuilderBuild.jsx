@@ -144,7 +144,15 @@ export default function DeckBuilderBuild() {
     let alive = true
     setLoadError(null)
     loadSavedDeck(savedParam)
-      .then((d) => alive && setDeck(fromSaved(d)))
+      .then((d) => {
+        if (!alive) return
+        setDeck(fromSaved(d))
+        // Old number links (?deck=36) switch to the deck's random link id
+        if (d?.id != null && String(d.id) !== String(savedParam)) {
+          justSavedId.current = String(d.id)
+          setSearchParams({ deck: String(d.id) }, { replace: true })
+        }
+      })
       .catch((err) => alive && setLoadError(err.message || 'Could not open that deck'))
     return () => { alive = false }
   }, [savedParam, user])

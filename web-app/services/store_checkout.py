@@ -36,6 +36,9 @@ import stripe
 
 from repositories.store import StoreRepository, webhook_secret_env
 from services.store_shipping import listing_shipping_cents
+from services.store_ship_area import (
+    AREA_DETAIL, REFUSED_MESSAGE, US_REGIONS, address_ships, clean_state, state_ships,
+)
 from services.ticket_roles import ticket_free_shipping_role_ids
 from webapp_config import FRONTEND_URL, FREE_SHIPPING_ROLE_IDS
 
@@ -52,8 +55,8 @@ OAUTH_CALLBACK_PATH = "/api/store/stripe/oauth/callback"
 FLAT_SHIPPING_CENTS = int(os.environ.get("STORE_FLAT_SHIPPING_CENTS", "599"))
 CHECKOUT_EXPIRES_MINUTES = 60  # Stripe minimum is 30
 
-# Every storefront ships within the US only; Stripe Checkout refuses any
-# other shipping address.
+# Every storefront ships within the continental US only. Stripe Checkout
+# can only limit the country; the state is checked by services/store_ship_area.
 SHIP_COUNTRIES = ["US"]
 
 # Stripe Shipping Rate IDs (create via Stripe Dashboard or API)
@@ -128,8 +131,12 @@ class StoreCheckoutService:
         auth_provider: str = "discord",
         address_validated: bool = False,
         discord_roles: list[str] | None = None,
+        ship_state: str | None = None,
     ) -> dict:
         """Create a pending order and a Stripe Checkout Session.
+
+        ship_state is the US state the buyer says they ship to; orders with
+        anything to ship are refused unless it is inside the shipping area.
 
         Returns {order_number, checkout_url}. Raises ValueError for stock or
         validation problems (caller maps these to HTTP 400/409).
@@ -141,6 +148,14 @@ class StoreCheckoutService:
             # Only Discord roles: nothing to ship, no address to collect
             shipping_options, shipping_cents = None, 0
         else:
+            state = clean_state(ship_state or (shipping_address or {}).get("state"))
+            if not state:
+                raise ValueError("Pick the state your order ships to")
+            if not state_ships(state):
+                raise ValueError(REFUSED_MESSAGE)
+            if not shipping_address:
+                # Kept until Stripe sends the full address after payment
+                shipping_address = {"state": state, "country": "US"}
             shipping_options, shipping_cents = self._shipping_plan(
                 storefront, discord_roles, items
             )
@@ -363,6 +378,10 @@ class StoreCheckoutService:
             # roles have nothing to ship.
             session_params["shipping_address_collection"] = {
                 "allowed_countries": SHIP_COUNTRIES
+            }
+            # Stripe can't hide states, so say the rule beside its form
+            session_params["custom_text"] = {
+                "shipping_address": {"message": AREA_DETAIL}
             }
             if shipping_options:
                 session_params["shipping_options"] = shipping_options
@@ -666,6 +685,8 @@ class StoreCheckoutService:
             self.repo.update_shipping_address(order["id"], address)
 
         if self.repo.mark_paid(order["id"]):
+            if address and not address_ships(address):
+                self._flag_outside_area(order, address)
             self.repo.log_action(
                 "stripe-webhook", "system", "order_paid",
                 f"order={order['order_number']} amount={amount}",
@@ -719,6 +740,32 @@ class StoreCheckoutService:
             f"charged {charged}, session {session_obj['id']} - needs manual action"
         )
         return {"handled": False, "reason": f"payment received for {status} order"}
+
+    def _flag_outside_area(self, order: dict, address: dict) -> None:
+        """Tell the store admins a paid order's address is one we don't ship to.
+
+        The buyer changed their state on Stripe's page after picking an
+        allowed one. The order stays paid; an admin refunds or sorts it out.
+        """
+        state = clean_state(address.get("state"))
+        country = clean_state(address.get("country") or "US")
+        where = (US_REGIONS.get(state, state) or "no state") if country == "US" else country
+        try:
+            self.repo.log_action(
+                "stripe-webhook", "system", "outside_ship_area",
+                f"order={order['order_number']} state={state} country={country}",
+            )
+            self.repo.enqueue_notification(
+                order["id"], "discord_admin", "store-admins",
+                f"Order {order['order_number']} ships outside the continental US",
+                f"**{order['username']}** paid for order {order['order_number']} "
+                f"with a shipping address in **{where}**, which we don't ship to.\n"
+                f"Refund it in Store Admin, or contact the buyer.",
+            )
+        except Exception:
+            logger.exception(
+                f"Outside-area alert failed for {order['order_number']}"
+            )
 
     def _handle_expired(self, session_obj, account: str | None = None) -> dict:
         order = self._order_from_session(session_obj, account)

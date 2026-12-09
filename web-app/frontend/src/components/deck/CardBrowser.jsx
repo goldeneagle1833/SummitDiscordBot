@@ -19,7 +19,7 @@ function typeOf(card) {
 const GOLD = '#ffd700'
 const BLUE = '#58a6ff'
 
-// Outline for a card in the Add cards grid: gold = in the deck, blue = in the
+// Glow for a card in the Add cards grid: gold = in the deck, blue = in the
 // Collection, split down the middle when it is in both.
 export function outlineKind(inDeck, inColl) {
   if (inDeck > 0 && inColl > 0) return 'both'
@@ -28,12 +28,13 @@ export function outlineKind(inDeck, inColl) {
   return 'none'
 }
 
-function outlineBg(inDeck, inColl) {
+// A soft glow behind the card; split left gold / right blue when in both.
+function outlineShadow(inDeck, inColl) {
   switch (outlineKind(inDeck, inColl)) {
-    case 'both': return `linear-gradient(90deg, ${GOLD} 50%, ${BLUE} 50%)`
-    case 'collection': return BLUE
-    case 'deck': return GOLD
-    default: return 'transparent'
+    case 'both': return `-8px 0 18px 0 ${GOLD}, 8px 0 18px 0 ${BLUE}`
+    case 'collection': return `0 0 14px 4px ${BLUE}`
+    case 'deck': return `0 0 14px 4px ${GOLD}`
+    default: return 'none'
   }
 }
 
@@ -111,9 +112,9 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
               <div className="relative">
                 {card.image ? (
                   <button type="button" onClick={() => !avatar && setSheet(card)} aria-label={`Details for ${card.name}`} className="block w-full">
-                    <span className="block rounded-md p-[2px]" data-testid="card-outline"
+                    <span className="block rounded" data-testid="card-outline"
                       data-outline={outlineKind(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl)}
-                      style={{ background: outlineBg(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl) }}>
+                      style={{ boxShadow: outlineShadow(avatar ? (isCurrent ? 1 : 0) : inDeck, avatar ? 0 : inColl) }}>
                       <img src={`/card-images/${card.image}`} alt={card.name} loading="lazy" className="block w-full rounded" />
                     </span>
                   </button>

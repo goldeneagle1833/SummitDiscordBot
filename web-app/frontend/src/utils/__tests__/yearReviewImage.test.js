@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { shareFacts } from '../yearReviewImage'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { shareFacts, shareFile } from '../yearReviewImage'
 
 const review = {
   year: 2026,
@@ -33,5 +33,35 @@ describe('shareFacts', () => {
     expect(shareFacts({ year: 2026, opponents: { unique: 3 } })).toEqual([
       { label: 'Different opponents', value: '3' },
     ])
+  })
+})
+
+describe('shareFile', () => {
+  const file = new File(['x'], 'a.png', { type: 'image/png' })
+  const setNav = (props) => {
+    for (const [k, v] of Object.entries(props)) Object.defineProperty(navigator, k, { value: v, configurable: true })
+  }
+  afterEach(() => setNav({ share: undefined, canShare: undefined }))
+
+  it('says unsupported when the browser cannot share files', async () => {
+    setNav({ share: undefined, canShare: undefined })
+    expect(await shareFile(file)).toBe('unsupported')
+  })
+
+  it('opens the share sheet straight away', async () => {
+    const share = vi.fn().mockResolvedValue()
+    setNav({ share, canShare: () => true })
+    expect(await shareFile(file)).toBe('shared')
+    expect(share).toHaveBeenCalledWith({ files: [file], title: 'My Year in Review' })
+  })
+
+  it('falls back to the preview when the phone blocks the share', async () => {
+    setNav({ share: vi.fn().mockRejectedValue(Object.assign(new Error('no'), { name: 'NotAllowedError' })), canShare: () => true })
+    expect(await shareFile(file)).toBe('unsupported')
+  })
+
+  it('treats closing the share sheet as cancelled', async () => {
+    setNav({ share: vi.fn().mockRejectedValue(Object.assign(new Error('x'), { name: 'AbortError' })), canShare: () => true })
+    expect(await shareFile(file)).toBe('cancelled')
   })
 })

@@ -321,7 +321,187 @@ function fullArt(ctx, token, assets) {
   drawCredit(ctx, token, L.credit, D)
 }
 
-const LAYOUTS = { fullArt }
+// ---------- banner frame (Bruce 2026-12-10 pick, idea C) ----------
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + w, y, x + w, y + h, r)
+  ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r)
+  ctx.arcTo(x, y, x + w, y, r)
+  ctx.closePath()
+}
+
+function shade(hex, k) {
+  const [r, g, b] = hexToRgb(hex)
+  const f = (v) => Math.max(0, Math.min(255, Math.round(k < 0 ? v * (1 + k) : v + (255 - v) * k)))
+  return `rgb(${f(r)},${f(g)},${f(b)})`
+}
+
+const GOLD = '#d6b068'
+const BANNER_RED = '#7a1614'
+
+/** Banner hanging from the top edge: power, then threshold stacked under it. */
+function drawBanner(ctx, token, assets, B, D) {
+  const elem = byId(ELEMENTS, token.element)
+  const right = token.powerSide !== 'left'
+  const x = right ? D.W - B.inset - B.width : B.inset
+  const cx = x + B.width / 2
+  const syms = []
+  for (const sym of THRESHOLD_SYMBOLS) {
+    for (let i = 0; i < (token.threshold?.[sym.id] || 0); i += 1) syms.push(sym.id)
+  }
+  if (!token.showPower && !syms.length) return
+  const powerH = token.showPower ? B.powerBlock : 0
+  const bottom = B.top + powerH + syms.length * (B.sym + B.symGap) + B.tail + 24
+  const base = elem.id === 'none' ? BANNER_RED : shade(elem.color, -0.45)
+  withAdjust(ctx, token, 'power', cx, B.numberY, () => {
+    // cloth
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(x, 0)
+    ctx.lineTo(x + B.width, 0)
+    ctx.lineTo(x + B.width, bottom)
+    ctx.lineTo(cx, bottom - B.tail)
+    ctx.lineTo(x, bottom)
+    ctx.closePath()
+    ctx.shadowColor = 'rgba(0,0,0,0.6)'
+    ctx.shadowBlur = 16
+    ctx.shadowOffsetX = right ? -5 : 5
+    ctx.shadowOffsetY = 8
+    const g = ctx.createLinearGradient(x, 0, x + B.width, 0)
+    g.addColorStop(0, base)
+    g.addColorStop(0.5, elem.id === 'none' ? '#9a201c' : shade(elem.color, -0.25))
+    g.addColorStop(1, base)
+    ctx.fillStyle = g
+    ctx.fill()
+    ctx.restore()
+    // gold trim
+    ctx.save()
+    ctx.strokeStyle = GOLD
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(x + 10, 0)
+    ctx.lineTo(x + 10, bottom - 14)
+    ctx.lineTo(cx, bottom - B.tail - 10)
+    ctx.lineTo(x + B.width - 10, bottom - 14)
+    ctx.lineTo(x + B.width - 10, 0)
+    ctx.stroke()
+    // hanging rod
+    ctx.fillStyle = '#463420'
+    ctx.fillRect(x - 10, B.rodY, B.width + 20, 14)
+    ctx.fillStyle = GOLD
+    ctx.fillRect(x - 10, B.rodY, B.width + 20, 4)
+    ctx.restore()
+    let y = B.top
+    if (token.showPower) {
+      const back = token.powerBack || 'logo'
+      withAdjust(ctx, token, 'back', cx, B.numberY, () => {
+        if (back === 'logo') {
+          const box = B.width * 0.9 * ((token.logoSize || 100) / 100)
+          drawLogo(ctx, assets.logo, cx, B.numberY, box, token.logoTint ? elem.color : null, ((token.logoOpacity ?? 70) / 100) * 0.6)
+        } else if (assets.bursts?.[back]) {
+          drawLogo(ctx, assets.bursts[back], cx, B.numberY, B.width * 1.05, shade(GOLD, -0.1), 0.55)
+        }
+      })
+      text(ctx, String(token.power ?? ''), cx, B.numberY, { font: `700 ${B.size}px ${FONTS.number}`, color: '#faf0dc', blur: 8 })
+      ctx.save()
+      ctx.strokeStyle = GOLD
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(x + 26, B.top + powerH - 14)
+      ctx.lineTo(x + B.width - 26, B.top + powerH - 14)
+      ctx.stroke()
+      ctx.restore()
+      y += powerH
+    }
+    if (syms.length) {
+      withAdjust(ctx, token, 'threshold', cx, y, () => {
+        ctx.save()
+        ctx.shadowColor = 'rgba(0,0,10,0.6)'
+        ctx.shadowBlur = 4
+        let yy = y
+        for (const id of syms) {
+          const img = assets.symbols?.[id]
+          if (img) {
+            const w = (img.naturalWidth || img.width) * B.sym / (img.naturalHeight || img.height)
+            ctx.drawImage(img, cx - w / 2, yy, w, B.sym)
+          }
+          yy += B.sym + B.symGap
+        }
+        ctx.restore()
+      })
+    }
+  })
+}
+
+function banner(ctx, token, assets) {
+  const D = cardDims(token)
+  const { W } = D
+  const L = token.orientation === 'landscape' ? TEXT_LAYOUT.bannerLandscape : TEXT_LAYOUT.banner
+  const cx = W / 2
+  const frame = byId(FRAME_COLORS, token.frameColor)
+  drawArt(ctx, assets.art, token)
+  // glass text panel (moves with "Text box")
+  const P = L.panel
+  const pa = getAdjust(token, 'fade')
+  const py = P.y + pa.y
+  const px = (W - P.w) / 2
+  const snap = document.createElement('canvas')
+  snap.width = ctx.canvas.width
+  snap.height = ctx.canvas.height
+  snap.getContext('2d')?.drawImage(ctx.canvas, 0, 0)
+  ctx.save()
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'
+  ctx.shadowBlur = 18
+  ctx.shadowOffsetY = 8
+  roundRectPath(ctx, px, py, P.w, P.h, 18)
+  ctx.fillStyle = rgba(frame.fill, 0.5)
+  ctx.fill()
+  ctx.restore()
+  ctx.save()
+  roundRectPath(ctx, px, py, P.w, P.h, 18)
+  ctx.clip()
+  ctx.filter = 'blur(10px)'
+  ctx.drawImage(snap, 0, 0)
+  ctx.filter = 'none'
+  ctx.fillStyle = rgba(frame.fill, 0.74)
+  ctx.fillRect(px, py, P.w, P.h)
+  ctx.restore()
+  ctx.save()
+  ctx.strokeStyle = GOLD
+  ctx.lineWidth = 3
+  roundRectPath(ctx, px, py, P.w, P.h, 18)
+  ctx.stroke()
+  ctx.globalAlpha = 0.45
+  ctx.lineWidth = 1
+  roundRectPath(ctx, px + 10, py + 10, P.w - 20, P.h - 20, 12)
+  ctx.stroke()
+  ctx.restore()
+
+  const ty = (v) => py + v
+  const nameFont = fitFont(ctx, token.name, `400 {s}px ${FONTS.title}`, L.name.size, D.safe.right - D.safe.left - 20)
+  withAdjust(ctx, token, 'name', cx, ty(L.name.y), () => (
+    text(ctx, token.name, cx, ty(L.name.y), { font: nameFont, color: '#faf4e4', blur: 10, shadow: 'rgba(0,0,0,0.95)' })))
+  withAdjust(ctx, token, 'typeLine', cx, ty(L.typeLine.y), () => (
+    text(ctx, token.typeLine, cx, ty(L.typeLine.y), { font: `600 ${L.typeLine.size}px ${FONTS.bodyBold}`, color: GOLD, blur: 2 })))
+  if (token.rules) withAdjust(ctx, token, 'rules', cx, ty(L.rules.y), () => {
+    ctx.save()
+    ctx.strokeStyle = rgba(GOLD, 0.6)
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    ctx.moveTo(cx - L.divider.half, ty(L.divider.y))
+    ctx.lineTo(cx + L.divider.half, ty(L.divider.y))
+    ctx.stroke()
+    ctx.restore()
+    drawRules(ctx, token, L.rules, frame.ink, cx, ty(L.rules.y))
+  })
+  drawCredit(ctx, token, { ...L.credit, y: ty(L.credit.y) }, D)
+  drawBanner(ctx, token, assets, L.banner, D)
+}
+
+const LAYOUTS = { fullArt, banner }
 
 /**
  * Draw the whole token. assets = { art, logo, symbols: {air..}, bursts: {id: img}, overlay }

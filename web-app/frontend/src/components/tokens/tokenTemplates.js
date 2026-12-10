@@ -46,6 +46,13 @@ export const FORMATS = [
     layout: 'fullArt',
     overlay: null,
   },
+  {
+    id: 'banner',
+    label: 'Banner',
+    hint: 'Power and threshold on a banner from the top, text in a glass box',
+    layout: 'banner',
+    overlay: null,
+  },
 ]
 
 // Frame colour: the fade / panel / band colour. `ink` is the text colour on it.
@@ -110,6 +117,25 @@ export const TEXT_LAYOUT = {
     power: { y: 150, inset: 150, size: 100, markWidth: 160, threshold: { size: 42, gap: 8 } },
     credit: { y: 742, size: 17 },
   },
+  // Banner frame: panel y/h; name/type/rules/credit y are from the panel top
+  banner: {
+    panel: { y: 836, w: 684, h: 208 },
+    name: { y: -50, size: 96 },
+    typeLine: { y: 40, size: 28 },
+    divider: { y: 64, half: 140 },
+    rules: { y: 96, size: 30, lineGap: 1.15, width: 600, maxLines: 2 },
+    credit: { y: 182, size: 17 },
+    banner: { inset: 92, width: 112, rodY: 60, top: 84, powerBlock: 136, numberY: 146, size: 76, sym: 42, symGap: 10, tail: 40 },
+  },
+  bannerLandscape: {
+    panel: { y: 600, w: 900, h: 150 },
+    name: { y: -40, size: 72 },
+    typeLine: { y: 30, size: 22 },
+    divider: { y: 48, half: 140 },
+    rules: { y: 74, size: 24, lineGap: 1.15, width: 800, maxLines: 2 },
+    credit: { y: 134, size: 15 },
+    banner: { inset: 120, width: 96, rodY: 52, top: 72, powerBlock: 112, numberY: 124, size: 64, sym: 36, symGap: 8, tail: 32 },
+  },
 }
 
 // Parts of the card the player can move and resize (Layout section, or
@@ -124,7 +150,7 @@ export const LAYOUT_PARTS = [
   { id: 'back', label: 'Logo / burst' },
   { id: 'threshold', label: 'Threshold' },
   { id: 'credit', label: 'Artist credit' },
-  { id: 'fade', label: 'Bottom fade', noX: true, noSize: true },
+  { id: 'fade', label: 'Bottom fade / box', noX: true, noSize: true },
 ]
 export const ADJUST_SIZE_MIN = 30
 export const ADJUST_SIZE_MAX = 250

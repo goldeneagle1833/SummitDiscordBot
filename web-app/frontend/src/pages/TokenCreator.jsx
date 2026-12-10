@@ -4,7 +4,7 @@ import usePageTitle from '@/hooks/usePageTitle'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import Spinner from '@/components/ui/Spinner'
 import {
-  DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS, MAX_THRESHOLD_EACH, MAX_THRESHOLD_TOTAL,
+  DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FORMATS, FRAME_COLORS, MAX_THRESHOLD_EACH, MAX_THRESHOLD_TOTAL,
   POWER_BACKS, THRESHOLD_SYMBOLS, LAYOUT_PARTS, ADJUST_SIZE_MIN, ADJUST_SIZE_MAX, getAdjust,
 } from '@/components/tokens/tokenTemplates'
 import { cardDims, drawToken, minZoom, safeFileName } from '@/components/tokens/drawToken'
@@ -438,6 +438,13 @@ export default function TokenCreator() {
           </Section>
 
           <Section title="Card">
+            <span className="block text-sm text-text-muted mb-1">Frame</span>
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              {FORMATS.map((f) => (
+                <Choice key={f.id} active={token.format === f.id} title={f.hint} onClick={() => set({ format: f.id })}>{f.label}</Choice>
+              ))}
+            </div>
+            <span className="block text-sm text-text-muted mb-1">Shape</span>
             <div className="grid grid-cols-2 gap-2">
               <Choice active={!landscape} onClick={() => setOrientation('portrait')}>Portrait</Choice>
               <Choice active={landscape} onClick={() => setOrientation('landscape')}>Landscape</Choice>

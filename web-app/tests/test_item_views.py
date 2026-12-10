@@ -171,7 +171,7 @@ def test_admin_page_lists_new_kinds(client, fake_targets, monkeypatch):
     _login(client, "admin_user_1")
     body = client.get(URL).get_json()
     by_kind = {k["kind"]: k for k in body["kinds"]}
-    assert set(by_kind) == {"profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report"}
+    assert set(by_kind) == {"profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report", "year_review"}
     assert by_kind["avatar"]["label"] == "Avatars"
     assert by_kind["top8_event"]["rows"][0]["name"] == "top8_event:scg_con_2025"
     assert by_kind["meta_report"]["views"] == 1

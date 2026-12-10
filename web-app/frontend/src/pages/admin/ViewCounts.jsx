@@ -19,10 +19,12 @@ const KIND_STYLE = {
   card: 'bg-rose-500/15 text-rose-300',
   avatar: 'bg-teal-500/15 text-teal-300',
   meta_report: 'bg-orange-500/15 text-orange-300',
+  year_review: 'bg-yellow-500/15 text-yellow-300',
 }
 const KIND_NAME = {
   profile: 'Profile', article: 'Article', deck_rec: 'Deck Rec',
   top8_event: 'Top 8 Event', card: 'Card', avatar: 'Avatar', meta_report: 'Meta Report',
+  year_review: 'Year in Review',
 }
 
 const fmt = (n) => (n ?? 0).toLocaleString('en-US')

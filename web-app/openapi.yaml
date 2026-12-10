@@ -2790,6 +2790,49 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/me/year-review:
+    get:
+      tags:
+      - year_review
+      summary: The logged-in player's own Year in Review (session login only).
+      operationId: year_review_get_my_year_review
+      parameters:
+      - name: year
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Unknown year
+        '401':
+          description: Not logged in
+        '404':
+          description: Closed (open in December and January only; admins any time)
+  /api/me/year-review/status:
+    get:
+      tags:
+      - year_review
+      summary: Whether the profile "Year in Review is ready" notice should show (live year, dismissed).
+      operationId: year_review_get_my_year_review_status
+      responses:
+        '200':
+          description: Success
+  /api/me/year-review/dismiss:
+    post:
+      tags:
+      - year_review
+      summary: Close the profile Year in Review notice for this year.
+      operationId: year_review_dismiss_my_year_review_notice
+      responses:
+        '200':
+          description: Success
   /api/fun-stats:
     get:
       tags:

@@ -88,6 +88,7 @@ const MyArticles = lazyPage(() => import('@/pages/MyArticles'))
 const ArticlesReview = lazyPage(() => import('@/pages/admin/ArticlesReview'))
 const LifeCounter = lazyPage(() => import('@/pages/LifeCounter'))
 const FunStats = lazyPage(() => import('@/pages/FunStats'))
+const YearInReview = lazyPage(() => import('@/pages/YearInReview'))
 const FartLeaderboard = lazyPage(() => import('@/pages/FartLeaderboard'))
 const Rumble = lazyPage(() => import('@/pages/Rumble'))
 const CardPoints = lazyPage(() => import('@/pages/CardPoints'))
@@ -334,6 +335,7 @@ const router = createBrowserRouter([
       { path: '/explorer', element: <RedirectKeepQuery to={ES_PATHS.standings} /> },
       { path: '/explorer/apply', element: <RedirectKeepQuery to={ES_PATHS.host} /> },
       { path: '/fun-stats', element: <FunStats /> },
+      { path: '/year-in-review', element: <LoginGuard><YearInReview /></LoginGuard> },
       { path: '/rumble', element: <Rumble /> },
       { path: '/card-points', element: <CardPoints /> },
       { path: '/deck-builder', element: <DeckBuilder /> },

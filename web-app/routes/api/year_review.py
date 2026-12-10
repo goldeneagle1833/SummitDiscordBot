@@ -45,6 +45,8 @@ def get_my_year_review():
 
     if review.get("cards"):
         attach_images(review["cards"].get("top"))
+        if review["cards"].get("pet"):
+            attach_images([review["cards"]["pet"]])
     if not review["player"].get("name"):
         review["player"]["name"] = session.get("username")
     resp = jsonify({"years": years, "review": review})

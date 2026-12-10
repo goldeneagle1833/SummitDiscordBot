@@ -32,7 +32,7 @@ from utils.match_tables import live_matches
 
 logger = logging.getLogger(__name__)
 
-VERSION = 1  # bump when the review's shape changes; older saved rows are rebuilt
+VERSION = 2  # bump when the review's shape changes; older saved rows are rebuilt
 REFRESH_SECONDS = 6 * 3600
 FIRST_YEAR = 2024
 ARCHIVE_TABLE = "match_records_archive"
@@ -41,6 +41,11 @@ ARCHIVE_TABLE = "match_records_archive"
 BEST_AVATAR_MIN_GAMES = 10
 RIVAL_MIN_GAMES = 3
 PROVISIONAL_GAMES = 8
+# Pet card: played in at least this many (and this share) of the player's
+# games, and at least PET_MIN_RATIO times as often as everyone else plays it
+PET_MIN_GAMES = 5
+PET_MIN_SHARE = 0.10
+PET_MIN_RATIO = 2.0
 
 TYPE_LABELS = {
     "ranked": "Ranked",
@@ -573,8 +578,100 @@ def _kudos(player_id: str, year: int, match_db=None) -> dict:
     return {"received": received, "given": given}
 
 
+def community_card_rates(year: int, match_db=None) -> dict:
+    """How often everyone played each card this year: {"games": player-games, "cards": {name: player-games}}.
+
+    One player's side of one decided Play Sorcery Online game counts once
+    (the same saved played-card data as Card Stats). Built at most every
+    REFRESH_SECONDS and saved in year_review.db so every worker shares it.
+    """
+    key = f"__community_cards__{year}"
+    saved = _load_saved(key, year)
+    now = datetime.now(timezone.utc)
+    if saved and _fresh(saved[0], year, now):
+        return saved[1]
+
+    match_db = match_db or webapp_config.MATCH_RECORDS_DB_PATH
+    start, end = f"{year}-01-01", f"{year + 1}-01-01"
+    games = 0
+    counts: Counter = Counter()
+    try:
+        conn = sqlite3.connect(f"file:{match_db}?mode=ro", uri=True, timeout=10)
+        try:
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sorcery_online_match_callbacks'"
+            ).fetchone():
+                for (raw,) in conn.execute(
+                    "SELECT played_cards FROM sorcery_online_match_callbacks"
+                    " WHERE outcome = 'decided' AND played_cards IS NOT NULL"
+                    " AND created_at >= ? AND created_at < ?",
+                    (start, end),
+                ):
+                    try:
+                        played = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(played, dict):
+                        continue
+                    for cards in played.values():
+                        if not isinstance(cards, list) or not cards:
+                            continue
+                        games += 1
+                        counts.update({c for c in cards if isinstance(c, str) and c})
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning("Year review: community card rates unavailable: %s", e)
+        return {"games": 0, "cards": {}}
+    data = {"version": VERSION, "games": games, "cards": dict(counts)}
+    try:
+        _save(key, year, data)
+    except sqlite3.Error as e:
+        logger.warning("Year review: could not save community card rates: %s", e)
+    return data
+
+
+def pet_card(player_cards: list[dict], player_games: int, community: dict) -> dict | None:
+    """The card this player plays far more often than everyone else does.
+
+    Only cards in at least PET_MIN_GAMES of their games and PET_MIN_SHARE of
+    them count, so one odd game can't win it. Everyone else's rate leaves the
+    player's own games out. Ties go to the card they played more.
+    """
+    total = community.get("games") or 0
+    rates = community.get("cards") or {}
+    if not player_games or not total:
+        return None
+    min_games = max(PET_MIN_GAMES, int(player_games * PET_MIN_SHARE + 0.999))
+    best = None
+    for c in player_cards:
+        if c["games"] < min_games:
+            continue
+        others_games = total - player_games
+        others_played = (rates.get(c["name"]) or 0) - c["games"]
+        if others_games <= 0:
+            continue
+        others_rate = max(others_played, 0) / others_games
+        mine = c["games"] / player_games
+        # A card almost nobody else plays still needs a finite score
+        ratio = mine / max(others_rate, 0.5 / others_games)
+        if best is None or (ratio, c["games"]) > (best[0], best[1]["games"]):
+            best = (ratio, c, mine, others_rate)
+    if not best or best[0] < PET_MIN_RATIO:
+        return None
+    ratio, c, mine, others_rate = best
+    return {
+        "name": c["name"],
+        "games": c["games"],
+        "win_rate": c["win_rate"],
+        "my_rate": round(mine * 100, 1),
+        "others_rate": round(others_rate * 100, 1),
+        "times_more": round(ratio, 1) if others_rate else None,
+    }
+
+
 def _cards(player_id: str, year: int, match_db=None) -> dict | None:
-    """The player's own most played cards (private: same data as their Card Stats tab)."""
+    """The player's own most played cards and pet card (private: same data as their Card Stats tab)."""
     from services.player_card_stats import load_player_games, summarize
 
     match_db = match_db or webapp_config.MATCH_RECORDS_DB_PATH
@@ -592,6 +689,7 @@ def _cards(player_id: str, year: int, match_db=None) -> dict | None:
             {"name": c["name"], "games": c["games"], "win_rate": c["win_rate"]}
             for c in summary["cards"][:5]
         ],
+        "pet": pet_card(summary["cards"], summary["games"], community_card_rates(year, match_db)),
     }
 
 

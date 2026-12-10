@@ -245,3 +245,65 @@ def test_year_review_view_kind_counts_by_year(client, tables):
     year = datetime.now(timezone.utc).year
     assert client.post("/api/views/year_review", json={"id": str(year)}).get_json()["views"] >= 0
     assert client.post("/api/views/year_review", json={"id": "1999"}).get_json() == {"views": 0}
+
+
+# ── Pet card ──────────────────────────────────────────────────────────
+
+
+def _callback(db, created_at, winner, loser, cards_by_player):
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS sorcery_online_match_callbacks (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL,
+               pairing_id INTEGER NOT NULL, queue_type TEXT NOT NULL, outcome TEXT NOT NULL,
+               reporter_id INTEGER, winner_id INTEGER, loser_id INTEGER, match_id TEXT,
+               played_cards TEXT, raw_players TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"""
+    )
+    conn.execute(
+        "INSERT INTO sorcery_online_match_callbacks (guild_id, pairing_id, queue_type, outcome, winner_id,"
+        " loser_id, played_cards, created_at) VALUES (0, 1, 'ranked', 'decided', ?, ?, ?, ?)",
+        (winner, loser, json.dumps(cards_by_player), created_at),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_pet_card_is_the_card_played_far_more_than_everyone_else(tables):
+    # Player 100 plays Blink every game and Lightning Bolt every game.
+    # Everyone else plays Lightning Bolt all the time but Blink almost never.
+    for i in range(6):
+        _callback(tables, f"2026-11-1{i} 10:00:00", 100, 200,
+                  {"100": ["Blink", "Lightning Bolt"], "200": ["Lightning Bolt"]})
+    for i in range(6):
+        _callback(tables, f"2026-11-2{i} 10:00:00", 300, 400,
+                  {"300": ["Lightning Bolt"], "400": ["Lightning Bolt", "Blink" if i == 0 else "Pudge"]})
+    _win(tables, "season_match_records", "2026-11-20 10:00:00", "200")
+
+    review = year_review.build_year_review("100", 2026, now=NOW)
+
+    pet = review["cards"]["pet"]
+    assert pet["name"] == "Blink"
+    assert pet["my_rate"] == 100.0
+    assert pet["others_rate"] == round(1 / 18 * 100, 1)
+    assert pet["times_more"] == 18.0
+
+
+def test_no_pet_card_when_nothing_stands_out():
+    community = {"games": 100, "cards": {"Lightning Bolt": 90, "Blink": 50}}
+    cards = [{"name": "Lightning Bolt", "games": 9, "win_rate": 50.0},
+             {"name": "Blink", "games": 6, "win_rate": 50.0}]
+    assert year_review.pet_card(cards, 10, community) is None
+
+
+def test_pet_card_needs_enough_games():
+    community = {"games": 1000, "cards": {"Rare Card": 3}}
+    # 3 of 40 games: under 10% of their games, so not a pet card
+    assert year_review.pet_card([{"name": "Rare Card", "games": 3, "win_rate": 100.0}], 40, community) is None
+
+
+def test_community_card_rates_are_saved(tables, monkeypatch):
+    _callback(tables, "2026-11-10 10:00:00", 100, 200, {"100": ["Blink", "Blink"], "200": ["Bolt"]})
+    first = year_review.community_card_rates(2026)
+    assert first["games"] == 2 and first["cards"] == {"Blink": 1, "Bolt": 1}
+    _callback(tables, "2026-11-11 10:00:00", 100, 200, {"100": ["Blink"]})
+    assert year_review.community_card_rates(2026) == first  # saved copy, not re-read

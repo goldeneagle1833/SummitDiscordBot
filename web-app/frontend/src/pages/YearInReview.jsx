@@ -140,6 +140,34 @@ function MonthChart({ months }) {
   )
 }
 
+function PetCard({ pet }) {
+  return (
+    <Section title="Your pet card" note="Only you see this">
+      <Link
+        to={`/card/${encodeURIComponent(pet.name)}`}
+        className="flex gap-4 items-center bg-bg-surface border border-secondary/40 rounded-xl p-4 hover:border-secondary/70 transition-colors"
+      >
+        {pet.image ? (
+          <img src={cardImageUrl(pet.image)} alt={pet.name} loading="lazy" className="w-24 sm:w-32 aspect-[63/88] object-cover rounded-lg shrink-0" />
+        ) : (
+          <div className="w-24 sm:w-32 aspect-[63/88] bg-bg-raised rounded-lg shrink-0" />
+        )}
+        <div className="min-w-0">
+          <div className="text-2xl sm:text-3xl font-extrabold text-text-primary">{pet.name}</div>
+          <p className="mt-2 text-text-primary">
+            In <strong className="text-secondary">{pet.my_rate}%</strong> of your games, against{' '}
+            <strong>{pet.others_rate}%</strong> for everyone else
+            {pet.times_more ? <> (<strong className="text-secondary">{pet.times_more}x</strong> more)</> : null}.
+          </p>
+          <p className="text-sm text-text-muted mt-1">
+            {fmt(pet.games)} games · {pet.win_rate}% wins when you played it
+          </p>
+        </div>
+      </Link>
+    </Section>
+  )
+}
+
 function ShareButton({ review, artUrl }) {
   const [state, setState] = useState(null)
   const onClick = async () => {
@@ -383,6 +411,9 @@ export default function YearInReview() {
               )}
             </Section>
           )}
+
+          {/* Pet card: played far more than everyone else plays it (private) */}
+          {review.cards?.pet && <PetCard pet={review.cards.pet} />}
 
           {/* Cards (the player's own, private) */}
           {review.cards?.top?.length > 0 && (

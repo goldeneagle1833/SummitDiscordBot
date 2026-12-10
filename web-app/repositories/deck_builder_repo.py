@@ -247,3 +247,32 @@ class DeckBuilderRepository:
         conn.commit()
         conn.close()
         return deleted
+
+    def usage_rows(self) -> list[dict]:
+        """Every saved deck as counts only (admin Deck Builder Usage page).
+
+        Owner, created / updated day, public flag, Avatar name and card count;
+        never the card list itself.
+        """
+        conn = self._conn()
+        try:
+            public = "is_public" if self._has_public(conn) else "0 AS is_public"
+            rows = conn.execute(
+                f"""SELECT user_id, substr(created_at, 1, 10) AS created, substr(updated_at, 1, 10) AS updated,
+                           {public}, avatar_json, mainboard_json, sideboard_json FROM saved_decks"""
+            ).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            conn.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            avatar = _loads(d.pop("avatar_json", None), None)
+            main = _loads(d.pop("mainboard_json", None), [])
+            side = _loads(d.pop("sideboard_json", None), [])
+            d["avatar"] = avatar.get("name") if isinstance(avatar, dict) else None
+            d["cards"] = sum(_qty(c) for c in list(main) + list(side) if isinstance(c, dict))
+            d["is_public"] = bool(d.get("is_public"))
+            out.append(d)
+        return out

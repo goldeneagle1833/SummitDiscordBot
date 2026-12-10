@@ -311,6 +311,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.deck_builder.public_deck",  # Public decks, or the owner's own
     "api.deck_builder.fetch_deck",
     "api.deck_builder.deck_from_search",
+    "api.deck_builder.track_usage",  # counts a builder action (allow-listed names, no deck data)
 
     # -- Store (public catalog + Stripe webhook verified by signature) --
     "api.store.list_products",

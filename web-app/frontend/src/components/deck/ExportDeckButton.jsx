@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { deckListText } from '@/utils/deckLegality'
+import { trackBuilder } from '@/api/deckBuilder'
 
 /** Export ▾ : copy the deck list as text, or download it as a .txt file. */
 export default function ExportDeckButton({ name = '', avatarName = '', cards = [], sideboard = [] }) {
@@ -21,6 +22,7 @@ export default function ExportDeckButton({ name = '', avatarName = '', cards = [
     try {
       await navigator.clipboard.writeText(text())
       flash('Copied ✓')
+      trackBuilder('export', 'copy')
     } catch {
       flash('Copy failed')
     }
@@ -36,6 +38,7 @@ export default function ExportDeckButton({ name = '', avatarName = '', cards = [
     a.remove()
     URL.revokeObjectURL(url)
     flash('Downloaded ✓')
+    trackBuilder('export', 'download')
   }
 
   const item = 'block w-full text-left px-3 py-2 text-sm text-text-primary hover:bg-secondary/10 hover:text-secondary'

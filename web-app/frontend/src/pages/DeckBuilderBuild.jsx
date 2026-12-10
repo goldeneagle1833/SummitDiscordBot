@@ -11,6 +11,7 @@ import usePilot from '@/hooks/usePilot'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
 import { sizedImage } from '@/utils/sizedImage'
+import { checkLegality } from '@/utils/deckLegality'
 
 /*
  * Deck builder on the shared deck layout (mockup). Starts from a deck copied
@@ -168,11 +169,15 @@ export default function DeckBuilderBuild() {
       setSaveMsg('Log in to save decks')
       return
     }
-    const payload = savePayload(deck)
-    if (!payload.mainboard.length) {
+    const base = savePayload(deck)
+    if (!base.mainboard.length) {
       setSaveMsg('Add some cards first')
       return
     }
+    // Usage counts only (Admin > Deck Builder Usage): where it was saved from + legal or not
+    const rarity = new Map(allCards.map((c) => [c.name, c.rarity]))
+    const legal = checkLegality(base.mainboard, base.sideboard, (n) => rarity.get(n) || '').legal && Boolean(deck.avatarName)
+    const payload = { ...base, origin: 'builder', legal }
     setSaving(true)
     setSaveMsg(null)
     try {

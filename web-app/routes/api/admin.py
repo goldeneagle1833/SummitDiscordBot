@@ -2463,6 +2463,26 @@ def view_counts():
     return jsonify({"success": True, "days": days, "kinds": kinds, "top": overall[:15]})
 
 
+@admin_bp.route("/admin/deck-builder-usage", methods=["GET"])
+@require_admin
+def deck_builder_usage():
+    """Deck builder usage: visits, saved decks and builder actions (admin only).
+
+    ?days=1|7|30|90|0 (0 = all time), ?admins=1 to count admins too.
+    Counts only; no deck lists.
+    """
+    from services import builder_usage
+
+    try:
+        days = int(request.args.get("days", 7))
+    except ValueError:
+        days = 7
+    if days not in (0, 1, 7, 30, 90):
+        days = 7
+    include_admins = request.args.get("admins") in ("1", "true")
+    return jsonify(builder_usage.summary(days or None, include_admins=include_admins))
+
+
 @admin_bp.route("/admin/view-counts/backfill", methods=["POST"])
 @require_admin
 def view_counts_backfill():

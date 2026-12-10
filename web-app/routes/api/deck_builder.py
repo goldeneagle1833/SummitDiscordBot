@@ -8,6 +8,7 @@ Endpoints:
   GET  /api/deck-builder/my-decks — list user's saved decks (auth required)
   GET  /api/deck-builder/<id>   — load a saved deck (auth required)
   DELETE /api/deck-builder/<id> — delete a saved deck (auth required)
+  POST /api/deck-builder/track  — count a builder action for Admin > Deck Builder Usage
 """
 
 import json
@@ -27,6 +28,46 @@ from utils.card_images import resolve_card_image
 logger = logging.getLogger(__name__)
 
 deck_builder_bp = Blueprint("deck_builder", __name__)
+
+
+# ---------------------------------------------------------------------------
+# Usage counts (Admin > Deck Builder Usage). Counts only, never deck lists.
+# ---------------------------------------------------------------------------
+
+def _log_usage(event: str, detail: str = "", allowed=None) -> None:
+    """Count one builder action for whoever made this request. Never fails the request."""
+    try:
+        from repositories.builder_usage import BuilderUsageRepository
+        from services import builder_usage
+        from utils.view_counting import current_visitor_key
+
+        hit = builder_usage.clean_event(event, detail, allowed or builder_usage.SERVER_EVENTS)
+        if not hit:
+            return
+        key = current_visitor_key()
+        if not key:
+            return
+        uid = session.get("user_id")
+        BuilderUsageRepository().record(hit[0], key, hit[1], str(uid) if uid is not None else None)
+    except Exception:
+        logger.debug("deck builder usage log failed for %s", event, exc_info=True)
+
+
+def _log_save(event: str, data: dict) -> None:
+    _log_usage(event, str(data.get("origin") or "other"))
+    legal = data.get("legal")
+    if isinstance(legal, bool):
+        _log_usage("save_legal", "legal" if legal else "not_legal")
+
+
+@deck_builder_bp.route("/track", methods=["POST"])
+def track_usage():
+    """Count a builder action the browser saw (Copy to deck builder, Export, Full stats)."""
+    from services.builder_usage import CLIENT_EVENTS
+
+    data = request.get_json(silent=True) or {}
+    _log_usage(data.get("event"), data.get("detail"), CLIENT_EVENTS)
+    return "", 204
 
 # ---------------------------------------------------------------------------
 # Card metadata + image lookup (cached at module level)
@@ -222,6 +263,7 @@ def fetch_deck():
             "sideboard": _enrich_cards(sideboard),
         }
 
+        _log_usage("curiosa_import")
         return jsonify(result)
 
     except Exception as e:
@@ -286,6 +328,7 @@ def deck_from_search():
             raw = _featured_deck_raw(deck_id.removeprefix("featured-"))
             if not raw:
                 return jsonify({"error": "Deck not found"}), 404
+            _log_usage("search_load")
             return jsonify(_deck_result(raw))
 
         from repositories.deck_rec_repo import DeckRecRepository
@@ -294,6 +337,7 @@ def deck_from_search():
         saved = repo.find_event_deck(deck_id)
         if saved:
             raw, _folder = saved
+            _log_usage("search_load")
             return jsonify(_deck_result(raw, repo.deck_url(raw)))
 
         # Staff picks: fetch the current list from its deck link.
@@ -306,6 +350,7 @@ def deck_from_search():
         if not raw:
             return jsonify({"error": "Could not fetch deck"}), 404
         raw.setdefault("name", seed.deck_name)
+        _log_usage("search_load")
         return jsonify(_deck_result(raw, seed.curiosa_url))
     except Exception:
         logger.exception("deck builder: from-search failed for %s", deck_id)
@@ -345,6 +390,7 @@ def save_deck():
         source_url=data.get("source_url"),
         is_public=_public_flag(data),
     )
+    _log_save("deck_created", data)
     return jsonify({"id": deck_id, "message": "Deck saved"}), 201
 
 
@@ -378,6 +424,7 @@ def update_deck(deck_id):
     )
     if not updated:
         return jsonify({"error": "Deck not found"}), 404
+    _log_save("deck_updated", data)
     return jsonify({"message": "Deck updated"})
 
 
@@ -391,6 +438,7 @@ def set_deck_visibility(deck_id):
     is_public = bool(data.get("is_public"))
     if not _repo.set_public(deck_id, str(session["user_id"]), is_public):
         return jsonify({"error": "Deck not found"}), 404
+    _log_usage("made_public" if is_public else "made_private")
     return jsonify({"id": deck_id, "is_public": is_public})
 
 
@@ -423,6 +471,7 @@ def delete_saved_deck(deck_id):
     deleted = _repo.delete_deck(deck_id, user_id)
     if not deleted:
         return jsonify({"error": "Deck not found"}), 404
+    _log_usage("deck_deleted")
     return jsonify({"message": "Deck deleted"})
 
 

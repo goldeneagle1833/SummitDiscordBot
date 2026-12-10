@@ -50,6 +50,7 @@ export default function DeckBuilderNew() {
         sideboard: [],
         card_tags: {},
         is_public: isPublic,
+        origin: 'create_form',
       })
       try { sessionStorage.removeItem(BUILDER_DECK_KEY) } catch { /* blocked */ }
       navigate(`/deck-builder/build?deck=${res.id}`)

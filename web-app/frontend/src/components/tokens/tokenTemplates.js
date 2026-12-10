@@ -10,8 +10,9 @@
  *   - colours       -> FRAME_COLORS / ELEMENTS below
  *   - text layout   -> TEXT_LAYOUT (positions/sizes per format)
  *
- * Nothing here is Sorcery: Contested Realm artwork. Threshold symbols are left
- * out until Summit's own are designed.
+ * Threshold symbols and the power bursts are Summit's own artwork
+ * (Bruce 2026-12-10), in /static/images/token-creator/.
+ * Nothing here is Sorcery: Contested Realm artwork.
  */
 
 // Poker size with bleed at 300 dpi (same template as the printed tokens).
@@ -65,6 +66,25 @@ export const ELEMENTS = [
   { id: 'water', label: 'Water', color: '#2f7fd8' },
 ]
 
+// Summit's own threshold symbols, in the order they're drawn
+export const THRESHOLD_SYMBOLS = [
+  { id: 'air', label: 'Air', src: '/static/images/token-creator/threshold/air.png' },
+  { id: 'earth', label: 'Earth', src: '/static/images/token-creator/threshold/earth.png' },
+  { id: 'fire', label: 'Fire', src: '/static/images/token-creator/threshold/fire.png' },
+  { id: 'water', label: 'Water', src: '/static/images/token-creator/threshold/water.png' },
+]
+export const MAX_THRESHOLD_EACH = 3
+export const MAX_THRESHOLD_TOTAL = 5
+
+// What sits behind the power number. Bursts are one-colour shapes (white
+// PNG + alpha) tinted with the element colour.
+export const POWER_BACKS = [
+  { id: 'logo', label: 'My logo' },
+  { id: 'burst-1', label: 'Burst', src: '/static/images/token-creator/burst-1.png' },
+  { id: 'burst-2', label: 'Star burst', src: '/static/images/token-creator/burst-2.png' },
+  { id: 'none', label: 'Nothing' },
+]
+
 // PLACEHOLDER text layout (canvas pixels). The name and text sit in the
 // bottom quarter of the card (Bruce 2026-12-09).
 export const TEXT_LAYOUT = {
@@ -101,10 +121,12 @@ export const DEFAULT_TOKEN = {
   power: '1',
   showPower: true,
   powerSide: 'right',
-  // logo behind the power (player uploads it)
+  // behind the power: the player's logo, a Summit burst, or nothing
+  powerBack: 'logo',
   logoSize: 100,
   logoOpacity: 70,
   logoTint: false,
+  threshold: { air: 0, earth: 0, fire: 0, water: 0 },
   artist: '',
   // art edit
   zoom: 1,

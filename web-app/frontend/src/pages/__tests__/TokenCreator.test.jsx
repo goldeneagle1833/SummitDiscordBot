@@ -28,7 +28,10 @@ describe('TokenCreator', () => {
     expect(await screen.findByTestId('token-canvas')).toBeTruthy()
     // Full art only, no threshold symbols (Bruce 2026-12-09)
     expect(FORMATS.map((f) => f.id)).toEqual(['full-art'])
-    expect(screen.queryByText(/Threshold/)).toBeNull()
+    // Summit's own threshold symbols + bursts (Bruce 2026-12-10)
+    expect(screen.getByText('Threshold')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'More Fire' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Star burst/ })).toBeTruthy()
     // Two uploads: main image + the player's own logo (no Summit logo)
     expect(screen.getByRole('button', { name: 'Upload main image' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Upload logo' })).toBeTruthy()
@@ -41,6 +44,18 @@ describe('TokenCreator', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Parchment' }))
     expect(screen.getByRole('button', { name: 'Parchment' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('caps threshold at 3 per element and 5 in all', async () => {
+    pilots.token_creator = true
+    page()
+    await screen.findByTestId('token-canvas')
+    const more = (k) => fireEvent.click(screen.getByRole('button', { name: `More ${k}` }))
+    const count = (k) => screen.getByRole('button', { name: `More ${k}` }).previousSibling.textContent
+    for (let i = 0; i < 5; i += 1) more('Fire')
+    expect(count('Fire')).toBe('3')
+    more('Water'); more('Water'); more('Water')
+    expect(count('Water')).toBe('2')
   })
 
   it('switches to a landscape card for site tokens', async () => {

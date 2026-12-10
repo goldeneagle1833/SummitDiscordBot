@@ -4,7 +4,8 @@ import usePageTitle from '@/hooks/usePageTitle'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import Spinner from '@/components/ui/Spinner'
 import {
-  DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS,
+  DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS, MAX_THRESHOLD_EACH, MAX_THRESHOLD_TOTAL,
+  POWER_BACKS, THRESHOLD_SYMBOLS,
 } from '@/components/tokens/tokenTemplates'
 import { cardDims, drawToken, minZoom, safeFileName } from '@/components/tokens/drawToken'
 
@@ -86,6 +87,8 @@ export default function TokenCreator() {
   const [token, setToken] = useState(DEFAULT_TOKEN)
   const [art, setArt] = useState(null)
   const [logo, setLogo] = useState(null)
+  // Summit's own threshold symbols + bursts, loaded once
+  const [shared, setShared] = useState({ symbols: {}, bursts: {} })
   const [fontsLoaded, setFontsLoaded] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -103,12 +106,16 @@ export default function TokenCreator() {
 
   useEffect(() => {
     loadFonts().then(() => setFontsLoaded(true))
+    THRESHOLD_SYMBOLS.forEach((sym) => loadImage(sym.src)
+      .then((img) => setShared((a) => ({ ...a, symbols: { ...a.symbols, [sym.id]: img } }))).catch(() => {}))
+    POWER_BACKS.filter((b) => b.src).forEach((b) => loadImage(b.src)
+      .then((img) => setShared((a) => ({ ...a, bursts: { ...a.bursts, [b.id]: img } }))).catch(() => {}))
   }, [])
 
   // Redraw on every change
   useEffect(() => {
-    if (canvasRef.current) drawToken(canvasRef.current, token, { art, logo }, { guides })
-  }, [token, art, logo, guides, fontsLoaded, allowed])
+    if (canvasRef.current) drawToken(canvasRef.current, token, { art, logo, ...shared }, { guides })
+  }, [token, art, logo, shared, guides, fontsLoaded, allowed])
 
   // Let go of the old pictures' memory when they change
   useEffect(() => () => { if (art?.src?.startsWith('blob:')) URL.revokeObjectURL(art.src) }, [art])
@@ -194,7 +201,7 @@ export default function TokenCreator() {
 
   const renderBlob = () => new Promise((resolve, reject) => {
     const c = document.createElement('canvas')
-    drawToken(c, token, { art, logo })
+    drawToken(c, token, { art, logo, ...shared })
     c.toBlob((b) => (b ? resolve(b) : reject(new Error('Export failed'))), 'image/png')
   })
 
@@ -342,7 +349,9 @@ export default function TokenCreator() {
           </Section>
 
           <Section title="Logo">
-            <p className="text-xs text-text-muted mb-2">Your logo sits behind the power number. A PNG with a see-through background works best.</p>
+            <p className="text-xs text-text-muted mb-2">
+              Your logo sits behind the power number{token.powerBack && token.powerBack !== 'logo' ? ' when Power > Behind the number is set to My logo' : ''}. A PNG with a see-through background works best.
+            </p>
             <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={onLogoFile} data-testid="token-logo-file" />
             <div className="flex gap-2">
               <button
@@ -455,6 +464,49 @@ export default function TokenCreator() {
                 </div>
               </div>
             </div>
+            <span className="block text-sm text-text-muted mt-3 mb-1">Behind the number</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {POWER_BACKS.map((b) => (
+                <Choice key={b.id} active={(token.powerBack || 'logo') === b.id} onClick={() => set({ powerBack: b.id })}>
+                  <span className="flex items-center justify-center gap-1.5">
+                    {b.src && <img src={b.src} alt="" className="w-5 h-5 object-contain invert-0" style={{ filter: 'drop-shadow(0 0 1px #000)' }} />}
+                    {b.label}
+                  </span>
+                </Choice>
+              ))}
+            </div>
+            {token.powerBack !== 'logo' && token.powerBack !== 'none' && (
+              <p className="text-xs text-text-muted mt-2">The burst takes the element colour (frame colour when the element is None).</p>
+            )}
+          </Section>
+
+          <Section title="Threshold">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {THRESHOLD_SYMBOLS.map((sym) => {
+                const n = token.threshold?.[sym.id] || 0
+                const change = (d) => setToken((t) => {
+                  const th = t.threshold || {}
+                  const total = Object.values(th).reduce((a, v) => a + v, 0)
+                  if (d > 0 && total >= MAX_THRESHOLD_TOTAL) return t
+                  const next = Math.max(0, Math.min(MAX_THRESHOLD_EACH, (th[sym.id] || 0) + d))
+                  return { ...t, threshold: { ...th, [sym.id]: next } }
+                })
+                return (
+                  <div key={sym.id} className="flex items-center justify-between rounded-lg border border-border px-2 py-1.5">
+                    <span className="flex items-center gap-2 text-sm text-text-primary">
+                      <img src={sym.src} alt="" className="h-6 w-auto" />
+                      {sym.label}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <button type="button" aria-label={`Less ${sym.label}`} onClick={() => change(-1)} className="w-7 h-7 rounded border border-border text-text-primary">−</button>
+                      <span className="w-5 text-center text-text-primary">{n}</span>
+                      <button type="button" aria-label={`More ${sym.label}`} onClick={() => change(1)} className="w-7 h-7 rounded border border-border text-text-primary">+</button>
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+            <p className="text-xs text-text-muted mt-2">Up to {MAX_THRESHOLD_TOTAL} symbols, shown beside the power.</p>
           </Section>
 
           <button

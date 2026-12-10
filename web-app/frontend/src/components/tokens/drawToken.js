@@ -5,7 +5,8 @@
  * Looks come from tokenTemplates.js (placeholders for now).
  */
 import {
-  CARD_W, CARD_H, SAFE, FONTS, FORMATS, FRAME_COLORS, ELEMENTS, TEXT_LAYOUT, byId,
+  CARD_W, CARD_H, SAFE, FONTS, FORMATS, FRAME_COLORS, ELEMENTS, TEXT_LAYOUT,
+  THRESHOLD_SYMBOLS, byId,
 } from './tokenTemplates'
 
 /** Card size for the token's orientation, plus its print safe line. */
@@ -171,15 +172,23 @@ function drawLogo(ctx, logo, cx, cy, box, tint, opacity) {
   ctx.restore()
 }
 
-/** Power number over the player's logo. */
+/** Power number over the player's logo or a Summit burst, threshold beside it. */
 function drawPower(ctx, token, assets, cfg, inkColor, D) {
   const elem = byId(ELEMENTS, token.element)
+  const frame = byId(FRAME_COLORS, token.frameColor)
   const right = token.powerSide !== 'left'
   const cx = right ? D.W - cfg.inset : cfg.inset
+  const back = token.powerBack || 'logo'
   if (token.showPower) {
-    const box = cfg.markWidth * ((token.logoSize || 100) / 100)
-    const opacity = (token.logoOpacity ?? 70) / 100
-    drawLogo(ctx, assets.logo, cx, cfg.y, box, token.logoTint ? elem.color : null, opacity)
+    if (back === 'logo') {
+      const box = cfg.markWidth * ((token.logoSize || 100) / 100)
+      const opacity = (token.logoOpacity ?? 70) / 100
+      drawLogo(ctx, assets.logo, cx, cfg.y, box, token.logoTint ? elem.color : null, opacity)
+    } else if (assets.bursts?.[back]) {
+      // Element colour; with no element, the frame colour
+      const tint = elem.id === 'none' ? frame.fill : elem.color
+      drawLogo(ctx, assets.bursts[back], cx, cfg.y, cfg.markWidth * 1.15, tint, 0.95)
+    }
     ctx.save()
     ctx.font = `700 ${cfg.size}px ${FONTS.number}`
     ctx.textAlign = 'center'
@@ -194,6 +203,33 @@ function drawPower(ctx, token, assets, cfg, inkColor, D) {
     ctx.fillText(String(token.power ?? ''), cx, cfg.y)
     ctx.restore()
   }
+  drawThreshold(ctx, token, assets, cfg, D, cx, right)
+}
+
+/** Summit threshold symbols in a row beside the power (on the inner side). */
+function drawThreshold(ctx, token, assets, cfg, D, cx, right) {
+  const list = []
+  for (const sym of THRESHOLD_SYMBOLS) {
+    for (let i = 0; i < (token.threshold?.[sym.id] || 0); i += 1) list.push(sym.id)
+  }
+  if (!list.length) return
+  const h = 58
+  const gap = 8
+  let x = token.showPower
+    ? (right ? cx - cfg.markWidth / 2 - 10 : cx + cfg.markWidth / 2 + 10)
+    : (right ? D.safe.right : D.safe.left)
+  ctx.save()
+  ctx.shadowColor = 'rgba(0,0,10,0.7)'
+  ctx.shadowBlur = 6
+  for (const id of list) {
+    const img = assets.symbols?.[id]
+    if (!img) continue
+    const w = (img.naturalWidth || img.width) * h / (img.naturalHeight || img.height)
+    const left = right ? x - w : x
+    ctx.drawImage(img, left, cfg.y - h / 2, w, h)
+    x = right ? left - gap : left + w + gap
+  }
+  ctx.restore()
 }
 
 function drawCredit(ctx, token, cfg, D, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.9)') {
@@ -254,7 +290,7 @@ function fullArt(ctx, token, assets) {
 const LAYOUTS = { fullArt }
 
 /**
- * Draw the whole token. assets = { art, logo (HTMLImageElement|null), overlay }
+ * Draw the whole token. assets = { art, logo, symbols: {air..}, bursts: {id: img}, overlay }
  * guides = true adds the print safe line (preview only, never exported).
  */
 export function drawToken(canvas, token, assets = {}, { guides = false } = {}) {

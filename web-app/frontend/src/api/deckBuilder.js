@@ -36,3 +36,26 @@ export const deleteSavedDeck = (id) =>
 /** Quick Public / Private switch; the deck's cards are not touched. */
 export const setDeckVisibility = (id, isPublic) =>
   put(`/api/deck-builder/${id}/visibility`, { is_public: isPublic })
+
+/**
+ * Count a deck builder action for Admin > Deck Builder Usage (counts only).
+ * Sent as a beacon so it survives the page changing right after (Copy to
+ * deck builder). Never throws.
+ */
+export function trackBuilder(event, detail = '') {
+  const body = JSON.stringify({ event, detail })
+  try {
+    if (typeof navigator !== 'undefined' && navigator.sendBeacon
+      && navigator.sendBeacon('/api/deck-builder/track', new Blob([body], { type: 'application/json' }))) return
+  } catch { /* fall through */ }
+  post('/api/deck-builder/track', { event, detail }).catch(() => {})
+}
+
+/** First part of the page address (deck-rec, top-8, player ...) for "where from" counts. */
+export const pageKind = () => {
+  try {
+    return (window.location.pathname.split('/')[1] || 'other').slice(0, 30)
+  } catch {
+    return 'other'
+  }
+}

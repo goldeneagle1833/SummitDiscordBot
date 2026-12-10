@@ -1456,6 +1456,7 @@ export default function DeckBuilder() {
         card_tags: cardTags,
         avatar,
         source_url: deckUrl || null,
+        origin: 'visualizer',
       }
       if (savedDeckId) {
         await updateSavedDeck(savedDeckId, payload)

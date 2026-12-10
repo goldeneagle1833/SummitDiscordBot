@@ -143,6 +143,41 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/admin/deck-builder-usage:
+    get:
+      tags:
+      - admin
+      summary: Deck builder usage - visits, saved decks and builder actions (admin only).
+      operationId: admin_deck_builder_usage
+      description: Admin access required (admin session or API key). Counts only, never deck lists. Visits come from the site's page tracking and saved decks from saved_decks (both include the past); actions come from builder_events (from deploy on). Admins are left out unless admins=1.
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      parameters:
+      - name: days
+        in: query
+        schema:
+          type: integer
+          enum: [0, 1, 7, 30, 90]
+          default: 7
+        description: Days back to include (0 = all time)
+      - name: admins
+        in: query
+        schema:
+          type: string
+          enum: ['0', '1']
+        description: 1 to count admins too
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/admin/pilots:
     get:
       tags:
@@ -1854,6 +1889,28 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/deck-builder/track:
+    post:
+      tags:
+      - deck_builder
+      summary: Count a deck builder action for Admin > Deck Builder Usage.
+      operationId: deck_builder_track_usage
+      description: No login needed. Allow-listed events only (copy_to_builder, export, full_stats); unknown events are ignored. Bots are not counted. Stores no deck data.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event:
+                  type: string
+                  enum: [copy_to_builder, export, full_stats]
+                detail:
+                  type: string
+                  description: Where from (deck-rec, top-8, player ...), copy / download, or builder / deck_page
+      responses:
+        '204':
+          description: Counted (or ignored)
   /api/deck-builder/{deck_id}:
     delete:
       tags:

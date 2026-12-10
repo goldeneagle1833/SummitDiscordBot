@@ -16,6 +16,7 @@ GENERIC_KINDS = {
     "card": "Cards",
     "avatar": "Avatars",
     "meta_report": "Meta Reports",
+    "year_review": "Year in Review",
 }
 
 
@@ -46,6 +47,11 @@ def resolve(kind: str, raw_id) -> str | None:
 
             path = EventRepository()._validate_event_folder(raw)
             return raw if path is not None and path.is_dir() else None
+        if kind == "year_review":
+            # Counted per year (every player's own review page for that year)
+            from datetime import datetime, timezone
+
+            return raw if raw.isdigit() and 2024 <= int(raw) <= datetime.now(timezone.utc).year else None
         if kind == "meta_report":
             from repositories.meta_reports import MetaReportRepository
 
@@ -84,4 +90,6 @@ def describe(kind: str, ids) -> dict:
         except Exception as e:
             logger.warning("View counts: could not read meta reports: %s", e)
         return {i: out.get(i) or {"name": f"Meta Report {i}", "url": f"/meta-report/{i}"} for i in ids}
+    if kind == "year_review":
+        return {i: {"name": f"{i} Year in Review", "url": f"/year-in-review?year={i}"} for i in ids}
     return {i: {"name": i, "url": "/"} for i in ids}

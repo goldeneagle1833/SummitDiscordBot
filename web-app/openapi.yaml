@@ -2769,6 +2769,29 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/me/year-review:
+    get:
+      tags:
+      - year_review
+      summary: The logged-in player's own Year in Review (session login only).
+      operationId: year_review_get_my_year_review
+      parameters:
+      - name: year
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Unknown year
+        '401':
+          description: Not logged in
   /api/fun-stats:
     get:
       tags:

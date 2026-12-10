@@ -47,6 +47,8 @@ CARD_SNAPSHOTS_DB_PATH = Path(os.environ.get("CARD_SNAPSHOTS_DB_PATH", BASE_DIR 
 ARTICLES_DB_PATH = Path(os.environ.get("ARTICLES_DB_PATH", BASE_DIR / "articles.db"))
 # Sign-in for AI apps (OAuth clients, codes and token hashes for the MCP server)
 MCP_AUTH_DB_PATH = Path(os.environ.get("MCP_AUTH_DB_PATH", BASE_DIR / "mcp_auth.db"))
+# Saved Year in Review results (services/year_review.py), own file so builds never lock match_records.db
+YEAR_REVIEW_DB_PATH = Path(os.environ.get("YEAR_REVIEW_DB_PATH", BASE_DIR / "year_review.db"))
 
 # Upload directories
 STATIC_DIR = BASE_DIR / "static"

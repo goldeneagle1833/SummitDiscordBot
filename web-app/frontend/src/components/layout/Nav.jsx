@@ -794,6 +794,7 @@ export default function Nav() {
                 {builderOn && <SidebarLink to="/deck-builder/new" label="Create deck" location={location} onClick={close} />}
                 {tokenOn && <SidebarLink to="/token-creator" label="Token creator" location={location} onClick={close} />}
                 <SidebarLink to="/articles/mine" label="My articles" location={location} onClick={close} />
+                <SidebarLink to="/year-in-review" label="My Year in Review" location={location} onClick={close} />
                 <a
                   href="/api/logout"
                   className="block px-4 py-3 text-text-muted hover:bg-accent-red/10 hover:text-accent-red transition-colors text-sm"
@@ -875,6 +876,7 @@ export default function Nav() {
           <SidebarLink to="/match-history" dot={isNew('/match-history')} label="Match History" location={location} onClick={close} />
           <SidebarLink to="/rumble" dot={isNew('/rumble')} label="Rumble" location={location} onClick={close} />
           <SidebarLink to="/fun-stats" dot={isNew('/fun-stats')} label="Fun Stats" location={location} onClick={close} />
+          <SidebarLink to="/year-in-review" dot={isNew('/year-in-review')} label="Year in Review" location={location} onClick={close} />
 
           <SidebarHeading label="Events" />
           <SidebarLink to="/card-points" dot={isNew('/card-points')} label="Omens" location={location} onClick={close} />
@@ -974,6 +976,9 @@ function UserMenu({ user }) {
           )}
           <Link role="menuitem" to="/articles/mine" className={itemCls} onClick={close}>
             My articles
+          </Link>
+          <Link role="menuitem" to="/year-in-review" className={itemCls} onClick={close}>
+            My Year in Review
           </Link>
           {(user.is_store_admin || user.is_store_staff) && (
             <Link role="menuitem" to="/admin/store" className={itemCls} onClick={close}>

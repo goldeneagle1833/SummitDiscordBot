@@ -98,6 +98,12 @@ def post_worker_init(worker):
     except Exception as e:
         worker.log.warning("Could not warm card stats caches: %s", e)
     try:
+        from services.deck_guides import warm_key_cards
+
+        warm_key_cards()
+    except Exception as e:
+        worker.log.warning("Could not warm Avatar guide card cache: %s", e)
+    try:
         from services.archetype_trends import warm_ranked_trends
 
         warm_ranked_trends()

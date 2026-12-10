@@ -335,3 +335,10 @@ def key_cards(avatar: str, now=None) -> dict:
     if not entry or entry["games"] < KEY_CARD_MIN_GAMES:
         return {**base, "games": entry["games"] if entry else 0, "spells": [], "sites": []}
     return {**base, **entry}
+
+
+def warm_key_cards(now=None) -> None:
+    """Load or build the Guide tab card totals in the background (worker start)."""
+    period_from, period_through = _period(now)
+    _key_card_cache.warm(("all", period_from, period_through),
+                         lambda: build_key_cards(period_from, period_through))

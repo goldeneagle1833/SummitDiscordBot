@@ -107,7 +107,7 @@ def test_counts_only_this_players_games_in_the_year_across_every_table(tables):
     assert review["complete"] is False
 
 
-def test_avatars_elements_streak_and_rivals(tables):
+def test_avatars_elements_streak_and_opponent_avatars(tables):
     for i in range(5):
         _win(tables, "season_match_records", f"2026-11-1{i} 10:00:00", "200")
     for i in range(3):
@@ -121,9 +121,7 @@ def test_avatars_elements_streak_and_rivals(tables):
     assert {e["name"] for e in review["elements"]} == {"Air", "Fire"}
     assert review["streaks"]["best_win"] == 5
     assert review["opponents"]["unique"] == 2
-    assert review["opponents"]["most_faced"]["id"] == "200"
-    assert review["opponents"]["nemesis"]["id"] == "300"
-    assert review["opponents"]["favorite_opponent"]["id"] == "200"
+    assert review["opponents"] == {"unique": 2}  # no opponent is named
     assert review["opponent_avatars"]["most_seen"]["name"] == "Geomancer"
     assert review["calendar"]["months"][10]["games"] == 9
     assert review["calendar"]["busiest_month"]["month"] == 11

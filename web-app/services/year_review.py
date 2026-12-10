@@ -32,7 +32,7 @@ from utils.match_tables import live_matches
 
 logger = logging.getLogger(__name__)
 
-VERSION = 2  # bump when the review's shape changes; older saved rows are rebuilt
+VERSION = 3  # bump when the review's shape changes; older saved rows are rebuilt
 REFRESH_SECONDS = 6 * 3600
 FIRST_YEAR = 2024
 ARCHIVE_TABLE = "match_records_archive"
@@ -377,37 +377,8 @@ def _elements(games: list[dict], parsed: dict) -> list[dict]:
 
 
 def _opponents(games: list[dict]) -> dict:
-    by_opp = defaultdict(list)
-    names = {}
-    for g in games:
-        if not g["opp_id"]:
-            continue
-        by_opp[g["opp_id"]].append(g)
-        if g.get("opp_name"):
-            names[g["opp_id"]] = g["opp_name"]
-
-    def entry(oid):
-        rec = _record(by_opp[oid])
-        return {"id": oid, "name": names.get(oid) or f"Player {oid}", **rec}
-
-    most_faced = max(by_opp, key=lambda o: (len(by_opp[o]), o), default=None)
-    regulars = [o for o in by_opp if len(by_opp[o]) >= RIVAL_MIN_GAMES]
-    nemesis = None
-    victim = None
-    if regulars:
-        # Lowest win rate against (most games breaks ties); only counts if they won more
-        nem = min(regulars, key=lambda o: (_record(by_opp[o])["win_rate"], -len(by_opp[o])))
-        if _record(by_opp[nem])["win_rate"] < 50:
-            nemesis = entry(nem)
-        vic = max(regulars, key=lambda o: (_record(by_opp[o])["win_rate"], len(by_opp[o])))
-        if _record(by_opp[vic])["win_rate"] > 50:
-            victim = entry(vic)
-    return {
-        "unique": len(by_opp),
-        "most_faced": entry(most_faced) if most_faced else None,
-        "nemesis": nemesis,
-        "favorite_opponent": victim,
-    }
+    """How many different players they faced (no opponent is named: Bruce 2026-12-10)."""
+    return {"unique": len({g["opp_id"] for g in games if g["opp_id"]})}
 
 
 def _opponent_avatars(games: list[dict]) -> dict:

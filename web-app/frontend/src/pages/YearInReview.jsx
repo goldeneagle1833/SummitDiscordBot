@@ -71,23 +71,6 @@ function Record({ r }) {
   )
 }
 
-function PersonCard({ label, person, blurb }) {
-  if (!person) return null
-  return (
-    <Link
-      to={`/player/${encodeURIComponent(person.id)}`}
-      className="block bg-bg-surface border border-border rounded-xl p-4 hover:border-secondary/60 transition-colors"
-    >
-      <div className="text-xs uppercase tracking-wide text-text-muted">{label}</div>
-      <div className="text-xl font-bold text-text-primary mt-1 truncate">{person.name}</div>
-      <div className="text-sm text-text-muted mt-1">
-        {fmt(person.games)} games · <Record r={person} />
-      </div>
-      {blurb && <div className="text-xs text-text-muted mt-2">{blurb}</div>}
-    </Link>
-  )
-}
-
 function AvatarTile({ label, entry, imageFiles }) {
   if (!entry) return null
   return (
@@ -395,20 +378,13 @@ export default function YearInReview() {
             <MonthChart months={cal?.months} />
           </Section>
 
-          {/* Rivals */}
-          {(opp?.most_faced || oppAv?.most_seen) && (
-            <Section title="Rivals" note={opp?.unique ? `${fmt(opp.unique)} different opponents` : null}>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <PersonCard label="Most played opponent" person={opp?.most_faced} />
-                <PersonCard label="Nemesis" person={opp?.nemesis} blurb="The regular who beat you most often" />
-                <PersonCard label="Favorite opponent" person={opp?.favorite_opponent} blurb="The regular you beat most often" />
+          {/* Opponent Avatars (no individual opponents named) */}
+          {(oppAv?.most_seen || oppAv?.toughest) && (
+            <Section title="Matchups" note={opp?.unique ? `${fmt(opp.unique)} different opponents` : null}>
+              <div className="grid grid-cols-2 gap-3">
+                <AvatarTile label="Avatar you faced most" entry={oppAv?.most_seen} imageFiles={imageFiles} />
+                <AvatarTile label="Toughest matchup" entry={oppAv?.toughest} imageFiles={imageFiles} />
               </div>
-              {(oppAv?.most_seen || oppAv?.toughest) && (
-                <div className="grid grid-cols-2 gap-3 mt-3">
-                  <AvatarTile label="Avatar you faced most" entry={oppAv?.most_seen} imageFiles={imageFiles} />
-                  <AvatarTile label="Toughest matchup" entry={oppAv?.toughest} imageFiles={imageFiles} />
-                </div>
-              )}
             </Section>
           )}
 

@@ -9,7 +9,7 @@ import AvatarArtCard, { useAvatarArt } from '@/components/player/AvatarArtCard'
 import { getAvatarImagePath } from '@/utils/avatarBadges'
 import { sizedImage } from '@/utils/sizedImage'
 import { getWinRateColor } from '@/utils/winRateColor'
-import { drawShareCard, shareOrDownload } from '@/utils/yearReviewImage'
+import { canvasToFile, downloadFile, drawShareCard, shareFile } from '@/utils/yearReviewImage'
 import useViewCount from '@/hooks/useViewCount'
 import usePageTitle from '@/hooks/usePageTitle'
 
@@ -151,19 +151,88 @@ function PetCard({ pet }) {
   )
 }
 
+const SHARE_ICON = (
+  <svg aria-hidden="true" viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 12v7a2 2 0 002 2h12a2 2 0 002-2v-7" /><path d="M16 6l-4-4-4 4" /><path d="M12 2v13" />
+  </svg>
+)
+
+function SharePreview({ file, url, filename, onClose }) {
+  const [canShare] = useState(() => {
+    try { return !!navigator.canShare?.({ files: [file] }) } catch { return false }
+  })
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label="Your share image">
+      <div className="bg-bg-surface border border-border rounded-soft p-4 max-w-md w-full max-h-full overflow-auto" onClick={(e) => e.stopPropagation()}>
+        <img src={url} alt="Your Year in Review share image" className="w-full rounded-lg" />
+        <p className="text-xs text-text-muted mt-2">On a phone you can also press and hold the picture to save it.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canShare && (
+            <button type="button" onClick={() => shareFile(file)} className="inline-flex items-center gap-2 bg-secondary text-black font-semibold px-4 py-2 rounded-soft hover:bg-secondary-hover">
+              {SHARE_ICON} Share
+            </button>
+          )}
+          <button type="button" onClick={() => downloadFile(file, filename)} className={`px-4 py-2 rounded-soft font-semibold ${canShare ? 'bg-bg-elevated text-text-primary' : 'bg-secondary text-black hover:bg-secondary-hover'}`}>
+            Download
+          </button>
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-soft bg-bg-elevated text-text-primary ml-auto">Close</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function ShareButton({ review, artUrl }) {
+  const filename = `summit-${review.year}-year-in-review.png`
+  const petImageUrl = review.cards?.pet?.image ? cardImageUrl(review.cards.pet.image) : null
+  // Draw the image as soon as the page loads, so a tap can open the share
+  // sheet right away (phones block sharing once the tap is a moment old).
+  const job = useMemo(() => ({ promise: null, file: null }), [review, artUrl, petImageUrl])
   const [state, setState] = useState(null)
+  const [preview, setPreview] = useState(null)
+
+  const prepare = () => {
+    if (!job.promise) {
+      job.promise = drawShareCard(review, { artUrl, petImageUrl })
+        .then((canvas) => canvasToFile(canvas, filename))
+        .then((file) => { job.file = file; return file })
+      job.promise.catch(() => { job.promise = null })
+    }
+    return job.promise
+  }
+
+  useEffect(() => {
+    prepare().catch(() => {})
+  }, [job]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url) }, [preview])
+
+  const showPreview = (file) => setPreview({ file, url: URL.createObjectURL(file) })
+
   const onClick = async () => {
+    setState(null)
+    let file = job.file
+    if (file) {
+      // No waiting before navigator.share: it must run inside the tap
+      const done = await shareFile(file)
+      if (done === 'unsupported') showPreview(file)
+      return
+    }
     setState('working')
     try {
-      const pet = review.cards?.pet
-      const canvas = await drawShareCard(review, { artUrl, petImageUrl: pet?.image ? cardImageUrl(pet.image) : null })
-      const done = await shareOrDownload(canvas, `summit-${review.year}-year-in-review.png`)
-      setState(done === 'downloaded' ? 'saved' : null)
+      file = await prepare()
+      setState(null)
+      showPreview(file)
     } catch {
       setState('error')
     }
   }
+
   return (
     <div className="flex flex-col items-start gap-1">
       <button
@@ -172,13 +241,11 @@ function ShareButton({ review, artUrl }) {
         disabled={state === 'working'}
         className="inline-flex items-center gap-2 bg-secondary text-black font-semibold px-4 py-2 rounded-soft hover:bg-secondary-hover disabled:opacity-60"
       >
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 12v7a2 2 0 002 2h12a2 2 0 002-2v-7" /><path d="M16 6l-4-4-4 4" /><path d="M12 2v13" />
-        </svg>
+        {SHARE_ICON}
         {state === 'working' ? 'Making image…' : 'Share image'}
       </button>
-      {state === 'saved' && <span className="text-xs text-text-muted">Image saved to your downloads.</span>}
       {state === 'error' && <span className="text-xs text-accent-red">Could not make the image, please try again.</span>}
+      {preview && <SharePreview file={preview.file} url={preview.url} filename={filename} onClose={() => setPreview(null)} />}
     </div>
   )
 }

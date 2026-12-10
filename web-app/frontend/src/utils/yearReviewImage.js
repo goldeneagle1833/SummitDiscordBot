@@ -206,26 +206,41 @@ export async function drawShareCard(review, { artUrl, petImageUrl, logoUrl = '/s
   return canvas
 }
 
-/** Share the card (phone share sheet) or download it as a PNG. */
-export async function shareOrDownload(canvas, filename) {
+/** Turn the drawn card into a PNG File (or Blob where File is missing). */
+export async function canvasToFile(canvas, filename) {
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('Could not make the image')
-  const file = typeof File === 'function' ? new File([blob], filename, { type: 'image/png' }) : null
-  if (file && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: 'My Year in Review' })
-      return 'shared'
-    } catch (e) {
-      if (e?.name === 'AbortError') return 'cancelled'
-    }
+  return typeof File === 'function' ? new File([blob], filename, { type: 'image/png' }) : blob
+}
+
+/**
+ * Open the phone share sheet with a ready-made PNG. Must be called straight
+ * from the tap, with no waiting before it: phones (iPhone Safari above all)
+ * refuse navigator.share once the tap is a few moments old.
+ * Returns 'shared', 'cancelled' or 'unsupported' (show the preview instead).
+ */
+export async function shareFile(file) {
+  if (!file || typeof navigator === 'undefined' || !navigator.share) return 'unsupported'
+  let ok = false
+  try { ok = !!navigator.canShare?.({ files: [file] }) } catch { ok = false }
+  if (!ok) return 'unsupported'
+  try {
+    await navigator.share({ files: [file], title: 'My Year in Review' })
+    return 'shared'
+  } catch (e) {
+    if (e?.name === 'AbortError') return 'cancelled'
+    return 'unsupported'
   }
-  const url = URL.createObjectURL(blob)
+}
+
+/** Download the PNG (desktop). */
+export function downloadFile(file, filename) {
+  const url = URL.createObjectURL(file)
   const a = document.createElement('a')
   a.href = url
   a.download = filename
   document.body.appendChild(a)
   a.click()
   a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
-  return 'downloaded'
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }

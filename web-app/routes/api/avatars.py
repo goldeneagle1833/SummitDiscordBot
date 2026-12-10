@@ -63,6 +63,89 @@ def calculate_avatar_score(wins, losses):
     return int((raw_score * 10) + 0.5)
 
 
+# The public Avatars page only shows released batches (new data on the 1st
+# and 15th), but its stats were worked out again on every visit (4-6 s each).
+# Finished responses are saved per release and filter, shared by all workers,
+# and refreshed every 30 minutes so fixes to old games (disputes, removed
+# matches) still show up the same day.
+_page_cache = SharedStatsCache("avatars-page", version=1, ttl=30 * 60)
+# Same idea for each Avatar's own page (/avatar/<name>): stats, matchups and
+# the rating matrix took 8-25 s a visit. One entry per Avatar and filter.
+_avatar_cache = SharedStatsCache("avatar-detail", version=1, ttl=30 * 60, max_keys=256)
+_CACHE_ARGS = {
+    "event": re.compile(r"^(all|current|season_\d{1,6}|\d{1,12})$"),
+    "source": re.compile(r"^[\w-]{1,40}$"),
+    "include_active": re.compile(r"^[01]$"),
+}
+
+_known_avatars: tuple[float, set[str]] = (0.0, set())
+
+
+def _is_known_avatar(name: str) -> bool:
+    """Only real Avatar names get saved copies, so made-up URLs can't fill
+    the cache. Names come from the card catalog (re-read hourly)."""
+    import time
+    global _known_avatars
+    loaded_at, names = _known_avatars
+    if time.time() - loaded_at > 3600:
+        try:
+            from services.deck_guides import avatar_names
+            names = {n.lower() for n in avatar_names()}
+        except Exception:
+            names = set()
+        _known_avatars = (time.time(), names)
+    return unquote(name).lower() in names
+
+
+def _released_cache(cache):
+    return lambda view: _released_page_cache(view, cache)
+
+
+def _released_page_cache(view, cache=None):
+    """Serve a saved copy of a released-data endpoint's JSON response.
+
+    Only requests whose query args are all known and well formed are saved
+    (so junk URLs can't fill the cache); anything else runs the view as before.
+    For per-Avatar endpoints the Avatar must be a real one.
+    Empty or failed responses are never saved.
+    """
+    cache = cache or _page_cache
+
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        params = request.args.to_dict()
+        if any(k not in _CACHE_ARGS or not _CACHE_ARGS[k].match(v) for k, v in params.items()):
+            return view(*args, **kwargs)
+        if "avatar_name" in kwargs and not _is_known_avatar(kwargs["avatar_name"]):
+            return view(*args, **kwargs)
+        app = current_app._get_current_object()
+        url = request.full_path
+        built = {}
+
+        def build():
+            with app.test_request_context(url):
+                resp = view(*args, **kwargs)
+            if getattr(resp, "status_code", 200) != 200:
+                return None
+            data = resp.get_json(silent=True)
+            built["data"] = data
+            return data if data else None  # keep [] / {} uncached
+
+        path = tuple(sorted((k, unquote(str(v)).lower()) for k, v in kwargs.items()))
+        key = (view.__name__, path, tuple(sorted(params.items())), cutoff_timestamp())
+        try:
+            data = cache.get(key, build)
+        except StatsBuilding:
+            return view(*args, **kwargs)
+        if data is None:
+            if "data" in built:
+                return jsonify(built["data"])
+            return view(*args, **kwargs)
+        return jsonify(data)
+
+    return wrapper
+
+
 @avatars_bp.route("/avatars/image-files")
 def get_avatar_image_files():
     """List available avatar image filenames."""
@@ -76,6 +159,7 @@ def get_avatar_image_files():
 
 
 @avatars_bp.route("/avatars/filters")
+@_released_page_cache
 def get_avatar_filters():
     """Return available events and sources for avatar page filtering.
 
@@ -781,57 +865,6 @@ def _pick_top_player(players, min_games=TOP_PLAYER_MIN_GAMES, strict=False):
     )
 
 
-# The public Avatars page only shows released batches (new data on the 1st
-# and 15th), but its stats were worked out again on every visit (4-6 s each).
-# Finished responses are saved per release and filter, shared by all workers,
-# and refreshed every 30 minutes so fixes to old games (disputes, removed
-# matches) still show up the same day.
-_page_cache = SharedStatsCache("avatars-page", version=1, ttl=30 * 60)
-_CACHE_ARGS = {
-    "event": re.compile(r"^(all|current|season_\d{1,6}|\d{1,12})$"),
-    "source": re.compile(r"^[\w-]{1,40}$"),
-}
-
-
-def _released_page_cache(view):
-    """Serve a saved copy of a released-data endpoint's JSON response.
-
-    Only requests whose query args are all known and well formed are saved
-    (so junk URLs can't fill the cache); anything else runs the view as before.
-    Empty or failed responses are never saved.
-    """
-    @functools.wraps(view)
-    def wrapper(*args, **kwargs):
-        params = request.args.to_dict()
-        if any(k not in _CACHE_ARGS or not _CACHE_ARGS[k].match(v) for k, v in params.items()):
-            return view(*args, **kwargs)
-        app = current_app._get_current_object()
-        url = request.full_path
-        built = {}
-
-        def build():
-            with app.test_request_context(url):
-                resp = view(*args, **kwargs)
-            if getattr(resp, "status_code", 200) != 200:
-                return None
-            data = resp.get_json(silent=True)
-            built["data"] = data
-            return data if data else None  # keep [] / {} uncached
-
-        key = (view.__name__, tuple(sorted(params.items())), cutoff_timestamp())
-        try:
-            data = _page_cache.get(key, build)
-        except StatsBuilding:
-            return view(*args, **kwargs)
-        if data is None:
-            if "data" in built:
-                return jsonify(built["data"])
-            return view(*args, **kwargs)
-        return jsonify(data)
-
-    return wrapper
-
-
 @avatars_bp.route("/avatars")
 @_released_page_cache
 def get_all_avatars():
@@ -1078,6 +1111,7 @@ def get_avatar_top_players():
 
 
 @avatars_bp.route("/avatar/<avatar_name>")
+@_released_cache(_avatar_cache)
 def get_avatar(avatar_name):
     """API endpoint for a specific avatar's stats and match history.
 
@@ -1862,6 +1896,7 @@ def get_all_avatars_popularity():
 
 
 @avatars_bp.route("/avatar/<avatar_name>/elo-matrix")
+@_released_cache(_avatar_cache)
 def get_avatar_elo_matrix(avatar_name):
     """Win rate matrix by ELO bracket for a specific avatar.
 
@@ -2677,6 +2712,7 @@ def get_play_draw_stats():
 
 
 @avatars_bp.route("/avatar/<avatar_name>/matchups")
+@_released_cache(_avatar_cache)
 def get_avatar_matchups(avatar_name):
     """API endpoint for avatar vs avatar matchup statistics.
 

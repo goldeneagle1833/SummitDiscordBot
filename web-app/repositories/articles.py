@@ -29,6 +29,7 @@ _PUBLIC_COLS = (
     "reading_minutes", "view_count", "published_at", "updated_at",
     "pdf_size", "external_url", "external_site", "external_image",
     "header_card", "header_image", "event_folder", "event_name",
+    "guide_avatar", "guide_featured",
 )
 
 
@@ -178,6 +179,15 @@ class ArticleRepository:
                     conn.execute(f"ALTER TABLE articles ADD COLUMN {col} TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_articles_event ON articles(event_folder)")
+            # Deck guides written with the guide template: the Avatar, the
+            # template answers as JSON (services/deck_guides.py) and whether
+            # a reviewer made it the featured guide on the Avatar page
+            for col, decl in (("guide_avatar", "TEXT"), ("guide_data", "TEXT"),
+                              ("guide_featured", "INTEGER NOT NULL DEFAULT 0")):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE articles ADD COLUMN {col} {decl}")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_articles_guide ON articles(guide_avatar)")
             conn.commit()
         finally:
             conn.close()
@@ -295,6 +305,72 @@ class ArticleRepository:
                 "UPDATE articles SET event_folder = ?, event_name = ? WHERE id = ?",
                 (folder, name if folder else None, article_id),
             )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def set_guide(self, article_id: int, avatar: str | None, data_json: str | None) -> None:
+        """Save (or clear) the guide template answers.  A guide that moves to
+        another Avatar stops being featured."""
+        conn = self._conn()
+        try:
+            conn.execute(
+                """UPDATE articles SET guide_featured = CASE
+                       WHEN COALESCE(guide_avatar, '') = COALESCE(?, '') THEN guide_featured
+                       ELSE 0 END,
+                       guide_avatar = ?, guide_data = ? WHERE id = ?""",
+                (avatar, avatar, data_json if avatar else None, article_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def list_guides(self, avatar: str, limit: int = 30) -> list[dict]:
+        """Published guides for an Avatar: featured first, then most read."""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                """SELECT * FROM articles
+                   WHERE guide_avatar = ? COLLATE NOCASE AND status = 'approved'
+                   ORDER BY guide_featured DESC, view_count DESC, published_at DESC, id DESC
+                   LIMIT ?""",
+                (avatar, limit),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = self._public(r)
+                d["guide_data"] = r["guide_data"]
+                out.append(d)
+            return out
+        finally:
+            conn.close()
+
+    def guide_counts(self) -> dict[str, int]:
+        """{avatar: published guides} for every Avatar that has one."""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                """SELECT guide_avatar, COUNT(*) FROM articles
+                   WHERE guide_avatar IS NOT NULL AND status = 'approved'
+                   GROUP BY guide_avatar""").fetchall()
+            return {r[0]: r[1] for r in rows}
+        finally:
+            conn.close()
+
+    def set_guide_featured(self, article_id: int, featured: bool) -> None:
+        """Make this the one featured guide for its Avatar (or unfeature it)."""
+        conn = self._conn()
+        try:
+            row = conn.execute("SELECT guide_avatar FROM articles WHERE id = ?",
+                               (article_id,)).fetchone()
+            if not row or not row["guide_avatar"]:
+                return
+            if featured:
+                conn.execute(
+                    "UPDATE articles SET guide_featured = 0 WHERE guide_avatar = ? COLLATE NOCASE",
+                    (row["guide_avatar"],))
+            conn.execute("UPDATE articles SET guide_featured = ? WHERE id = ?",
+                         (1 if featured else 0, article_id))
             conn.commit()
         finally:
             conn.close()

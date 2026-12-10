@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import useViewCount from '@/hooks/useViewCount'
 import ViewCount from '@/components/ui/ViewCount'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { get } from '@/api/client'
 import { getAvatarFilters, getAvatarImageFiles } from '@/api/cards'
 import { getAvatarImageSettings } from '@/api/admin'
@@ -14,6 +14,7 @@ import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
 import { ParitySummary } from '@/components/avatar/RatingParity'
+import AvatarGuideTab from '@/components/guides/AvatarGuideTab'
 
 // Bracket cells with fewer games than this are faded as too thin to read
 const FEW_GAMES = 20
@@ -377,6 +378,15 @@ export default function AvatarDetail() {
   // Online only: the Paper source is hidden (nobody plays on the paper ladder)
   const source = 'discord'
   const [eventFilter, setEventFilter] = useState('all')
+  // Stats (default) | Guide, kept in the link as ?tab=guide
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = searchParams.get('tab') === 'guide' ? 'guide' : 'stats'
+  const setTab = (t) => {
+    const next = new URLSearchParams(searchParams)
+    if (t === 'guide') next.set('tab', 'guide')
+    else next.delete('tab')
+    setSearchParams(next, { replace: true })
+  }
 
   // Load filters + image files once
   useEffect(() => {
@@ -433,7 +443,7 @@ export default function AvatarDetail() {
       <Link to="/avatars" className="text-primary hover:text-primary/80 text-sm inline-block mb-4">&larr; Back to Avatar Win Rates</Link>
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center justify-center gap-4 mb-6">
+      <div className={`${tab === 'guide' ? 'hidden' : 'flex'} flex-wrap items-center justify-center gap-4 mb-6`}>
         <div className="flex items-center gap-2">
           <label className="text-sm text-text-muted">Event:</label>
           <select
@@ -488,6 +498,29 @@ export default function AvatarDetail() {
           <TopPlayerBadge topPlayers={avatar.top_players} />
         </div>
 
+        {/* Stats | Guide tabs */}
+        <div className="px-6 pt-4 border-b border-border flex gap-1" role="tablist">
+          {[['stats', 'Stats'], ['guide', 'Guide']].map(([t, label]) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              onClick={() => setTab(t)}
+              className={`px-4 py-2 -mb-px border-b-2 text-sm font-semibold transition-colors ${
+                tab === t ? 'border-secondary text-secondary' : 'border-transparent text-text-muted hover:text-text'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'guide' ? (
+          <div className="p-4 sm:p-6">
+            <AvatarGuideTab avatarName={avatar.name} />
+          </div>
+        ) : (<>
         {/* Overall Stats */}
         <div className="p-6">
           <h3 className="text-lg font-semibold mb-4">Overall Stats</h3>
@@ -560,6 +593,7 @@ export default function AvatarDetail() {
           <h3 className="text-lg font-semibold mb-4">Losses</h3>
           <MatchTable matches={avatar.losses_matches} emptyText="No losses recorded" />
         </div>
+        </>)}
       </div>
     </div>
   )

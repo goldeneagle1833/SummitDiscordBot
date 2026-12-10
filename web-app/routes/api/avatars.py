@@ -2777,6 +2777,22 @@ def get_avatar_matchups(avatar_name):
     })
 
 
+@avatars_bp.route("/avatar/<avatar_name>/guide-cards")
+def get_avatar_guide_cards(avatar_name):
+    """Cards most often in this Avatar's ranked decks over the last 90 days of
+    released data, with the win rate of those games (Guide tab).
+
+    Totals only: never a deck list.  Built once per release for every Avatar
+    and cached (services/deck_guides.py).
+    """
+    from services import deck_guides
+    avatar_name = unquote(avatar_name)[:60]
+    try:
+        return jsonify(deck_guides.key_cards(avatar_name))
+    except StatsBuilding:
+        return jsonify({"avatar": avatar_name, "building": True, "spells": [], "sites": []}), 202
+
+
 @avatars_bp.route("/list-all-avatars")
 def list_all_avatars():
     """API endpoint to list all unique avatar names from match records.

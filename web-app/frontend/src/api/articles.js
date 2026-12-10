@@ -101,3 +101,10 @@ export const removeArticleReviewer = (userId) => del(`/api/articles/reviewers/${
 export const getDiscussion = (id) => get(`/api/articles/${id}/discussion`)
 export const postDiscussion = (id, body) => post(`/api/articles/${id}/discussion`, { body })
 export const deleteDiscussionComment = (id, commentId) => del(`/api/articles/${id}/discussion/${commentId}`)
+
+// Avatar deck guides (Deck Guide articles written with the guide template)
+export const GUIDE_CATEGORY = 'Deck Guide'
+export const getGuideTemplate = () => get('/api/articles/guide-template')
+export const getAvatarGuides = (avatar) => get(`/api/articles/guides?avatar=${encodeURIComponent(avatar)}`)
+export const featureGuide = (id, featured = true) => post(`/api/articles/${id}/feature-guide`, { featured })
+export const getAvatarGuideCards = (avatar) => get(`/api/avatar/${encodeURIComponent(avatar)}/guide-cards`)

@@ -28,6 +28,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.articles.get_article",
     "api.articles.get_article_pdf",
     "api.articles.get_discussion",  # comments on published articles only
+    "api.articles.guide_template",  # deck guide form sections + Avatar names
+    "api.articles.avatar_guides",  # published deck guides for an Avatar
 
     # -- Status / health --
     "api.misc.status",
@@ -177,6 +179,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.avatars.get_play_draw_stats",
     "api.avatars.get_season_stats",
     "api.avatars.get_avatar_matchups",
+    "api.avatars.get_avatar_guide_cards",  # aggregate card play rates, no lists
     "api.avatars.list_all_avatars",
     "api.avatars.get_elo_bracket_matrix",
 

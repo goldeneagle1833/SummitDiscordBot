@@ -1201,6 +1201,27 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/avatar/{avatar_name}/guide-cards:
+    get:
+      tags:
+      - avatars
+      summary: Cards most often in this Avatar's ranked decks (last 90 days of released data), with play rate and win rate. Totals only, never a deck list.
+      operationId: avatars_get_avatar_guide_cards
+      parameters:
+      - name: avatar_name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '202':
+          description: Still being worked out; try again shortly
   /api/avatar/{avatar_name}/matchups:
     get:
       tags:

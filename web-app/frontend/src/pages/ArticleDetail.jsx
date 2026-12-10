@@ -5,6 +5,7 @@ import {
   ArticleBody, ArticleCard, ArticleImage, AuthorChip, CategoryBadge, ExternalBadge, LinkedArticleTile, StatusBadge, TagList,
 } from '@/components/articles/ArticleBits'
 import Discussion from '@/components/articles/Discussion'
+import GuideView from '@/components/guides/GuideView'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -135,7 +136,17 @@ export default function ArticleDetail() {
           </a>
         )}
 
-        {article.body_html && (
+        {article.guide && !article.external_url ? (
+          <div className="mt-6">
+            <GuideView guide={article.guide} />
+            <p className="mt-4 text-sm text-text-muted">
+              More {article.guide.avatar} guides and stats on the{' '}
+              <Link to={`/avatar/${encodeURIComponent(article.guide.avatar)}?tab=guide`} className="text-secondary hover:underline">
+                {article.guide.avatar} page
+              </Link>.
+            </p>
+          </div>
+        ) : article.body_html && (
           <div className="mt-6">
             {article.external_url && (
               <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2">Note from {article.author_name}</h2>

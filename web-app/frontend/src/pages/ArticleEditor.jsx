@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  ARTICLE_CATEGORIES, editArticle, fetchLinkPreview, getArticle, previewArticle, submitArticle,
+  ARTICLE_CATEGORIES, GUIDE_CATEGORY, editArticle, fetchLinkPreview, getArticle, getGuideTemplate,
+  previewArticle, submitArticle,
 } from '@/api/articles'
+import GuideForm, { emptyGuide, guideFromSaved, guidePayload } from '@/components/guides/GuideForm'
+import GuideView from '@/components/guides/GuideView'
 import { ArticleBody, LinkedArticleTile, StatusBadge } from '@/components/articles/ArticleBits'
 import CardHeaderPicker from '@/components/articles/CardHeaderPicker'
 import TournamentEventPicker from '@/components/articles/TournamentEventPicker'
@@ -45,6 +48,11 @@ export default function ArticleEditor() {
   // Top 8 page event folder a tournament report is about ('' = none)
   const [eventFolder, setEventFolder] = useState('')
   const [tab, setTab] = useState('visual')
+  // Deck guides: the guide template replaces the free text editor
+  const [useGuide, setUseGuide] = useState(true)
+  const [guide, setGuide] = useState(() => emptyGuide())
+  const [guideAvatars, setGuideAvatars] = useState([])
+  const [guideTab, setGuideTab] = useState('edit')
   const [preview, setPreview] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
@@ -57,6 +65,14 @@ export default function ArticleEditor() {
     setCategory(TOURNAMENT_REPORT)
     setEventFolder(startEvent)
   }, [startEvent])
+  // "Write a guide" on an Avatar page opens /articles/new?guide=<Avatar>
+  const startGuide = editing ? '' : searchParams.get('guide') || ''
+  useEffect(() => {
+    if (!startGuide) return
+    setCategory(GUIDE_CATEGORY)
+    setUseGuide(true)
+    setGuide((g) => ({ ...g, avatar: startGuide }))
+  }, [startGuide])
   const pdfRef = useRef(null)
 
   useEffect(() => {
@@ -75,6 +91,8 @@ export default function ArticleEditor() {
         else setBody(a.body_format === 'html' ? a.body_md || '' : a.body_html || '')
         if (a.header_card && a.header_image) setHeaderCard({ name: a.header_card, image: a.header_image })
         setEventFolder(a.event_folder || '')
+        setUseGuide(Boolean(a.guide))
+        if (a.guide) setGuide(guideFromSaved(a.guide))
         if (a.external_url) {
           setMode('link')
           setLinkUrl(a.external_url)
@@ -84,6 +102,22 @@ export default function ArticleEditor() {
       .catch((e) => setError(e.message))
       .finally(() => setLoaded(true))
   }, [editing, id])
+
+  const guided = mode === 'write' && category === GUIDE_CATEGORY && useGuide
+  useEffect(() => {
+    if (!guided || guideAvatars.length) return
+    getGuideTemplate()
+      .then((t) => {
+        const names = t.avatars || []
+        setGuideAvatars(names)
+        // Match the catalog spelling of an Avatar from the page link
+        setGuide((g) => {
+          const hit = names.find((n) => n.toLowerCase() === (g.avatar || '').toLowerCase())
+          return hit && hit !== g.avatar ? { ...g, avatar: hit } : g
+        })
+      })
+      .catch(() => {})
+  }, [guided, guideAvatars.length])
 
   useEffect(() => {
     if (tab !== 'preview') return
@@ -177,8 +211,9 @@ export default function ArticleEditor() {
     const linking = mode === 'link'
     const fields = {
       title, category, tags, summary,
-      body: linking ? note : body,
+      body: linking ? note : guided ? '' : body,
       body_format: linking ? 'md' : 'html',
+      guide: guided ? guidePayload(guide) : undefined,
       external_url: linking ? linkUrl.trim() : '',
       header_card: !linking && headerCard ? headerCard.name : '',
       event_folder: category === TOURNAMENT_REPORT ? eventFolder : '',
@@ -319,6 +354,18 @@ export default function ArticleEditor() {
           {category === TOURNAMENT_REPORT && (
             <TournamentEventPicker value={eventFolder} onChange={setEventFolder} className={inputCls} />
           )}
+          {category === GUIDE_CATEGORY && mode === 'write' && (
+            <label className="flex items-start gap-2 rounded-lg border border-secondary/40 bg-secondary/5 p-3 cursor-pointer">
+              <input type="checkbox" checked={useGuide} onChange={(e) => setUseGuide(e.target.checked)} className="mt-1 accent-secondary" />
+              <span>
+                <span className="block text-sm font-semibold text-text-primary">Use the deck guide template</span>
+                <span className="block text-xs text-text-muted">
+                  Fill in each part (summary, Avatar, key spells and sites, game plan, collection, matchups).
+                  Published guides show on the Avatar's page under Guide.
+                </span>
+              </span>
+            </label>
+          )}
           <div>
             <label htmlFor="a-summary" className="flex justify-between text-xs text-text-muted mb-1">
               <span>Summary (shown on the blog card)</span>
@@ -329,7 +376,29 @@ export default function ArticleEditor() {
 
           {mode === 'write' && <CardHeaderPicker value={headerCard} onChange={setHeaderCard} />}
 
-          {mode === 'link' ? (
+          {guided ? (
+            <div>
+              <div className="inline-flex gap-1 bg-bg-surface border border-border rounded-full p-1 mb-2" role="tablist">
+                {[['edit', 'Fill in'], ['preview', 'Preview']].map(([t, label]) => (
+                  <button
+                    key={t}
+                    type="button"
+                    role="tab"
+                    aria-selected={guideTab === t}
+                    onClick={() => setGuideTab(t)}
+                    className={`px-3 py-1 rounded-full text-sm font-semibold ${guideTab === t ? 'bg-bg-elevated text-secondary' : 'text-text-muted hover:text-text'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {guideTab === 'preview' ? (
+                guide.avatar ? <GuideView guide={guide} /> : <p className="text-sm text-text-muted">Pick the Avatar first.</p>
+              ) : (
+                <GuideForm value={guide} onChange={setGuide} avatars={guideAvatars} />
+              )}
+            </div>
+          ) : mode === 'link' ? (
             <div>
               <label htmlFor="a-note" className="flex justify-between text-xs text-text-muted mb-1">
                 <span>Note (optional): why it's worth a read</span>
@@ -381,7 +450,7 @@ export default function ArticleEditor() {
 
           )}
 
-          {mode === 'write' && (
+          {mode === 'write' && !guided && (
           <div className="rounded-lg border border-dashed border-border p-3">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-sm font-medium">PDF version <span className="text-text-muted font-normal">(optional, 10 MB max)</span></span>

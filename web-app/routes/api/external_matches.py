@@ -59,8 +59,14 @@ def report_external_match():
             body, status = queue_partner_correction(data, allow_recent_fallback=True)
             return jsonify(body), status
 
+        # PSO event tables (pairing id "pso-event-...") have no Summit pairing;
+        # they are recorded as Limited Elo games. Deck links are optional there.
+        event_pairing = _event_pairing_id(data)
+
         # Validate required fields
         required = ["winner_id", "loser_id", "winner_deck_url", "loser_deck_url", "source"]
+        if event_pairing:
+            required = ["winner_id", "loser_id", "source"]
         missing = [f for f in required if f not in data]
         if missing:
             return jsonify({
@@ -86,8 +92,8 @@ def report_external_match():
                 "success": False,
             }), 400
 
-        winner_deck_url = str(data["winner_deck_url"]).strip()
-        loser_deck_url = str(data["loser_deck_url"]).strip()
+        winner_deck_url = str(data.get("winner_deck_url") or "").strip()
+        loser_deck_url = str(data.get("loser_deck_url") or "").strip()
         source = str(data["source"]).strip()
 
         if not source:
@@ -130,6 +136,12 @@ def report_external_match():
             conflict = _four_cores_table_conflict(data, winner_id, loser_id)
             if conflict is not None:
                 return conflict
+        if event_pairing:
+            return _record_event_game(
+                event_pairing, data, winner_id, loser_id,
+                winner_name, loser_name, winner_deck_url, loser_deck_url,
+                winner_went_first, match_time, source,
+            )
         bracket_ack = None if four_cores else _acknowledge_bracket_pairing(data, winner_id, loser_id)
         if bracket_ack is not None:
             return bracket_ack
@@ -408,6 +420,108 @@ def _notify_pso_loser_discord(loser_id: str, result: dict, *, winner_deck_url: s
             logger.warning(f"Discord DM not sent to loser {loser_id}: {body.get('reason', 'unknown')}")
     except Exception as e:
         logger.error(f"Failed to send Discord DM to loser {loser_id}: {e}", exc_info=True)
+
+
+EVENT_PAIRING_PREFIX = "pso-event-"
+
+
+def _event_pairing_id(data: dict) -> str | None:
+    """The PSO event pairing id ("pso-event-...") this report names, or None."""
+    for key in ("pairing_id", "pairingId"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip().startswith(EVENT_PAIRING_PREFIX):
+            return value.strip()
+    return None
+
+
+def _record_event_game(
+    pairing_id: str,
+    data: dict,
+    winner_id: str,
+    loser_id: str,
+    winner_name: str | None,
+    loser_name: str | None,
+    winner_deck_url: str,
+    loser_deck_url: str,
+    winner_went_first: str | None,
+    match_time: int | None,
+    source: str,
+):
+    """Record a PSO event table result as a Limited Elo game.
+
+    PSO creates event tables itself, so Summit has no pairing for them. The
+    bot records each one like !admin_limited_elo_report: Limited Elo moves,
+    no league run is touched. A repeat of the same pairing id is answered
+    as already recorded.
+    """
+    if len(pairing_id) > 200:
+        return jsonify({"error": "pairing_id is too long", "success": False}), 400
+    replay_url = str(data.get("replay_url") or data.get("replayUrl") or "").strip()
+    payload = {
+        "pairing_id": pairing_id,
+        "winner_id": winner_id,
+        "loser_id": loser_id,
+        "winner_name": winner_name,
+        "loser_name": loser_name,
+        "winner_deck_url": winner_deck_url,
+        "loser_deck_url": loser_deck_url,
+        "match_time": match_time or 0,
+        "replay_url": replay_url or None,
+    }
+    if winner_went_first is not None:
+        payload["winner_went_first"] = winner_went_first == "y"
+
+    body, status = relay_to_bot(
+        "POST",
+        "/event-results",
+        payload,
+        unavailable_body={
+            "success": False,
+            "error": "Summit bot is unavailable; retry later",
+            "pipeline": "event",
+        },
+        timeout=float(os.getenv("MATCH_REPORT_BOT_API_TIMEOUT", "30")),
+    )
+    if status >= 400:
+        logger.warning("Bot rejected PSO event result %s (status %s): %s", pairing_id, status, body)
+        if "error" not in body:
+            body = {"error": "Summit bot rejected the result", **body}
+        return jsonify({"success": False, "pipeline": "event", "pairing_id": pairing_id, **body}), status
+
+    duplicate = bool(body.get("duplicate"))
+    if duplicate and (
+        str(body.get("winner_id")) != winner_id or str(body.get("loser_id")) != loser_id
+    ):
+        return jsonify({
+            "success": False,
+            "duplicate": True,
+            "pipeline": "event",
+            "pairing_id": pairing_id,
+            "match_id": body.get("match_id"),
+            "error": "This event game is already recorded with a different result; "
+                     "ask a Summit admin to correct it",
+        }), 409
+
+    logger.info(
+        "PSO event result %s: recorded=%s duplicate=%s match_id=%s",
+        pairing_id, body.get("recorded"), duplicate, body.get("match_id"),
+    )
+    return jsonify({
+        "success": True,
+        "message": (
+            "Match already recorded for this pairing"
+            if duplicate else "Event match recorded as a Limited game"
+        ),
+        "pipeline": "event",
+        "queue_type": "limited",
+        "pairing_id": pairing_id,
+        "winner_id": winner_id,
+        "loser_id": loser_id,
+        "source": source,
+        "recorded": bool(body.get("recorded")),
+        "duplicate": duplicate,
+        "match_id": body.get("match_id"),
+    })
 
 
 BRACKET_PAIRING = re.compile(r"bracket-(\d+)-m(\d+)")

@@ -142,7 +142,7 @@ function MonthChart({ months }) {
 
 function PetCard({ pet }) {
   return (
-    <Section title="Your pet card" note="Only you see this">
+    <Section title="Your pet card" note="Also on your share image">
       <Link
         to={`/card/${encodeURIComponent(pet.name)}`}
         className="flex gap-4 items-center bg-bg-surface border border-secondary/40 rounded-xl p-4 hover:border-secondary/70 transition-colors"
@@ -326,7 +326,7 @@ export default function YearInReview() {
       {!empty && (
         <>
           <p className="text-xs text-text-muted mt-3">
-            Only you can see this page. The share image shows just your headline numbers.
+            Only you can see this page. The share image shows your headline numbers and pet card.
             {!review.complete && ' Updates a few times a day until the year ends.'}
           </p>
 

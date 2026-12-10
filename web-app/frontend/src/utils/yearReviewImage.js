@@ -1,6 +1,6 @@
 // Draws a player's Year in Review share card (1080x1350, portrait for phones
-// and social posts) in the browser. Only headline numbers go on it: no deck
-// lists, no cards, no other player's details.
+// and social posts) in the browser. Only headline numbers and the pet card go
+// on it: no deck lists, no other cards, no other player's details.
 
 export const SHARE_WIDTH = 1080
 export const SHARE_HEIGHT = 1350
@@ -29,6 +29,14 @@ export function shareFacts(review) {
   const facts = []
   const top = review?.avatars?.[0]
   if (top) facts.push({ label: 'Most played Avatar', value: top.name, sub: `${fmt(top.games)} games · ${top.win_rate ?? 0}% wins` })
+  const pet = review?.cards?.pet
+  if (pet) {
+    facts.push({
+      label: 'Pet card',
+      value: pet.name,
+      sub: pet.times_more ? `${pet.times_more}x more than others` : `${pet.my_rate}% of games`,
+    })
+  }
   const streak = review?.streaks?.best_win
   if (streak >= 2) facts.push({ label: 'Longest win streak', value: `${streak} wins` })
   const peak = review?.peak_rating

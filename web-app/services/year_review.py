@@ -63,6 +63,23 @@ _locks_guard = threading.Lock()
 _community_cache: dict[int, tuple[float, list[int]]] = {}
 
 
+# ── When it's open ───────────────────────────────────────────────────
+
+
+def review_year(now: datetime | None = None) -> int | None:
+    """The year players can look back on right now, or None outside the window.
+
+    Open in December (that year, so far) and January (the year just ended),
+    closed the rest of the year (Bruce 2026-12-10). Admins can still open it.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.month == 12:
+        return now.year
+    if now.month == 1:
+        return now.year - 1
+    return None
+
+
 # ── Storage ──────────────────────────────────────────────────────────
 
 
@@ -83,6 +100,37 @@ def _store():
            )"""
     )
     return conn
+
+
+def is_dismissed(player_id, year: int) -> bool:
+    """Whether the player closed the "Your Year in Review is ready" notice for this year."""
+    conn = _store()
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS year_review_dismissed ("
+            " player_id TEXT NOT NULL, year INTEGER NOT NULL, dismissed_at REAL NOT NULL,"
+            " PRIMARY KEY (player_id, year))"
+        )
+        row = conn.execute(
+            "SELECT 1 FROM year_review_dismissed WHERE player_id = ? AND year = ?",
+            (bot_player_id(player_id), year),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row is not None
+
+
+def dismiss(player_id, year: int) -> None:
+    is_dismissed(player_id, year)  # makes sure the table exists
+    conn = _store()
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO year_review_dismissed (player_id, year, dismissed_at) VALUES (?, ?, ?)",
+            (bot_player_id(player_id), year, time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _load_saved(player_id: str, year: int):

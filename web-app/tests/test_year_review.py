@@ -212,7 +212,7 @@ def _login(client, user_id):
         sess["username"] = "Bruce"
 
 
-def test_endpoint_needs_login(client, tables):
+def test_endpoint_needs_login(client, tables, clock):
     assert client.get("/api/me/year-review").status_code == 401
 
 
@@ -221,22 +221,80 @@ def test_api_key_alone_gets_nothing(client, tables):
     assert resp.status_code == 401
 
 
-def test_endpoint_returns_the_logged_in_players_own_review(client, tables):
-    _win(tables, "season_match_records", f"{datetime.now(timezone.utc).year}-01-01 10:00:00", "200")
+@pytest.fixture
+def clock(monkeypatch):
+    """Pin the route's clock: set clock.now to move it."""
+    import routes.api.year_review as routes
+
+    class Clock:
+        now = NOW
+
+    monkeypatch.setattr(routes, "_now", lambda: Clock.now)
+    return Clock
+
+
+def test_endpoint_returns_the_logged_in_players_own_review(client, tables, clock):
+    _win(tables, "season_match_records", "2026-03-01 10:00:00", "200")
     _login(client, "100")
     resp = client.get("/api/me/year-review")
     assert resp.status_code == 200
     body = resp.get_json()
     assert body["review"]["player"]["id"] == "100"
+    assert body["review"]["year"] == 2026
     assert body["review"]["totals"]["games"] == 1
-    assert body["years"][0] == datetime.now(timezone.utc).year
+    assert body["years"] == [2026]
     assert "no-store" in resp.headers["Cache-Control"]
 
 
-def test_endpoint_refuses_years_without_games(client, tables):
+def test_endpoint_refuses_other_years(client, tables, clock):
+    _win(tables, "season_match_records", "2025-03-01 10:00:00", "200")
     _login(client, "100")
-    assert client.get("/api/me/year-review?year=2019").status_code == 400
+    assert client.get("/api/me/year-review?year=2025").status_code == 400  # only this year's review
     assert client.get("/api/me/year-review?year=abc").status_code == 400
+
+
+def test_review_year_window():
+    def at(m, d=15):
+        return datetime(2027, m, d, tzinfo=timezone.utc)
+    assert year_review.review_year(datetime(2026, 12, 1, tzinfo=timezone.utc)) == 2026
+    assert year_review.review_year(at(1, 31)) == 2026  # January looks back at the year just ended
+    assert all(year_review.review_year(at(m)) is None for m in range(2, 12))
+
+
+def test_january_shows_last_year_and_february_closes(client, tables, clock):
+    _win(tables, "season_match_records", "2026-03-01 10:00:00", "200")
+    _login(client, "100")
+    clock.now = datetime(2027, 1, 20, tzinfo=timezone.utc)
+    body = client.get("/api/me/year-review").get_json()
+    assert body["review"]["year"] == 2026 and body["review"]["complete"] is True
+    clock.now = datetime(2027, 2, 1, tzinfo=timezone.utc)
+    resp = client.get("/api/me/year-review")
+    assert resp.status_code == 404
+    assert resp.get_json()["error"] == "closed"
+
+
+def test_admins_can_open_it_any_time(client, tables, clock):
+    clock.now = datetime(2027, 6, 1, tzinfo=timezone.utc)
+    _login(client, "admin_user_1")
+    assert client.get("/api/me/year-review?year=2027").status_code == 200
+
+
+def test_profile_notice_status_and_dismiss(client, tables, clock):
+    _login(client, "100")
+    assert client.get("/api/me/year-review/status").get_json() == {"live": True, "year": 2026, "dismissed": False}
+    assert client.post("/api/me/year-review/dismiss").status_code == 200
+    assert client.get("/api/me/year-review/status").get_json()["dismissed"] is True
+    # Another player still sees theirs
+    _login(client, "200")
+    assert client.get("/api/me/year-review/status").get_json()["dismissed"] is False
+    # Closed months: no notice
+    clock.now = datetime(2027, 3, 1, tzinfo=timezone.utc)
+    assert client.get("/api/me/year-review/status").get_json()["live"] is False
+
+
+def test_notice_needs_login(client, tables):
+    assert client.get("/api/me/year-review/status").status_code == 401
+    assert client.post("/api/me/year-review/dismiss").status_code == 401
 
 
 def test_year_review_view_kind_counts_by_year(client, tables):

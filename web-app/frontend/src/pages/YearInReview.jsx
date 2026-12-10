@@ -197,7 +197,11 @@ export default function YearInReview() {
     setError(null)
     getMyYearReview(yearParam)
       .then((d) => active && setData(d))
-      .catch((e) => active && setError(e?.message || 'Could not load your Year in Review'))
+      .catch((e) => {
+        if (!active) return
+        const closed = e?.status === 404 || e?.data?.error === 'closed' || /closed|opens in December/i.test(e?.message || '')
+        setError(closed ? 'Year in Review opens in December and stays up through January. See you then.' : (e?.message || 'Could not load your Year in Review'))
+      })
       .finally(() => active && setLoading(false))
     return () => { active = false }
   }, [yearParam])

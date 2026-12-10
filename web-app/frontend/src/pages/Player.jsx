@@ -40,6 +40,7 @@ import QueueSettingsModal from '@/components/player/QueueSettingsModal'
 import DataExportModal from '@/components/player/DataExportModal'
 import SorceryAccountModal from '@/components/player/SorceryAccountModal'
 import FourCoresAccountModal from '@/components/player/FourCoresAccountModal'
+import YearReviewBanner from '@/components/player/YearReviewBanner'
 import FourCoresLinkBanner from '@/components/player/FourCoresLinkBanner'
 import ProfileDecks, { useProfileDecks, hasProfileDecksTab } from '@/components/player/ProfileDecks'
 import MyBuilderDecks, { useMyBuilderDecks, usePublicBuilderDecks, PublicBuilderDecks } from '@/components/player/MyBuilderDecks'
@@ -352,6 +353,7 @@ export default function Player() {
         </div>
       )}
 
+      {isSelf && <YearReviewBanner />}
       {isSelf && <FourCoresLinkBanner playerId={playerId} account={fourCoresAccount} />}
 
       {/* Display name: a banner until the owner picks one, then a change link */}

@@ -569,6 +569,51 @@ async def start_matchmaking_api(bot):
             )
         return web.json_response(result)
 
+    async def event_result(request):
+        """Record a Play Sorcery Online event game (pairing id "pso-event-...")
+        as a Limited Elo game, like !admin_limited_elo_report. No league run
+        is touched; a repeat of the same pairing id is a duplicate."""
+        from services.pso_event_results import record_event_result
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Request body must be JSON")
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="Request body must be a JSON object")
+        winner_went_first = payload.get("winner_went_first")
+        if winner_went_first is not None and not isinstance(winner_went_first, bool):
+            return web.json_response(
+                {"error": "winner_went_first must be a boolean", "code": "VALIDATION_ERROR"},
+                status=400,
+            )
+        try:
+            result = await record_event_result(
+                bot,
+                pairing_id=payload["pairing_id"],
+                winner_id=payload["winner_id"],
+                loser_id=payload["loser_id"],
+                winner_name=payload.get("winner_name"),
+                loser_name=payload.get("loser_name"),
+                winner_deck_url=payload.get("winner_deck_url"),
+                loser_deck_url=payload.get("loser_deck_url"),
+                winner_went_first=winner_went_first,
+                match_time=payload.get("match_time") or 0,
+                replay_url=payload.get("replay_url"),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            return web.json_response(
+                {"error": str(exc) or "Invalid result", "code": "VALIDATION_ERROR"},
+                status=400,
+            )
+        except Exception as exc:
+            logger.error("Could not record PSO event result: %s", exc, exc_info=True)
+            return web.json_response(
+                {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
+                status=500,
+            )
+        return web.json_response(result)
+
     async def voice(request):
         """Which voice channel are these players in, and who is listening?"""
         try:
@@ -915,6 +960,7 @@ async def start_matchmaking_api(bot):
         report_result,
     )
     app.router.add_post("/standalone-results", standalone_result)
+    app.router.add_post("/event-results", event_result)
     app.router.add_get("/voice", voice)
     app.router.add_post("/pso-match-notify", pso_match_notify)
     app.router.add_post("/match-correction-request", match_correction_request)

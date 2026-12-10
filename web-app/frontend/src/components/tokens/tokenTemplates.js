@@ -88,25 +88,27 @@ export const POWER_BACKS = [
 // PLACEHOLDER text layout (canvas pixels). The name and text sit in the
 // bottom quarter of the card (Bruce 2026-12-09).
 export const TEXT_LAYOUT = {
-  // portrait 816 x 1110: bottom quarter starts at y 832
+  // portrait 816 x 1110: bottom quarter starts at y 832. Top corner: power,
+  // threshold in a column under it. Bottom, centred, top to bottom: name,
+  // type line, divider, rules, then the artist credit on its own line.
   fullArt: {
-    fadeTop: 700,
-    name: { y: 884, size: 104 },
-    typeLine: { y: 946, size: 26 },
-    divider: { y: 974, half: 150 },
-    rules: { y: 1008, size: 36, lineGap: 1.15, width: 520, maxLines: 1 },
-    power: { y: 165, inset: 175, size: 112, markWidth: 190 },
-    credit: { y1: 990, y2: 1014 },
+    fadeTop: 680,
+    name: { y: 866, size: 100 },
+    typeLine: { y: 928, size: 26 },
+    divider: { y: 956, half: 150 },
+    rules: { y: 990, size: 34, lineGap: 1.15, width: 560, maxLines: 1 },
+    power: { y: 160, inset: 160, size: 112, markWidth: 180, threshold: { size: 52, gap: 10 } },
+    credit: { y: 1034, size: 20 },
   },
   // landscape 1110 x 816 (site tokens): bottom quarter starts at y 612
   fullArtLandscape: {
-    fadeTop: 470,
-    name: { y: 650, size: 76 },
-    typeLine: { y: 696, size: 22 },
-    divider: { y: 716, half: 150 },
-    rules: { y: 738, size: 28, lineGap: 1.15, width: 640, maxLines: 1 },
-    power: { y: 160, inset: 170, size: 104, markWidth: 176 },
-    credit: { y1: 704, y2: 728 },
+    fadeTop: 450,
+    name: { y: 626, size: 72 },
+    typeLine: { y: 670, size: 22 },
+    divider: { y: 690, half: 150 },
+    rules: { y: 714, size: 26, lineGap: 1.15, width: 700, maxLines: 1 },
+    power: { y: 150, inset: 150, size: 100, markWidth: 160, threshold: { size: 42, gap: 8 } },
+    credit: { y: 742, size: 17 },
   },
 }
 

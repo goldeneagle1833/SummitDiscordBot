@@ -185,7 +185,7 @@ function drawLogo(ctx, logo, cx, cy, box, tint, opacity) {
   ctx.restore()
 }
 
-/** Power number over the player's logo or a Summit burst, threshold beside it. */
+/** Power number over the player's logo or a Summit burst, threshold under it. */
 function drawPower(ctx, token, assets, cfg, inkColor, D) {
   const elem = byId(ELEMENTS, token.element)
   const frame = byId(FRAME_COLORS, token.frameColor)
@@ -223,40 +223,50 @@ function drawPower(ctx, token, assets, cfg, inkColor, D) {
   })
 }
 
-/** Summit threshold symbols in a row beside the power (on the inner side). */
+/** Summit threshold symbols in a neat column under the power, same corner. */
 function drawThreshold(ctx, token, assets, cfg, D, cx, right) {
   const list = []
   for (const sym of THRESHOLD_SYMBOLS) {
     for (let i = 0; i < (token.threshold?.[sym.id] || 0); i += 1) list.push(sym.id)
   }
   if (!list.length) return
-  const h = 58
-  const gap = 8
-  let x = token.showPower
-    ? (right ? cx - cfg.markWidth / 2 - 10 : cx + cfg.markWidth / 2 + 10)
-    : (right ? D.safe.right : D.safe.left)
-  withAdjust(ctx, token, 'threshold', x, cfg.y, () => {
-  ctx.save()
-  ctx.shadowColor = 'rgba(0,0,10,0.7)'
-  ctx.shadowBlur = 6
-  for (const id of list) {
-    const img = assets.symbols?.[id]
-    if (!img) continue
-    const w = (img.naturalWidth || img.width) * h / (img.naturalHeight || img.height)
-    const left = right ? x - w : x
-    ctx.drawImage(img, left, cfg.y - h / 2, w, h)
-    x = right ? left - gap : left + w + gap
-  }
-  ctx.restore()
+  const { size: h, gap } = cfg.threshold
+  const colX = token.showPower ? cx : (right ? D.safe.right - h * 0.6 : D.safe.left + h * 0.6)
+  const top = token.showPower ? cfg.y + cfg.markWidth * 0.62 + 8 : D.safe.top
+  withAdjust(ctx, token, 'threshold', colX, top, () => {
+    ctx.save()
+    ctx.shadowColor = 'rgba(0,0,10,0.75)'
+    ctx.shadowBlur = 6
+    let y = top
+    for (const id of list) {
+      const img = assets.symbols?.[id]
+      if (!img) continue
+      const w = (img.naturalWidth || img.width) * h / (img.naturalHeight || img.height)
+      ctx.drawImage(img, colX - w / 2, y, w, h)
+      y += h + gap
+    }
+    ctx.restore()
   })
 }
 
-function drawCredit(ctx, token, cfg, D, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.9)') {
+/** "ILLUS. Name" on one centred line at the very bottom of the card. */
+function drawCredit(ctx, token, cfg, D, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.85)') {
   if (!token.artist) return
-  const x = D.safe.right - 14
-  withAdjust(ctx, token, 'credit', x, cfg.y2, () => {
-    text(ctx, 'ILLUS.', x, cfg.y1, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
-    text(ctx, token.artist, x, cfg.y2, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
+  const cx = D.W / 2
+  const label = 'ILLUS.'
+  const labelFont = `400 ${Math.round(cfg.size * 0.72)}px ${FONTS.number}`
+  const nameFont = `600 ${cfg.size}px ${FONTS.bodyBold}`
+  ctx.save()
+  ctx.font = labelFont
+  const lw = ctx.measureText(label).width
+  ctx.font = nameFont
+  const nw = ctx.measureText(token.artist).width
+  ctx.restore()
+  const space = cfg.size * 0.45
+  const left = cx - (lw + space + nw) / 2
+  withAdjust(ctx, token, 'credit', cx, cfg.y, () => {
+    text(ctx, label, left, cfg.y, { font: labelFont, color: labelColor, align: 'left', blur: 2 })
+    text(ctx, token.artist, left + lw + space, cfg.y, { font: nameFont, color, align: 'left', blur: 2 })
   })
 }
 

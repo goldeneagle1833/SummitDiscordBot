@@ -156,7 +156,8 @@ function ShareButton({ review, artUrl }) {
   const onClick = async () => {
     setState('working')
     try {
-      const canvas = await drawShareCard(review, { artUrl })
+      const pet = review.cards?.pet
+      const canvas = await drawShareCard(review, { artUrl, petImageUrl: pet?.image ? cardImageUrl(pet.image) : null })
       const done = await shareOrDownload(canvas, `summit-${review.year}-year-in-review.png`)
       setState(done === 'downloaded' ? 'saved' : null)
     } catch {

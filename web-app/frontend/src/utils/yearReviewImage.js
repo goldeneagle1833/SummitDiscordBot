@@ -65,7 +65,7 @@ function fitText(ctx, text, maxWidth, size, weight = '800', family = 'Figtree, s
  * Render the card. ``artUrl`` is the top Avatar's art (same-origin /img/... path).
  * Returns a canvas.
  */
-export async function drawShareCard(review, { artUrl, logoUrl = '/static/images/favicon-512.png' } = {}) {
+export async function drawShareCard(review, { artUrl, petImageUrl, logoUrl = '/static/images/favicon-512.png' } = {}) {
   const canvas = document.createElement('canvas')
   canvas.width = SHARE_WIDTH
   canvas.height = SHARE_HEIGHT
@@ -73,7 +73,7 @@ export async function drawShareCard(review, { artUrl, logoUrl = '/static/images/
   if (document.fonts?.ready) {
     try { await document.fonts.ready } catch { /* draw with fallback fonts */ }
   }
-  const [art, logo] = await Promise.all([loadImage(artUrl), loadImage(logoUrl)])
+  const [art, logo, petImg] = await Promise.all([loadImage(artUrl), loadImage(logoUrl), loadImage(petImageUrl)])
 
   // Background: deep panel, the Avatar's art faded across the top
   ctx.fillStyle = '#0d1117'
@@ -117,9 +117,42 @@ export async function drawShareCard(review, { artUrl, logoUrl = '/static/images/
   ctx.font = '600 52px Almendra, Georgia, serif'
   ctx.fillText(review.complete ? 'Year in Review' : 'Year in Review so far', pad, 372)
 
+  // Pet card picture, top right, framed in gold
+  const petW = 250
+  const petH = Math.round(petW * 88 / 63)
+  const petX = SHARE_WIDTH - pad - petW
+  const petY = 150
+  if (petImg) {
+    ctx.save()
+    ctx.shadowColor = 'rgba(0,0,0,0.6)'
+    ctx.shadowBlur = 30
+    ctx.fillStyle = GOLD
+    ctx.beginPath()
+    if (ctx.roundRect) ctx.roundRect(petX - 6, petY - 6, petW + 12, petH + 12, 18)
+    else ctx.rect(petX - 6, petY - 6, petW + 12, petH + 12)
+    ctx.fill()
+    ctx.restore()
+    ctx.save()
+    ctx.beginPath()
+    if (ctx.roundRect) ctx.roundRect(petX, petY, petW, petH, 12)
+    else ctx.rect(petX, petY, petW, petH)
+    ctx.clip()
+    // Cover the frame (landscape sites get cropped, not squashed)
+    const scale = Math.max(petW / petImg.width, petH / petImg.height)
+    const iw = petImg.width * scale
+    const ih = petImg.height * scale
+    ctx.drawImage(petImg, petX + (petW - iw) / 2, petY + (petH - ih) / 2, iw, ih)
+    ctx.restore()
+    ctx.fillStyle = GOLD
+    ctx.font = '700 24px Figtree, sans-serif'
+    const tag = 'PET CARD'
+    ctx.fillText(tag, petX + (petW - ctx.measureText(tag).width) / 2, petY - 22)
+  }
+  const textMax = (petImg ? petX - 24 : SHARE_WIDTH - pad) - pad
+
   const name = review.player?.name || 'Player'
   ctx.fillStyle = MUTED
-  fitText(ctx, name, SHARE_WIDTH - pad * 2, 44, '600')
+  fitText(ctx, name, textMax, 44, '600')
   ctx.fillText(name, pad, 440)
 
   // Big numbers

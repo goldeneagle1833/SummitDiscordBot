@@ -5,8 +5,22 @@
  * Looks come from tokenTemplates.js (placeholders for now).
  */
 import {
-  CARD_W, CARD_H, SAFE, FONTS, FORMATS, FRAME_COLORS, ELEMENTS, TEXT_LAYOUT, byId,
+  CARD_W, CARD_H, SAFE, FONTS, FORMATS, FRAME_COLORS, ELEMENTS, TEXT_LAYOUT,
+  THRESHOLD_SYMBOLS, byId, getAdjust,
 } from './tokenTemplates'
+
+/** Draw one part moved/resized by the player, scaled around (ax, ay). */
+function withAdjust(ctx, token, part, ax, ay, fn) {
+  const a = getAdjust(token, part)
+  if (!a.x && !a.y && a.size === 100) { fn(); return }
+  const s = a.size / 100
+  ctx.save()
+  ctx.translate(ax + a.x, ay + a.y)
+  ctx.scale(s, s)
+  ctx.translate(-ax, -ay)
+  fn()
+  ctx.restore()
+}
 
 /** Card size for the token's orientation, plus its print safe line. */
 export function cardDims(token) {
@@ -171,15 +185,26 @@ function drawLogo(ctx, logo, cx, cy, box, tint, opacity) {
   ctx.restore()
 }
 
-/** Power number over the player's logo. */
+/** Power number over the player's logo or a Summit burst, threshold beside it. */
 function drawPower(ctx, token, assets, cfg, inkColor, D) {
   const elem = byId(ELEMENTS, token.element)
+  const frame = byId(FRAME_COLORS, token.frameColor)
   const right = token.powerSide !== 'left'
   const cx = right ? D.W - cfg.inset : cfg.inset
+  const back = token.powerBack || 'logo'
+  withAdjust(ctx, token, 'power', cx, cfg.y, () => {
   if (token.showPower) {
-    const box = cfg.markWidth * ((token.logoSize || 100) / 100)
-    const opacity = (token.logoOpacity ?? 70) / 100
-    drawLogo(ctx, assets.logo, cx, cfg.y, box, token.logoTint ? elem.color : null, opacity)
+    withAdjust(ctx, token, 'back', cx, cfg.y, () => {
+    if (back === 'logo') {
+      const box = cfg.markWidth * ((token.logoSize || 100) / 100)
+      const opacity = (token.logoOpacity ?? 70) / 100
+      drawLogo(ctx, assets.logo, cx, cfg.y, box, token.logoTint ? elem.color : null, opacity)
+    } else if (assets.bursts?.[back]) {
+      // Element colour; with no element, the frame colour
+      const tint = elem.id === 'none' ? frame.fill : elem.color
+      drawLogo(ctx, assets.bursts[back], cx, cfg.y, cfg.markWidth * 1.15, tint, 0.95)
+    }
+    })
     ctx.save()
     ctx.font = `700 ${cfg.size}px ${FONTS.number}`
     ctx.textAlign = 'center'
@@ -194,12 +219,45 @@ function drawPower(ctx, token, assets, cfg, inkColor, D) {
     ctx.fillText(String(token.power ?? ''), cx, cfg.y)
     ctx.restore()
   }
+  drawThreshold(ctx, token, assets, cfg, D, cx, right)
+  })
+}
+
+/** Summit threshold symbols in a row beside the power (on the inner side). */
+function drawThreshold(ctx, token, assets, cfg, D, cx, right) {
+  const list = []
+  for (const sym of THRESHOLD_SYMBOLS) {
+    for (let i = 0; i < (token.threshold?.[sym.id] || 0); i += 1) list.push(sym.id)
+  }
+  if (!list.length) return
+  const h = 58
+  const gap = 8
+  let x = token.showPower
+    ? (right ? cx - cfg.markWidth / 2 - 10 : cx + cfg.markWidth / 2 + 10)
+    : (right ? D.safe.right : D.safe.left)
+  withAdjust(ctx, token, 'threshold', x, cfg.y, () => {
+  ctx.save()
+  ctx.shadowColor = 'rgba(0,0,10,0.7)'
+  ctx.shadowBlur = 6
+  for (const id of list) {
+    const img = assets.symbols?.[id]
+    if (!img) continue
+    const w = (img.naturalWidth || img.width) * h / (img.naturalHeight || img.height)
+    const left = right ? x - w : x
+    ctx.drawImage(img, left, cfg.y - h / 2, w, h)
+    x = right ? left - gap : left + w + gap
+  }
+  ctx.restore()
+  })
 }
 
 function drawCredit(ctx, token, cfg, D, color = 'rgba(214,220,228,0.92)', labelColor = 'rgba(184,204,214,0.9)') {
   if (!token.artist) return
-  text(ctx, 'ILLUS.', D.safe.right - 14, cfg.y1, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
-  text(ctx, token.artist, D.safe.right - 14, cfg.y2, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
+  const x = D.safe.right - 14
+  withAdjust(ctx, token, 'credit', x, cfg.y2, () => {
+    text(ctx, 'ILLUS.', x, cfg.y1, { font: `400 15px ${FONTS.number}`, color: labelColor, align: 'right', blur: 2 })
+    text(ctx, token.artist, x, cfg.y2, { font: `600 22px ${FONTS.bodyBold}`, color, align: 'right', blur: 2 })
+  })
 }
 
 function drawRules(ctx, token, cfg, color, x, y, align = 'center', shadow) {
@@ -219,7 +277,7 @@ function fullArt(ctx, token, assets) {
   const frame = byId(FRAME_COLORS, token.frameColor)
   drawArt(ctx, assets.art, token)
   // bottom fade into the frame colour
-  const { fadeTop } = L
+  const fadeTop = Math.max(0, Math.min(H - 40, L.fadeTop + getAdjust(token, 'fade').y))
   const g = ctx.createLinearGradient(0, fadeTop, 0, H)
   g.addColorStop(0, rgba(frame.fill, 0))
   g.addColorStop(0.35, rgba(frame.fill, 0.72))
@@ -234,9 +292,11 @@ function fullArt(ctx, token, assets) {
   ctx.fillRect(0, 0, W, 240)
 
   const nameFont = fitFont(ctx, token.name, `400 {s}px ${FONTS.title}`, L.name.size, D.safe.right - D.safe.left - 20)
-  text(ctx, token.name, cx, L.name.y, { font: nameFont, color: frame.ink, blur: 8 })
-  text(ctx, token.typeLine, cx, L.typeLine.y, { font: `500 ${L.typeLine.size}px ${FONTS.body}`, color: rgba(frame.ink, 0.85), blur: 3 })
-  if (token.rules) {
+  withAdjust(ctx, token, 'name', cx, L.name.y, () => (
+    text(ctx, token.name, cx, L.name.y, { font: nameFont, color: frame.ink, blur: 8 })))
+  withAdjust(ctx, token, 'typeLine', cx, L.typeLine.y, () => (
+    text(ctx, token.typeLine, cx, L.typeLine.y, { font: `500 ${L.typeLine.size}px ${FONTS.body}`, color: rgba(frame.ink, 0.85), blur: 3 })))
+  if (token.rules) withAdjust(ctx, token, 'rules', cx, L.rules.y, () => {
     ctx.save()
     ctx.strokeStyle = rgba(frame.ink, 0.6)
     ctx.lineWidth = 2
@@ -246,7 +306,7 @@ function fullArt(ctx, token, assets) {
     ctx.stroke()
     ctx.restore()
     drawRules(ctx, token, L.rules, frame.ink, cx, L.rules.y)
-  }
+  })
   drawPower(ctx, token, assets, L.power, '#faf6ec', D)
   drawCredit(ctx, token, L.credit, D)
 }
@@ -254,7 +314,7 @@ function fullArt(ctx, token, assets) {
 const LAYOUTS = { fullArt }
 
 /**
- * Draw the whole token. assets = { art, logo (HTMLImageElement|null), overlay }
+ * Draw the whole token. assets = { art, logo, symbols: {air..}, bursts: {id: img}, overlay }
  * guides = true adds the print safe line (preview only, never exported).
  */
 export function drawToken(canvas, token, assets = {}, { guides = false } = {}) {

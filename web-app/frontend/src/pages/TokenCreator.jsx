@@ -4,9 +4,11 @@ import usePageTitle from '@/hooks/usePageTitle'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import Spinner from '@/components/ui/Spinner'
 import {
-  DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS,
+  DEFAULT_TOKEN, ELEMENTS, FONT_FACES, FRAME_COLORS, MAX_THRESHOLD_EACH, MAX_THRESHOLD_TOTAL,
+  POWER_BACKS, THRESHOLD_SYMBOLS, LAYOUT_PARTS, ADJUST_SIZE_MIN, ADJUST_SIZE_MAX, getAdjust,
 } from '@/components/tokens/tokenTemplates'
 import { cardDims, drawToken, minZoom, safeFileName } from '@/components/tokens/drawToken'
+import { exportSettings, importSettings, settingsFileName } from '@/components/tokens/tokenSettings'
 
 /*
  * Summit Token Creator (pilot token_creator, Admin > Pilots).
@@ -86,10 +88,16 @@ export default function TokenCreator() {
   const [token, setToken] = useState(DEFAULT_TOKEN)
   const [art, setArt] = useState(null)
   const [logo, setLogo] = useState(null)
+  // Summit's own threshold symbols + bursts, loaded once
+  const [shared, setShared] = useState({ symbols: {}, bursts: {} })
   const [fontsLoaded, setFontsLoaded] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [guides, setGuides] = useState(false)
+  // Layout: which part dragging on the card moves (null = the picture)
+  const [part, setPart] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const settingsRef = useRef(null)
   const canvasRef = useRef(null)
   const fileRef = useRef(null)
   const logoRef = useRef(null)
@@ -97,18 +105,37 @@ export default function TokenCreator() {
   const gesture = useRef(null)
 
   const set = useCallback((patch) => setToken((t) => ({ ...t, ...patch })), [])
+  const partInfo = LAYOUT_PARTS.find((p) => p.id === part) || null
+  // Move / resize one part; fn gets its current {x, y, size}
+  const adjustPart = useCallback((id, fn) => setToken((t) => {
+    const info = LAYOUT_PARTS.find((p) => p.id === id)
+    const cur = getAdjust(t, id)
+    const next = { ...cur, ...fn(cur) }
+    if (info?.noX) next.x = 0
+    next.size = info?.noSize ? 100 : Math.min(ADJUST_SIZE_MAX, Math.max(ADJUST_SIZE_MIN, next.size))
+    return { ...t, adjust: { ...(t.adjust || {}), [id]: next } }
+  }), [])
+  const resetPart = (id) => setToken((t) => {
+    const rest = { ...(t.adjust || {}) }
+    delete rest[id]
+    return { ...t, adjust: rest }
+  })
   const dims = cardDims(token)
   const landscape = token.orientation === 'landscape'
   const setOrientation = (o) => set({ orientation: o, zoom: 1, offsetX: 0, offsetY: 0 })
 
   useEffect(() => {
     loadFonts().then(() => setFontsLoaded(true))
+    THRESHOLD_SYMBOLS.forEach((sym) => loadImage(sym.src)
+      .then((img) => setShared((a) => ({ ...a, symbols: { ...a.symbols, [sym.id]: img } }))).catch(() => {}))
+    POWER_BACKS.filter((b) => b.src).forEach((b) => loadImage(b.src)
+      .then((img) => setShared((a) => ({ ...a, bursts: { ...a.bursts, [b.id]: img } }))).catch(() => {}))
   }, [])
 
   // Redraw on every change
   useEffect(() => {
-    if (canvasRef.current) drawToken(canvasRef.current, token, { art, logo }, { guides })
-  }, [token, art, logo, guides, fontsLoaded, allowed])
+    if (canvasRef.current) drawToken(canvasRef.current, token, { art, logo, ...shared }, { guides })
+  }, [token, art, logo, shared, guides, fontsLoaded, allowed])
 
   // Let go of the old pictures' memory when they change
   useEffect(() => () => { if (art?.src?.startsWith('blob:')) URL.revokeObjectURL(art.src) }, [art])
@@ -150,7 +177,7 @@ export default function TokenCreator() {
   const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(zoomFloor, z))
 
   const onPointerDown = (e) => {
-    if (!art) return
+    if (!art && !part) return
     e.currentTarget.setPointerCapture?.(e.pointerId)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     gesture.current = null
@@ -164,13 +191,15 @@ export default function TokenCreator() {
     if (pts.size === 1) {
       const dx = (e.clientX - prev.x) * k
       const dy = (e.clientY - prev.y) * k
+      if (part) { adjustPart(part, (a) => ({ x: a.x + dx, y: a.y + dy })); return }
       setToken((t) => ({ ...t, offsetX: t.offsetX + dx, offsetY: t.offsetY + dy }))
     } else if (pts.size === 2) {
       const [a, b] = [...pts.values()]
       const dist = Math.hypot(a.x - b.x, a.y - b.y)
       if (gesture.current) {
         const ratio = dist / gesture.current
-        setToken((t) => ({ ...t, zoom: clampZoom(t.zoom * ratio) }))
+        if (part) adjustPart(part, (a) => ({ size: a.size * ratio }))
+        else setToken((t) => ({ ...t, zoom: clampZoom(t.zoom * ratio) }))
       }
       gesture.current = dist
     }
@@ -180,8 +209,9 @@ export default function TokenCreator() {
     if (pointers.current.size < 2) gesture.current = null
   }
   const onWheel = (e) => {
-    if (!art) return
+    if (!art && !part) return
     e.preventDefault()
+    if (part) { adjustPart(part, (a) => ({ size: a.size * (e.deltaY < 0 ? 1.04 : 1 / 1.04) })); return }
     setToken((t) => ({ ...t, zoom: clampZoom(t.zoom * (e.deltaY < 0 ? 1.06 : 1 / 1.06)) }))
   }
   // React's onWheel is passive; attach our own so the page doesn't scroll
@@ -194,7 +224,7 @@ export default function TokenCreator() {
 
   const renderBlob = () => new Promise((resolve, reject) => {
     const c = document.createElement('canvas')
-    drawToken(c, token, { art, logo })
+    drawToken(c, token, { art, logo, ...shared })
     c.toBlob((b) => (b ? resolve(b) : reject(new Error('Export failed'))), 'image/png')
   })
 
@@ -215,6 +245,33 @@ export default function TokenCreator() {
       setError(err.message || 'Export failed')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const saveSettings = () => {
+    const blob = new Blob([exportSettings(token)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = settingsFileName(token.name)
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
+    setNotice('Settings saved. Your pictures are not in the file; add them again after loading.')
+  }
+  const onSettingsFile = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setError(null)
+    setNotice(null)
+    if (file.size > 200 * 1024) { setError('That file is too big to be token settings.'); return }
+    try {
+      setToken(importSettings(await file.text()))
+      setNotice('Settings loaded.')
+    } catch (err) {
+      setError(err.message || 'Could not read that file.')
     }
   }
 
@@ -268,15 +325,17 @@ export default function TokenCreator() {
             <canvas
               ref={canvasRef}
               data-testid="token-canvas"
-              className={`w-full h-auto rounded-xl shadow-harsh bg-bg-surface ${art ? 'cursor-grab active:cursor-grabbing' : ''}`}
-              style={{ touchAction: art ? 'none' : 'auto', aspectRatio: `${dims.W} / ${dims.H}` }}
+              className={`w-full h-auto rounded-xl shadow-harsh bg-bg-surface ${art || part ? 'cursor-grab active:cursor-grabbing' : ''}`}
+              style={{ touchAction: art || part ? 'none' : 'auto', aspectRatio: `${dims.W} / ${dims.H}` }}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
             />
             <p className="text-xs text-text-muted text-center mt-2">
-              {art ? 'Drag the picture to move it. Pinch or scroll to zoom.' : 'Upload a main image to start.'}
+              {partInfo
+                ? `Moving: ${partInfo.label}. Drag to move${partInfo.noSize ? '' : ', pinch or scroll to resize'}.`
+                : art ? 'Drag the picture to move it. Pinch or scroll to zoom.' : 'Upload a main image to start.'}
             </p>
             <div className="flex flex-wrap gap-2 justify-center mt-3">
               <button
@@ -342,7 +401,9 @@ export default function TokenCreator() {
           </Section>
 
           <Section title="Logo">
-            <p className="text-xs text-text-muted mb-2">Your logo sits behind the power number. A PNG with a see-through background works best.</p>
+            <p className="text-xs text-text-muted mb-2">
+              Your logo sits behind the power number{token.powerBack && token.powerBack !== 'logo' ? ' when Power > Behind the number is set to My logo' : ''}. A PNG with a see-through background works best.
+            </p>
             <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={onLogoFile} data-testid="token-logo-file" />
             <div className="flex gap-2">
               <button
@@ -455,11 +516,120 @@ export default function TokenCreator() {
                 </div>
               </div>
             </div>
+            <span className="block text-sm text-text-muted mt-3 mb-1">Behind the number</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {POWER_BACKS.map((b) => (
+                <Choice key={b.id} active={(token.powerBack || 'logo') === b.id} onClick={() => set({ powerBack: b.id })}>
+                  <span className="flex items-center justify-center gap-1.5">
+                    {b.src && <img src={b.src} alt="" className="w-5 h-5 object-contain invert-0" style={{ filter: 'drop-shadow(0 0 1px #000)' }} />}
+                    {b.label}
+                  </span>
+                </Choice>
+              ))}
+            </div>
+            {token.powerBack !== 'logo' && token.powerBack !== 'none' && (
+              <p className="text-xs text-text-muted mt-2">The burst takes the element colour (frame colour when the element is None).</p>
+            )}
+          </Section>
+
+          <Section title="Threshold">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {THRESHOLD_SYMBOLS.map((sym) => {
+                const n = token.threshold?.[sym.id] || 0
+                const change = (d) => setToken((t) => {
+                  const th = t.threshold || {}
+                  const total = Object.values(th).reduce((a, v) => a + v, 0)
+                  if (d > 0 && total >= MAX_THRESHOLD_TOTAL) return t
+                  const next = Math.max(0, Math.min(MAX_THRESHOLD_EACH, (th[sym.id] || 0) + d))
+                  return { ...t, threshold: { ...th, [sym.id]: next } }
+                })
+                return (
+                  <div key={sym.id} className="flex items-center justify-between rounded-lg border border-border px-2 py-1.5">
+                    <span className="flex items-center gap-2 text-sm text-text-primary">
+                      <img src={sym.src} alt="" className="h-6 w-auto" />
+                      {sym.label}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <button type="button" aria-label={`Less ${sym.label}`} onClick={() => change(-1)} className="w-7 h-7 rounded border border-border text-text-primary">−</button>
+                      <span className="w-5 text-center text-text-primary">{n}</span>
+                      <button type="button" aria-label={`More ${sym.label}`} onClick={() => change(1)} className="w-7 h-7 rounded border border-border text-text-primary">+</button>
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+            <p className="text-xs text-text-muted mt-2">Up to {MAX_THRESHOLD_TOTAL} symbols, shown beside the power.</p>
+          </Section>
+
+          <Section
+            title="Layout"
+            right={token.adjust && Object.keys(token.adjust).length > 0 && (
+              <button type="button" onClick={() => set({ adjust: {} })} className="text-xs text-text-muted hover:text-accent-red">Reset all</button>
+            )}
+          >
+            <p className="text-xs text-text-muted mb-2">Pick a part, then drag it on the card or use the sliders.</p>
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Part to move">
+              <Choice active={!part} onClick={() => setPart(null)}>Picture</Choice>
+              {LAYOUT_PARTS.map((p) => (
+                <Choice key={p.id} active={part === p.id} onClick={() => setPart(p.id)}>{p.label}</Choice>
+              ))}
+            </div>
+            {partInfo && (() => {
+              const a = getAdjust(token, partInfo.id)
+              const r = (v) => Math.round(v)
+              return (
+                <div className="mt-4 space-y-3" data-testid="layout-controls">
+                  {!partInfo.noX && (
+                    <Field label={`Left / right ${r(a.x)}`}>
+                      <input
+                        type="range" min={-dims.W / 2} max={dims.W / 2} step="1" value={r(a.x)} aria-label={`${partInfo.label} left / right`}
+                        onChange={(e) => adjustPart(partInfo.id, () => ({ x: Number(e.target.value) }))} className="w-full accent-secondary"
+                      />
+                    </Field>
+                  )}
+                  <Field label={`Up / down ${r(a.y)}`}>
+                    <input
+                      type="range" min={-dims.H / 2} max={dims.H / 2} step="1" value={r(a.y)} aria-label={`${partInfo.label} up / down`}
+                      onChange={(e) => adjustPart(partInfo.id, () => ({ y: Number(e.target.value) }))} className="w-full accent-secondary"
+                    />
+                  </Field>
+                  {!partInfo.noSize && (
+                    <Field label={`Size ${r(a.size)}%`}>
+                      <input
+                        type="range" min={ADJUST_SIZE_MIN} max={ADJUST_SIZE_MAX} step="1" value={r(a.size)} aria-label={`${partInfo.label} size`}
+                        onChange={(e) => adjustPart(partInfo.id, () => ({ size: Number(e.target.value) }))} className="w-full accent-secondary"
+                      />
+                    </Field>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {[['←', -4, 0, 'left'], ['↑', 0, -4, 'up'], ['↓', 0, 4, 'down'], ['→', 4, 0, 'right']]
+                      .filter(([, dx]) => !(partInfo.noX && dx))
+                      .map(([sym, dx, dy, word]) => (
+                        <Choice key={word} active={false} title={`Nudge ${word}`} onClick={() => adjustPart(partInfo.id, (c) => ({ x: c.x + dx, y: c.y + dy }))}>{sym}</Choice>
+                      ))}
+                    <Choice active={false} onClick={() => resetPart(partInfo.id)}>Reset {partInfo.label.toLowerCase()}</Choice>
+                  </div>
+                </div>
+              )
+            })()}
+          </Section>
+
+          <Section title="Settings">
+            <p className="text-xs text-text-muted mb-2">
+              Save everything you set up here (colours, text, power, threshold, layout) to a file and load it again later
+              to make matching tokens. Your pictures are not in the file.
+            </p>
+            <input ref={settingsRef} type="file" accept="application/json,.json" className="hidden" onChange={onSettingsFile} data-testid="token-settings-file" />
+            <div className="grid grid-cols-2 gap-2">
+              <Choice active={false} onClick={saveSettings}>Save settings</Choice>
+              <Choice active={false} onClick={() => settingsRef.current?.click()}>Load settings</Choice>
+            </div>
+            {notice && <p className="text-xs text-secondary mt-2" role="status">{notice}</p>}
           </Section>
 
           <button
             type="button"
-            onClick={() => { setToken(DEFAULT_TOKEN); setArt(null); setLogo(null); setError(null) }}
+            onClick={() => { setToken(DEFAULT_TOKEN); setArt(null); setLogo(null); setError(null); setNotice(null); setPart(null) }}
             className="text-sm text-text-muted hover:text-accent-red"
           >
             Start over

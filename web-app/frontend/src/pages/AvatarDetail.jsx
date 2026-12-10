@@ -582,17 +582,18 @@ export default function AvatarDetail() {
           </div>
         )}
 
-        {/* Wins History */}
-        <div className="p-6 border-t border-border">
-          <h3 className="text-lg font-semibold mb-4">Wins</h3>
-          <MatchTable matches={avatar.wins_matches} emptyText="No wins recorded" />
-        </div>
-
-        {/* Losses History */}
-        <div className="p-6 border-t border-border">
-          <h3 className="text-lg font-semibold mb-4">Losses</h3>
-          <MatchTable matches={avatar.losses_matches} emptyText="No losses recorded" />
-        </div>
+        {/* Wins / Losses History (folded up until opened) */}
+        {[['Wins', avatar.wins_matches, 'No wins recorded'], ['Losses', avatar.losses_matches, 'No losses recorded']].map(([label, rows, empty]) => (
+          <details key={label} className="group border-t border-border">
+            <summary className="p-6 flex items-center justify-between cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden hover:bg-bg-elevated/30">
+              <h3 className="text-lg font-semibold">{label}</h3>
+              <span className="text-text-muted text-sm transition-transform group-open:rotate-180" aria-hidden="true">▼</span>
+            </summary>
+            <div className="px-6 pb-6">
+              <MatchTable matches={rows} emptyText={empty} />
+            </div>
+          </details>
+        ))}
         </>)}
       </div>
     </div>

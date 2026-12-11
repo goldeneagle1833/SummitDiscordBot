@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { dismissYearReviewNotice, getYearReviewStatus } from '@/api/yearReview'
+import { dismissYearReviewNotice, getYearReviewStatus, trackYearReview } from '@/api/yearReview'
 
 /**
  * "Your Year in Review is ready" notice on the player's own profile, in
@@ -30,6 +30,7 @@ export default function YearReviewBanner() {
       </p>
       <Link
         to="/year-in-review"
+        onClick={() => trackYearReview('notice_click', status.year)}
         className="px-3 py-1.5 text-xs font-medium bg-secondary text-black rounded hover:opacity-90 transition-opacity whitespace-nowrap"
       >
         See it

@@ -363,3 +363,64 @@ def test_community_card_rates_are_saved(tables, monkeypatch):
     assert first["games"] == 2 and first["cards"] == {"Blink": 1, "Bolt": 1}
     _callback(tables, "2026-11-11 10:00:00", 100, 200, {"100": ["Blink"]})
     assert year_review.community_card_rates(2026) == first  # saved copy, not re-read
+
+
+# ── Limited ───────────────────────────────────────────────────────────
+
+
+def _limited_tables(match_db, elo_db):
+    from repositories import limited_repo
+    limited_repo.create_limited_tables()
+    limited_repo.create_limited_archive_tables()
+
+
+def _limited_game(db, ts, winner, loser, *, w_run=None, l_run=None, table="limited_match_records", wf="y"):
+    conn = sqlite3.connect(str(db))
+    extra = ", event_id" if table.endswith("archive") else ""
+    conn.execute(
+        f"INSERT INTO {table} (winner_id, loser_id, timestamp, json_deck_data_winner, json_deck_data_loser,"
+        f" winner_run_id, loser_run_id, winner_went_first, loser_went_first{extra})"
+        f" VALUES (?, ?, ?, '{{}}', '{{}}', ?, ?, ?, ?{', 3' if extra else ''})",
+        (winner, loser, ts, w_run, l_run, wf, "n" if wf == "y" else "y"),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_limited_section_only_for_players_with_limited_games(tables, elo_db):
+    _limited_tables(tables, elo_db)
+    _win(tables, "season_match_records", "2026-03-01 10:00:00", "200")
+    conn = sqlite3.connect(str(tables))
+    conn.execute(
+        "INSERT INTO limited_arena_runs (run_id, user_id, user_display_name, deck_url, json_deck_data, wins, losses, status, created_at)"
+        " VALUES (7, 100, 'Bruce', 'x', ?, 4, 1, 'completed', '2026-06-01T10:00:00')",
+        (_deck("Pathfinder", ("Secret Limited Card", "Water")),),
+    )
+    conn.commit()
+    conn.close()
+    _limited_game(tables, "2026-06-01T11:00:00", 100, 300, w_run=7)
+    _limited_game(tables, "2026-06-01T12:00:00", 100, 301, w_run=7)
+    _limited_game(tables, "2026-06-02T12:00:00", 302, 100, l_run=7, wf="n")
+    _limited_game(tables, "2025-06-02T12:00:00", 100, 303, w_run=7)  # last year
+    _limited_game(tables, "2026-06-03T12:00:00", 400, 401)  # someone else
+    e = sqlite3.connect(str(elo_db))
+    e.execute("INSERT INTO limited_events (event_id, event_name, start_date, end_date) VALUES (3, 'Gothic Draft League', '2026-05-01', '2026-07-01')")
+    e.execute("INSERT INTO limited_event_standings_archive (event_id, event_name, user_id, final_elo, final_rank, archived_at)"
+              " VALUES (3, 'Gothic Draft League', 100, 1620, 2, '2026-07-01')")
+    e.commit()
+    e.close()
+
+    review = year_review.build_year_review("100", 2026, now=NOW)
+    lim = review["limited"]
+    assert (lim["games"], lim["wins"], lim["losses"]) == (3, 2, 1)
+    assert lim["best_run"] == {"wins": 4, "losses": 1, "avatar": "Pathfinder"}
+    assert lim["avatars"][0]["name"] == "Pathfinder"
+    assert lim["streak"] == 2 and lim["opponents"] == 3
+    assert lim["going_first"]["games"] == 3  # went first in all three
+    assert lim["finishes"] == [{"event": "Gothic Draft League", "rank": 2, "rating": 1620}]
+    assert "Secret Limited Card" not in json.dumps(review)
+    # Constructed numbers stay Constructed only
+    assert review["totals"]["games"] == 1
+
+    other = year_review.build_year_review("200", 2026, now=NOW)
+    assert other["limited"] is None

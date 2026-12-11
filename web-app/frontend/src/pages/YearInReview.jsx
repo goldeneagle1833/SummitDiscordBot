@@ -108,6 +108,7 @@ function MonthChart({ months }) {
             cursor={{ fill: 'rgba(255,255,255,0.05)' }}
             contentStyle={{ background: '#161b22', border: '1px solid #30363d', borderRadius: 8 }}
             labelStyle={{ color: '#f0f6fc' }}
+            itemStyle={{ color: '#ffd700' }}
             labelFormatter={(_label, items) => items?.[0]?.payload?.full || _label}
             formatter={(value, _name, item) => [`${value} games (${item.payload.wins} wins)`, '']}
             separator=""

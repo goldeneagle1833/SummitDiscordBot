@@ -32,7 +32,7 @@ from utils.match_tables import live_matches
 
 logger = logging.getLogger(__name__)
 
-VERSION = 3  # bump when the review's shape changes; older saved rows are rebuilt
+VERSION = 4  # bump when the review's shape changes; older saved rows are rebuilt
 REFRESH_SECONDS = 6 * 3600
 FIRST_YEAR = 2024
 ARCHIVE_TABLE = "match_records_archive"
@@ -753,6 +753,127 @@ def _more_than(games: int, counts: list[int]) -> int | None:
     return int(fewer / len(counts) * 100)
 
 
+LIMITED_TABLES = ("limited_match_records", "limited_match_records_archive")
+
+
+def _limited(player_id: str, year: int, match_db=None, elo_db=None) -> dict | None:
+    """The player's Limited format year, kept apart from Constructed.
+
+    None when they played no Limited games that year (the page then leaves
+    the section out). Own deck: only the Avatar and elements are read.
+    """
+    match_db = match_db or webapp_config.MATCH_RECORDS_DB_PATH
+    elo_db = elo_db or webapp_config.ELO_DB_PATH
+    start, end = f"{year}-01-01", f"{year + 1}-01-01"
+    rows, runs = [], {}
+    try:
+        conn = sqlite3.connect(f"file:{match_db}?mode=ro", uri=True, timeout=10)
+        try:
+            names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table in LIMITED_TABLES:
+                if table not in names:
+                    continue
+                cols = _columns(conn, table)
+                if not {"winner_id", "loser_id", "timestamp"} <= cols:
+                    continue
+
+                def c(name, cols=cols):
+                    return name if name in cols else "NULL"
+                for me, opp in (("winner", "loser"), ("loser", "winner")):
+                    sql = (
+                        f"SELECT {1 if me == 'winner' else 0} AS won, timestamp AS ts,"
+                        f" {c('json_deck_data_' + me)} AS my_deck, {c(me + '_run_id')} AS run_id,"
+                        f" {c('winner_went_first')} AS wf, {c('loser_went_first')} AS lf,"
+                        f" CAST({opp}_id AS TEXT) AS opp_id, {c('match_time')} AS match_time"
+                        f" FROM {table} WHERE CAST({me}_id AS TEXT) = ? AND timestamp >= ? AND timestamp < ?"
+                    )
+                    rows.extend(dict(zip(("won", "ts", "my_deck", "run_id", "wf", "lf", "opp_id", "match_time"), r))
+                                for r in conn.execute(sql, (str(player_id), start, end)))
+            if rows and "limited_arena_runs" in names:
+                for run_id, wins, losses, deck, status in conn.execute(
+                    "SELECT run_id, wins, losses, json_deck_data, status FROM limited_arena_runs"
+                    " WHERE CAST(user_id AS TEXT) = ? AND created_at >= ? AND created_at < ?",
+                    (str(player_id), start, end),
+                ):
+                    runs[run_id] = {"wins": wins or 0, "losses": losses or 0, "deck": deck, "status": status}
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning("Year review: Limited games unavailable: %s", e)
+        return None
+
+    seen, games = set(), []
+    for r in sorted(rows, key=lambda r: str(r["ts"] or "")):
+        key = (str(r["ts"]), r["won"], r["opp_id"])
+        if key not in seen:
+            seen.add(key)
+            games.append(r)
+    if not games:
+        return None
+
+    parsed = {}
+    for g in games:
+        deck = g.get("my_deck")
+        if not deck or deck in ("{}", "null"):
+            deck = (runs.get(g.get("run_id")) or {}).get("deck")
+        if deck not in parsed:
+            parsed[deck] = deck_info(deck)
+        g["my_deck"] = deck
+        g["my_avatar"] = parsed[deck][0]
+
+    first, second = [], []
+    for g in games:
+        w, lo = str(g.get("wf") or "").lower(), str(g.get("lf") or "").lower()
+        if w in ("y", "n") and lo in ("y", "n") and w != lo:
+            on_play = (w == "y") if g["won"] else (lo == "y")
+            (first if on_play else second).append(g)
+
+    best_run = None
+    played_runs = [r for r in runs.values() if r["wins"] or r["losses"]]
+    if played_runs:
+        top = max(played_runs, key=lambda r: (r["wins"], -r["losses"]))
+        best_run = {"wins": top["wins"], "losses": top["losses"],
+                    "avatar": deck_info(top["deck"])[0] if top.get("deck") else None}
+
+    finishes = []
+    try:
+        conn = sqlite3.connect(f"file:{elo_db}?mode=ro", uri=True, timeout=10)
+        try:
+            names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "limited_event_standings_archive" in names:
+                ends = {}
+                if "limited_events" in names:
+                    ends = {eid: (end_date or "") for eid, end_date in conn.execute(
+                        "SELECT event_id, end_date FROM limited_events")}
+                for eid, ename, rank, elo, archived in conn.execute(
+                    "SELECT event_id, event_name, final_rank, final_elo, archived_at"
+                    " FROM limited_event_standings_archive WHERE CAST(user_id AS TEXT) = ?",
+                    (str(player_id),),
+                ):
+                    when = ends.get(eid) or archived or ""
+                    if rank and str(when)[:4] == str(year):
+                        finishes.append({"event": ename, "rank": rank, "rating": elo})
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    finishes.sort(key=lambda f: f["rank"])
+
+    avatars = _avatars(games, parsed)
+    return {
+        **_record(games),
+        "runs": len(played_runs),
+        "best_run": best_run,
+        "avatars": avatars[:3],
+        "elements": _elements(games, parsed)[:3],
+        "streak": _streaks(games)["best_win"],
+        "going_first": _record(first) if first else None,
+        "going_second": _record(second) if second else None,
+        "opponents": len({g["opp_id"] for g in games if g["opp_id"]}),
+        "finishes": finishes,
+    }
+
+
 def build_year_review(player_id, year: int, now: datetime | None = None, match_db=None, elo_db=None) -> dict:
     pid = bot_player_id(player_id)
     now = now or datetime.now(timezone.utc)
@@ -822,4 +943,5 @@ def build_year_review(player_id, year: int, now: datetime | None = None, match_d
         "kudos": _kudos(pid, year, match_db),
         "cards": _cards(pid, year, match_db),
         "more_games_than_pct": _more_than(len(games), _community_counts(year, match_db)),
+        "limited": _limited(pid, year, match_db, elo_db),
     }

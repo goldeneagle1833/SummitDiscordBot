@@ -86,6 +86,56 @@ function AvatarTile({ label, entry, imageFiles }) {
   )
 }
 
+/** Limited format year, shown only when the player has Limited games. */
+function LimitedSection({ limited, imageFiles }) {
+  if (!limited?.games) return null
+  const run = limited.best_run
+  return (
+    <Section title="Limited" note="Limited games only, kept apart from your Constructed numbers">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Tile label="Limited games" value={fmt(limited.games)} detail={<Record r={limited} />} gold />
+        <Tile
+          label="Best run"
+          value={run ? `${run.wins}-${run.losses}` : null}
+          detail={run ? [run.avatar, `${fmt(limited.runs)} ${limited.runs === 1 ? 'run' : 'runs'} this year`].filter(Boolean).join(' · ') : null}
+          gold
+        />
+        <Tile label="Longest win streak" value={limited.streak >= 2 ? `${limited.streak}` : null} />
+        <Tile label="Different opponents" value={limited.opponents ? fmt(limited.opponents) : null} />
+        <Tile label="Going first" value={limited.going_first ? `${limited.going_first.win_rate}%` : null} detail={limited.going_first ? `${fmt(limited.going_first.games)} games` : null} />
+        <Tile label="Going second" value={limited.going_second ? `${limited.going_second.win_rate}%` : null} detail={limited.going_second ? `${fmt(limited.going_second.games)} games` : null} />
+      </div>
+      {limited.avatars?.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+          {limited.avatars.map((a, i) => (
+            <AvatarTile key={a.name} label={i === 0 ? 'Most played in Limited' : `#${i + 1} in Limited`} entry={a} imageFiles={imageFiles} />
+          ))}
+        </div>
+      )}
+      {limited.elements?.length > 0 && (
+        <div className="flex flex-wrap gap-2 mt-3">
+          {limited.elements.map((e) => (
+            <span key={e.name} className="bg-bg-surface border border-border rounded-full px-3 py-1.5 text-sm">
+              <span className="text-text-primary font-semibold">{e.name}</span>{' '}
+              <span className="text-text-muted">{fmt(e.games)} games · <Record r={e} /></span>
+            </span>
+          ))}
+        </div>
+      )}
+      {limited.finishes?.length > 0 && (
+        <div className="bg-bg-surface border border-border rounded-xl divide-y divide-border mt-3">
+          {limited.finishes.map((f) => (
+            <div key={f.event} className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="font-semibold text-text-primary truncate">{f.event}</div>
+              <div className="text-secondary font-semibold whitespace-nowrap">Finished #{f.rank}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  )
+}
+
 function MonthChart({ months }) {
   // Phones get one-letter month names so all twelve fit
   const narrow = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639px)').matches
@@ -350,7 +400,9 @@ export default function YearInReview() {
 
           {empty ? (
             <p className="mt-8 text-text-muted">
-              No games yet in {review.year}. Queue up and this page fills itself in.
+              {review.limited?.games
+                ? `No Constructed games in ${review.year}. Your Limited year is below.`
+                : `No games yet in ${review.year}. Queue up and this page fills itself in.`}
             </p>
           ) : (
             <>
@@ -517,6 +569,8 @@ export default function YearInReview() {
             </Section>
           )}
 
+          <LimitedSection limited={review.limited} imageFiles={imageFiles} />
+
           {/* Honours */}
           {honourCount > 0 && (
             <Section title="Honours this year">
@@ -549,6 +603,7 @@ export default function YearInReview() {
           )}
         </>
       )}
+      {empty && <LimitedSection limited={review.limited} imageFiles={imageFiles} />}
     </div>
   )
 }

@@ -39,6 +39,7 @@ KUDOS_REASON_LABELS = dict(KUDOS_REASONS)
 # A match older than this can no longer get kudos.
 KUDOS_WINDOW_DAYS = 14
 # Player of the Day picks from kudos received in this many days before today.
+POTD_REPLAY_DAYS = 12
 POTD_LOOKBACK_DAYS = 7
 
 CREATE_TABLE_SQL = """
@@ -315,12 +316,13 @@ class PlayerKudosRepository:
             weights = [len({k["giver_id"] for k in pool[uid]}) for uid in ids]
             return random.Random(f"kudos-potd-{d.isoformat()}").choices(ids, weights=weights)[0]
 
-        # Avoid repeating the last 3 days' picks (computed without their own
-        # exclusions, which keeps this cheap and still deterministic).
-        recent = {
-            uid for uid in (choose(day - timedelta(days=n), set()) for n in range(1, 4)) if uid
-        }
-        winner = choose(day, recent)
+        # Avoid repeating the last 3 days' actual winners. Replay the picks
+        # from a fixed few days back so every worker gets the same answer
+        # (stays deterministic and cheap: about a dozen picks).
+        winners: list[str | None] = []
+        for n in range(POTD_REPLAY_DAYS, 0, -1):
+            winners.append(choose(day - timedelta(days=n), {w for w in winners[-3:] if w}))
+        winner = choose(day, {w for w in winners[-3:] if w})
         if not winner:
             return None
         kudos = candidates_for(day)[winner]

@@ -217,6 +217,13 @@ function ShareButton({ review, artUrl }) {
   const onClick = async () => {
     setState(null)
     let file = job.file
+    // Computers (mouse, no touch) see the picture first, with Share/Download
+    // buttons; phones go straight to the share sheet.
+    const isPhone = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
+    if (file && !isPhone) {
+      showPreview(file)
+      return
+    }
     if (file) {
       // No waiting before navigator.share: it must run inside the tap
       const done = await shareFile(file)

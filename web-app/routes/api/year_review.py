@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, session
 
-from services import year_review
+from services import year_review, year_review_stats
 from utils.auth import is_admin, require_auth
 from utils.card_images import attach_images
 
@@ -73,6 +73,10 @@ def get_my_year_review():
             attach_images([review["cards"]["pet"]])
     if not review["player"].get("name"):
         review["player"]["name"] = session.get("username")
+    try:
+        year_review_stats.log_event(user_id, year, "open")
+    except Exception:
+        pass
     return _no_store(jsonify({"years": years, "live_year": live_year, "review": review}))
 
 
@@ -100,4 +104,30 @@ def dismiss_my_year_review_notice():
     live_year = year_review.review_year(_now())
     if live_year is not None:
         year_review.dismiss(user_id, live_year)
+    return jsonify({"ok": True})
+
+
+@year_review_bp.route("/me/year-review/track", methods=["POST"])
+@require_auth
+def track_my_year_review():
+    """Count a share image tap or profile notice tap for Admin > Year in Review Stats.
+
+    Body {"kind": "share" | "share_cancel" | "download" | "preview" | "notice_click", "year": 2026}.
+    Counts only; the year must be one this player can open.
+    """
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Log in first"}), 401
+    body = request.get_json(silent=True) or {}
+    kind = str(body.get("kind") or "")
+    if kind not in year_review_stats.CLIENT_EVENTS:
+        return jsonify({"error": "Unknown kind"}), 400
+    live_year = year_review.review_year(_now())
+    try:
+        year = int(body.get("year") or live_year or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Unknown year"}), 400
+    if year != live_year and not is_admin():
+        return jsonify({"ok": False})
+    year_review_stats.log_event(user_id, year, kind)
     return jsonify({"ok": True})

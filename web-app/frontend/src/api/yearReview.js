@@ -7,3 +7,7 @@ export const getMyYearReview = (year) =>
 // { live, year, dismissed } for the profile notice
 export const getYearReviewStatus = () => get('/api/me/year-review/status')
 export const dismissYearReviewNotice = () => post('/api/me/year-review/dismiss')
+
+// Count a share image or notice tap for Admin > Year in Review Stats (counts only)
+export const trackYearReview = (kind, year) =>
+  post('/api/me/year-review/track', { kind, year }).catch(() => {})

@@ -13,6 +13,7 @@ const SECTIONS = [
       { to: '/admin/monitoring', label: 'Monitoring', blurb: 'Site health and traffic.' },
       { to: '/admin/views', label: 'View Counts', blurb: 'Most viewed profiles, articles, decks, events, cards and Avatars.' },
       { to: '/admin/deck-builder-usage', label: 'Deck Builder Usage', blurb: 'Who uses the deck builder, decks saved, imports, exports and copies.' },
+      { to: '/admin/year-review-stats', label: 'Year in Review Stats', blurb: 'Players who opened their Year in Review, shares and notice closes.' },
       { to: '/admin/searches', label: 'Saved Searches', blurb: 'What people search for, and searches that found nothing.' },
       { to: '/admin/search-styles', label: 'Search Styles', blurb: 'What aggro, control and the other play styles mean to search.' },
       { to: '/admin/bots', label: 'Bot Traffic', blurb: 'Crawlers and scrapers, and block them from the site data.' },

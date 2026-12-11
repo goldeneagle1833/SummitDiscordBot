@@ -2833,6 +2833,15 @@ paths:
       responses:
         '200':
           description: Success
+  /api/me/year-review/track:
+    post:
+      tags:
+      - year_review
+      summary: Count a share image or profile notice tap (counts only).
+      operationId: year_review_track_my_year_review
+      responses:
+        '200':
+          description: Success
   /api/fun-stats:
     get:
       tags:

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
-import { getMyYearReview } from '@/api/yearReview'
+import { getMyYearReview, trackYearReview } from '@/api/yearReview'
 import { cardImageUrl } from '@/api/articles'
 import Spinner from '@/components/ui/Spinner'
 import ViewCount from '@/components/ui/ViewCount'
@@ -208,7 +208,7 @@ const SHARE_ICON = (
   </svg>
 )
 
-function SharePreview({ file, url, filename, onClose }) {
+function SharePreview({ file, url, filename, year, onClose }) {
   const [canShare] = useState(() => {
     try { return !!navigator.canShare?.({ files: [file] }) } catch { return false }
   })
@@ -224,11 +224,14 @@ function SharePreview({ file, url, filename, onClose }) {
         <p className="text-xs text-text-muted mt-2">On a phone you can also press and hold the picture to save it.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {canShare && (
-            <button type="button" onClick={() => shareFile(file)} className="inline-flex items-center gap-2 bg-secondary text-black font-semibold px-4 py-2 rounded-soft hover:bg-secondary-hover">
+            <button type="button" onClick={() => shareFile(file).then((done) => {
+              if (done === 'shared') trackYearReview('share', year)
+              else if (done === 'cancelled') trackYearReview('share_cancel', year)
+            })} className="inline-flex items-center gap-2 bg-secondary text-black font-semibold px-4 py-2 rounded-soft hover:bg-secondary-hover">
               {SHARE_ICON} Share
             </button>
           )}
-          <button type="button" onClick={() => downloadFile(file, filename)} className={`px-4 py-2 rounded-soft font-semibold ${canShare ? 'bg-bg-elevated text-text-primary' : 'bg-secondary text-black hover:bg-secondary-hover'}`}>
+          <button type="button" onClick={() => { downloadFile(file, filename); trackYearReview('download', year) }} className={`px-4 py-2 rounded-soft font-semibold ${canShare ? 'bg-bg-elevated text-text-primary' : 'bg-secondary text-black hover:bg-secondary-hover'}`}>
             Download
           </button>
           <button type="button" onClick={onClose} className="px-4 py-2 rounded-soft bg-bg-elevated text-text-primary ml-auto">Close</button>
@@ -263,7 +266,10 @@ function ShareButton({ review, artUrl }) {
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url) }, [preview])
 
-  const showPreview = (file) => setPreview({ file, url: URL.createObjectURL(file) })
+  const showPreview = (file) => {
+    trackYearReview('preview', review.year)
+    setPreview({ file, url: URL.createObjectURL(file) })
+  }
 
   const onClick = async () => {
     setState(null)
@@ -279,6 +285,7 @@ function ShareButton({ review, artUrl }) {
       // No waiting before navigator.share: it must run inside the tap
       const done = await shareFile(file)
       if (done === 'unsupported') showPreview(file)
+      else trackYearReview(done === 'shared' ? 'share' : 'share_cancel', review.year)
       return
     }
     setState('working')
@@ -303,7 +310,7 @@ function ShareButton({ review, artUrl }) {
         {state === 'working' ? 'Making image…' : 'Share image'}
       </button>
       {state === 'error' && <span className="text-xs text-accent-red">Could not make the image, please try again.</span>}
-      {preview && <SharePreview file={preview.file} url={preview.url} filename={filename} onClose={() => setPreview(null)} />}
+      {preview && <SharePreview file={preview.file} url={preview.url} filename={filename} year={review.year} onClose={() => setPreview(null)} />}
     </div>
   )
 }

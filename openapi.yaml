@@ -3815,6 +3815,72 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/player/{player_id}/no-contests:
+    get:
+      tags:
+      - players
+      summary: The player's no contest games (Play Sorcery Online tables with no result), newest first.
+      operationId: players_get_no_contests
+      description: Public like Match History. reported_by ("you"/"opponent"/null) and both Avatars are included only for the player, admins and moderators. Never rated.
+      parameters:
+      - name: player_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 10
+          maximum: 50
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  games:
+                    type: array
+                    items:
+                      type: object
+                  pagination:
+                    type: object
+  /api/mod-tools/no-contests:
+    get:
+      tags:
+      - mod_tools
+      summary: No contest games with who reported each one and how soon each player queued again, plus per-player totals.
+      operationId: mod_tools_no_contest_summary
+      description: Moderator or admin access required (session or API key)
+      parameters:
+      - name: days
+        in: query
+        description: Last N days, 0 = all time
+        schema:
+          type: integer
+          default: 30
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/player/{player_id}/blocked-users:
     get:
       tags:

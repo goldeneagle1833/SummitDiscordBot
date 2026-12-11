@@ -1,0 +1,162 @@
+"""No contest games reported by Play Sorcery Online (match_records.db).
+
+When PSO reports a Summit table as ``no_contest`` the pairing closes with no
+winner. Nothing is rated and no match row is written, so before this log the
+game left no trace a player or admin could see. One row is kept per pairing
+so the website can show it on both players' Match History and admins can
+spot players who report no contest and queue again right away to dodge an
+opponent.
+
+These rows are never counted as games: ratings, win/loss records, streaks,
+the Meta Report, card stats, turn-order balance, decay and new-player game
+counts all read the match tables, never this one.
+
+Times are naive server-local ISO strings, like the queue join/wait logs they
+are compared with.
+"""
+
+import datetime
+import logging
+import sqlite3
+
+logger = logging.getLogger("discord_bot")
+
+DB_NAME = "match_records.db"
+
+CREATE_TABLE = """
+    CREATE TABLE IF NOT EXISTS no_contest_games (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id INTEGER,
+        pairing_id INTEGER NOT NULL,
+        queue_type TEXT NOT NULL,
+        player1_id TEXT NOT NULL,
+        player2_id TEXT NOT NULL,
+        player1_avatar TEXT,
+        player2_avatar TEXT,
+        reporter_id TEXT,
+        paired_at TEXT,
+        reported_at TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'pso',
+        UNIQUE (queue_type, pairing_id)
+    )
+"""
+
+_CALLBACK_TABLE = "sorcery_online_match_callbacks"
+
+
+def ensure_table(conn):
+    """Create the table; on first creation copy in no contests PSO already reported."""
+    existed = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'no_contest_games'"
+    ).fetchone()
+    conn.execute(CREATE_TABLE)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_no_contest_p1 ON no_contest_games (player1_id, reported_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_no_contest_p2 ON no_contest_games (player2_id, reported_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_no_contest_at ON no_contest_games (reported_at)"
+    )
+    if not existed:
+        try:
+            _backfill_from_callbacks(conn)
+        except sqlite3.Error:
+            logger.warning("Could not copy earlier PSO no contest reports", exc_info=True)
+
+
+def _table_exists(conn, name):
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone() is not None
+
+
+def _backfill_from_callbacks(conn):
+    """Earlier no contests live only in the PSO callback audit log; copy them over.
+
+    The callback row's created_at is SQLite UTC, so it is turned into server
+    local time to match the rest of this table.
+    """
+    if not _table_exists(conn, _CALLBACK_TABLE):
+        return
+    copied = 0
+    if _table_exists(conn, "active_pairings"):
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(active_pairings)")}
+        avatar_cols = (
+            "p.player1_avatar, p.player2_avatar"
+            if {"player1_avatar", "player2_avatar"} <= cols else "NULL, NULL"
+        )
+        cur = conn.execute(
+            f"""INSERT OR IGNORE INTO no_contest_games
+                   (guild_id, pairing_id, queue_type, player1_id, player2_id,
+                    player1_avatar, player2_avatar, reporter_id, paired_at, reported_at, source)
+                SELECT c.guild_id, c.pairing_id, c.queue_type,
+                       CAST(p.player1_id AS TEXT), CAST(p.player2_id AS TEXT),
+                       {avatar_cols},
+                       CASE WHEN c.reporter_id IN (p.player1_id, p.player2_id)
+                            THEN CAST(c.reporter_id AS TEXT) END,
+                       p.created_at, strftime('%Y-%m-%dT%H:%M:%S', c.created_at, 'localtime'), 'pso'
+                FROM {_CALLBACK_TABLE} c
+                JOIN active_pairings p ON p.pairing_id = c.pairing_id
+                WHERE c.outcome = 'no_contest' AND c.queue_type != 'limited'
+                ORDER BY c.id"""
+        )
+        copied += cur.rowcount or 0
+    if _table_exists(conn, "limited_active_pairings"):
+        cur = conn.execute(
+            f"""INSERT OR IGNORE INTO no_contest_games
+                   (guild_id, pairing_id, queue_type, player1_id, player2_id,
+                    reporter_id, paired_at, reported_at, source)
+                SELECT c.guild_id, c.pairing_id, 'limited',
+                       CAST(p.player1_id AS TEXT), CAST(p.player2_id AS TEXT),
+                       CASE WHEN c.reporter_id IN (p.player1_id, p.player2_id)
+                            THEN CAST(c.reporter_id AS TEXT) END,
+                       p.created_at, strftime('%Y-%m-%dT%H:%M:%S', c.created_at, 'localtime'), 'pso'
+                FROM {_CALLBACK_TABLE} c
+                JOIN limited_active_pairings p ON p.pairing_id = c.pairing_id
+                WHERE c.outcome = 'no_contest' AND c.queue_type = 'limited'
+                ORDER BY c.id"""
+        )
+        copied += cur.rowcount or 0
+    if copied:
+        logger.info("Copied %s earlier PSO no contest reports into no_contest_games", copied)
+
+
+def record_no_contest(pairing, queue_type, reporter_id=None, guild_id=None,
+                      source="pso", reported_at=None):
+    """Save one no contest game for a pairing. Returns True when a new row was written.
+
+    ``reporter_id`` is kept only when it is one of the two players. A repeat
+    report for the same pairing (PSO retries) is ignored.
+    """
+    p1 = str(pairing["player1_id"])
+    p2 = str(pairing["player2_id"])
+    reporter = str(reporter_id) if reporter_id not in (None, "") else None
+    if reporter not in (p1, p2):
+        reporter = None
+    reported_at = reported_at or datetime.datetime.now()
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        ensure_table(conn)
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO no_contest_games
+                   (guild_id, pairing_id, queue_type, player1_id, player2_id,
+                    player1_avatar, player2_avatar, reporter_id, paired_at, reported_at, source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                guild_id if guild_id is not None else pairing.get("guild_id"),
+                int(pairing["pairing_id"]),
+                "limited" if queue_type == "limited" else str(queue_type or "ranked"),
+                p1, p2,
+                pairing.get("player1_avatar"), pairing.get("player2_avatar"),
+                reporter,
+                pairing.get("created_at"),
+                reported_at.isoformat(timespec="seconds"),
+                source,
+            ),
+        )
+        conn.commit()
+        return (cur.rowcount or 0) > 0
+    finally:
+        conn.close()

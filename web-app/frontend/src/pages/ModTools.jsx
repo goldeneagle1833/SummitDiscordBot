@@ -7,6 +7,7 @@ import Spinner from '@/components/ui/Spinner'
 import ModerationActions, { moderationSummary } from '@/components/admin/ModerationActions'
 import { REASON_LABELS } from '@/components/admin/PlayerReportsSection'
 import PlayerPicker from '@/components/admin/PlayerPicker'
+import NoContestsSection from '@/components/admin/NoContestsSection'
 
 // Mod Tools: player reports, player lookup and timeouts / bans for
 // moderators. Shows report and moderation data only (no profile links);
@@ -407,6 +408,7 @@ export default function ModTools() {
     { key: 'reports', label: 'Reports' },
     { key: 'players', label: 'Find a player' },
     { key: 'actions', label: 'Recent actions' },
+    { key: 'no_contests', label: 'No contests' },
     ...(user?.is_admin ? [{ key: 'moderators', label: 'Moderators' }] : []),
   ]
 
@@ -430,6 +432,7 @@ export default function ModTools() {
       {tab === 'reports' && <ReportsTab focus={focus} onClearFocus={(p) => setFocus(p ?? null)} />}
       {tab === 'players' && <PlayersTab onShowReports={showReports} />}
       {tab === 'actions' && <ActionsTab />}
+      {tab === 'no_contests' && <NoContestsSection />}
       {tab === 'moderators' && user?.is_admin && <ModeratorsTab />}
     </div>
   )

@@ -18,6 +18,7 @@ import { FavoriteCardBox, ProfileBio, RivalBox, useShowcase } from '@/components
 import LimitedArena from '@/components/player/LimitedArena'
 import { PreconMatchHistory, PreconStandings, usePreconPlayer, withPreconFilters } from '@/components/player/PlayerPrecon'
 import MatchHistoryTable from '@/components/player/MatchHistoryTable'
+import NoContestGames from '@/components/player/NoContestGames'
 import MatchFilters, { unratedGamesNote } from '@/components/player/MatchFilters'
 import RecordedGames from '@/components/player/RecordedGames'
 import ExternalMatches from '@/components/player/ExternalMatches'
@@ -588,6 +589,8 @@ export default function Player() {
             onEditDeck={data.is_owner ? (matchId, url) => setEditDeck({ matchId, url }) : undefined}
             onMatchUpdate={refreshCurrentPage}
           />
+
+          <NoContestGames playerId={playerId} />
 
           <PreconMatchHistory data={precon} filters={matchFilters} />
 

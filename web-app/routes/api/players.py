@@ -4026,6 +4026,35 @@ def get_profile_views(player_id):
         return jsonify({"total": 0, "last_7_days": 0, "since": None})
 
 
+@players_bp.route("/player/<player_id>/no-contests", methods=["GET"])
+def get_no_contests(player_id):
+    """The player's no contest games (Play Sorcery Online tables with no result), newest first.
+
+    Public like Match History. Who reported each one is shown only to the
+    player, admins and moderators. ``page``, ``per_page`` (max 50).
+    """
+    from services.no_contests import player_games
+
+    profile_id = bot_player_id(player_id)
+    if not profile_id or len(str(profile_id)) > 64:
+        return jsonify({"error": "Player not found"}), 404
+    viewer = session.get("user_id")
+    show_reporter = (
+        (viewer is not None and bot_player_id(viewer) == profile_id)
+        or is_admin() or is_moderator()
+    )
+    try:
+        return jsonify(player_games(
+            profile_id,
+            show_reporter=show_reporter,
+            page=request.args.get("page", 1, type=int),
+            per_page=request.args.get("per_page", 10, type=int),
+        ))
+    except Exception as e:
+        logger.warning("Could not load no contest games for %s: %s", profile_id, e)
+        return jsonify({"games": [], "pagination": None})
+
+
 @players_bp.route("/player/<player_id>/rival-options", methods=["GET"])
 def get_rival_options(player_id):
     """Players this player has played (most games first), to pick a rival from. Owner or admin."""

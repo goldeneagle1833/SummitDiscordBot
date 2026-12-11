@@ -2930,6 +2930,35 @@ paths:
           type: integer
           minimum: 1
         description: Cap each avatar's list.
+      - name: rank_by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - elo
+          - avatar_score
+          default: elo
+        description: elo (default) keeps the season leaderboard's order and rank;
+          avatar_score orders by Avatar Score.
+      - name: min_games
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+        description: Entries with fewer games rank after the rest. Default 0 for
+          elo, 10 for avatar_score.
+      - name: scope
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - season
+          - lifetime
+          default: season
+        description: season (default) or lifetime avatar ladders.
       responses:
         '200':
           description: Success

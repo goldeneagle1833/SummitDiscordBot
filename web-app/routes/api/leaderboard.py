@@ -48,20 +48,23 @@ def get_avatar_leaderboards():
     Public, like /leaderboard/event. Query params:
         avatar: only this avatar (case-insensitive)
         limit: cap each avatar's list
-        rank_by: "avatar_score" (default, same order as the Top Players by
-            Avatar page) or "elo" (the season rating ladder)
-        min_games: entries with fewer games rank after the rest (default 10,
-            like the Top Players page; 0 turns it off)
+        rank_by: "elo" (default: the season rating ladder, same order and
+            rank as the website/Discord leaderboard and what PSO shows as each
+            avatar's top player) or "avatar_score" (win-rate based score)
+        min_games: entries with fewer games rank after the rest (default 0
+            for elo, so the order matches the leaderboard exactly; 10 for
+            avatar_score). On Glicko-2 seasons provisional entries (under 8
+            games) always go last with no rank, like the leaderboard.
         scope: "season" (default) or "lifetime": the lifetime avatar ELO
             ladders (Glicko-2, first Glicko-2 season on), same shape
     """
     limit = request.args.get("limit", type=int)
     if limit is not None and limit < 1:
         return jsonify({"success": False, "error": "limit must be a positive integer"}), 400
-    rank_by = (request.args.get("rank_by") or "avatar_score").strip().lower()
+    rank_by = (request.args.get("rank_by") or "elo").strip().lower()
     if rank_by not in ("avatar_score", "elo"):
         return jsonify({"success": False, "error": "rank_by must be avatar_score or elo"}), 400
-    min_games = request.args.get("min_games", 10, type=int)
+    min_games = request.args.get("min_games", 10 if rank_by == "avatar_score" else 0, type=int)
     if min_games < 0:
         return jsonify({"success": False, "error": "min_games must be 0 or more"}), 400
     scope = (request.args.get("scope") or "season").strip().lower()

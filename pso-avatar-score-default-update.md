@@ -1,5 +1,7 @@
 # Summit API update: per-avatar top players now ranked by Avatar Score
 
+> Replaced: since the update in `pso-avatar-leaderboard-order-update.md`, the default order is the leaderboard (season rating) again. `rank_by=avatar_score` still works.
+
 `GET /api/leaderboard/avatars` now ranks each avatar's players by **Avatar Score** by default, instead of season rating. Avatar Score is the same score the Summit's Top Players by Avatar page uses, so the #1 player you show for an avatar now matches the #1 on our site.
 
 You don't need to change anything. Your current calls keep working and get the new order.

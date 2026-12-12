@@ -106,3 +106,7 @@ export const getRivalOptions = (id) => get(`/api/player/${id}/rival-options`)
 
 /** Which badges each player chose to show by their name ({ prefs: { id: { shown, hidden } } }). */
 export const getProfileBadgePrefs = () => get('/api/profile-badge-prefs')
+
+// { games: [{ opponent_id, opponent_name, queue_label, reported_at, reported_by?, avatar?, opponent_avatar? }], pagination }
+export const getNoContests = (id, page = 1, perPage = 10) =>
+  get(`/api/player/${encodeURIComponent(id)}/no-contests?page=${page}&per_page=${perPage}`)

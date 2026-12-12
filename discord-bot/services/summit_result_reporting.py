@@ -19,6 +19,7 @@ from repositories.limited_repo import (
 )
 
 import config
+from repositories.no_contest_repo import record_no_contest
 from repositories.tag_me_repo import send_with_tag_me
 from utils.player_ids import is_summit_player_number
 
@@ -121,6 +122,17 @@ def _save_callback(guild_id, pairing_id, queue_type, outcome,
         logger.error(
             "Could not store Play Sorcery Online callback audit row for pairing %s (%s)",
             pairing_id, outcome, exc_info=True,
+        )
+
+
+def _log_no_contest(pairing, queue_type, reporter_id, guild_id):
+    """Save the no contest game; bookkeeping only, never fails the report."""
+    try:
+        record_no_contest(pairing, queue_type, reporter_id=reporter_id, guild_id=guild_id)
+    except Exception:
+        logger.error(
+            "Could not log no contest game for pairing %s", pairing.get("pairing_id"),
+            exc_info=True,
         )
 
 
@@ -334,6 +346,9 @@ async def record_sorcery_online_result(
                     mark_limited_pairing_reported if is_limited else mark_pairing_reported
                 )
                 mark_reported(int(guild_id), p1, p2, pairing_id=int(pairing_id))
+                if pairing.get("status") == "active":
+                    # Log it so it shows on both players' Match History (never rated)
+                    _log_no_contest(pairing, queue_type, reporter_id, guild_id)
 
             _save_callback(
                 guild_id, pairing_id, queue_type, outcome,

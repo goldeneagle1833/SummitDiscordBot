@@ -1,0 +1,143 @@
+"""No contest games: profile list + Mod Tools / Audit Log summary, read from the bot's log."""
+
+import importlib.util
+import sqlite3
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+import webapp_config
+from tests.conftest import seed_elo_data
+
+# Build the tables with the bot's own code so the layout matches production
+_BOT_REPOS = Path(__file__).resolve().parents[2] / "discord-bot" / "repositories"
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(f"bot_{name}", _BOT_REPOS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bot_no_contest = _load("no_contest_repo")
+bot_waits = _load("queue_wait_log_repo")
+
+
+@pytest.fixture
+def db(app, elo_db, monkeypatch):
+    path = webapp_config.MATCH_RECORDS_DB_PATH
+    monkeypatch.setattr(bot_no_contest, "DB_NAME", str(path))
+    monkeypatch.setattr(bot_waits, "DB_NAME", str(path))
+    seed_elo_data(elo_db, [
+        {"user_id": "10", "name": "Dodger"},
+        {"user_id": "20", "name": "Strong Player"},
+        {"user_id": "30", "name": "Third"},
+    ])
+    return path
+
+
+def _pairing(pid, p1, p2, paired_at, a1=None, a2=None):
+    return {
+        "pairing_id": pid, "guild_id": 1, "player1_id": p1, "player2_id": p2,
+        "player1_avatar": a1, "player2_avatar": a2, "created_at": paired_at.isoformat(),
+    }
+
+
+def _no_contest(pid, p1, p2, reported_at, reporter=None, queue="ranked", a1=None, a2=None):
+    pairing = _pairing(pid, p1, p2, reported_at - timedelta(minutes=2), a1, a2)
+    return bot_no_contest.record_no_contest(pairing, queue, reporter_id=reporter, reported_at=reported_at)
+
+
+def test_profile_empty_before_the_bot_logs_anything(client, db):
+    data = client.get("/api/player/10/no-contests").get_json()
+    assert data["games"] == [] and data["pagination"]["total"] == 0
+
+
+def test_profile_lists_games_and_hides_reporter_from_visitors(client, db):
+    now = datetime.now()
+    _no_contest(1, 10, 20, now - timedelta(hours=1), reporter=10, a1="Sparkmage", a2="Witch")
+    _no_contest(2, 30, 10, now, reporter=None, queue="testing")
+    _no_contest(3, 20, 30, now)  # not this player's
+
+    data = client.get("/api/player/10/no-contests").get_json()
+    games = data["games"]
+    assert [g["opponent_name"] for g in games] == ["Third", "Strong Player"]
+    assert games[0]["queue_label"] == "Casual"
+    assert all("reported_by" not in g and "avatar" not in g for g in games)
+    assert data["pagination"]["total"] == 2
+
+
+def test_owner_sees_who_reported_and_avatars(client, db):
+    _no_contest(1, 10, 20, datetime.now(), reporter=20, a1="Sparkmage", a2="Witch")
+    with client.session_transaction() as sess:
+        sess["user_id"] = "10"
+    games = client.get("/api/player/10/no-contests").get_json()["games"]
+    assert games[0]["reported_by"] == "opponent"
+    assert games[0]["avatar"] == "Sparkmage" and games[0]["opponent_avatar"] == "Witch"
+
+
+def test_admin_sees_who_reported(admin_session, db):
+    _no_contest(1, 10, 20, datetime.now(), reporter=10)
+    games = admin_session.get("/api/player/20/no-contests").get_json()["games"]
+    assert games[0]["reported_by"] == "opponent"
+    games = admin_session.get("/api/player/10/no-contests").get_json()["games"]
+    assert games[0]["reported_by"] == "you"
+
+
+def test_paging(client, db):
+    now = datetime.now()
+    for i in range(12):
+        _no_contest(i + 1, 10, 20, now - timedelta(minutes=i))
+    data = client.get("/api/player/10/no-contests?page=2&per_page=5").get_json()
+    assert len(data["games"]) == 5
+    assert data["pagination"]["total_pages"] == 3 and data["pagination"]["has_next"]
+
+
+def test_summary_needs_a_moderator(client, user_session, db):
+    assert user_session.get("/api/mod-tools/no-contests").status_code in (401, 403)
+
+
+def test_summary_shows_reporter_and_quick_requeue(admin_session, db):
+    reported = datetime.now() - timedelta(hours=2)
+    _no_contest(1, 10, 20, reported, reporter=10, a1="Sparkmage", a2="Witch")
+    # Dodger queues again 3 minutes later; the opponent only 40 minutes later
+    bot_waits.record_queue_wait("10", "ranked", "pso", "matched",
+                                reported + timedelta(minutes=3), reported + timedelta(minutes=5))
+    bot_waits.record_queue_wait("20", "ranked", "pso", "left",
+                                reported + timedelta(minutes=40), reported + timedelta(minutes=50))
+    # A wait that began before the no contest does not count as a requeue
+    bot_waits.record_queue_wait("20", "ranked", "pso", "matched",
+                                reported - timedelta(minutes=30), reported - timedelta(minutes=2))
+
+    data = admin_session.get("/api/mod-tools/no-contests?days=7").get_json()
+    assert data["success"] and data["total"] == 1 and data["quick_requeue_games"] == 1
+    game = data["games"][0]
+    assert game["queue_label"] == "Ranked" and game["reporter_known"]
+    assert game["minutes_at_table"] == 2.0
+    dodger, other = game["players"]
+    assert (dodger["name"], dodger["reported"], dodger["requeue_minutes"], dodger["quick_requeue"]) == (
+        "Dodger", True, 3.0, True)
+    assert (other["reported"], other["requeue_minutes"], other["quick_requeue"]) == (False, 40.0, False)
+    top = data["players"][0]
+    assert (top["name"], top["no_contests"], top["reported"], top["quick_requeues"]) == ("Dodger", 1, 1, 1)
+
+
+def test_summary_days_filter(admin_session, db):
+    _no_contest(1, 10, 20, datetime.now() - timedelta(days=40))
+    _no_contest(2, 10, 30, datetime.now())
+    assert admin_session.get("/api/mod-tools/no-contests").get_json()["total"] == 1
+    assert admin_session.get("/api/mod-tools/no-contests?days=0").get_json()["total"] == 2
+
+
+def test_no_contests_never_count_as_matches(client, db):
+    """The log lives in its own table; the match tables stay empty."""
+    _no_contest(1, 10, 20, datetime.now(), reporter=10)
+    conn = sqlite3.connect(str(db))
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM match_records").fetchone()[0] == 0
+    finally:
+        conn.close()
+    data = client.get("/api/player/10").get_json()
+    assert data.get("wins", 0) == 0 and data.get("losses", 0) == 0

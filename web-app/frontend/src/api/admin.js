@@ -97,3 +97,6 @@ export const unblockClient = (id) => del(`/api/admin/bots/blocks/${id}`)
 // days 0 = all time; queue = one queue type or '' for all; tz = minutes east of UTC
 export const getQueueWaitTimes = ({ days = 30, queue = '', tz = 0 } = {}) =>
   get(`/api/admin/queue-wait-times?days=${days}&tz=${tz}${queue ? `&queue=${encodeURIComponent(queue)}` : ''}`)
+
+// No contest games with who reported and how soon each player queued again (moderators + admins)
+export const getNoContestSummary = (days = 30) => get(`/api/mod-tools/no-contests?days=${days}`)

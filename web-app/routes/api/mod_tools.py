@@ -438,3 +438,13 @@ def remove_moderator(discord_id):
     AuditRepository().log_action(by_id, by_name, "remove_moderator", target_id=discord_id,
                                  target_name=_resolver()(discord_id))
     return jsonify({"success": True}), 200
+
+
+@mod_tools_bp.route("/mod-tools/no-contests", methods=["GET"])
+@require_moderator
+def no_contest_summary():
+    """No contest games over the last ``days`` (0 = all time, default 30), with who reported
+    each one and how soon each player queued again, plus per-player totals (moderators and admins)."""
+    from services.no_contests import admin_summary
+
+    return jsonify({"success": True, **admin_summary(request.args.get("days", 30, type=int))})

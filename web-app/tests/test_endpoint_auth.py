@@ -124,6 +124,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.set_showcase",  # owner/admin, checked in the handler
     "api.players.record_profile_view",  # counts a visit; returns nothing
     "api.players.get_profile_views",  # view count shown on every profile
+    "api.players.get_no_contests",  # public like Match History; reporter shown to owner/mods only
     "api.players.get_rival_options",  # owner/admin, checked in the handler
     "api.misc.deck_link_previews",  # deck-site links only
     "api.players.reset_own_profile",

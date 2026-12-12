@@ -69,19 +69,34 @@ PROVISIONAL_GAMES = TOP_CUT_MIN_GAMES
 # Inactivity decay (Avatar mode): an avatar entry nobody has played for
 # DECAY_GRACE_DAYS days loses DECAY_PER_DAY points for each further day, until
 # it plays again. It stops at DECAY_FLOOR (the start rating), only applies to
-# entries with DECAY_MIN_GAMES+ games (the bar for a season top-avatar spot,
-# HONOUR_MIN_GAMES in the web app's avatar_honours.py), and stops when the
-# season ends. Only the season avatar rating decays: the player ladder and
+# entries with DECAY_MIN_GAMES+ games (the top cut minimum, so no entry can
+# count for top cut and sit out decay), and stops when the season ends. Only the season avatar rating decays: the player ladder and
 # lifetime ratings don't.
 DECAY_GRACE_DAYS = 10
 DECAY_PER_DAY = 10.0
 DECAY_FLOOR = START_RATING
-DECAY_MIN_GAMES = 10
+DECAY_MIN_GAMES = TOP_CUT_MIN_GAMES
+# Until DECAY_MIN_GAMES_CHANGED_AT the minimum was 10 games. An entry with 8 or
+# 9 games whose last game came before then counts its idle days from that
+# moment instead, so it gets the full grace period and the warning DM rather
+# than losing back-dated points the first time the decay job runs.
+OLD_DECAY_MIN_GAMES = 10
+DECAY_MIN_GAMES_CHANGED_AT = "2026-12-03T00:00:00"
 
 
 def decays(games) -> bool:
     """Whether an entry with this many games is subject to inactivity decay."""
     return (games or 0) >= DECAY_MIN_GAMES
+
+
+def decay_clock(last_at: str | None, games) -> str | None:
+    """When the entry's idle days start counting: its last game, or the 8-game
+    switch-over for an 8-9 game entry last played before it."""
+    if not last_at or (games or 0) >= OLD_DECAY_MIN_GAMES:
+        return last_at
+    if _parse(last_at) < _parse(DECAY_MIN_GAMES_CHANGED_AT):
+        return DECAY_MIN_GAMES_CHANGED_AT
+    return last_at
 
 _SCALE = 173.7178
 _NON_RATED_TYPES = ("testing", "rumble", "points", "unranked")
@@ -185,7 +200,7 @@ def decay_owed(entry: Rating, games, until: str | None, paused=()) -> float:
     """
     if not entry.last_at or not until or not decays(games):
         return 0.0
-    idle = _idle(entry.last_at, until, paused)
+    idle = _idle(decay_clock(entry.last_at, games), until, paused)
     days = max(int(idle) - DECAY_GRACE_DAYS, 0)
     base = entry.rating + entry.decay  # the rating it finished its last game on
     return max(0.0, min(days * DECAY_PER_DAY, base - DECAY_FLOOR))
@@ -216,7 +231,7 @@ def decay_status(rating, games, last_at, decay, now: str | None = None, paused=(
     idle = idle_days(last_at, now, paused)
     decay = int(round(decay or 0))
     is_paused = pause_active(paused, now)
-    left = DECAY_GRACE_DAYS + 1 - idle
+    left = DECAY_GRACE_DAYS + 1 - idle_days(decay_clock(last_at, games), now, paused)
     soon = (not decay and not is_paused and 0 < left <= 2 and decays(games)
             and (rating or 0) > DECAY_FLOOR)
     out = {"decay": decay, "idle_days": idle, "decay_in_days": left if soon else None}
@@ -915,7 +930,7 @@ def decay_warnings(elo_conn, event, now: str | None = None) -> list[dict]:
         paused = pauses.get(str(user_id), ())
         if pause_active(paused, now):
             continue  # no heads-up while an admin has decay paused for them
-        idle = _idle(last_at, now, paused)
+        idle = _idle(decay_clock(last_at, games), now, paused)
         if int(idle) != DECAY_GRACE_DAYS:
             continue
         starts = _parse(now) + datetime.timedelta(days=DECAY_GRACE_DAYS + 1 - idle)

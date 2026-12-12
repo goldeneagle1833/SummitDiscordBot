@@ -33,6 +33,7 @@ from migrations.add_lifetime_elo_after import migrate as migrate_lifetime_elo_af
 from migrations.add_avatar_elo_mode import migrate as migrate_avatar_elo_mode
 from migrations.add_glicko2_season import migrate as migrate_glicko2_season
 from migrations.add_match_records_indexes import migrate as migrate_match_records_indexes
+from migrations.add_deck_id_columns import migrate as migrate_deck_id_columns
 from migrations.create_analytics_tables import create_analytics_tables
 from migrations.create_explorer_tables import create_explorer_tables
 from migrations.create_explorer_application_tables import (
@@ -95,6 +96,11 @@ def create_app() -> Flask:
         migrate_glicko2_season()
     except Exception as e:
         logger.error(f"Failed to ensure Glicko-2 season schema: {e}")
+
+    try:
+        migrate_deck_id_columns()
+    except Exception as e:
+        logger.error(f"Failed to add deck id columns / decks.db: {e}")
 
     try:
         migrate_match_records_indexes()

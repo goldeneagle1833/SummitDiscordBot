@@ -476,6 +476,24 @@ describe('ExplorerApplications admin page', () => {
       expect(within(cal).getByRole('button', { name: /June 12: 0 requested/ })).toBeInTheDocument()
     })
 
+    it('shows a year view with a month-by-month trend', async () => {
+      const user = userEvent.setup()
+      localStorage.setItem('explorerApplications.view', 'calendar')
+      renderWithRouter(<ExplorerApplications />)
+      const cal = await screen.findByLabelText('Requested dates calendar')
+      await user.click(within(cal).getByRole('button', { name: 'Year' }))
+      expect(localStorage.getItem('explorerApplications.calendarMode')).toBe('year')
+      const trend = within(cal).getByLabelText('Requests by month')
+      // April: Ruben + Jamie (Rex is rejected, so hidden). June: Ruben's 2nd choice.
+      expect(within(trend).getByRole('button', { name: /^April: 2 asking/ })).toBeInTheDocument()
+      expect(within(trend).getByRole('button', { name: /^June: 1 asking/ })).toBeInTheDocument()
+      expect(within(trend).getByRole('button', { name: /^January: 0 asking/ })).toBeInTheDocument()
+      await user.click(within(cal).getByRole('button', { name: /April 10: 2 requested, competing/ }))
+      expect(within(within(cal).getByLabelText('Selected day')).getByText('Dice Hall')).toBeInTheDocument()
+      await user.click(within(trend).getByRole('button', { name: /^June/ }))
+      expect(within(cal).getByRole('heading', { name: 'June 2027' })).toBeInTheDocument()
+    })
+
     it('opens the application from a name on the calendar', async () => {
       const user = userEvent.setup()
       localStorage.setItem('explorerApplications.view', 'calendar')

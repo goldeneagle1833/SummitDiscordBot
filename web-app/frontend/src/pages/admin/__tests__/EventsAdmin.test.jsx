@@ -19,6 +19,7 @@ vi.mock('@/api/preconAdmin', () => ({
   startPreconSeason: vi.fn(),
   updatePreconSeason: vi.fn(),
   endPreconSeason: vi.fn(),
+  reopenPreconSeason: vi.fn(),
   reportPreconMatch: vi.fn(),
   removePreconMatch: vi.fn(),
 }))
@@ -27,6 +28,21 @@ const empty = { settings: SETTINGS, limits: LIMITS, seasons: [], current_season_
 
 describe('EventsAdmin', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('reopens a finished ladder and switches the queue on', async () => {
+    const ended = { ...live, is_open: false, ends_at_iso: '2026-12-11T18:00:00+00:00', last_day_iso: '2026-12-11T18:00:00+00:00' }
+    api.getPreconAdmin.mockResolvedValue({ ...empty, seasons: [ended], current_season_id: 1 })
+    api.reopenPreconSeason.mockResolvedValue({
+      ...empty, settings: { ...SETTINGS, queue_enabled: true }, seasons: [live], current_season_id: 1, open_season_id: 1,
+    })
+    renderWithRouter(<EventsAdmin />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reopen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen ladder' }))
+    await waitFor(() => expect(api.reopenPreconSeason).toHaveBeenCalledWith(1, expect.objectContaining({ open_queue: true })))
+    expect(api.reopenPreconSeason.mock.calls[0][1].ends_at).toMatch(/^\d{4}-/)
+    expect(await screen.findByText('LM vs FM 1 is running again.')).toBeInTheDocument()
+    expect(screen.getByText('Running now')).toBeInTheDocument()
+  })
 
   it('starts a ladder and switches the queue on with it', async () => {
     api.getPreconAdmin.mockResolvedValue(empty)

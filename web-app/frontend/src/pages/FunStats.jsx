@@ -421,9 +421,9 @@ function CardPicks() {
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <CardPickList title="Favorite" rows={data.favorite || []} players={data.favorite_players || 0}
-          others={data.favorite_others || 0} accent="text-secondary" emptyText="No card picked by more than one player yet." />
+          others={data.favorite_others || 0} accent="text-secondary" emptyText="Nobody has picked one yet." />
         <CardPickList title="Least Favorite" rows={data.least_favorite || []} players={data.least_favorite_players || 0}
-          others={data.least_favorite_others || 0} accent="text-red-300" emptyText="No card picked by more than one player yet." />
+          others={data.least_favorite_others || 0} accent="text-red-300" emptyText="Nobody has picked one yet." />
       </div>
     </section>
   )

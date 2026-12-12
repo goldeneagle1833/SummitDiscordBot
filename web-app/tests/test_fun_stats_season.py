@@ -57,13 +57,17 @@ def test_card_picks_public_counts_only(client, match_db, images):
     repo.set_showcase("333", {"favorite_card": card("Abundance")})
 
     body = client.get("/api/fun-stats/card-picks").get_json()
-    assert body["favorite"] == [{"name": "Sinkhole", "count": 2, "image": "sinkhole.png"}]
-    assert body["favorite_players"] == 3 and body["favorite_others"] == 1
-    # A card only one player picked is grouped, not listed
-    assert body["least_favorite"] == []
-    assert body["least_favorite_players"] == 1 and body["least_favorite_others"] == 1
+    # Full list, most picked first, like the admin page
+    assert body["favorite"] == [
+        {"name": "Sinkhole", "count": 2, "image": "sinkhole.png"},
+        {"name": "Abundance", "count": 1, "image": "abundance.png"},
+    ]
+    assert body["favorite_players"] == 3 and body["favorite_others"] == 0
+    assert body["least_favorite"] == [{"name": "Pudge Butcher", "count": 1, "image": "pudge butcher.png"}]
+    assert body["least_favorite_players"] == 1 and body["least_favorite_others"] == 0
+    # Counts only, never who picked what
     text = str(body)
-    assert "111" not in text and "Player" not in text and "hello" not in text and "Abundance" not in text
+    assert "111" not in text and "Player" not in text and "hello" not in text
 
 
 # ── Logged-in player's own spot ─────────────────────────────────────

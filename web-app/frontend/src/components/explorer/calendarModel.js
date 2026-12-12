@@ -113,3 +113,43 @@ export function competingIds(week) {
   week.competing.forEach(({ a, b }) => { ids.add(a.application.id); ids.add(b.application.id) })
   return ids
 }
+
+/**
+ * Per-day lookups from the week model, keyed by ISO date:
+ * { exact: [entry], flexible: count, flexibleEntries: [entry], competing }.
+ * `competing` marks days holding an event from a competing pair.
+ */
+export function indexDays(weeks) {
+  const days = new Map()
+  const get = (key) => {
+    if (!days.has(key)) days.set(key, { exact: [], flexible: 0, flexibleEntries: [], competing: false })
+    return days.get(key)
+  }
+  weeks.forEach((week) => {
+    const clashing = competingIds(week)
+    const weekEnd = toDate(week.sunday)
+    const weekBegin = toDate(week.start)
+    week.exact.forEach((entry) => {
+      const s = toDate(entry.row.start_date)
+      const e = toDate(entry.row.end_date || entry.row.start_date)
+      for (let d = s; d <= e; d = addDays(d, 1)) {
+        if (d < weekBegin || d > weekEnd) continue
+        const day = get(iso(d))
+        day.exact.push(entry)
+        if (clashing.has(entry.application.id)) day.competing = true
+      }
+    })
+    week.flexible.forEach((entry) => {
+      const s = toDate(entry.row.start_date)
+      const e = toDate(entry.row.end_date)
+      for (let d = weekBegin; d <= weekEnd; d = addDays(d, 1)) {
+        if (d >= s && d <= e) {
+          const day = get(iso(d))
+          day.flexible += 1
+          day.flexibleEntries.push(entry)
+        }
+      }
+    })
+  })
+  return days
+}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { ES_PATHS } from '@/utils/explorerSite'
 import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -24,6 +24,7 @@ import { STATUS_COLORS } from '@/components/explorer/statusColors'
 import LgsAttendance from '@/components/explorer/LgsAttendance'
 import ApplicationDates from '@/components/explorer/ApplicationDates'
 import ApplicantLocations from '@/components/explorer/ApplicantLocations'
+import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar'
 
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
@@ -692,6 +693,35 @@ function AddCandidateForm({ onAdded }) {
   )
 }
 
+const VIEW_KEY = 'explorerApplications.view'
+
+function readView() {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'calendar' ? 'calendar' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
+
+/** Words an application can be found by in the search box. */
+function searchText(a) {
+  return [a.first_name, a.last_name, a.discord_handle, a.lgs_name, a.city, a.state, a.country]
+    .filter(Boolean).join(' ').toLowerCase()
+}
+
+const MIN_SCORES = [
+  { value: '', label: 'Any score' },
+  { value: '3', label: '3+ score' },
+  { value: '4', label: '4+ score' },
+  { value: 'unscored', label: 'No score yet' },
+]
+
+function matchesScore(a, minScore) {
+  if (!minScore) return true
+  if (minScore === 'unscored') return a.average_score == null
+  return a.average_score != null && a.average_score >= Number(minScore)
+}
+
 export default function ExplorerApplications() {
   usePageTitle('Review Explorer Series Applications')
 
@@ -701,6 +731,10 @@ export default function ExplorerApplications() {
   const [fewVotes, setFewVotes] = useState(false)
   const [needsMyVote, setNeedsMyVote] = useState(false)
   const [datesCheck, setDatesCheck] = useState(false)
+  const [search, setSearch] = useState('')
+  const [stateFilter, setStateFilter] = useState('')
+  const [minScore, setMinScore] = useState('')
+  const [view, setViewState] = useState(readView)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
@@ -729,12 +763,32 @@ export default function ExplorerApplications() {
 
   useEffect(() => { load() }, [load])
 
+  const setView = (value) => {
+    setViewState(value)
+    try { localStorage.setItem(VIEW_KEY, value) } catch { /* private mode */ }
+  }
+
+  const states = useMemo(
+    () => [...new Set(applications.map((a) => a.state).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [applications]
+  )
+
+  const query = search.trim().toLowerCase()
   const shown = applications.filter((a) =>
     (!statusFilter || a.status === statusFilter)
     && (!fewVotes || (a.vote_count || 0) < VOTE_TARGET)
     && (!needsMyVote || !a.my_vote)
     && (!datesCheck || a.dates_need_check)
+    && (!stateFilter || a.state === stateFilter)
+    && matchesScore(a, minScore)
+    && (!query || searchText(a).includes(query))
   )
+  // Rejected events won't happen, so the calendar leaves them out unless
+  // the status filter asks for them.
+  const onCalendar = statusFilter ? shown : shown.filter((a) => a.status !== 'rejected')
+  const hiddenRejected = shown.length - onCalendar.length
+  const filtersOn = Boolean(query || stateFilter || minScore)
+  const field = 'bg-bg-surface border border-border rounded px-3 py-1.5 text-sm'
 
   return (
     <div className="max-w-content mx-auto px-4 py-8 space-y-6">
@@ -820,10 +874,61 @@ export default function ExplorerApplications() {
         />
       )}
 
+      {!loading && applications.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Board view and filters">
+          <div className="inline-flex rounded border border-border overflow-hidden" role="group" aria-label="View">
+            {[['cards', 'Cards'], ['calendar', 'Calendar']].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={view === value}
+                onClick={() => setView(value)}
+                className={`px-3 py-1.5 text-sm ${view === value ? 'bg-secondary text-black font-medium' : 'text-text-muted hover:text-text-primary'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search name, store, city"
+            aria-label="Search applications"
+            className={`${field} w-full sm:w-56`}
+          />
+          <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label="Filter by state" className={field}>
+            <option value="">All states</option>
+            {states.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+          <select value={minScore} onChange={(e) => setMinScore(e.target.value)} aria-label="Filter by score" className={field}>
+            {MIN_SCORES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          {filtersOn && (
+            <button
+              type="button"
+              onClick={() => { setSearch(''); setStateFilter(''); setMinScore('') }}
+              className="text-xs text-text-muted hover:text-secondary underline"
+            >
+              Clear
+            </button>
+          )}
+          <span className="text-xs text-text-muted">
+            Showing {view === 'calendar' ? onCalendar.length : shown.length} of {applications.length}
+            {view === 'calendar' && hiddenRejected > 0 ? ` (${hiddenRejected} rejected hidden; pick Rejected in the status menu to see them)` : ''}
+          </span>
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-text-muted">Loading applications…</p>
       ) : applications.length === 0 ? (
         <p className="text-sm text-text-muted">No applications yet.</p>
+      ) : view === 'calendar' ? (
+        <RequestedDatesCalendar
+          applications={onCalendar}
+          onSelect={(application) => setSelectedId(application.id)}
+        />
       ) : shown.length === 0 ? (
         <p className="text-sm text-text-muted">No applications match these filters.</p>
       ) : (

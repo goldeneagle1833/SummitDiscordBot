@@ -390,4 +390,99 @@ describe('ExplorerApplications admin page', () => {
     renderWithRouter(<ExplorerApplications />)
     expect(await screen.findByText('nope')).toBeInTheDocument()
   })
+
+  describe('board filters and calendar view', () => {
+    const dated = {
+      ...application,
+      dates: [
+        { choice_rank: 1, start_date: '2027-04-10', end_date: '2027-04-10', precision: 'day', confidence: 'high', raw_text: '4/10/27' },
+        { choice_rank: 2, start_date: '2027-06-12', end_date: '2027-06-12', precision: 'day', confidence: 'high', raw_text: '6/12/27' },
+      ],
+    }
+    const nearby = {
+      ...unmapped,
+      id: 3,
+      first_name: 'Jamie',
+      last_name: 'Lee',
+      state: 'Maryland',
+      lgs_name: 'Dice Hall',
+      latitude: 37.7,
+      longitude: -77.5,
+      average_score: 2,
+      dates: [{ choice_rank: 1, start_date: '2027-04-10', end_date: '2027-04-10', precision: 'day', confidence: 'high' }],
+    }
+    const rejected = {
+      ...unmapped,
+      id: 4,
+      first_name: 'Rex',
+      last_name: 'Jected',
+      status: 'rejected',
+      dates: [{ choice_rank: 1, start_date: '2027-04-17', end_date: '2027-04-17', precision: 'day', confidence: 'high' }],
+    }
+
+    beforeEach(() => {
+      localStorage.clear()
+      getApplications.mockResolvedValue({ applications: [dated, nearby, unmapped, rejected] })
+    })
+
+    it('searches and filters cards by state and score', async () => {
+      const user = userEvent.setup()
+      renderWithRouter(<ExplorerApplications />)
+      await screen.findByText('Ruben Sanchez')
+      await user.type(screen.getByLabelText('Search applications'), 'dice')
+      expect(screen.getByText('Jamie Lee')).toBeInTheDocument()
+      expect(screen.queryByText('Ruben Sanchez')).not.toBeInTheDocument()
+      await user.click(screen.getByText('Clear'))
+      await user.selectOptions(screen.getByLabelText('Filter by state'), 'Virginia')
+      expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
+      expect(screen.queryByText('Jamie Lee')).not.toBeInTheDocument()
+      await user.selectOptions(screen.getByLabelText('Filter by state'), '')
+      await user.selectOptions(screen.getByLabelText('Filter by score'), '4')
+      expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
+      expect(screen.queryByText('Kevin Rodriguez')).not.toBeInTheDocument()
+    })
+
+    it('shows requested dates on a month calendar and remembers the view', async () => {
+      const user = userEvent.setup()
+      renderWithRouter(<ExplorerApplications />)
+      await screen.findByText('Ruben Sanchez')
+      await user.click(screen.getByRole('button', { name: 'Calendar' }))
+      expect(localStorage.getItem('explorerApplications.view')).toBe('calendar')
+      const cal = screen.getByLabelText('Requested dates calendar')
+      expect(within(cal).getByRole('heading', { name: 'April 2027' })).toBeInTheDocument()
+      // Both April 10 requests are within 100 miles: competing.
+      const day = within(cal).getByRole('button', { name: /April 10: 2 requested, competing/ })
+      await user.click(day)
+      const list = within(cal).getByLabelText('Selected day')
+      expect(within(list).getByText('Waterloo Games')).toBeInTheDocument()
+      expect(within(list).getByText('Dice Hall')).toBeInTheDocument()
+      // Rejected applications stay off the calendar by default.
+      expect(within(cal).queryByText(/Rex/)).not.toBeInTheDocument()
+      expect(screen.getByText(/1 rejected hidden/)).toBeInTheDocument()
+      // Kevin has no dates.
+      expect(within(cal).getByText(/1 shown application has no dates/)).toBeInTheDocument()
+    })
+
+    it('calendar follows the filters and first-choice switch', async () => {
+      const user = userEvent.setup()
+      localStorage.setItem('explorerApplications.view', 'calendar')
+      renderWithRouter(<ExplorerApplications />)
+      const cal = await screen.findByLabelText('Requested dates calendar')
+      await user.selectOptions(screen.getByLabelText('Filter by state'), 'Virginia')
+      expect(within(cal).getByRole('button', { name: /April 10: 1 requested/ })).toBeInTheDocument()
+      await user.click(within(cal).getByRole('button', { name: /Jun/ }))
+      expect(within(cal).getByRole('button', { name: /June 12: 1 requested/ })).toBeInTheDocument()
+      await user.click(within(cal).getByLabelText('First choices only'))
+      expect(within(cal).getByRole('button', { name: /June 12: 0 requested/ })).toBeInTheDocument()
+    })
+
+    it('opens the application from a name on the calendar', async () => {
+      const user = userEvent.setup()
+      localStorage.setItem('explorerApplications.view', 'calendar')
+      renderWithRouter(<ExplorerApplications />)
+      const cal = await screen.findByLabelText('Requested dates calendar')
+      await user.click(within(cal).getAllByTitle(/Waterloo Games/)[0])
+      await waitFor(() => expect(getApplication).toHaveBeenCalledWith(1))
+    })
+  })
 })

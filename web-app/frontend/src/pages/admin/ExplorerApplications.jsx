@@ -856,6 +856,8 @@ export default function ExplorerApplications() {
       {!loading && applications.length > 0 && (
         <ApplicantLocations
           applications={applications}
+          shown={shown}
+          fitKey={stateFilter}
           onSelect={(application) => setSelectedId(application.id)}
         />
       )}
@@ -904,6 +906,16 @@ export default function ExplorerApplications() {
           <select value={minScore} onChange={(e) => setMinScore(e.target.value)} aria-label="Filter by score" className={field}>
             {MIN_SCORES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
+          <button
+            type="button"
+            onClick={() => setNeedsMyVote(!needsMyVote)}
+            aria-pressed={needsMyVote}
+            className={`px-3 py-1.5 text-sm rounded border transition-colors ${needsMyVote
+              ? 'bg-sky-400/15 border-sky-400/60 text-sky-300 font-medium'
+              : 'bg-bg-surface border-border text-text-primary hover:border-secondary'}`}
+          >
+            Needs my vote ({applications.filter((a) => !a.my_vote).length})
+          </button>
           {filtersOn && (
             <button
               type="button"

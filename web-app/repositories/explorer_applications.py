@@ -4,6 +4,7 @@ import logging
 import sqlite3
 
 import webapp_config
+from services.us_states import normalize_us_state
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,8 @@ class ExplorerApplicationRepository:
         created_by: str | None = None,
     ) -> int:
         """Insert an application and return its new id."""
+        if "state" in fields:
+            fields = {**fields, "state": normalize_us_state(fields["state"], fields.get("country"))}
         columns = ["discord_user_id", "source", "created_by"]
         values = [discord_user_id, source, created_by]
         for name in APPLICATION_FIELDS:
@@ -386,6 +389,12 @@ class ExplorerApplicationRepository:
         updates = [name for name in APPLICATION_FIELDS if name in fields]
         if not updates:
             return False
+        if "state" in fields:
+            country = fields.get("country")
+            if "country" not in fields:
+                current = self.get_application(application_id) or {}
+                country = current.get("country")
+            fields = {**fields, "state": normalize_us_state(fields["state"], country)}
 
         assignments = ", ".join(f"{name} = ?" for name in updates)
         values = [fields[name] for name in updates]

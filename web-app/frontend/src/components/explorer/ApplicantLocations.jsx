@@ -40,18 +40,23 @@ function readOpen() {
   }
 }
 
+const isSubmitted = (a) => a.source !== 'admin_added'
+
 /**
- * Where this season's applicants want to run events: a pin map of every
- * submitted application (admin-added candidates are left out) plus a count
- * per state or country. Shows every application whatever the board filters
- * are set to, so it always reads as the full regional picture.
+ * Where this season's applicants want to run events: a pin map of submitted
+ * applications (admin-added candidates are left out) plus a count per state
+ * or country. `applications` is every application; `shown` is what the
+ * board's filters (status menu, tiles, search, state, score) let through, and
+ * the pins and counts follow it. `fitKey` re-zooms the map when it changes.
  */
-export default function ApplicantLocations({ applications, onSelect }) {
+export default function ApplicantLocations({ applications, shown, onSelect, fitKey }) {
   const [open, setOpen] = useState(readOpen)
 
-  const submitted = applications.filter((a) => a.source !== 'admin_added')
-  if (submitted.length === 0) return null
+  const total = applications.filter(isSubmitted).length
+  if (total === 0) return null
 
+  const submitted = (shown || applications).filter(isSubmitted)
+  const filtered = submitted.length !== total
   const pinned = submitted.filter(hasPin)
   const unpinned = submitted.length - pinned.length
 
@@ -85,7 +90,9 @@ export default function ApplicantLocations({ applications, onSelect }) {
           <h2 className="text-lg font-display text-secondary">Applicant locations</h2>
         </button>
         <p className="text-xs text-text-muted">
-          {submitted.length} application{submitted.length === 1 ? '' : 's'} from{' '}
+          {filtered ? `${submitted.length} of ${total}` : submitted.length}{' '}
+          application{(filtered ? total : submitted.length) === 1 ? '' : 's'}
+          {filtered && ' (filtered)'} from{' '}
           {regions.length} region{regions.length === 1 ? '' : 's'}
           {unpinned > 0 && ` · ${unpinned} without a pin yet`}
         </p>
@@ -94,7 +101,13 @@ export default function ApplicantLocations({ applications, onSelect }) {
       {open && (
         <>
           <Suspense fallback={<div className="h-80 rounded-lg border border-border bg-bg-surface" />}>
-            <ApplicationsMap applications={pinned} onSelect={onSelect} height="h-80 sm:h-[26rem]" fitToPoints />
+            <ApplicationsMap
+              applications={pinned}
+              onSelect={onSelect}
+              height="h-80 sm:h-[26rem]"
+              fitToPoints
+              fitKey={fitKey}
+            />
           </Suspense>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Pin colours">
@@ -109,7 +122,11 @@ export default function ApplicantLocations({ applications, onSelect }) {
             ))}
           </div>
 
-          <div>
+          {submitted.length === 0 && (
+            <p className="text-xs text-text-muted">No pins: nothing matches these filters.</p>
+          )}
+
+          {regions.length > 0 && <div>
             <h3 className="text-xs uppercase tracking-wide text-text-muted mb-1.5">
               Applications by state / country
             </h3>
@@ -123,7 +140,7 @@ export default function ApplicantLocations({ applications, onSelect }) {
                 </li>
               ))}
             </ul>
-          </div>
+          </div>}
         </>
       )}
     </section>

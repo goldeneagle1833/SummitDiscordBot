@@ -19,11 +19,21 @@ export const REGIONS = [
 export const OTHER_US = { id: 'other-us', label: 'Other US', states: [] }
 export const OUTSIDE_US = { id: 'outside-us', label: 'Outside US', states: [] }
 
-const US_NAMES = new Set(['', 'us', 'usa', 'u.s.', 'u.s.a.', 'united states', 'united states of america', 'america'])
+// Country is typed freely, so compare letters only ("U.S" -> "us") and allow
+// small typos of "United States". Matches services/us_states.py.
+const US_KEYS = new Set([
+  '', 'us', 'usa', 'unitedstates', 'unitedstatesofamerica', 'america', 'theus', 'theusa',
+  'theunitedstates', 'usofa', 'unitedstate', 'unitedstatesamerica', 'americausa', 'usamerica',
+])
+
+export function isUsCountry(country) {
+  const key = (country || '').toLowerCase().replace(/[^a-z]/g, '')
+  return US_KEYS.has(key) || /^(unitedstat|unitesstat|untiedstat|unitedsat)/.test(key)
+}
 
 /** The region ids an application belongs to (usually one). */
 export function regionIdsOf(application) {
-  if (!US_NAMES.has((application.country || '').trim().toLowerCase())) return [OUTSIDE_US.id]
+  if (!isUsCountry(application.country)) return [OUTSIDE_US.id]
   const state = (application.state || '').trim().toUpperCase()
   const ids = REGIONS.filter((r) => r.states.includes(state)).map((r) => r.id)
   return ids.length ? ids : [OTHER_US.id]

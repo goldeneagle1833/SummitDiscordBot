@@ -15,6 +15,8 @@ describe('regions', () => {
     expect(regionIdsOf({ state: 'RI', country: 'USA' })).toEqual(['other-us'])
     expect(regionIdsOf({ state: 'Ontario', country: 'Canada' })).toEqual(['outside-us'])
     expect(regionLabel('outside-us')).toBe('Outside US')
+    expect(regionIdsOf({ state: 'PA', country: 'U.S' })).toEqual(['heartland'])
+    expect(regionIdsOf({ state: 'PA', country: 'Untied States' })).toEqual(['heartland'])
   })
 
   it('counts applications per region and hides empty catch-alls', () => {

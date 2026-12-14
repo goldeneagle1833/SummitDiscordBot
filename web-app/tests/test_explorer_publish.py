@@ -47,7 +47,7 @@ def publish(client, confirm="publish"):
 
 
 class TestApplicantSeesOnlyPublishedDecisions:
-    @pytest.mark.parametrize("status", ["pre_approved", "approved", "rejected"])
+    @pytest.mark.parametrize("status", ["pre_approved", "flagged", "approved", "rejected"])
     def test_an_unpublished_status_reads_as_pending(self, client, app, status):
         make_application(status=status)
         application = as_applicant(client).get(
@@ -143,6 +143,26 @@ class TestPublishing:
         assert len(store.list_web_notifications("111")) == 1
         assert store.list_web_notifications("111")[0]["type"] == "explorer_application"
         assert store.list_web_notifications("333") == []
+
+    def test_flagged_is_never_sent_and_does_not_hold_up_others(self, admin_session, app, store):
+        make_application("111", status="approved")
+        flagged = make_application("555", status="flagged")
+
+        preview = admin_session.get("/api/explorer/applications/publish").get_json()["pending"]
+        assert preview["total"] == 1
+
+        result = publish(admin_session).get_json()["published"]
+        assert result["approved"] == 1
+        assert {n["recipient"] for n in queued_dms(store)} == {"111"}
+        assert store.list_web_notifications("555") == []
+        stored = ExplorerApplicationRepository().get_application(flagged)
+        assert stored["status"] == "flagged"
+        assert stored["published_status"] is None
+
+        # Clearing the flag later and approving sends it on the next publish.
+        ExplorerApplicationRepository().update_status(flagged, "approved")
+        publish(admin_session)
+        assert {n["recipient"] for n in queued_dms(store)} == {"111", "555"}
 
     def test_publishing_twice_does_not_message_twice(self, admin_session, app, store):
         make_application(status="approved")

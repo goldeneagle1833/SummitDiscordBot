@@ -8,7 +8,9 @@ from services.us_states import normalize_us_state
 
 logger = logging.getLogger(__name__)
 
-STATUSES = ("pending", "pre_approved", "approved", "rejected")
+# "flagged" is Council-internal like pending/pre_approved: a red flag to
+# follow up on. Publish never sends it, so it doesn't hold up other decisions.
+STATUSES = ("pending", "pre_approved", "flagged", "approved", "rejected")
 
 # The statuses an applicant can be told about. The rest are Council-internal.
 DECIDED_STATUSES = ("approved", "rejected")

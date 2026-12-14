@@ -9,6 +9,7 @@ const OPEN_KEY = 'explorer-applicant-locations-open'
 const STATUS_LEGEND = [
   { value: 'pending', label: 'Pending' },
   { value: 'pre_approved', label: 'Pre-approved' },
+  { value: 'flagged', label: 'Flagged' },
   { value: 'approved', label: 'Approved' },
   { value: 'rejected', label: 'Rejected' },
 ]

@@ -316,7 +316,7 @@ class TestStatus:
             "111222333444555666", valid_application(), source="application"
         )
 
-    @pytest.mark.parametrize("status", ["pre_approved", "approved", "rejected", "pending"])
+    @pytest.mark.parametrize("status", ["pre_approved", "flagged", "approved", "rejected", "pending"])
     def test_admin_can_set_each_status(self, admin_session, application_id, status):
         res = admin_session.post(
             f"/api/explorer/applications/{application_id}/status", json={"status": status}

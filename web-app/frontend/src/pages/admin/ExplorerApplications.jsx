@@ -30,6 +30,7 @@ import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
   { value: 'pre_approved', label: 'Pre-approved' },
+  { value: 'flagged', label: 'Flagged' },
   { value: 'approved', label: 'Approved' },
   { value: 'rejected', label: 'Rejected' },
 ]
@@ -37,6 +38,7 @@ const STATUS_OPTIONS = [
 const STATUS_STYLES = {
   pending: 'bg-amber-400/15 text-amber-300 border-amber-400/30',
   pre_approved: 'bg-blue-400/15 text-blue-300 border-blue-400/30',
+  flagged: 'bg-orange-400/15 text-orange-300 border-orange-400/30',
   approved: 'bg-emerald-400/15 text-emerald-300 border-emerald-400/30',
   rejected: 'bg-red-400/15 text-red-300 border-red-400/30',
 }
@@ -142,7 +144,7 @@ function ApplicationMetrics({
             ) : null
           })}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
           {STATUS_OPTIONS.map((o) => {
             const count = applications.filter((a) => a.status === o.value).length
             const active = statusFilter === o.value
@@ -463,6 +465,7 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                     key={option.value}
                     disabled={busy}
                     onClick={() => run(() => setApplicationStatus(application.id, option.value))}
+                    title={option.value === 'flagged' ? 'Red flag to follow up on. Stays internal: Publish never sends it.' : undefined}
                     className={`text-xs px-3 py-1 rounded border transition-colors disabled:opacity-40 ${
                       application.status === option.value
                         ? STATUS_STYLES[option.value]

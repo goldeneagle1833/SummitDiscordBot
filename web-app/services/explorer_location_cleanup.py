@@ -24,7 +24,8 @@ from services.us_states import is_us_country, normalize_us_state, us_state_code
 
 logger = logging.getLogger(__name__)
 
-PIN_RECHECK_KEY = "applicant_pin_recheck_v1"
+# v2: rerun once after US country spellings like "U.S" were recognised.
+PIN_RECHECK_KEY = "applicant_pin_recheck_v2"
 
 # About 5 km. Smaller moves are the same town, so leave the pin be.
 _MOVE_THRESHOLD_DEG = 0.05

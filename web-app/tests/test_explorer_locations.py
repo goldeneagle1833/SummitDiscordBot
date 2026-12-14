@@ -108,3 +108,13 @@ class TestPinRecheck:
             assert cleanup.recheck_pins_once() is True
             assert cleanup.recheck_pins_once() is False
         assert thread.call_count == 1
+
+
+class TestLooseCountry:
+    @pytest.mark.parametrize("country", ["U.S", "Usa.", "United States of America", "Untied States", " usa "])
+    def test_odd_spellings_of_the_us_still_get_the_code(self, country):
+        assert normalize_us_state("Pennsylvania", country) == "PA"
+
+    @pytest.mark.parametrize("country", ["Canada", "Australia", "United Kingdom"])
+    def test_other_countries_are_left_alone(self, country):
+        assert normalize_us_state("Pennsylvania", country) == "Pennsylvania"

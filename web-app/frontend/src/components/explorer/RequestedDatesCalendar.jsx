@@ -32,8 +32,8 @@ function monthCounts(days) {
   return counts
 }
 
-const STATUS_ORDER = ['approved', 'pre_approved', 'pending', 'rejected']
-const STATUS_NAMES = { pending: 'Pending', pre_approved: 'Pre-approved', approved: 'Approved', rejected: 'Rejected' }
+const STATUS_ORDER = ['approved', 'pre_approved', 'flagged', 'pending', 'rejected']
+const STATUS_NAMES = { pending: 'Pending', pre_approved: 'Pre-approved', flagged: 'Flagged', approved: 'Approved', rejected: 'Rejected' }
 const MODE_KEY = 'explorerApplications.calendarMode'
 
 function readMode() {
@@ -413,7 +413,7 @@ export default function RequestedDatesCalendar({ applications, onSelect }) {
       )}
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted" aria-label="Calendar key">
-        {[['pending', 'Pending'], ['pre_approved', 'Pre-approved'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(([s, label]) => (
+        {[['pending', 'Pending'], ['pre_approved', 'Pre-approved'], ['flagged', 'Flagged'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(([s, label]) => (
           <span key={s} className="inline-flex items-center gap-1.5"><Dot status={s} />{label}</span>
         ))}
         <span className="inline-flex items-center gap-1.5"><span className="w-3 h-1 rounded-full bg-violet-400/40" />Flexible window like “mid-June”</span>

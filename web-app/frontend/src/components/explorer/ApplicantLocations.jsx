@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import { STATUS_COLORS } from './statusColors'
+import { isUsCountry } from './regions'
 
 // Leaflet is heavy and needs real layout, so the map loads on its own.
 const ApplicationsMap = lazy(() => import('./ApplicationsMap'))
@@ -9,11 +10,10 @@ const OPEN_KEY = 'explorer-applicant-locations-open'
 const STATUS_LEGEND = [
   { value: 'pending', label: 'Pending' },
   { value: 'pre_approved', label: 'Pre-approved' },
+  { value: 'flagged', label: 'Flagged' },
   { value: 'approved', label: 'Approved' },
   { value: 'rejected', label: 'Rejected' },
 ]
-
-const US_NAMES = new Set(['', 'us', 'usa', 'u.s.', 'u.s.a.', 'united states', 'united states of america', 'america'])
 
 /**
  * The region an application counts toward: its state for US applicants,
@@ -21,7 +21,7 @@ const US_NAMES = new Set(['', 'us', 'usa', 'u.s.', 'u.s.a.', 'united states', 'u
  */
 export function regionOf(application) {
   const country = (application.country || '').trim()
-  if (US_NAMES.has(country.toLowerCase())) {
+  if (isUsCountry(country)) {
     const state = (application.state || '').trim()
     return state ? (state.length <= 3 ? state.toUpperCase() : state) : 'USA (no state)'
   }

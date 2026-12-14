@@ -57,8 +57,26 @@ _LOOKUP[_key("Virgin Islands")] = "VI"
 _LOOKUP.update(_EXTRA_FORMS)
 
 
+def _country_key(country: str | None) -> str:
+    """Letters only, lowercase: 'U.S' -> 'us', 'United States ' -> 'unitedstates'."""
+    return "".join(ch for ch in (country or "").lower() if ch.isalpha())
+
+
+_US_COUNTRY_KEYS = {_country_key(name) for name in US_COUNTRY_NAMES} | {
+    "usofa", "unitedstate", "unitedstatesamerica", "americausa", "usamerica",
+}
+
+
 def is_us_country(country: str | None) -> bool:
-    return (country or "").strip().lower() in US_COUNTRY_NAMES
+    """True for any way of writing the United States (or a blank answer).
+
+    Applicants type the country freely, so "U.S", "Usa.", "United States of
+    America" and small typos like "Untied States" all count.
+    """
+    key = _country_key(country)
+    if key in _US_COUNTRY_KEYS:
+        return True
+    return key.startswith(("unitedstat", "unitesstat", "untiedstat", "unitedsat"))
 
 
 def us_state_code(state: str | None) -> str | None:

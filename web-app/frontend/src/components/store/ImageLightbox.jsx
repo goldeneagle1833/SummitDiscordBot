@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom'
 // Full screen view of a product's images, uncropped. Steps through several
 // images with the arrows (buttons, keyboard or swipe). Closes with Esc, the X,
 // or a click anywhere outside the image.
-export default function ImageLightbox({ images, startIndex = 0, alt, onClose }) {
+// alts (optional) gives each image its own alt text, e.g. card names.
+export default function ImageLightbox({ images, startIndex = 0, alt, alts = null, onClose }) {
   const [index, setIndex] = useState(startIndex)
   const touchX = useRef(null)
   const closeRef = useRef(null)
@@ -54,7 +55,7 @@ export default function ImageLightbox({ images, startIndex = 0, alt, onClose }) 
     >
       <img
         src={images[index]}
-        alt={alt}
+        alt={alts?.[index] || alt}
         onClick={stop}
         className="max-w-[calc(100vw-2rem)] max-h-[calc(100vh-6rem)] sm:max-w-[calc(100vw-9rem)] object-contain select-none shadow-2xl"
         draggable={false}

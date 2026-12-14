@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
 import { QtyButtons, useDeckEdit } from './deckEdit'
+import ImageLightbox from '@/components/store/ImageLightbox'
 
 const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
 const GROUP_BY_OPTIONS = [
@@ -470,6 +471,27 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
 
   const withImages = mainCards.filter((c) => c.image)
   const groups = useMemo(() => buildGroups(mainCards, groupBy), [mainCards, groupBy])
+  // Tap (or click) a card to see it full size. The viewer steps through every
+  // card in the order shown, so a player can swipe through the whole deck.
+  const [zoomAt, setZoomAt] = useState(null)
+  const zoomCards = [
+    ...groups.flatMap((g) => g.cards).map((card) => ({ card, section: 'main' })),
+    ...sideboardCards.map((card) => ({ card, section: 'side' })),
+  ].filter((z) => z.card.image)
+  const openZoom = (card, section) => {
+    const i = zoomCards.findIndex((z) => z.section === section && z.card === card)
+    if (i >= 0) setZoomAt(i)
+  }
+  const zoomProps = (card, section) => ({
+    role: 'button',
+    tabIndex: 0,
+    'aria-label': `Enlarge ${card.name}`,
+    'data-testid': 'zoom-card',
+    onClick: () => openZoom(card, section),
+    onKeyDown: (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openZoom(card, section) }
+    },
+  })
 
   if (!withImages.length) {
     return (
@@ -541,7 +563,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
 
                 return (
                   <div key={`${card.name}-${i}`} className="flex flex-col">
-                    <div className="relative" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }}>
+                    <div className="relative cursor-zoom-in" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }} {...zoomProps(card, 'main')}>
                       <img
                         src={`/card-images/${card.image}`}
                         alt=""
@@ -601,7 +623,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
               const stackCount = Math.min(qty, 4)
               return (
                 <div key={`sb-${card.name}-${i}`} className="flex flex-col">
-                  <div className="relative" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }}>
+                  <div className="relative cursor-zoom-in" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }} {...zoomProps(card, 'side')}>
                     <img
                       src={`/card-images/${card.image}`}
                       alt=""
@@ -646,6 +668,16 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
             })}
           </div>
         </div>
+      )}
+
+      {zoomAt != null && zoomCards[zoomAt] && (
+        <ImageLightbox
+          images={zoomCards.map((z) => `/card-images/${z.card.image}`)}
+          alts={zoomCards.map((z) => z.card.name)}
+          startIndex={zoomAt}
+          alt="Card"
+          onClose={() => setZoomAt(null)}
+        />
       )}
     </div>
   )

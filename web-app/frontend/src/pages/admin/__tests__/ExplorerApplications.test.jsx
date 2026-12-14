@@ -189,6 +189,24 @@ describe('ExplorerApplications admin page', () => {
     expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
   })
 
+  it('has a Needs my vote button in the filter bar', async () => {
+    getApplications.mockResolvedValue({
+      applications: [
+        { ...application, my_vote: 1 },
+        { ...unmapped, my_vote: 0 },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithRouter(<ExplorerApplications />)
+    const button = await screen.findByRole('button', { name: 'Needs my vote (1)' })
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('Ruben Sanchez')).not.toBeInTheDocument()
+    expect(screen.getByText('Kevin Rodriguez')).toBeInTheDocument()
+    await user.click(button)
+    expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
+  })
+
   it('no longer shows the Community Series events map controls', async () => {
     renderWithRouter(<ExplorerApplications />)
     await screen.findByText('Ruben Sanchez')

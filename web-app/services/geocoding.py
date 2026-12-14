@@ -12,6 +12,8 @@ import time
 
 import requests
 
+from services.us_states import STATE_NAMES, is_us_country, us_state_code
+
 logger = logging.getLogger(__name__)
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
@@ -41,6 +43,69 @@ def build_query(city: str | None, state: str | None, country: str | None) -> str
     return ", ".join(parts)
 
 
+def _search(params: dict, label: str) -> list | None:
+    """One throttled Nominatim search. None when the service fails."""
+    try:
+        with _rate_lock:
+            _throttle()
+            response = requests.get(
+                NOMINATIM_URL,
+                params={**params, "format": "json"},
+                headers={"User-Agent": USER_AGENT},
+                timeout=REQUEST_TIMEOUT_S,
+            )
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        logger.warning("Geocoding failed for %r: %s", label, exc)
+        return None
+
+
+def _coords(result: dict, label: str) -> tuple[float, float] | None:
+    try:
+        return float(result["lat"]), float(result["lon"])
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("Unexpected geocoding payload for %r: %s", label, exc)
+        return None
+
+
+def _in_state(result: dict, code: str) -> bool:
+    """True when a Nominatim result sits in the given US state."""
+    address = result.get("address") or {}
+    iso = address.get("ISO3166-2-lvl4") or ""
+    if iso:
+        return iso.upper() == f"US-{code}"
+    # Older payloads without the ISO field: compare the state name.
+    return (address.get("state") or "").strip().lower() == STATE_NAMES[code].lower()
+
+
+def _geocode_us(city: str | None, code: str) -> tuple[float, float] | None:
+    """Find a US city, only accepting a place inside the named state.
+
+    A free-text search for "Canton, MI" once came back as Canton, Mississippi,
+    so the state is spelled out, the search is held to the US, and any result
+    from a different state is thrown away.
+    """
+    state_name = STATE_NAMES[code]
+    label = ", ".join(p for p in ((city or "").strip(), code) if p)
+    searches = []
+    if city and city.strip():
+        searches.append({"city": city.strip(), "state": state_name, "country": "United States"})
+        searches.append({"q": f"{city.strip()}, {state_name}, United States"})
+    else:
+        searches.append({"state": state_name, "country": "United States"})
+
+    for params in searches:
+        results = _search({**params, "countrycodes": "us", "addressdetails": 1, "limit": 5}, label)
+        if results is None:
+            return None  # service down: don't hammer it with the fallback
+        for result in results:
+            if _in_state(result, code):
+                return _coords(result, label)
+    logger.info("No geocoding result inside %s for %r", code, label)
+    return None
+
+
 def geocode_location(
     city: str | None, state: str | None, country: str | None = None
 ) -> tuple[float, float] | None:
@@ -48,32 +113,20 @@ def geocode_location(
 
     Returns None when the location is blank, not found, or the service is
     unreachable — geocoding is best-effort and must never block a submission.
+    US locations are checked against their state, so a pin never lands in
+    the wrong one.
     """
+    code = us_state_code(state) if is_us_country(country) else None
+    if code:
+        return _geocode_us(city, code)
+
     query = build_query(city, state, country)
     if not query:
         return None
 
-    try:
-        with _rate_lock:
-            _throttle()
-            response = requests.get(
-                NOMINATIM_URL,
-                params={"q": query, "format": "json", "limit": 1},
-                headers={"User-Agent": USER_AGENT},
-                timeout=REQUEST_TIMEOUT_S,
-            )
-        response.raise_for_status()
-        results = response.json()
-    except Exception as exc:
-        logger.warning("Geocoding failed for %r: %s", query, exc)
-        return None
-
+    results = _search({"q": query, "limit": 1}, query)
     if not results:
-        logger.info("No geocoding result for %r", query)
+        if results is not None:
+            logger.info("No geocoding result for %r", query)
         return None
-
-    try:
-        return float(results[0]["lat"]), float(results[0]["lon"])
-    except (KeyError, TypeError, ValueError) as exc:
-        logger.warning("Unexpected geocoding payload for %r: %s", query, exc)
-        return None
+    return _coords(results[0], query)

@@ -1,0 +1,86 @@
+"""US state names and postal codes, and a tidy-up for typed state answers.
+
+Explorer Series applicants type their state by hand, so the same state turns
+up as "Michigan", "MI", "mi", "Mich." and so on. `normalize_us_state` turns
+any of those into the two-letter code so filters and counts group them.
+"""
+
+STATE_NAMES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas",
+    "CA": "California", "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware",
+    "DC": "District of Columbia", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii",
+    "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa",
+    "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine",
+    "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska",
+    "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico",
+    "NY": "New York", "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio",
+    "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island",
+    "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas",
+    "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington",
+    "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+    "PR": "Puerto Rico", "GU": "Guam", "VI": "U.S. Virgin Islands",
+    "AS": "American Samoa", "MP": "Northern Mariana Islands",
+}
+
+# Country answers that mean the United States. Blank counts too: most
+# applicants are American and leave it empty.
+US_COUNTRY_NAMES = {
+    "", "us", "usa", "u.s.", "u.s.a.", "united states", "united states of america",
+    "america", "the united states", "the us", "the usa",
+}
+
+# Older abbreviations people still write (AP style and friends).
+_EXTRA_FORMS = {
+    "ala": "AL", "ariz": "AZ", "ark": "AR", "calif": "CA", "cal": "CA",
+    "colo": "CO", "conn": "CT", "del": "DE", "fla": "FL", "ill": "IL",
+    "ind": "IN", "kan": "KS", "kans": "KS", "mass": "MA", "mich": "MI",
+    "minn": "MN", "miss": "MS", "mont": "MT", "neb": "NE", "nebr": "NE",
+    "nev": "NV", "okla": "OK", "ore": "OR", "oreg": "OR", "pa": "PA",
+    "penn": "PA", "penna": "PA", "tenn": "TN", "tex": "TX", "wash": "WA",
+    "wis": "WI", "wisc": "WI", "wyo": "WY", "washington dc": "DC",
+    "washington d c": "DC", "d c": "DC", "dc": "DC",
+}
+
+
+def _key(text: str) -> str:
+    """Lowercase, drop dots and commas, squeeze spaces: 'N.Y.' -> 'ny'."""
+    cleaned = text.replace(".", " ").replace(",", " ").lower()
+    return " ".join(cleaned.split())
+
+
+_LOOKUP: dict[str, str] = {}
+for _code, _name in STATE_NAMES.items():
+    _LOOKUP[_code.lower()] = _code
+    _LOOKUP[_key(_name)] = _code
+_LOOKUP[_key("Virgin Islands")] = "VI"
+_LOOKUP.update(_EXTRA_FORMS)
+
+
+def is_us_country(country: str | None) -> bool:
+    return (country or "").strip().lower() in US_COUNTRY_NAMES
+
+
+def us_state_code(state: str | None) -> str | None:
+    """The two-letter code for a typed US state, or None if it isn't one."""
+    if not state or not state.strip():
+        return None
+    key = _key(state)
+    if key in _LOOKUP:
+        return _LOOKUP[key]
+    # "N Y" / "n.y." -> "ny"
+    squeezed = key.replace(" ", "")
+    if len(squeezed) == 2 and squeezed in _LOOKUP:
+        return _LOOKUP[squeezed]
+    return None
+
+
+def normalize_us_state(state: str | None, country: str | None) -> str | None:
+    """Two-letter code for a US applicant's state; anything else unchanged.
+
+    Only touches rows whose country is the US (or blank), so a Canadian
+    "Ontario" or an Australian "WA" is left exactly as typed.
+    """
+    if state is None or not is_us_country(country):
+        return state
+    return us_state_code(state) or state

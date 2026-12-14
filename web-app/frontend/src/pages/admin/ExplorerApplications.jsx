@@ -856,6 +856,8 @@ export default function ExplorerApplications() {
       {!loading && applications.length > 0 && (
         <ApplicantLocations
           applications={applications}
+          shown={shown}
+          fitKey={stateFilter}
           onSelect={(application) => setSelectedId(application.id)}
         />
       )}

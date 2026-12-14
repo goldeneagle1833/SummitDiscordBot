@@ -207,6 +207,22 @@ describe('ExplorerApplications admin page', () => {
     expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
   })
 
+  it('filters by region and tags each card with its region', async () => {
+    getApplications.mockResolvedValue({
+      applications: [
+        { ...application, state: 'VA', country: 'USA' },
+        { ...unmapped, state: 'MI', country: 'USA' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithRouter(<ExplorerApplications />)
+    await screen.findByText('Ruben Sanchez')
+    expect(screen.getAllByText('Midatlantic').length).toBeGreaterThan(0)
+    await user.selectOptions(screen.getByLabelText('Filter by region'), 'great-lakes')
+    expect(screen.queryByText('Ruben Sanchez')).not.toBeInTheDocument()
+    expect(screen.getByText('Kevin Rodriguez')).toBeInTheDocument()
+  })
+
   it('no longer shows the Community Series events map controls', async () => {
     renderWithRouter(<ExplorerApplications />)
     await screen.findByText('Ruben Sanchez')

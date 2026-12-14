@@ -24,6 +24,7 @@ import { STATUS_COLORS } from '@/components/explorer/statusColors'
 import LgsAttendance from '@/components/explorer/LgsAttendance'
 import ApplicationDates from '@/components/explorer/ApplicationDates'
 import ApplicantLocations from '@/components/explorer/ApplicantLocations'
+import { regionIdsOf, regionLabel, regionOptions } from '@/components/explorer/regions'
 import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar'
 
 const STATUS_OPTIONS = [
@@ -328,7 +329,14 @@ function ApplicationCard({ application, onOpen }) {
         </div>
       </div>
 
-      <div className="text-sm text-text-muted">{place || 'Location unknown'}</div>
+      <div className="flex flex-wrap items-center gap-1.5 text-sm text-text-muted">
+        <span>{place || 'Location unknown'}</span>
+        {regionIdsOf(application).map((id) => (
+          <span key={id} className="text-[11px] px-1.5 py-0.5 rounded border border-border bg-bg-surface text-text-muted">
+            {regionLabel(id)}
+          </span>
+        ))}
+      </div>
       {application.lgs_name && (
         <div className="text-xs text-text-muted truncate">{application.lgs_name}</div>
       )}
@@ -733,6 +741,7 @@ export default function ExplorerApplications() {
   const [datesCheck, setDatesCheck] = useState(false)
   const [search, setSearch] = useState('')
   const [stateFilter, setStateFilter] = useState('')
+  const [regionFilter, setRegionFilter] = useState('')
   const [minScore, setMinScore] = useState('')
   const [view, setViewState] = useState(readView)
   const [loading, setLoading] = useState(true)
@@ -773,6 +782,8 @@ export default function ExplorerApplications() {
     [applications]
   )
 
+  const regions = useMemo(() => regionOptions(applications), [applications])
+
   const query = search.trim().toLowerCase()
   const shown = applications.filter((a) =>
     (!statusFilter || a.status === statusFilter)
@@ -780,6 +791,7 @@ export default function ExplorerApplications() {
     && (!needsMyVote || !a.my_vote)
     && (!datesCheck || a.dates_need_check)
     && (!stateFilter || a.state === stateFilter)
+    && (!regionFilter || regionIdsOf(a).includes(regionFilter))
     && matchesScore(a, minScore)
     && (!query || searchText(a).includes(query))
   )
@@ -787,7 +799,7 @@ export default function ExplorerApplications() {
   // the status filter asks for them.
   const onCalendar = statusFilter ? shown : shown.filter((a) => a.status !== 'rejected')
   const hiddenRejected = shown.length - onCalendar.length
-  const filtersOn = Boolean(query || stateFilter || minScore)
+  const filtersOn = Boolean(query || stateFilter || regionFilter || minScore)
   const field = 'bg-bg-surface border border-border rounded px-3 py-1.5 text-sm'
 
   return (
@@ -857,7 +869,7 @@ export default function ExplorerApplications() {
         <ApplicantLocations
           applications={applications}
           shown={shown}
-          fitKey={stateFilter}
+          fitKey={`${regionFilter}|${stateFilter}`}
           onSelect={(application) => setSelectedId(application.id)}
         />
       )}
@@ -899,6 +911,14 @@ export default function ExplorerApplications() {
             aria-label="Search applications"
             className={`${field} w-full sm:w-56`}
           />
+          <select value={regionFilter} onChange={(e) => setRegionFilter(e.target.value)} aria-label="Filter by region" className={field}>
+            <option value="">All regions</option>
+            {regions.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label} ({r.count})
+              </option>
+            ))}
+          </select>
           <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label="Filter by state" className={field}>
             <option value="">All states</option>
             {states.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -919,7 +939,7 @@ export default function ExplorerApplications() {
           {filtersOn && (
             <button
               type="button"
-              onClick={() => { setSearch(''); setStateFilter(''); setMinScore('') }}
+              onClick={() => { setSearch(''); setStateFilter(''); setRegionFilter(''); setMinScore('') }}
               className="text-xs text-text-muted hover:text-secondary underline"
             >
               Clear

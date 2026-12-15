@@ -23,6 +23,10 @@ import DeckTypeMatchups, { cellStyle } from '@/components/meta/DeckTypeMatchups'
  * "Evenly matched" (?view=even) does the same from games where both players'
  * ratings were within 100 points before the game (report.even).
  * Card data and the tournament sections are the same in every view.
+ *
+ * The Format tabs (Constructed | Limited, ?format=limited) swap the whole page
+ * for the Limited tab (report.limited): Limited games only, grouped by deck
+ * colours, from our own Limited match records. Totals only, like ranked.
  */
 
 const UP = '#3fb950'
@@ -49,6 +53,26 @@ function Section({ title, sub, children, className = '' }) {
 }
 
 const panel = 'bg-bg-surface border border-border rounded-lg p-4'
+
+// Limited rows are named after their colours ("Mono Fire", "Air / Water"); don't repeat them.
+const pairFor = (a) => (a.elements && a.avatar?.replace(/^Mono /, '') !== a.elements ? a.elements : '')
+
+// A row's name: the Avatar, or for a Limited colour row the colours in their own colours.
+function RowName({ row }) {
+  if (!row.elements || pairFor(row)) return row.avatar
+  const parts = row.elements.split(' / ')
+  return (
+    <span>
+      {parts.length === 1 && 'Mono '}
+      {parts.map((e, i) => (
+        <span key={e}>
+          {i > 0 && <span className="text-text-muted"> / </span>}
+          <span style={{ color: ELEMENT_COLORS[e] || 'inherit' }}>{e}</span>
+        </span>
+      ))}
+    </span>
+  )
+}
 
 function Story({ story }) {
   if (!story?.length) return <p className="text-text-muted text-sm">No takeaways for this report.</p>
@@ -119,7 +143,7 @@ function Tiers({ archetypes }) {
                 className="bg-bg-raised border border-border rounded px-2 py-1 text-sm flex gap-1.5 items-center"
                 title={`${a.share}% of decks · ${a.winRate}% win rate · ${a.games} games${a.players ? ` · ${a.players} top players` : ''}`}
               >
-                {a.avatar} <ElementPair pair={a.elements} /> <Move move={a.move} />
+                <RowName row={a} /> <ElementPair pair={pairFor(a)} /> <Move move={a.move} />
                 {a.players ? <span className="text-[11px] text-text-muted">{a.players} players</span> : null}
               </span>
             )) : <span className="text-text-muted text-sm">None this period</span>}
@@ -286,7 +310,7 @@ function smooth(values) {
   })
 }
 
-function ElementTrend({ trend }) {
+function ElementTrend({ trend, label = 'Element share of ranked decks by day' }) {
   const days = trend?.days || []
   const lines = Object.fromEntries(ELEMENT_ORDER.map((e) => [e, smooth(trend?.series?.[e] || [])]))
   const all = ELEMENT_ORDER.flatMap((e) => lines[e]).filter((v) => v != null)
@@ -316,7 +340,7 @@ function ElementTrend({ trend }) {
   }
   return (
     <div className={panel}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label="Element share of ranked decks by day">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label={label}>
         {ticks.map((v) => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke="#30363d" />
@@ -378,7 +402,7 @@ function TournamentVsLadder({ data }) {
   )
 }
 
-function Matchups({ matchups }) {
+function Matchups({ matchups, empty = 'Not enough ranked games between the top Avatars for matchups this period.' }) {
   const names = matchups?.archetypes || []
   const cells = matchups?.cells || []
   const callouts = useMemo(() => {
@@ -398,7 +422,7 @@ function Matchups({ matchups }) {
 
   const hasNumbers = cells.some((row) => row.some((c) => c && c.winRate != null))
   if (names.length < 2 || !hasNumbers) {
-    return <div className={`${panel} text-sm text-text-muted`}>Not enough ranked games between the top Avatars for matchups this period.</div>
+    return <div className={`${panel} text-sm text-text-muted`}>{empty}</div>
   }
   return (
     <>
@@ -409,7 +433,7 @@ function Matchups({ matchups }) {
               <th />
               {names.map((n) => (
                 <th key={`${n.avatar}|${n.elements}`} className="text-xs font-medium text-text-muted px-1.5 py-1 text-center">
-                  vs {n.avatar}<div><ElementPair pair={n.elements} /></div>
+                  vs <RowName row={n} /><div><ElementPair pair={pairFor(n)} /></div>
                 </th>
               ))}
             </tr>
@@ -418,7 +442,7 @@ function Matchups({ matchups }) {
             {names.map((n, i) => (
               <tr key={`${n.avatar}|${n.elements}`}>
                 <th className="text-xs font-medium text-text-muted px-1.5 py-1 text-left whitespace-nowrap">
-                  {n.avatar} <ElementPair pair={n.elements} />
+                  <RowName row={n} /> <ElementPair pair={pairFor(n)} />
                 </th>
                 {names.map((_, j) => {
                   const c = cells[i]?.[j]
@@ -557,6 +581,151 @@ function DiscordDmToggle() {
   )
 }
 
+const FORMAT_LABELS = { constructed: 'Constructed', limited: 'Limited' }
+
+function FormatTabs({ format, onChange }) {
+  return (
+    <div className="flex gap-1 border-b border-border mt-4" role="tablist" aria-label="Format">
+      {Object.entries(FORMAT_LABELS).map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={format === key}
+          onClick={() => onChange(key)}
+          className={`px-4 py-2 -mb-px text-sm font-semibold border-b-2 ${format === key ? 'border-secondary text-secondary' : 'border-transparent text-text-muted hover:text-text-primary'}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function StatTile({ label, value, note }) {
+  return (
+    <div className={`${panel} min-w-0`}>
+      <p className="text-xs uppercase tracking-wider text-text-muted">{label}</p>
+      <p className="font-display text-3xl text-text-primary tabular-nums leading-tight mt-1">{value ?? '—'}</p>
+      {note && <p className="text-xs text-text-muted mt-1">{note}</p>}
+    </div>
+  )
+}
+
+function LimitedAvatars({ avatars }) {
+  if (!avatars?.length) return <div className={`${panel} text-sm text-text-muted`}>No Avatar had enough Limited games this period.</div>
+  return (
+    <div className={`${panel} overflow-x-auto`}>
+      <table className="w-full text-sm tabular-nums">
+        <thead>
+          <tr className="text-xs uppercase tracking-wider text-text-muted text-left">
+            <th className="py-1.5 pr-3 font-medium">Avatar</th>
+            <th className="py-1.5 px-2 font-medium text-right">Decks</th>
+            <th className="py-1.5 px-2 font-medium text-right">Share</th>
+            <th className="py-1.5 pl-2 font-medium text-right">Win rate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {avatars.map((a) => (
+            <tr key={a.avatar} className="border-t border-border">
+              <td className="py-2 pr-3">{a.avatar}</td>
+              <td className="py-2 px-2 text-right font-mono">{a.games}</td>
+              <td className="py-2 px-2 text-right font-mono">
+                {a.share}%
+                {a.shareChange ? <span className="ml-1.5 text-[11px]" style={{ color: a.shareChange > 0 ? UP : DOWN }}>{a.shareChange > 0 ? '+' : ''}{a.shareChange}</span> : null}
+              </td>
+              <td className="py-2 pl-2 text-right font-mono">{a.winRate}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function LimitedCardList({ title, cards, empty, detail }) {
+  return (
+    <div className={panel}>
+      <p className="text-xs uppercase tracking-wider text-text-muted mb-2.5">{title}</p>
+      {cards?.length ? (
+        <ol className="grid gap-2">
+          {cards.map((c, i) => (
+            <li key={c.name} className="grid grid-cols-[22px_1fr] gap-2 items-baseline text-sm">
+              <span className="font-mono text-text-muted text-xs">{i + 1}</span>
+              <div className="min-w-0">
+                <Link to={`/card/${encodeURIComponent(c.name)}`} className="hover:text-secondary">{c.name}</Link>
+                <div className="text-xs text-text-muted">{detail(c)}</div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="text-sm text-text-muted">{empty}</p>}
+    </div>
+  )
+}
+
+function LimitedReport({ limited, mapHistory, slug }) {
+  if (!limited?.available) {
+    return (
+      <div className={`${panel} mt-6 text-text-muted`}>
+        No Limited games were played in this report&apos;s two weeks.
+      </div>
+    )
+  }
+  const ranked = limited.ranked || {}
+  const archetypes = ranked.archetypes || []
+  const sum = limited.summary || {}
+  const def = limited.definition || {}
+  const cards = limited.cards || {}
+  return (
+    <div className="grid gap-9 mt-6">
+      <div className="border border-secondary/45 bg-secondary/[0.06] rounded-lg px-4 py-3 text-sm -mb-3">
+        <b className="text-secondary">Limited.</b>{' '}
+        Only Limited games: league runs, Limited brackets and Play Sorcery Online event tables. In Limited the deck&apos;s colours say more than the Avatar, so this tab is grouped by deck colours (a deck&apos;s top two elements). Totals only; no deck lists or player names.
+      </div>
+
+      <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))]">
+        <StatTile label="Limited games" value={(sum.games || 0).toLocaleString()} note={`${(sum.decksRead || 0).toLocaleString()} decks read`} />
+        <StatTile label="Players" value={(sum.players || 0).toLocaleString()} />
+        <StatTile label="Average game" value={sum.avgMinutes != null ? `${sum.avgMinutes} min` : null} />
+        <StatTile label="Going first wins" value={sum.firstWinRate != null ? `${sum.firstWinRate}%` : null}
+                  note={sum.firstGames ? `${sum.firstGames} games with turn order` : 'No turn order saved'} />
+      </div>
+
+      <Section title="Colour map" sub={`Play rate across, win rate up, for each colour pair in Limited.${mapHistory?.length > 1 ? ' Trails show where each pair sat in earlier reports; press Play to watch it move.' : ''}`}>
+        {archetypes.length
+          ? <MetaMap key="limited" archetypes={archetypes} fluid noun="deck" pickLabel="Colours" history={mapHistory?.length && mapHistory[mapHistory.length - 1]?.slug === slug ? mapHistory : null} />
+          : <div className={`${panel} text-sm text-text-muted`}>Not enough Limited games for the map this period.</div>}
+      </Section>
+
+      <Section title="Colour tiers" sub={`Each colour pair, placed by win rate and how often it's drafted. A pair needs ${def.minGames || 8}+ decks to show. Arrows show the move since the last report.`}>
+        {archetypes.length ? <Tiers archetypes={archetypes} /> : <div className={`${panel} text-sm text-text-muted`}>Not enough Limited games this period.</div>}
+      </Section>
+
+      <Section title="Element trend" sub="Share of Limited decks using each element, day by day across the two weeks, smoothed over three days. Two-colour decks count for both. The number after each element is its share for the period and its change since the last report.">
+        <ElementTrend trend={ranked.elementTrend} label="Element share of Limited decks by day" />
+      </Section>
+
+      <Section title="Colour matchups" sub={`The six most-played colour pairs, row against column, in Limited games. Cells under ${ranked.matchups?.minGames || 6} games stay blank.`}>
+        <Matchups matchups={ranked.matchups} empty="Not enough Limited games between the top colour pairs for matchups this period." />
+      </Section>
+
+      <Section title="Cards" sub={`From the Spellbooks of Limited decks. Win rate is how often a deck running the card won; it needs ${cards.minDecks || def.minCardDecks || 8}+ decks.`}>
+        <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))]">
+          <LimitedCardList title="Most drafted" cards={cards.mostPlayed} empty="No Limited decks were saved this period."
+                           detail={(c) => `in ${c.share}% of decks · ${c.decks} decks`} />
+          <LimitedCardList title="Best win rate" cards={cards.bestWinRate} empty="No card was in enough decks yet."
+                           detail={(c) => `${c.winRate}% wins · ${c.decks} decks`} />
+        </div>
+      </Section>
+
+      <Section title="Avatars" sub={`Avatars in Limited decks, most played first. An Avatar needs ${def.minGames || 8}+ decks to show.`}>
+        <LimitedAvatars avatars={limited.avatars} />
+      </Section>
+    </div>
+  )
+}
+
 function discordSummary(report) {
   const lines = [`**Summit Meta Report** (${report.period?.label})`]
   ;(report.story || []).forEach((s, i) => lines.push(`${i + 1}. ${s.headline}`))
@@ -574,6 +743,9 @@ export default function MetaReport() {
   const [mapHistory, setMapHistory] = useState(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const wantsView = ['top', 'even'].includes(searchParams.get('view')) ? searchParams.get('view') : 'all'
+  const format = searchParams.get('format') === 'limited' ? 'limited' : 'constructed'
+  const isLimited = format === 'limited'
+  const mapView = isLimited ? 'limited' : wantsView
 
   usePageTitle(report ? `Meta Report: ${report.period?.label}` : 'Meta Report')
 
@@ -601,11 +773,11 @@ export default function MetaReport() {
     if (!current) return undefined
     let cancelled = false
     setMapHistory(null)
-    getMetaMapHistory(current, wantsView)
+    getMetaMapHistory(current, mapView)
       .then((res) => { if (!cancelled) setMapHistory(res?.reports || null) })
       .catch(() => { if (!cancelled) setMapHistory(null) })
     return () => { cancelled = true }
-  }, [current, wantsView])
+  }, [current, mapView])
 
   const copySummary = useCallback(async () => {
     if (!report) return
@@ -622,7 +794,7 @@ export default function MetaReport() {
   const view = views.includes(wantsView) ? wantsView : 'all'
   const isTop = view === 'top'
   const isEven = view === 'even'
-  const viewQuery = view === 'all' ? '' : `?view=${view}`
+  const viewQuery = isLimited ? '?format=limited' : view === 'all' ? '' : `?view=${view}`
   const ranked = (view === 'all' ? report?.ranked : report?.[view]?.ranked) || {}
   const topDef = report?.top?.definition || {}
   const evenDef = report?.even?.definition || {}
@@ -633,6 +805,13 @@ export default function MetaReport() {
     else next.set('view', v)
     setSearchParams(next, { replace: true })
   }
+  const setFormat = (f) => {
+    const next = new URLSearchParams(searchParams)
+    if (f === 'limited') next.set('format', 'limited')
+    else next.delete('format')
+    setSearchParams(next, { replace: true })
+  }
+  const limitedSummary = report?.limited?.summary
   const loading = reports === null || (current && !report && !error)
 
   return (
@@ -653,7 +832,7 @@ export default function MetaReport() {
               <select
                 id="meta-period"
                 value={current || ''}
-                onChange={(e) => navigate(`/meta-report/${e.target.value}${wantsView === 'all' ? '' : `?view=${wantsView}`}`)}
+                onChange={(e) => navigate(`/meta-report/${e.target.value}${isLimited ? '?format=limited' : wantsView === 'all' ? '' : `?view=${wantsView}`}`)}
                 className="bg-bg-surface border border-border rounded px-3 py-2 text-sm max-w-full"
               >
                 {reports.map((r) => (
@@ -661,8 +840,14 @@ export default function MetaReport() {
                 ))}
               </select>
             </div>
-            {views.length > 1 && <ViewToggle view={view} views={views} onChange={setView} />}
-            {report && (
+            {!isLimited && views.length > 1 && <ViewToggle view={view} views={views} onChange={setView} />}
+            {report && isLimited && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted flex-1 min-w-[200px]">
+                <span><b className="text-text-primary tabular-nums">{(limitedSummary?.games || 0).toLocaleString()}</b> Limited games</span>
+                <span><b className="text-text-primary tabular-nums">{(limitedSummary?.players || 0).toLocaleString()}</b> players</span>
+              </div>
+            )}
+            {report && !isLimited && (
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted flex-1 min-w-[200px]">
                 <span><b className="text-text-primary tabular-nums">{(ranked.rankedGames || 0).toLocaleString()}</b> {isTop ? 'ranked games with a top player' : isEven ? 'evenly matched ranked games' : 'ranked games'}</span>
                 <span><b className="text-text-primary">{report.tournaments?.events?.length || 0}</b> Top 8 events</span>
@@ -673,7 +858,7 @@ export default function MetaReport() {
                 <ShareLinkButton
                   path={`/meta-report/${report.slug}${viewQuery}`}
                   nativeShare
-                  shareTitle={`Summit Meta Report: ${report.period?.label}`}
+                  shareTitle={`Summit${isLimited ? ' Limited' : ''} Meta Report: ${report.period?.label}`}
                   shareText={report.story?.[0]?.headline}
                   hint="Share this report"
                   className="bg-secondary hover:bg-secondary/80 text-black font-medium text-sm px-4 py-2"
@@ -688,6 +873,8 @@ export default function MetaReport() {
         </div>
       )}
 
+      {reports && reports.length > 0 && <FormatTabs format={format} onChange={setFormat} />}
+
       {loading ? (
         <Spinner className="py-20" />
       ) : !reports?.length ? (
@@ -696,6 +883,11 @@ export default function MetaReport() {
         <div className={`${panel} mt-6 text-text-muted`}>
           {error.status === 404 ? "That report doesn't exist." : "Couldn't load this report. Try again in a moment."}
         </div>
+      ) : isLimited ? (
+        <>
+          <LimitedReport limited={report.limited} mapHistory={mapHistory} slug={report.slug} />
+          <div className="mt-9"><DiscordDmToggle /></div>
+        </>
       ) : (
         <div className="grid gap-9 mt-6">
           {isTop && (
@@ -757,6 +949,7 @@ export default function MetaReport() {
               <li>Small samples are hidden: an Avatar needs 20 games (or 1% of decks) for the tiers, matchups and counter picks need 10, and card win rates need 20. In Your deck&apos;s matchups, a deck type (or deck type and Avatar) needs as many games as an Avatar does for the tiers, and each opponent needs 10.</li>
               <li>The Top players view uses each Avatar&apos;s 10 highest rated players on its season ladder (8+ games on it) at the end of the period, from the rating saved with every ranked game. It only exists for seasons with Avatar ladders, needs 5 different top players and 40 games per Avatar, never names players and drops card names from counter picks.</li>
               <li>The Evenly matched view uses only games where both players&apos; ratings before the game were within 100 points (the same ratings as the Avatar pages; a rating still provisional then doesn&apos;t count). An Avatar needs 40 evenly matched games, and card names are dropped from counter picks.</li>
+              <li>The Limited tab uses only Limited games (league runs, Limited brackets and Play Sorcery Online event tables) from the same two weeks, grouped by deck colours. A colour pair or Avatar needs 8 decks, a colour matchup 6 games and a card win rate 8 decks.</li>
               <li>Counter pick explanations use game length, who went first, mana curve, element pairs and how often winning decks ran a card. A card is only named when 10 or more winning decks ran it.</li>
             </ul>
           </Section>

@@ -160,6 +160,42 @@ describe('MetaReport', () => {
     expect(screen.queryByText('Evenly matched view.')).toBeNull()
   })
 
+  it('opens the Limited tab with colour tiers, cards and Avatars', async () => {
+    getMetaReport.mockResolvedValue({
+      ...REPORT,
+      limited: {
+        available: true,
+        definition: { minGames: 8, minMatchupGames: 6, minCardDecks: 8 },
+        summary: { games: 64, players: 21, decksRead: 120, avgMinutes: 31, firstGames: 50, firstWinRate: 54 },
+        ranked: {
+          rankedGames: 64,
+          archetypes: [{ avatar: 'Fire / Water', elements: 'Fire / Water', games: 30, wins: 19, winRate: 63.3, share: 25, tier: 'S', move: 'new' }],
+          matchups: { minGames: 6, archetypes: [], cells: [] },
+          elementTrend: REPORT.ranked.elementTrend,
+        },
+        avatars: [{ avatar: 'Spellslinger', games: 90, wins: 45, winRate: 50, share: 75, shareChange: 2 }],
+        cards: { decks: 120, minDecks: 8, mostPlayed: [{ name: 'Pudge Butcher', decks: 40, share: 33.3, winRate: 55 }], bestWinRate: [] },
+      },
+    })
+    renderPage()
+    expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Constructed' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(screen.getByRole('tab', { name: 'Limited' }))
+    expect(screen.getByRole('tab', { name: 'Limited' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('Pathfinder is the best deck nobody plays.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Top players' })).toBeNull()
+    expect(screen.getByText('Colour tiers')).toBeInTheDocument()
+    expect(screen.getByText('Pudge Butcher')).toBeInTheDocument()
+    expect(screen.getByText('Spellslinger')).toBeInTheDocument()
+    expect(screen.getByText('31 min')).toBeInTheDocument()
+    await waitFor(() => expect(getMetaMapHistory).toHaveBeenLastCalledWith('2026-09-b', 'limited'))
+  })
+
+  it('says so when a report has no Limited games', async () => {
+    renderPage('/meta-report/2026-09-b?format=limited')
+    expect(await screen.findByText(/No Limited games were played/)).toBeInTheDocument()
+  })
+
   it('has no switch when a report has no Top players view', async () => {
     renderPage('/meta-report/2026-09-b?view=top')
     expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()

@@ -6,6 +6,7 @@ map, score them on three criteria, leave notes and approve or reject.
 """
 
 import csv
+import datetime
 import io
 import logging
 import threading
@@ -20,7 +21,7 @@ from repositories.explorer_applications import (
     ExplorerApplicationRepository,
     dates_need_check,
 )
-from services.explorer import SORCERY_STORE_URL_RE
+from services.explorer import SORCERY_EVENT_URL_RE, SORCERY_STORE_URL_RE
 from services.explorer_dates import (
     admin_rows,
     format_picked_dates,
@@ -367,6 +368,88 @@ def update_my_application(application_id=None):
     }), 200
 
 
+# ── Event link: approved Navigators share their sorcerytcg.com event ──────────
+
+EVENT_URL_FORMAT = "https://sorcerytcg.com/events/..."
+
+
+def _clean_event_link(data: dict) -> tuple[str | None, str | None, str | None]:
+    """Returns (event_url, event_date, error). A blank link clears both."""
+    url = _clean(data.get("event_url"))
+    if not url:
+        return None, None, None
+    match = SORCERY_EVENT_URL_RE.match(url)
+    if not match:
+        return None, None, f"Paste the event page link from sorcerytcg.com ({EVENT_URL_FORMAT})."
+    url = f"https://sorcerytcg.com/events/{match.group(1)}"
+    day = _clean(data.get("event_date"))
+    if not day:
+        return None, None, "Add the event date."
+    try:
+        day = datetime.date.fromisoformat(day[:10]).isoformat()
+    except ValueError:
+        return None, None, "The event date must be a date (YYYY-MM-DD)."
+    return url, day, None
+
+
+def _event_view(application: dict) -> dict:
+    return {
+        "event_url": application.get("event_url") or None,
+        "event_date": application.get("event_date") or None,
+    }
+
+
+@explorer_applications_bp.route("/mine/<int:application_id>/event", methods=["PUT"])
+@require_auth
+def set_my_event_link(application_id):
+    """An approved Navigator adds or changes their event page link and date."""
+    user_id, username = _current_user()
+    repo = ExplorerApplicationRepository()
+    application = repo.get_application(application_id)
+    if not application or str(application.get("discord_user_id") or "") != user_id:
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    if application.get("published_status") != "approved" or application.get("status") != "approved":
+        return jsonify({
+            "success": False,
+            "error": "You can add an event link once your application is approved.",
+        }), 409
+
+    url, day, error = _clean_event_link(request.get_json(silent=True) or {})
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    repo.set_event_link(application_id, url, day)
+    logger.info("Explorer application %s event link set by %s: %s", application_id, username, url)
+    return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
+
+
+@explorer_applications_bp.route("/upcoming-events", methods=["GET"])
+def upcoming_events():
+    """Approved Navigators' events with links, for the public map and calendar.
+
+    Store and town only, never the Navigator's name or contact details.
+    """
+    try:
+        rows = ExplorerApplicationRepository().list_linked_events()
+    except Exception:
+        logger.exception("Could not list Explorer upcoming events")
+        rows = []
+    events = [
+        {
+            "id": r["id"],
+            "store": r.get("lgs_name") or "",
+            "city": r.get("city") or "",
+            "state": r.get("state") or "",
+            "country": r.get("country") or "",
+            "latitude": r.get("latitude"),
+            "longitude": r.get("longitude"),
+            "event_url": r["event_url"],
+            "event_date": r.get("event_date"),
+        }
+        for r in rows
+    ]
+    return jsonify({"success": True, "events": events}), 200
+
+
 # ── Explorer admin review ─────────────────────────────────────────────────────
 
 
@@ -521,6 +604,22 @@ def publish():
     _, admin_name = _current_user()
     logger.info("Explorer decisions published by %s: %s", admin_name, result)
     return jsonify({"success": True, "published": result}), 200
+
+
+@explorer_applications_bp.route("/<int:application_id>/event", methods=["PUT"])
+@require_explorer_admin
+def set_event_link(application_id):
+    """An Explorer admin adds or fixes a Navigator's event link and date."""
+    repo = ExplorerApplicationRepository()
+    if not repo.get_application(application_id):
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    url, day, error = _clean_event_link(request.get_json(silent=True) or {})
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    repo.set_event_link(application_id, url, day)
+    _, admin_name = _current_user()
+    logger.info("Explorer application %s event link set by %s: %s", application_id, admin_name, url)
+    return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
 
 
 @explorer_applications_bp.route("/messages", methods=["GET"])

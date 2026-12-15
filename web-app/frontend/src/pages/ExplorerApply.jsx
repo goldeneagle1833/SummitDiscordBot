@@ -7,7 +7,9 @@ import {
   submitApplication,
   getMyApplication,
   updateMyApplication,
+  setMyEventLink,
 } from '@/api/explorerApplications'
+import EventLinkForm from '@/components/explorer/EventLinkForm'
 
 const NAVIGATOR_INFO_URL = 'https://jamesboo.com/explorer-series-2027-application'
 
@@ -379,10 +381,27 @@ export default function ExplorerApply() {
                   Status: <span className="text-text-primary">{STATUS_LABELS[status] || status}</span>
                 </p>
                 {status === 'approved' && (
-                  <p className="text-sm text-text-muted">
-                    The Council has made its decision. Congratulations! We&apos;ll be in touch
-                    with next steps.
-                  </p>
+                  <>
+                    <p className="text-sm text-text-muted">
+                      The Council has made its decision. Congratulations! We&apos;ll be in touch
+                      with next steps.
+                    </p>
+                    <div className="mt-3 pt-3 border-t border-border space-y-2">
+                      <p className="text-sm text-text-primary font-medium">Your Explorer Series event</p>
+                      <p className="text-xs text-text-muted">
+                        Once you&apos;ve made your event on sorcerytcg.com, paste its link here. It goes on
+                        the Explorer Series map and calendar so players can find it.
+                      </p>
+                      <EventLinkForm
+                        application={app}
+                        save={(url, date) => setMyEventLink(app.id, url, date)}
+                        onSaved={(event) => setApplications((list) =>
+                          list.map((a) => (a.id === app.id ? { ...a, ...event } : a)))}
+                        inputClass={inputClass}
+                        buttonClass="px-4 py-2 text-sm bg-secondary text-black font-medium rounded hover:bg-secondary/80 disabled:opacity-40"
+                      />
+                    </div>
+                  </>
                 )}
                 {status === 'rejected' && (
                   <p className="text-sm text-text-muted">

@@ -304,6 +304,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.explorer.get_leaderboard",
     "api.explorer.get_settings",
     "api.explorer.events_map",
+    "api.explorer_applications.upcoming_events",
     "api.explorer.get_site_content",
 
     # -- Rumble (public read-only) --

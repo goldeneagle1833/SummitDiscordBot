@@ -137,6 +137,11 @@ def create_explorer_application_tables(db_path=None):
         # Free-text note beside the date pickers ("flexible", "any weekend in
         # June"). Older applications put everything in proposed_dates.
         "proposed_dates_notes": "TEXT",
+        # The approved Navigator's sorcerytcg.com event page and its date,
+        # shown on the public Explorer Series map and calendar.
+        "event_url": "TEXT",
+        "event_date": "TEXT",
+        "event_link_updated_at": "TEXT",
     }
     cursor.execute("PRAGMA table_info(explorer_applications)")
     existing = {row[1] for row in cursor.fetchall()}

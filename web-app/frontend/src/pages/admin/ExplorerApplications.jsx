@@ -17,6 +17,7 @@ import {
   refreshLgsAttendance,
   confirmApplicationDates,
   setApplicationDates,
+  setEventLink,
   EXPORT_CSV_URL,
 } from '@/api/explorerApplications'
 
@@ -27,6 +28,7 @@ import ApplicantLocations from '@/components/explorer/ApplicantLocations'
 import { regionIdsOf, regionLabel, regionOptions } from '@/components/explorer/regions'
 import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar'
 import DecisionMessagesModal from '@/components/explorer/DecisionMessagesModal'
+import EventLinkForm from '@/components/explorer/EventLinkForm'
 
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
@@ -490,6 +492,28 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                   </button>
                 )}
               </div>
+
+              {application.status === 'approved' && (
+                <section className="rounded border border-border p-3 space-y-2" aria-label="Event link section">
+                  <h3 className="text-sm font-medium text-text-primary">Event link</h3>
+                  <p className="text-xs text-text-muted">
+                    {application.published_status === 'approved'
+                      ? 'Shown on the public Explorer Series map and calendar. The Navigator can add this themselves on their application page.'
+                      : 'Shows on the public map and calendar once this approval is published.'}
+                  </p>
+                  <EventLinkForm
+                    key={`${application.id}-${application.event_url || ''}`}
+                    application={{
+                      ...application,
+                      proposed_date_list: (detail.dates || []).map((d) => d.precision === 'day' ? d.start_date : null),
+                    }}
+                    save={(url, date) => setEventLink(application.id, url, date)}
+                    onSaved={() => { load(); onChanged?.() }}
+                    inputClass={inputClass}
+                    buttonClass="px-3 py-1.5 text-sm bg-secondary text-black font-medium rounded hover:opacity-90 disabled:opacity-40"
+                  />
+                </section>
+              )}
 
               <dl>
                 <DetailRow label="Discord handle" value={application.discord_handle} />

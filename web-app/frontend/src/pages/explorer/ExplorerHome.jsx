@@ -8,6 +8,7 @@ import useSiteContent from './useSiteContent'
 import SiteText from '@/components/explorer/SiteText'
 import { SectionGallery, SectionPicture } from '@/components/explorer/SectionImages'
 import { useAuth } from '@/context/AuthContext'
+import UpcomingEvents from '@/components/explorer/UpcomingEvents'
 
 const EventsMap = lazy(() => import('@/components/explorer/EventsMap'))
 
@@ -212,6 +213,8 @@ export default function ExplorerHome() {
               </section>
             </div>
           </div>
+
+          <UpcomingEvents />
 
           {mapEvents.length > 0 && (
             <section className="es-card p-4 sm:p-5">

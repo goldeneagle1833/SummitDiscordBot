@@ -410,6 +410,40 @@ class ExplorerApplicationRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    # ── Event link (approved Navigators) ─────────────────────────────────────
+
+    def set_event_link(
+        self, application_id: int, event_url: str | None, event_date: str | None
+    ) -> bool:
+        """Save (or clear, with None) the sorcerytcg.com event page and date."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                """UPDATE explorer_applications
+                   SET event_url = ?, event_date = ?,
+                       event_link_updated_at = datetime('now'),
+                       updated_at = datetime('now')
+                   WHERE id = ?""",
+                (event_url, event_date, application_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_linked_events(self) -> list[dict]:
+        """Approved, published applications that have an event link.
+
+        Only store and place details: this feeds a public page.
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT id, lgs_name, lgs_url, city, state, country,
+                          latitude, longitude, event_url, event_date
+                   FROM explorer_applications
+                   WHERE status = 'approved' AND published_status = 'approved'
+                     AND COALESCE(event_url, '') != ''
+                   ORDER BY COALESCE(event_date, '9999'), lgs_name""",
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     # ── Preferred event dates ────────────────────────────────────────────────
 
     def get_dates(self, application_id: int) -> list[dict]:

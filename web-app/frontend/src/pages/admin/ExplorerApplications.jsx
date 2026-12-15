@@ -312,6 +312,9 @@ function ScoreSelect({ value, onChange, label, hint }) {
   )
 }
 
+// Approved and told, but no sorcerytcg.com event page on the map yet.
+const needsLink = (a) => a.status === 'approved' && a.published_status === 'approved' && !a.event_url
+
 function ApplicationCard({ application, onOpen }) {
   const name = [application.first_name, application.last_name].filter(Boolean).join(' ')
   const place = [application.city, application.state].filter(Boolean).join(', ')
@@ -348,6 +351,17 @@ function ApplicationCard({ application, onOpen }) {
       </div>
       {application.lgs_name && (
         <div className="text-xs text-text-muted truncate">{application.lgs_name}</div>
+      )}
+      {application.status === 'approved' && (
+        <div className="text-[11px]">
+          {application.event_url ? (
+            <span className="px-1.5 py-0.5 rounded border border-accent-green/40 text-accent-green">
+              Event linked{application.event_date ? ` · ${application.event_date}` : ''}
+            </span>
+          ) : (
+            <span className="px-1.5 py-0.5 rounded border border-amber-400/40 text-amber-300">No event link yet</span>
+          )}
+        </div>
       )}
 
       <div className="flex items-center justify-between text-xs pt-1">
@@ -771,6 +785,7 @@ export default function ExplorerApplications() {
   const [fewVotes, setFewVotes] = useState(false)
   const [needsMyVote, setNeedsMyVote] = useState(false)
   const [datesCheck, setDatesCheck] = useState(false)
+  const [needsEventLink, setNeedsEventLink] = useState(false)
   const [search, setSearch] = useState('')
   const [stateFilter, setStateFilter] = useState('')
   const [regionFilter, setRegionFilter] = useState('')
@@ -823,6 +838,7 @@ export default function ExplorerApplications() {
     && (!fewVotes || (a.vote_count || 0) < VOTE_TARGET)
     && (!needsMyVote || !a.my_vote)
     && (!datesCheck || a.dates_need_check)
+    && (!needsEventLink || needsLink(a))
     && (!stateFilter || a.state === stateFilter)
     && (!regionFilter || regionIdsOf(a).includes(regionFilter))
     && matchesScore(a, minScore)
@@ -978,6 +994,17 @@ export default function ExplorerApplications() {
               : 'bg-bg-surface border-border text-text-primary hover:border-secondary'}`}
           >
             Needs my vote ({applications.filter((a) => !a.my_vote).length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setNeedsEventLink(!needsEventLink)}
+            aria-pressed={needsEventLink}
+            title="Approved and published, but no sorcerytcg.com event link yet"
+            className={`px-3 py-1.5 text-sm rounded border transition-colors ${needsEventLink
+              ? 'bg-amber-400/15 border-amber-400/60 text-amber-300 font-medium'
+              : 'bg-bg-surface border-border text-text-primary hover:border-secondary'}`}
+          >
+            Needs event link ({applications.filter(needsLink).length})
           </button>
           {filtersOn && (
             <button

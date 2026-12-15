@@ -538,3 +538,25 @@ describe('ExplorerApplications admin page', () => {
     })
   })
 })
+
+describe('Needs event link filter', () => {
+  it('shows only approved, published applications without an event link', async () => {
+    localStorage.clear()
+    getApplications.mockResolvedValue({
+      applications: [
+        { id: 1, first_name: 'Has', last_name: 'Link', status: 'approved', published_status: 'approved', event_url: 'https://sorcerytcg.com/events/a', event_date: '2027-04-10' },
+        { id: 2, first_name: 'No', last_name: 'Link', status: 'approved', published_status: 'approved' },
+        { id: 3, first_name: 'Still', last_name: 'Pending', status: 'pending' },
+      ],
+    })
+    getPublishPreview.mockResolvedValue({ pending: { approved: 0, rejected: 0, withdrawn: 0, no_account: 0, total: 0 } })
+    renderWithRouter(<ExplorerApplications />)
+    expect(await screen.findByText('Has Link')).toBeInTheDocument()
+    expect(screen.getByText(/Event linked/)).toBeInTheDocument()
+    expect(screen.getByText('No event link yet')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Needs event link (1)' }))
+    expect(screen.queryByText('Has Link')).not.toBeInTheDocument()
+    expect(screen.queryByText('Still Pending')).not.toBeInTheDocument()
+    expect(screen.getByText('No Link')).toBeInTheDocument()
+  })
+})

@@ -73,3 +73,8 @@ export const getUpcomingEvents = () => get('/api/explorer/applications/upcoming-
 export const getBroadcastGroups = () => get('/api/explorer/applications/broadcast')
 
 export const sendBroadcast = (payload) => post('/api/explorer/applications/broadcast', payload)
+
+// Whether the Host page takes new applications (public), and the admin switch.
+export const getApplicationsOpen = () => get('/api/explorer/applications/open')
+
+export const setApplicationsOpen = (open) => post('/api/explorer/applications/open', { open })

@@ -12,6 +12,8 @@ vi.mock('@/api/explorerApplications', () => ({
   addCandidate: vi.fn(),
   deleteApplication: vi.fn(),
   regeocodeApplication: vi.fn(),
+  getApplicationsOpen: vi.fn(() => Promise.resolve({ open: true })),
+  setApplicationsOpen: vi.fn((open) => Promise.resolve({ open })),
   EXPORT_CSV_URL: '/api/explorer/applications/export.csv',
 }))
 
@@ -36,6 +38,7 @@ import {
   publishDecisions,
   addCandidate,
   regeocodeApplication,
+  setApplicationsOpen,
 } from '@/api/explorerApplications'
 import ExplorerApplications from '../ExplorerApplications'
 
@@ -558,5 +561,20 @@ describe('Needs event link filter', () => {
     expect(screen.queryByText('Has Link')).not.toBeInTheDocument()
     expect(screen.queryByText('Still Pending')).not.toBeInTheDocument()
     expect(screen.getByText('No Link')).toBeInTheDocument()
+  })
+})
+
+describe('Accepting new applications switch', () => {
+  it('turns new applications off', async () => {
+    localStorage.clear()
+    getApplications.mockResolvedValue({ applications: [] })
+    getPublishPreview.mockResolvedValue({ pending: { approved: 0, rejected: 0, withdrawn: 0, no_account: 0, total: 0 } })
+    renderWithRouter(<ExplorerApplications />)
+    const toggle = await screen.findByRole('switch', { name: 'Accepting new applications' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(toggle)
+    expect(setApplicationsOpen).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+    expect(screen.getByText('Accepting new applications: Off')).toBeInTheDocument()
   })
 })

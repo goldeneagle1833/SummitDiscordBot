@@ -170,6 +170,42 @@ def _unfinished_candidate(repo: ExplorerApplicationRepository, user_id: str) -> 
     return None
 
 
+# ── Open / closed for new applications ────────────────────────────────────────
+
+APPLICATIONS_OPEN_SETTING = "applications_open"
+
+
+def _applications_open() -> bool:
+    """Open unless an Explorer admin has switched new applications off."""
+    try:
+        from repositories.explorer import ExplorerRepository
+        return ExplorerRepository().get_setting(APPLICATIONS_OPEN_SETTING, "1") != "0"
+    except Exception:
+        logger.exception("Could not read whether Explorer applications are open")
+        return True
+
+
+@explorer_applications_bp.route("/open", methods=["GET"])
+def applications_open():
+    """Whether the Host page takes new applications. Public."""
+    return jsonify({"success": True, "open": _applications_open()}), 200
+
+
+@explorer_applications_bp.route("/open", methods=["POST"])
+@require_explorer_admin
+def set_applications_open():
+    """Switch new applications on or off. Existing applicants can still edit."""
+    from repositories.explorer import ExplorerRepository
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("open"), bool):
+        return jsonify({"success": False, "error": "open must be true or false"}), 400
+    ExplorerRepository().set_setting(APPLICATIONS_OPEN_SETTING, "1" if data["open"] else "0")
+    _, admin_name = _current_user()
+    logger.info("Explorer applications %s by %s", "opened" if data["open"] else "closed", admin_name)
+    return jsonify({"success": True, "open": _applications_open()}), 200
+
+
 @explorer_applications_bp.route("", methods=["POST"])
 @require_auth
 def submit_application():
@@ -177,6 +213,11 @@ def submit_application():
     user_id, username = _current_user()
     if not user_id:
         return jsonify({"success": False, "error": "You must be logged in to apply"}), 401
+    if not _applications_open():
+        return jsonify({
+            "success": False,
+            "error": "We're not taking new applications right now.",
+        }), 403
 
     data = request.get_json(silent=True) or {}
     fields = _collect_fields(data)

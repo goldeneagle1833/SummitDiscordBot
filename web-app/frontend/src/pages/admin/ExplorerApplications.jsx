@@ -18,6 +18,8 @@ import {
   confirmApplicationDates,
   setApplicationDates,
   setEventLink,
+  getApplicationsOpen,
+  setApplicationsOpen,
   EXPORT_CSV_URL,
 } from '@/api/explorerApplications'
 
@@ -315,6 +317,64 @@ function ScoreSelect({ value, onChange, label, hint }) {
 
 // Approved and told, but no sorcerytcg.com event page on the map yet.
 const needsLink = (a) => a.status === 'approved' && a.published_status === 'approved' && !a.event_url
+
+function ApplicationsOpenToggle() {
+  const [open, setOpen] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    getApplicationsOpen().then((d) => setOpen(d.open)).catch(() => setOpen(null))
+  }, [])
+
+  const flip = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const d = await setApplicationsOpen(!open)
+      setOpen(d.open)
+    } catch (err) {
+      setError(err.message || 'Could not change it')
+    }
+    setBusy(false)
+  }
+
+  if (open === null) return null
+  return (
+    <div
+      className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 ${
+        open ? 'border-accent-green/40 bg-accent-green/5' : 'border-amber-400/50 bg-amber-400/5'
+      }`}
+    >
+      <div>
+        <p className="text-sm font-medium text-text-primary">
+          Accepting new applications: {open ? 'On' : 'Off'}
+        </p>
+        <p className="text-xs text-text-muted">
+          {open
+            ? 'Anyone can apply on the Host an event page.'
+            : 'The Host an event page says applications are closed. People who already applied can still see and edit theirs.'}
+        </p>
+        {error && <p className="text-xs text-accent-red">{error}</p>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={open}
+        aria-label="Accepting new applications"
+        disabled={busy}
+        onClick={flip}
+        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+          open ? 'bg-accent-green' : 'bg-bg-elevated border border-border'
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${open ? 'translate-x-6' : 'translate-x-1'}`}
+        />
+      </button>
+    </div>
+  )
+}
 
 function ApplicationCard({ application, onOpen }) {
   const name = [application.first_name, application.last_name].filter(Boolean).join(' ')
@@ -911,6 +971,8 @@ export default function ExplorerApplications() {
           </button>
         </div>
       </div>
+
+      <ApplicationsOpenToggle />
 
       {publishResult && (
         <div

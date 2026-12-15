@@ -151,6 +151,16 @@ class SharedStatsCache:
             raise StatsBuilding()
         return None
 
+    def prime(self, key, build):
+        """Build and save key now, in this thread, unless a saved copy of any
+        age already exists (visits serve that and refresh it themselves).
+        Returns True when a build ran. Used to pre-build pages in the
+        background so first visits don't wait."""
+        if self._any_file(self._path(key)) is not None:
+            return False
+        self._load_or_build(key, build)
+        return True
+
     def warm(self, key, build):
         """Start loading or building key in the background (worker start)."""
         with self._lock:

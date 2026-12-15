@@ -51,3 +51,9 @@ export const confirmApplicationDates = (id) =>
 // dates: [{ start, end }] (ISO), up to three.
 export const setApplicationDates = (id, dates) =>
   put(`/api/explorer/applications/${id}/dates`, { dates })
+
+// The approved/rejected messages Publish sends by Discord DM and email.
+export const getDecisionMessages = () => get('/api/explorer/applications/messages')
+
+export const saveDecisionMessages = (messages) =>
+  put('/api/explorer/applications/messages', messages)

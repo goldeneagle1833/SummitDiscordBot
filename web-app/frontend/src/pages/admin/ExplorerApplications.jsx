@@ -26,6 +26,7 @@ import ApplicationDates from '@/components/explorer/ApplicationDates'
 import ApplicantLocations from '@/components/explorer/ApplicantLocations'
 import { regionIdsOf, regionLabel, regionOptions } from '@/components/explorer/regions'
 import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar'
+import DecisionMessagesModal from '@/components/explorer/DecisionMessagesModal'
 
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
@@ -191,7 +192,7 @@ function isUnpublished(application) {
 
 const CONFIRM_WORD = 'publish'
 
-function PublishModal({ preview, onClose, onPublished }) {
+function PublishModal({ preview, onClose, onPublished, onEditMessages }) {
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -226,7 +227,10 @@ function PublishModal({ preview, onClose, onPublished }) {
         <div className="text-sm text-text-muted space-y-2">
           <p>
             Each applicant will see their decision on their application page and get a
-            Discord DM and a site notification.
+            Discord DM, an email and a site notification.{' '}
+            <button type="button" onClick={onEditMessages} className="text-secondary underline">
+              Check the messages
+            </button>
           </p>
           <ul className="list-disc pl-5 text-text-primary">
             <li>{preview.approved} approved</li>
@@ -245,7 +249,8 @@ function PublishModal({ preview, onClose, onPublished }) {
             </p>
           )}
           <p>
-            {messaged} applicant{messaged === 1 ? '' : 's'} will be messaged. This can&apos;t be undone.
+            {messaged} applicant{messaged === 1 ? '' : 's'} will be messaged
+            {preview.with_email != null && <> ({preview.with_email} also by email)</>}. This can&apos;t be undone.
           </p>
         </div>
         <label className="block space-y-1">
@@ -753,6 +758,7 @@ export default function ExplorerApplications() {
   const [preview, setPreview] = useState(null)
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishResult, setPublishResult] = useState(null)
+  const [messagesOpen, setMessagesOpen] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -840,6 +846,13 @@ export default function ExplorerApplications() {
           </a>
           <AddCandidateForm onAdded={load} />
           <button
+            type="button"
+            onClick={() => setMessagesOpen(true)}
+            className="px-3 py-1.5 text-sm bg-bg-elevated border border-border rounded hover:border-secondary text-text-primary transition-colors"
+          >
+            Decision messages
+          </button>
+          <button
             onClick={() => { setPublishResult(null); setPublishOpen(true) }}
             disabled={!preview || preview.total === 0}
             title={preview?.total === 0 ? 'No new decisions to publish' : undefined}
@@ -859,6 +872,9 @@ export default function ExplorerApplications() {
           {publishResult.approved + publishResult.rejected === 1 ? '' : 's'}.{' '}
           {publishResult.dms_queued} Discord DM{publishResult.dms_queued === 1 ? '' : 's'} queued;
           the bot sends them within a minute.
+          {publishResult.emails_queued != null && (
+            <> {publishResult.emails_queued} email{publishResult.emails_queued === 1 ? '' : 's'} sent.</>
+          )}
         </div>
       )}
 
@@ -978,10 +994,13 @@ export default function ExplorerApplications() {
         </div>
       )}
 
+      {messagesOpen && <DecisionMessagesModal onClose={() => setMessagesOpen(false)} />}
+
       {publishOpen && preview && (
         <PublishModal
           preview={preview}
           onClose={() => setPublishOpen(false)}
+          onEditMessages={() => setMessagesOpen(true)}
           onPublished={(result) => {
             setPublishOpen(false)
             setPublishResult(result)

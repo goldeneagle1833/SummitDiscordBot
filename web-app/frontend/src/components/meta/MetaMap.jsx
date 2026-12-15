@@ -132,6 +132,11 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
   const [frame, setFrame] = useState(last)
   const [trails, setTrails] = useState('off')
   const [playing, setPlaying] = useState(false)
+  // Trail filter: tiers and/or Avatars picked. Nothing picked = every Avatar.
+  // A deck shows its trail if its tier OR its name is picked.
+  const [tierPick, setTierPick] = useState([])
+  const [avatarPick, setAvatarPick] = useState([])
+  const [avatarMenu, setAvatarMenu] = useState(false)
   const [view, setView] = useState(FULL_VIEW)
   const svgRef = useRef(null)
   const geo = useRef(null)
@@ -327,10 +332,21 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
   }
   const points = shown.map((a) => ({ ...a, x: X(a.share), y: Y(a.winRate), label: a.avatar }))
   const onMap = (p) => p.x >= L - 4 && p.x <= W - R + 4 && p.y >= T - 4 && p.y <= H - B + 4
-  const labels = placeLabels(zoomed ? points.filter(onMap) : points, W, H, L)
+  const labelPool = zoomed ? points.filter(onMap) : points
   const animate = !reducedMotion() && !viewMoved
   const move = (x, y) => ({ transform: `translate(${x}px, ${y}px)`, transition: animate ? 'transform 900ms ease-in-out' : undefined })
   const pickedName = picked?.avatar
+  const filtering = tierPick.length > 0 || avatarPick.length > 0
+  const matches = (a) => !filtering || tierPick.includes(a.tier) || avatarPick.includes(a.avatar)
+  const tiersOnMap = Object.keys(TIER_COLORS).filter((t) => points.some((p) => p.tier === t))
+  const avatarNames = [...new Set(points.map((p) => p.avatar))].sort((a, b) => a.localeCompare(b))
+  // Turning a filter on with trails Off would show nothing, so show all trails.
+  const startFilter = () => { if (trails === 'off') setTrails('all') }
+  const toggleTier = (t) => { startFilter(); setTierPick((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t])) }
+  const toggleAvatar = (n) => { startFilter(); setAvatarPick((cur) => (cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n])) }
+  const clearFilter = () => { setTierPick([]); setAvatarPick([]) }
+  // While filtering, only the picked decks get names, so the map stays readable.
+  const labels = placeLabels(filtering ? labelPool.filter(matches) : labelPool, W, H, L)
 
   // Where each Avatar on screen sat in the reports up to the one shown.
   const trailFor = (avatar) => {
@@ -347,6 +363,7 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
     const isPicked = p.avatar === pickedName
     if (!isPicked) {
       if (trails === 'off') return null
+      if (!matches(p)) return null
       if (trails === 'last') pts = pts.filter((t) => t.i >= fi - 1)
     }
     if (pts.length < 2) return null
@@ -355,7 +372,11 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
 
   const pickedRow = pickedName ? shown.find((x) => x.avatar === pickedName) : null
   const pickedPrev = pickedRow && frames && fi > 0 ? frames[fi - 1].archetypes.find((x) => x.avatar === pickedName) : null
-  const dim = (avatar) => (pickedName && avatar !== pickedName ? 0.35 : 1)
+  const dim = (avatar) => {
+    if (pickedName) return avatar === pickedName ? 1 : 0.35
+    if (filtering) return points.some((p) => p.avatar === avatar && matches(p)) ? 1 : 0.3
+    return 1
+  }
 
   const togglePlay = () => {
     if (playing) { setPlaying(false); return }
@@ -384,6 +405,41 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
                    aria-label="Report shown on the map" aria-valuetext={frames[fi].label}
                    className="flex-1 accent-[#ffd700] min-w-0" />
           </div>
+        </div>
+      )}
+      {frames && (
+        <div className="mb-3 text-sm">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Show trails for">
+            <span className="text-xs uppercase tracking-wider text-text-muted mr-1">Show</span>
+            {tiersOnMap.map((t) => (
+              <button key={t} type="button" onClick={() => toggleTier(t)} aria-pressed={tierPick.includes(t)}
+                      aria-label={`${t} tier`} className={`${segBtn(tierPick.includes(t))} min-w-[2rem] font-semibold`}
+                      style={tierPick.includes(t) ? undefined : { color: TIER_COLORS[t] }}>{t}</button>
+            ))}
+            <button type="button" onClick={() => setAvatarMenu((o) => !o)} aria-expanded={avatarMenu}
+                    className={segBtn(avatarMenu || avatarPick.length > 0)}>
+              Avatars{avatarPick.length ? ` (${avatarPick.length})` : ''} {avatarMenu ? '▴' : '▾'}
+            </button>
+            {filtering && (
+              <button type="button" onClick={clearFilter} className="px-2 py-1 text-xs text-primary hover:underline">Show all</button>
+            )}
+          </div>
+          {avatarMenu && (
+            <div className="mt-2 flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 rounded border border-border" role="group" aria-label="Pick Avatars">
+              {avatarNames.map((n) => (
+                <button key={n} type="button" onClick={() => toggleAvatar(n)} aria-pressed={avatarPick.includes(n)}
+                        className={segBtn(avatarPick.includes(n))}>{n}</button>
+              ))}
+            </div>
+          )}
+          {filtering && (
+            <p className="text-xs text-text-muted mt-1.5">
+              Trails for {[
+                tierPick.length ? `${[...tierPick].sort().join(', ')} tier` : null,
+                avatarPick.length ? [...avatarPick].sort().join(', ') : null,
+              ].filter(Boolean).join(' + ')}. Other decks are faded.
+            </p>
+          )}
         </div>
       )}
       {frames && (
@@ -484,7 +540,8 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
         </p>
       ) : (
         <p className="text-xs text-text-muted mt-1">
-          {labels.length < points.length ? `Labels show the most-played ${noun}s. Tap a dot for any ${noun}` : `Tap a dot for its numbers`}
+          {filtering ? `Labels show the picked ${noun}s. Tap a faded dot for any ${noun}`
+            : labels.length < points.length ? `Labels show the most-played ${noun}s. Tap a dot for any ${noun}` : `Tap a dot for its numbers`}
           {frames ? ' and its full trail.' : '.'}
           {zoomed ? ' Drag to move around the zoomed map.' : ' Pinch or use + to zoom in.'}
         </p>

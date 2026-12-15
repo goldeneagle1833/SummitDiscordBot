@@ -104,6 +104,13 @@ def post_worker_init(worker):
     except Exception as e:
         worker.log.warning("Could not warm Avatar guide card cache: %s", e)
     try:
+        from app import app
+        from routes.api.avatars import start_avatar_prewarm
+
+        start_avatar_prewarm(app)
+    except Exception as e:
+        worker.log.warning("Could not start Avatar page pre-build: %s", e)
+    try:
         from services.archetype_trends import warm_ranked_trends
 
         warm_ranked_trends()

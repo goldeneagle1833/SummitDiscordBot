@@ -113,26 +113,10 @@ def _released_page_cache(view, cache=None):
 
     @functools.wraps(view)
     def wrapper(*args, **kwargs):
-        params = request.args.to_dict()
-        if any(k not in _CACHE_ARGS or not _CACHE_ARGS[k].match(v) for k, v in params.items()):
+        entry = _cache_entry(view, args, kwargs)
+        if entry is None:
             return view(*args, **kwargs)
-        if "avatar_name" in kwargs and not _is_known_avatar(kwargs["avatar_name"]):
-            return view(*args, **kwargs)
-        app = current_app._get_current_object()
-        url = request.full_path
-        built = {}
-
-        def build():
-            with app.test_request_context(url):
-                resp = view(*args, **kwargs)
-            if getattr(resp, "status_code", 200) != 200:
-                return None
-            data = resp.get_json(silent=True)
-            built["data"] = data
-            return data if data else None  # keep [] / {} uncached
-
-        path = tuple(sorted((k, unquote(str(v)).lower()) for k, v in kwargs.items()))
-        key = (view.__name__, path, tuple(sorted(params.items())), cutoff_timestamp())
+        key, build, built = entry
         try:
             data = cache.get(key, build)
         except StatsBuilding:
@@ -143,7 +127,34 @@ def _released_page_cache(view, cache=None):
             return view(*args, **kwargs)
         return jsonify(data)
 
+    wrapper.cache_target = (view, cache)
     return wrapper
+
+
+def _cache_entry(view, args, kwargs):
+    """(key, build, built) for the current request, or None when this
+    request must not be saved. Needs a request context."""
+    params = request.args.to_dict()
+    if any(k not in _CACHE_ARGS or not _CACHE_ARGS[k].match(v) for k, v in params.items()):
+        return None
+    if "avatar_name" in kwargs and not _is_known_avatar(kwargs["avatar_name"]):
+        return None
+    app = current_app._get_current_object()
+    url = request.full_path
+    built = {}
+
+    def build():
+        with app.test_request_context(url):
+            resp = view(*args, **kwargs)
+        if getattr(resp, "status_code", 200) != 200:
+            return None
+        data = resp.get_json(silent=True)
+        built["data"] = data
+        return data if data else None  # keep [] / {} uncached
+
+    path = tuple(sorted((k, unquote(str(v)).lower()) for k, v in kwargs.items()))
+    key = (view.__name__, path, tuple(sorted(params.items())), cutoff_timestamp())
+    return key, build, built
 
 
 @avatars_bp.route("/avatars/image-files")
@@ -3055,3 +3066,113 @@ def get_elo_bracket_matrix():
         "games": counted_games,
         "pre_match_games": pre_match_games,
     })
+
+
+# ---------------------------------------------------------------------------
+# Pre-building every Avatar page
+# ---------------------------------------------------------------------------
+#
+# Saved copies only exist once someone has opened an Avatar, so the first
+# visit to each Avatar after a new data release (or to one nobody had opened
+# yet) still waited 6-25 s. A background thread on one worker builds the
+# default view (all events, online games) of every Avatar's stats, matchups
+# and rating matrix ahead of time: after the worker starts, and again whenever
+# a new batch is released on the 1st/15th. It pauses between builds so the
+# worker keeps serving visitors.
+
+_PREWARM_LOCK_NAME = "avatar-prewarm.lock"
+_PREWARM_VIEWS = (
+    (lambda: get_avatar, ""),
+    (lambda: get_avatar_matchups, "/matchups"),
+    (lambda: get_avatar_elo_matrix, "/elo-matrix"),
+)
+_prewarm_tried: set = set()
+_prewarm_started = False
+
+
+def _avatars_by_play():
+    """Catalog Avatar names, most played first (so busy pages are ready soonest)."""
+    from services.deck_guides import avatar_names
+    names = avatar_names()
+    counts = {}
+    try:
+        conn = released_connection(MATCH_RECORDS_DB_PATH)
+        try:
+            table = live_matches()
+            rows = conn.execute(
+                f"SELECT a, COUNT(*) FROM ("
+                f" SELECT {_avatar_name_sql('json_deck_data_winner')} AS a FROM {table}"
+                f" UNION ALL SELECT {_avatar_name_sql('json_deck_data_loser')} FROM {table})"
+                f" WHERE a IS NOT NULL GROUP BY a"
+            ).fetchall()
+        finally:
+            conn.close()
+        counts = {str(a).lower(): n for a, n in rows}
+    except Exception as e:
+        logger.info(f"Avatar prewarm: play counts unavailable ({e}); using name order")
+    return sorted(names, key=lambda n: -counts.get(n.lower(), 0))
+
+
+def prewarm_avatar_pages(app, pause=1.0, stop=None):
+    """Build any missing saved copies of the Avatar pages. Returns builds run."""
+    from urllib.parse import quote
+    import time
+    builds = 0
+    for name in _avatars_by_play():
+        for get_view, suffix in _PREWARM_VIEWS:
+            if stop is not None and stop.is_set():
+                return builds
+            view, cache = get_view().cache_target
+            url = f"/api/avatar/{quote(name, safe='')}{suffix}?source=discord"
+            try:
+                with app.test_request_context(url):
+                    entry = _cache_entry(view, (), {"avatar_name": name})
+                    if entry is None:
+                        continue
+                    key, build, _ = entry
+                    if key in _prewarm_tried:
+                        continue
+                    _prewarm_tried.add(key)
+                    started = time.monotonic()
+                    if cache.prime(key, build):
+                        builds += 1
+                        # Rest as long as the build took (at least `pause`) so
+                        # this worker spends at most half its time on it.
+                        time.sleep(max(pause, time.monotonic() - started))
+            except Exception as e:
+                logger.warning(f"Avatar prewarm failed for {name}{suffix}: {e}")
+    return builds
+
+
+def _prewarm_loop(app, delay, interval):
+    import fcntl
+    import time
+    from services import shared_stats_cache
+    time.sleep(delay)  # let the worker's start-up caches go first
+    while True:
+        try:
+            shared_stats_cache.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            with open(shared_stats_cache.CACHE_DIR / _PREWARM_LOCK_NAME, "w") as lock:
+                try:
+                    # One worker at a time; the other finds the files saved.
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    pass
+                else:
+                    started = time.monotonic()
+                    n = prewarm_avatar_pages(app)
+                    if n:
+                        logger.info(f"Avatar prewarm: built {n} pages in {time.monotonic() - started:.0f}s")
+        except Exception as e:
+            logger.warning(f"Avatar prewarm pass failed: {e}")
+        time.sleep(interval)
+
+
+def start_avatar_prewarm(app, delay=120, interval=600):
+    """Start the background pre-build (once per worker)."""
+    global _prewarm_started
+    if _prewarm_started:
+        return
+    _prewarm_started = True
+    threading.Thread(target=_prewarm_loop, args=(app, delay, interval),
+                     name="avatar-prewarm", daemon=True).start()

@@ -110,6 +110,16 @@ class TestCollectorFlush:
         assert latest["workers"][0]["pid"] == sample["pid"]
         assert MonitoringRepository().resource_timeseries(hours=1)
 
+    def test_worker_cpu_is_measured_between_samples(self, metrics_db):
+        """Per-worker CPU used to read 0.0 forever (new Process() each sample)."""
+        if monitoring.psutil is None:
+            pytest.skip("psutil not installed")
+        monitoring.sample_resources()
+        end = time.process_time() + 0.3
+        while time.process_time() < end:
+            sum(i * i for i in range(1000))
+        assert monitoring.sample_resources()["cpu_percent"] > 0
+
     def test_prune_removes_old_rows(self, metrics_db):
         c = MetricsCollector()
         with patch.object(MetricsCollector, "_bucket", return_value=int(time.time()) - 30 * 86400):

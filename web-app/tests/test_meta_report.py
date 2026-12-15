@@ -889,3 +889,112 @@ def test_ranked_games_count_competitive_unranked_but_not_casual(match_db):
     add_game(match_db, "2026-09-04", ("Druid", "Earth"), ("Witch", "Fire"), match_type="testing")
     games = meta_report.ranked_games("2026-09-01", "2026-09-15", match_db)
     assert sorted(g["winner"][0] for g in games) == ["Seer", "Sparkmage"]
+
+
+# ---------------------------------------------------------------- Limited tab
+
+LIMITED_ARCHIVE_DDL = """CREATE TABLE limited_match_records_archive (
+    archive_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, original_match_id INTEGER,
+    reporter_id INTEGER, winner_id INTEGER, winner_display_name TEXT, loser_id INTEGER,
+    loser_display_name TEXT, did_win BOOLEAN, timestamp TEXT, first_player TEXT, match_time INTEGER,
+    curiosa_url_winner TEXT, curiosa_url_loser TEXT, match_comment TEXT, json_deck_data_winner TEXT,
+    json_deck_data_loser TEXT, winner_elo_change INTEGER, loser_elo_change INTEGER,
+    winner_went_first TEXT, loser_went_first TEXT, winner_run_id INTEGER, loser_run_id INTEGER,
+    archived_at TEXT)"""
+
+
+def limited_deck(avatar, elements, cards=()):
+    spellbook = [{"name": f"{e} card", "quantity": 15, "elements": e} for e in elements]
+    spellbook += [{"name": c, "quantity": 1, "elements": elements[0]} for c in cards]
+    return json.dumps({"avatar": [{"name": avatar}], "spellbook": spellbook})
+
+
+@pytest.fixture()
+def limited_db(match_db, monkeypatch):
+    """match_records.db with the real Limited tables (same DDL the site and bot use)."""
+    import webapp_config
+    from repositories import limited_repo
+
+    monkeypatch.setattr(webapp_config, "MATCH_RECORDS_DB_PATH", match_db)
+    monkeypatch.setattr(webapp_config, "ELO_DB_PATH", match_db.parent / "elo.db")
+    limited_repo.create_limited_tables()
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(LIMITED_ARCHIVE_DDL)
+    conn.commit()
+    conn.close()
+    return match_db
+
+
+def add_limited(db, day, winner, loser, w_id=1, l_id=2, first=("y", "n"), minutes=30,
+                table="limited_match_records", runs=(None, None)):
+    conn = sqlite3.connect(str(db))
+    extra_cols, extra_vals = ("", ()) if table == "limited_match_records" else (", event_id", (7,))
+    conn.execute(
+        f"""INSERT INTO {table} (timestamp, winner_id, winner_display_name, loser_id, loser_display_name,
+               json_deck_data_winner, json_deck_data_loser, match_time, winner_went_first, loser_went_first,
+               winner_run_id, loser_run_id{extra_cols})
+            VALUES (?, ?, 'secret winner', ?, 'secret loser', ?, ?, ?, ?, ?, ?, ?{', ?' * len(extra_vals)})""",
+        (f"{day}T12:00:00", w_id, l_id, winner, loser, minutes, first[0], first[1], runs[0], runs[1], *extra_vals),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_limited_tab_groups_by_colours_and_names_nobody(limited_db):
+    fire_water = limited_deck("Spellslinger", ["Fire", "Water"], ["Lightning Bolt"])
+    earth = limited_deck("Spellslinger", ["Earth"], ["Wall of Stone"])
+    for i in range(6):
+        add_limited(limited_db, "2026-12-03", fire_water, earth, w_id=10 + i, l_id=20 + i)
+    for _ in range(3):
+        add_limited(limited_db, "2026-12-04", earth, fire_water, first=("n", "n"))
+    # An archived season's game counts too.
+    add_limited(limited_db, "2026-12-05", fire_water, earth, table="limited_match_records_archive")
+    # Out of period.
+    add_limited(limited_db, "2026-11-20", earth, fire_water)
+
+    lim = meta_report.limited_payload(Period(2026, 12, "a"), limited_db)
+    assert lim["available"] is True
+    assert lim["summary"]["games"] == 10
+    assert lim["summary"]["firstGames"] == 7          # "n"/"n" admin reports don't count
+    assert lim["summary"]["firstWinRate"] == 100.0
+    rows = {r["avatar"]: r for r in lim["ranked"]["archetypes"]}
+    assert set(rows) == {"Fire / Water", "Mono Earth"}
+    assert rows["Fire / Water"]["games"] == 10 and rows["Fire / Water"]["winRate"] == 70.0
+    assert rows["Mono Earth"]["elements"] == "Earth"
+    assert lim["avatars"][0]["avatar"] == "Spellslinger" and lim["avatars"][0]["games"] == 20
+    cell = lim["ranked"]["matchups"]["cells"][0][1]
+    assert cell["games"] == 10
+    most = {c["name"] for c in lim["cards"]["mostPlayed"]}
+    assert "Lightning Bolt" in most
+    assert lim["cards"]["bestWinRate"][0]["name"] in ("Fire card", "Water card", "Lightning Bolt")
+    assert "secret" not in json.dumps(lim)
+
+
+def test_limited_uses_run_deck_when_match_saved_none(limited_db):
+    conn = sqlite3.connect(str(limited_db))
+    conn.execute("""INSERT INTO limited_arena_runs (run_id, user_id, user_display_name, deck_url, json_deck_data, created_at)
+                    VALUES (5, 1, 'x', 'u', ?, '2026-12-01')""", (limited_deck("Spellslinger", ["Air"]),))
+    conn.commit()
+    conn.close()
+    for _ in range(8):
+        add_limited(limited_db, "2026-12-03", "{}", limited_deck("Spellslinger", ["Fire"]), runs=(5, None))
+    lim = meta_report.limited_payload(Period(2026, 12, "a"), limited_db)
+    assert {r["avatar"] for r in lim["ranked"]["archetypes"]} == {"Mono Air", "Mono Fire"}
+
+
+def test_no_limited_games_means_no_limited_tab(limited_db):
+    lim = meta_report.limited_payload(Period(2026, 12, "a"), limited_db)
+    assert lim["available"] is False
+
+
+def test_limited_tab_saved_with_build_and_backfilled_once(limited_db, repo, no_events):
+    d = limited_deck("Spellslinger", ["Fire"])
+    for _ in range(8):
+        add_limited(limited_db, "2026-12-03", d, limited_deck("Spellslinger", ["Water"]))
+    report = meta_report.build(Period(2026, 12, "a"), repo, db_path=limited_db, pso=lambda f, t: None)
+    assert report["payload"]["limited"]["available"] is True
+    report["payload"].pop("limited")
+    repo.update_payload("2026-12-a", report["payload"])
+    report = meta_report.with_limited(repo.get("2026-12-a"), repo, db_path=limited_db)
+    assert report["payload"]["limited"]["summary"]["games"] == 8
+    assert repo.get("2026-12-a")["payload"]["limited"]["available"] is True

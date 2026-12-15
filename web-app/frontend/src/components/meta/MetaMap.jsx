@@ -123,7 +123,7 @@ const segBtn = (on) =>
 // oldest first, the last entry being the report on screen. With two or more
 // reports the map gets trails (where each Avatar sat before), a report slider
 // and a Play button that walks the dots through every saved report.
-export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck', fluid = false, history = null }) {
+export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck', fluid = false, history = null, pickLabel = 'Avatars' }) {
   const [picked, setPicked] = useState(null)
   const boxRef = useRef(null)
   const [boxWidth, setBoxWidth] = useState(0)
@@ -418,14 +418,14 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
             ))}
             <button type="button" onClick={() => setAvatarMenu((o) => !o)} aria-expanded={avatarMenu}
                     className={segBtn(avatarMenu || avatarPick.length > 0)}>
-              Avatars{avatarPick.length ? ` (${avatarPick.length})` : ''} {avatarMenu ? '▴' : '▾'}
+              {pickLabel}{avatarPick.length ? ` (${avatarPick.length})` : ''} {avatarMenu ? '▴' : '▾'}
             </button>
             {filtering && (
               <button type="button" onClick={clearFilter} className="px-2 py-1 text-xs text-primary hover:underline">Show all</button>
             )}
           </div>
           {avatarMenu && (
-            <div className="mt-2 flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 rounded border border-border" role="group" aria-label="Pick Avatars">
+            <div className="mt-2 flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 rounded border border-border" role="group" aria-label={`Pick ${pickLabel}`}>
               {avatarNames.map((n) => (
                 <button key={n} type="button" onClick={() => toggleAvatar(n)} aria-pressed={avatarPick.includes(n)}
                         className={segBtn(avatarPick.includes(n))}>{n}</button>

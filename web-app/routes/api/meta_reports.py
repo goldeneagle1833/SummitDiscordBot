@@ -110,7 +110,7 @@ def get_report(slug):
     report = repo.get(slug)
     if not report or report["status"] != "published":
         return jsonify({"error": "Report not found"}), 404
-    return jsonify(meta_report.public_report(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo)))
+    return jsonify(meta_report.public_report(meta_report.with_limited(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo), repo)))
 
 
 MAP_HISTORY_LIMIT = 12
@@ -145,6 +145,11 @@ def get_map_history(slug):
         elif view == "even":
             # Evenly matched view: the same, from games between players rated within 100.
             payload = ((meta_report.with_even_matches(r, repo).get("payload") or {}).get("even") or {})
+            if not payload.get("available"):
+                continue
+        elif view == "limited":
+            # Limited tab: that report's saved Limited colour pair totals (from our own Limited games).
+            payload = ((meta_report.with_limited(r, repo).get("payload") or {}).get("limited") or {})
             if not payload.get("available"):
                 continue
         rows = (payload.get("ranked") or {}).get("archetypes") or []
@@ -263,7 +268,7 @@ def admin_get(slug):
     report = repo.get(slug)
     if not report:
         return jsonify({"error": "Report not found"}), 404
-    return jsonify({**_admin_row(repo, report), "report": meta_report.public_report(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo))})
+    return jsonify({**_admin_row(repo, report), "report": meta_report.public_report(meta_report.with_limited(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo), repo))})
 
 
 @meta_reports_bp.route("/meta-reports/admin/build", methods=["POST"])

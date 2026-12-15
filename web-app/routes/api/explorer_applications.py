@@ -31,7 +31,14 @@ from services.geocoding import geocode_location
 from services.explorer_notifications import (
     notify_new_application_in_background,
 )
-from services.explorer_publish import publish_decisions, summarize
+from services.explorer_publish import (
+    DEFAULT_MESSAGES,
+    PLACEHOLDERS,
+    get_messages,
+    publish_decisions,
+    save_messages,
+    summarize,
+)
 from services.lgs_attendance import lookup_attendance_in_background
 from utils.auth import require_auth, require_explorer_admin
 
@@ -514,6 +521,31 @@ def publish():
     _, admin_name = _current_user()
     logger.info("Explorer decisions published by %s: %s", admin_name, result)
     return jsonify({"success": True, "published": result}), 200
+
+
+@explorer_applications_bp.route("/messages", methods=["GET"])
+@require_explorer_admin
+def get_decision_messages():
+    """The approved/rejected messages Publish sends by Discord DM and email."""
+    return jsonify({
+        "success": True,
+        "messages": get_messages(),
+        "defaults": DEFAULT_MESSAGES,
+        "placeholders": list(PLACEHOLDERS),
+    }), 200
+
+
+@explorer_applications_bp.route("/messages", methods=["PUT"])
+@require_explorer_admin
+def put_decision_messages():
+    """Save the approved/rejected messages."""
+    data = request.get_json(silent=True) or {}
+    messages, error = save_messages(data)
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    _, admin_name = _current_user()
+    logger.info("Explorer decision messages updated by %s", admin_name)
+    return jsonify({"success": True, "messages": messages}), 200
 
 
 @explorer_applications_bp.route("/<int:application_id>/comments", methods=["POST"])

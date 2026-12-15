@@ -28,6 +28,7 @@ import ApplicantLocations from '@/components/explorer/ApplicantLocations'
 import { regionIdsOf, regionLabel, regionOptions } from '@/components/explorer/regions'
 import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar'
 import DecisionMessagesModal from '@/components/explorer/DecisionMessagesModal'
+import MessageApplicantsModal from '@/components/explorer/MessageApplicantsModal'
 import EventLinkForm from '@/components/explorer/EventLinkForm'
 
 const STATUS_OPTIONS = [
@@ -798,6 +799,7 @@ export default function ExplorerApplications() {
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishResult, setPublishResult] = useState(null)
   const [messagesOpen, setMessagesOpen] = useState(false)
+  const [broadcastOpen, setBroadcastOpen] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -885,6 +887,13 @@ export default function ExplorerApplications() {
             Export CSV
           </a>
           <AddCandidateForm onAdded={load} />
+          <button
+            type="button"
+            onClick={() => setBroadcastOpen(true)}
+            className="px-3 py-1.5 text-sm bg-bg-elevated border border-border rounded hover:border-secondary text-text-primary transition-colors"
+          >
+            Message applicants
+          </button>
           <button
             type="button"
             onClick={() => setMessagesOpen(true)}
@@ -1046,6 +1055,7 @@ export default function ExplorerApplications() {
       )}
 
       {messagesOpen && <DecisionMessagesModal onClose={() => setMessagesOpen(false)} />}
+      {broadcastOpen && <MessageApplicantsModal onClose={() => setBroadcastOpen(false)} />}
 
       {publishOpen && preview && (
         <PublishModal

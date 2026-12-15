@@ -68,3 +68,8 @@ export const setEventLink = (id, eventUrl, eventDate) =>
 
 // Public: approved events with links, for the map and calendar.
 export const getUpcomingEvents = () => get('/api/explorer/applications/upcoming-events')
+
+// Message a group of applicants (DM, email, site notification).
+export const getBroadcastGroups = () => get('/api/explorer/applications/broadcast')
+
+export const sendBroadcast = (payload) => post('/api/explorer/applications/broadcast', payload)

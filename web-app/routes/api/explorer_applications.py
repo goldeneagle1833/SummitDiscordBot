@@ -622,6 +622,46 @@ def set_event_link(application_id):
     return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
 
 
+# ── Message a group of applicants ───────────────────────────────────────────
+
+BROADCAST_CONFIRMATION = "send"
+
+
+@explorer_applications_bp.route("/broadcast", methods=["GET"])
+@require_explorer_admin
+def broadcast_preview():
+    """Groups with how many people each would reach, plus recent messages."""
+    from services import explorer_broadcast as broadcast
+
+    groups = [
+        {"value": key, "label": label, **broadcast.summarize(broadcast.recipients(key))}
+        for key, label in broadcast.AUDIENCES.items()
+    ]
+    return jsonify({"success": True, "groups": groups, "sent": broadcast.sent_log()}), 200
+
+
+@explorer_applications_bp.route("/broadcast", methods=["POST"])
+@require_explorer_admin
+def broadcast_send():
+    """Send one message to a group of applicants (DM, email, site notification)."""
+    from services import explorer_broadcast as broadcast
+
+    data = request.get_json(silent=True) or {}
+    if _clean(data.get("confirm")).lower() != BROADCAST_CONFIRMATION:
+        return jsonify({"success": False, "error": f"Type '{BROADCAST_CONFIRMATION}' to confirm."}), 400
+    audience = _clean(data.get("audience"))
+    if audience not in broadcast.AUDIENCES:
+        return jsonify({"success": False, "error": "Pick who gets the message."}), 400
+    subject = _clean(data.get("subject"))
+    body = str(data.get("body") or "").strip()
+    error = broadcast.validate(subject, body)
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+
+    result = broadcast.send(audience, subject, body, _admin_name())
+    return jsonify({"success": True, "sent": result}), 200
+
+
 @explorer_applications_bp.route("/messages", methods=["GET"])
 @require_explorer_admin
 def get_decision_messages():

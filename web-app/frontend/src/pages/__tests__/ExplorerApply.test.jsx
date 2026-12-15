@@ -5,6 +5,8 @@ vi.mock('@/api/explorerApplications', () => ({
   submitApplication: vi.fn(),
   getMyApplication: vi.fn(),
   updateMyApplication: vi.fn(),
+  setMyEventLink: vi.fn(),
+  getApplicationsOpen: vi.fn(() => Promise.resolve({ open: true })),
 }))
 
 vi.mock('@/context/AuthContext', () => ({ useAuth: vi.fn() }))
@@ -13,6 +15,7 @@ import {
   submitApplication,
   getMyApplication,
   updateMyApplication,
+  getApplicationsOpen,
 } from '@/api/explorerApplications'
 import { useAuth } from '@/context/AuthContext'
 import ExplorerApply from '../ExplorerApply'
@@ -308,5 +311,30 @@ describe('ExplorerApply page', () => {
     expect(screen.getByLabelText('First choice')).toHaveValue('2027-06-12')
     expect(screen.getByLabelText('Second choice')).toHaveValue('')
     expect(screen.getByLabelText(/Anything else about timing/)).toHaveValue('or mid-July')
+  })
+})
+
+describe('ExplorerApply when new applications are closed', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getApplicationsOpen.mockResolvedValueOnce({ open: false })
+  })
+
+  it('shows the closed notice instead of the form', async () => {
+    useAuth.mockReturnValue({ user: discordUser, loading: false })
+    getMyApplication.mockResolvedValue({ application: null })
+    renderWithRouter(<ExplorerApply />)
+    expect(await screen.findByText(/not taking new applications right now/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/First name/)).not.toBeInTheDocument()
+  })
+
+  it('still lists an existing application without a Submit another button', async () => {
+    useAuth.mockReturnValue({ user: discordUser, loading: false })
+    const app = { id: 4, status: 'pending', editable: true, lgs_name: 'Waterloo Games', first_name: 'Ruben', read_navigator_role: true }
+    getMyApplication.mockResolvedValue({ application: app, applications: [app] })
+    renderWithRouter(<ExplorerApply />)
+    expect(await screen.findByText('Waterloo Games')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Submit another application' })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
   })
 })

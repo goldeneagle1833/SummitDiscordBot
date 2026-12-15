@@ -78,7 +78,7 @@ function FitToPoints({ points, fitKey }) {
  * Shared pin map for the Explorer Series.
  *
  * `points` are already-geocoded items: { id, latitude, longitude, color,
- * title, lines[] }. Anything without coordinates should be filtered out by
+ * title, lines[], url?, linkLabel? }. Anything without coordinates should be filtered out by
  * the caller, which can then say so in its own words.
  */
 export default function SeriesMap({
@@ -148,6 +148,16 @@ export default function SeriesMap({
                   {(point.lines || []).filter(Boolean).map((line) => (
                     <div key={line}>{line}</div>
                   ))}
+                  {point.url && (
+                    <a
+                      href={point.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block mt-1 font-semibold underline"
+                    >
+                      {point.linkLabel || 'Open event page'} ↗
+                    </a>
+                  )}
                 </div>
               </Popup>
             </CircleMarker>

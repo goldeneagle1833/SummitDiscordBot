@@ -57,3 +57,24 @@ export const getDecisionMessages = () => get('/api/explorer/applications/message
 
 export const saveDecisionMessages = (messages) =>
   put('/api/explorer/applications/messages', messages)
+
+// Approved Navigators share their sorcerytcg.com event page + date.
+// A blank event_url clears it.
+export const setMyEventLink = (id, eventUrl, eventDate) =>
+  put(`/api/explorer/applications/mine/${id}/event`, { event_url: eventUrl, event_date: eventDate })
+
+export const setEventLink = (id, eventUrl, eventDate) =>
+  put(`/api/explorer/applications/${id}/event`, { event_url: eventUrl, event_date: eventDate })
+
+// Public: approved events with links, for the map and calendar.
+export const getUpcomingEvents = () => get('/api/explorer/applications/upcoming-events')
+
+// Message a group of applicants (DM, email, site notification).
+export const getBroadcastGroups = () => get('/api/explorer/applications/broadcast')
+
+export const sendBroadcast = (payload) => post('/api/explorer/applications/broadcast', payload)
+
+// Whether the Host page takes new applications (public), and the admin switch.
+export const getApplicationsOpen = () => get('/api/explorer/applications/open')
+
+export const setApplicationsOpen = (open) => post('/api/explorer/applications/open', { open })

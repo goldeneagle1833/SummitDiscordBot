@@ -12,6 +12,8 @@ vi.mock('@/api/explorerApplications', () => ({
   addCandidate: vi.fn(),
   deleteApplication: vi.fn(),
   regeocodeApplication: vi.fn(),
+  getApplicationsOpen: vi.fn(() => Promise.resolve({ open: true })),
+  setApplicationsOpen: vi.fn((open) => Promise.resolve({ open })),
   EXPORT_CSV_URL: '/api/explorer/applications/export.csv',
 }))
 
@@ -36,6 +38,7 @@ import {
   publishDecisions,
   addCandidate,
   regeocodeApplication,
+  setApplicationsOpen,
 } from '@/api/explorerApplications'
 import ExplorerApplications from '../ExplorerApplications'
 
@@ -536,5 +539,42 @@ describe('ExplorerApplications admin page', () => {
       await user.click(within(cal).getAllByTitle(/Waterloo Games/)[0])
       await waitFor(() => expect(getApplication).toHaveBeenCalledWith(1))
     })
+  })
+})
+
+describe('Needs event link filter', () => {
+  it('shows only approved, published applications without an event link', async () => {
+    localStorage.clear()
+    getApplications.mockResolvedValue({
+      applications: [
+        { id: 1, first_name: 'Has', last_name: 'Link', status: 'approved', published_status: 'approved', event_url: 'https://sorcerytcg.com/events/a', event_date: '2027-04-10' },
+        { id: 2, first_name: 'No', last_name: 'Link', status: 'approved', published_status: 'approved' },
+        { id: 3, first_name: 'Still', last_name: 'Pending', status: 'pending' },
+      ],
+    })
+    getPublishPreview.mockResolvedValue({ pending: { approved: 0, rejected: 0, withdrawn: 0, no_account: 0, total: 0 } })
+    renderWithRouter(<ExplorerApplications />)
+    expect(await screen.findByText('Has Link')).toBeInTheDocument()
+    expect(screen.getByText(/Event linked/)).toBeInTheDocument()
+    expect(screen.getByText('No event link yet')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Needs event link (1)' }))
+    expect(screen.queryByText('Has Link')).not.toBeInTheDocument()
+    expect(screen.queryByText('Still Pending')).not.toBeInTheDocument()
+    expect(screen.getByText('No Link')).toBeInTheDocument()
+  })
+})
+
+describe('Accepting new applications switch', () => {
+  it('turns new applications off', async () => {
+    localStorage.clear()
+    getApplications.mockResolvedValue({ applications: [] })
+    getPublishPreview.mockResolvedValue({ pending: { approved: 0, rejected: 0, withdrawn: 0, no_account: 0, total: 0 } })
+    renderWithRouter(<ExplorerApplications />)
+    const toggle = await screen.findByRole('switch', { name: 'Accepting new applications' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(toggle)
+    expect(setApplicationsOpen).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+    expect(screen.getByText('Accepting new applications: Off')).toBeInTheDocument()
   })
 })

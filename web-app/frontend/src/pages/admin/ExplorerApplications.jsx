@@ -17,6 +17,9 @@ import {
   refreshLgsAttendance,
   confirmApplicationDates,
   setApplicationDates,
+  setEventLink,
+  getApplicationsOpen,
+  setApplicationsOpen,
   EXPORT_CSV_URL,
 } from '@/api/explorerApplications'
 
@@ -27,6 +30,8 @@ import ApplicantLocations from '@/components/explorer/ApplicantLocations'
 import { regionIdsOf, regionLabel, regionOptions } from '@/components/explorer/regions'
 import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar'
 import DecisionMessagesModal from '@/components/explorer/DecisionMessagesModal'
+import MessageApplicantsModal from '@/components/explorer/MessageApplicantsModal'
+import EventLinkForm from '@/components/explorer/EventLinkForm'
 
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
@@ -310,6 +315,67 @@ function ScoreSelect({ value, onChange, label, hint }) {
   )
 }
 
+// Approved and told, but no sorcerytcg.com event page on the map yet.
+const needsLink = (a) => a.status === 'approved' && a.published_status === 'approved' && !a.event_url
+
+function ApplicationsOpenToggle() {
+  const [open, setOpen] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    getApplicationsOpen().then((d) => setOpen(d.open)).catch(() => setOpen(null))
+  }, [])
+
+  const flip = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const d = await setApplicationsOpen(!open)
+      setOpen(d.open)
+    } catch (err) {
+      setError(err.message || 'Could not change it')
+    }
+    setBusy(false)
+  }
+
+  if (open === null) return null
+  return (
+    <div
+      className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 ${
+        open ? 'border-accent-green/40 bg-accent-green/5' : 'border-amber-400/50 bg-amber-400/5'
+      }`}
+    >
+      <div>
+        <p className="text-sm font-medium text-text-primary">
+          Accepting new applications: {open ? 'On' : 'Off'}
+        </p>
+        <p className="text-xs text-text-muted">
+          {open
+            ? 'Anyone can apply on the Host an event page.'
+            : 'The Host an event page says applications are closed. People who already applied can still see and edit theirs.'}
+        </p>
+        {error && <p className="text-xs text-accent-red">{error}</p>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={open}
+        aria-label="Accepting new applications"
+        disabled={busy}
+        onClick={flip}
+        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+          open ? 'bg-accent-green' : 'bg-bg-elevated border border-border'
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${open ? 'translate-x-6' : 'translate-x-1'}`}
+        />
+      </button>
+    </div>
+  )
+}
+
 function ApplicationCard({ application, onOpen }) {
   const name = [application.first_name, application.last_name].filter(Boolean).join(' ')
   const place = [application.city, application.state].filter(Boolean).join(', ')
@@ -346,6 +412,17 @@ function ApplicationCard({ application, onOpen }) {
       </div>
       {application.lgs_name && (
         <div className="text-xs text-text-muted truncate">{application.lgs_name}</div>
+      )}
+      {application.status === 'approved' && (
+        <div className="text-[11px]">
+          {application.event_url ? (
+            <span className="px-1.5 py-0.5 rounded border border-accent-green/40 text-accent-green">
+              Event linked{application.event_date ? ` · ${application.event_date}` : ''}
+            </span>
+          ) : (
+            <span className="px-1.5 py-0.5 rounded border border-amber-400/40 text-amber-300">No event link yet</span>
+          )}
+        </div>
       )}
 
       <div className="flex items-center justify-between text-xs pt-1">
@@ -490,6 +567,28 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                   </button>
                 )}
               </div>
+
+              {application.status === 'approved' && (
+                <section className="rounded border border-border p-3 space-y-2" aria-label="Event link section">
+                  <h3 className="text-sm font-medium text-text-primary">Event link</h3>
+                  <p className="text-xs text-text-muted">
+                    {application.published_status === 'approved'
+                      ? 'Shown on the public Explorer Series map and calendar. The Navigator can add this themselves on their application page.'
+                      : 'Shows on the public map and calendar once this approval is published.'}
+                  </p>
+                  <EventLinkForm
+                    key={`${application.id}-${application.event_url || ''}`}
+                    application={{
+                      ...application,
+                      proposed_date_list: (detail.dates || []).map((d) => d.precision === 'day' ? d.start_date : null),
+                    }}
+                    save={(url, date) => setEventLink(application.id, url, date)}
+                    onSaved={() => { load(); onChanged?.() }}
+                    inputClass={inputClass}
+                    buttonClass="px-3 py-1.5 text-sm bg-secondary text-black font-medium rounded hover:opacity-90 disabled:opacity-40"
+                  />
+                </section>
+              )}
 
               <dl>
                 <DetailRow label="Discord handle" value={application.discord_handle} />
@@ -747,6 +846,7 @@ export default function ExplorerApplications() {
   const [fewVotes, setFewVotes] = useState(false)
   const [needsMyVote, setNeedsMyVote] = useState(false)
   const [datesCheck, setDatesCheck] = useState(false)
+  const [needsEventLink, setNeedsEventLink] = useState(false)
   const [search, setSearch] = useState('')
   const [stateFilter, setStateFilter] = useState('')
   const [regionFilter, setRegionFilter] = useState('')
@@ -759,6 +859,7 @@ export default function ExplorerApplications() {
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishResult, setPublishResult] = useState(null)
   const [messagesOpen, setMessagesOpen] = useState(false)
+  const [broadcastOpen, setBroadcastOpen] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -799,6 +900,7 @@ export default function ExplorerApplications() {
     && (!fewVotes || (a.vote_count || 0) < VOTE_TARGET)
     && (!needsMyVote || !a.my_vote)
     && (!datesCheck || a.dates_need_check)
+    && (!needsEventLink || needsLink(a))
     && (!stateFilter || a.state === stateFilter)
     && (!regionFilter || regionIdsOf(a).includes(regionFilter))
     && matchesScore(a, minScore)
@@ -847,6 +949,13 @@ export default function ExplorerApplications() {
           <AddCandidateForm onAdded={load} />
           <button
             type="button"
+            onClick={() => setBroadcastOpen(true)}
+            className="px-3 py-1.5 text-sm bg-bg-elevated border border-border rounded hover:border-secondary text-text-primary transition-colors"
+          >
+            Message applicants
+          </button>
+          <button
+            type="button"
             onClick={() => setMessagesOpen(true)}
             className="px-3 py-1.5 text-sm bg-bg-elevated border border-border rounded hover:border-secondary text-text-primary transition-colors"
           >
@@ -862,6 +971,8 @@ export default function ExplorerApplications() {
           </button>
         </div>
       </div>
+
+      <ApplicationsOpenToggle />
 
       {publishResult && (
         <div
@@ -955,6 +1066,17 @@ export default function ExplorerApplications() {
           >
             Needs my vote ({applications.filter((a) => !a.my_vote).length})
           </button>
+          <button
+            type="button"
+            onClick={() => setNeedsEventLink(!needsEventLink)}
+            aria-pressed={needsEventLink}
+            title="Approved and published, but no sorcerytcg.com event link yet"
+            className={`px-3 py-1.5 text-sm rounded border transition-colors ${needsEventLink
+              ? 'bg-amber-400/15 border-amber-400/60 text-amber-300 font-medium'
+              : 'bg-bg-surface border-border text-text-primary hover:border-secondary'}`}
+          >
+            Needs event link ({applications.filter(needsLink).length})
+          </button>
           {filtersOn && (
             <button
               type="button"
@@ -995,6 +1117,7 @@ export default function ExplorerApplications() {
       )}
 
       {messagesOpen && <DecisionMessagesModal onClose={() => setMessagesOpen(false)} />}
+      {broadcastOpen && <MessageApplicantsModal onClose={() => setBroadcastOpen(false)} />}
 
       {publishOpen && preview && (
         <PublishModal

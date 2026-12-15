@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, renderWithRouter } from '@/test/test-utils'
+import { screen, renderWithRouter, userEvent } from '@/test/test-utils'
 
 vi.mock('@/api/explorer', () => ({
   fetchSeasons: vi.fn(),
@@ -9,6 +9,9 @@ vi.mock('@/api/explorer', () => ({
   fetchSiteContent: vi.fn(),
 }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: vi.fn() }))
+vi.mock('@/api/explorerApplications', () => ({
+  getUpcomingEvents: vi.fn(() => Promise.resolve({ events: [] })),
+}))
 vi.mock('@/components/explorer/EventsMap', () => ({
   default: ({ events }) => <div data-testid="events-map">{events.length} events</div>,
 }))
@@ -107,8 +110,15 @@ describe('Explorer Series home: admin-written content', () => {
 })
 
 describe('Explorer Series events page', () => {
-  it('lists events month by month with result links', async () => {
+  it('opens on Season 3 and says Navigators will add events', async () => {
     renderWithRouter(<ExplorerEvents />)
+    expect(await screen.findByRole('tab', { name: 'Season 3', selected: true })).toBeInTheDocument()
+    expect(await screen.findByText(/as our Navigators post their event pages/)).toBeInTheDocument()
+  })
+
+  it('lists a past season month by month with result links', async () => {
+    renderWithRouter(<ExplorerEvents />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Explorer Series 2026' }))
     expect(await screen.findByText('March 2026')).toBeInTheDocument()
     expect(screen.getByText('April 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Results/ })).toHaveAttribute('href', 'https://example.com/e/2')

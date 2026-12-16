@@ -98,6 +98,8 @@ export default function Player() {
   // Only offered once linking is switched on (keys set on the server)
   const [fourCoresOn, setFourCoresOn] = useState(false)
   const [fourCoresAccount, setFourCoresAccount] = useState(null)
+  // "Linked accounts" chooser (Sorcery TCG + Four Cores) from the gear menu
+  const [showLinkedAccounts, setShowLinkedAccounts] = useState(false)
   // Bumped after a Four Cores link / unlink so the Decks tab reloads
   const [profileDecksKey, setProfileDecksKey] = useState(0)
   const [paperEventsKey, setPaperEventsKey] = useState(0)
@@ -312,9 +314,12 @@ export default function Player() {
     { label: 'Profile theme', onClick: () => setShowcaseFocus('elements') },
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },
-    { label: 'Sorcery TCG account', onClick: () => setSorceryLink({ event: null }) },
-    // The link belongs to whoever is signed in, so only on their own profile
-    isSelf && fourCoresOn && { label: 'Four Cores account', onClick: () => setFourCoresModal({ result: null }) },
+    // One entry for every outside account. Four Cores belongs to whoever is signed in,
+    // so it only shows on their own profile; with nothing else to pick, open Sorcery TCG.
+    {
+      label: 'Linked accounts',
+      onClick: () => (isSelf && fourCoresOn ? setShowLinkedAccounts(true) : setSorceryLink({ event: null })),
+    },
     { label: 'Block list', onClick: () => setShowBlockListModal(true) },
     /^\d+$/.test(String(playerId)) && { label: 'Queue settings', onClick: () => setShowQueueSettingsModal(true) },
     { label: data.profile_reset_at ? 'Undo Fresh Start' : 'Fresh Start', onClick: () => setShowResetModal(true) },
@@ -675,6 +680,50 @@ export default function Player() {
           onClose={() => setShowBadgesModal(false)}
           onSaved={setShownBadgesState}
         />
+      )}
+
+      {showLinkedAccounts && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowLinkedAccounts(false)}>
+          <div
+            role="dialog"
+            aria-label="Linked accounts"
+            className="bg-bg-surface border border-border rounded-lg p-6 max-w-md w-full mx-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-semibold text-text-primary mb-1">Linked accounts</h3>
+            <p className="text-sm text-text-muted mb-4">Connect the other places you play to your Summit profile.</p>
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => { setShowLinkedAccounts(false); setSorceryLink({ event: null }) }}
+                className="w-full text-left rounded-lg border border-border bg-bg-raised px-4 py-3 hover:border-secondary"
+              >
+                <span className="block font-semibold text-text-primary">Sorcery TCG account</span>
+                <span className="block text-sm text-text-muted">Your sorcerytcg.com name, so paper event results show on your profile.</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowLinkedAccounts(false); setFourCoresModal({ result: null }) }}
+                className="w-full text-left rounded-lg border border-border bg-bg-raised px-4 py-3 hover:border-secondary"
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-text-primary">Four Cores account</span>
+                  {fourCoresAccount?.linked && <span className="text-xs font-semibold text-accent-green">Linked</span>}
+                </span>
+                <span className="block text-sm text-text-muted">Bring your Four Cores decks into Summit.</span>
+              </button>
+            </div>
+            <div className="flex justify-end mt-4">
+              <button
+                type="button"
+                onClick={() => setShowLinkedAccounts(false)}
+                className="px-4 py-2 text-sm rounded border border-border text-text-muted hover:text-text-primary transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {fourCoresModal && (

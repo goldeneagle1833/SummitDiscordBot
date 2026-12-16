@@ -1607,24 +1607,42 @@ class LFGCog(commands.Cog):
         await ctx.send(voice_only_text(current), view=VoiceOnlyToggleView(ctx.author.id, current))
 
     @commands.command(aliases=["skillmatch"])
-    async def skill_match(self, ctx, setting: str = None):
+    async def skill_match(self, ctx, setting: str = None, start: str = None, top: str = None):
         """Opt in to skill-based matching in the Ranked and Casual queues (test).
 
-        Usage: !skill_match (shows your setting), !skill_match on, !skill_match off
+        Usage: !skill_match (shows your setting), !skill_match on, !skill_match off,
+        !skill_match range <start> <max> (e.g. !skill_match range 100 300)
         """
-        from repositories.skill_match_repo import set_skill_match, wants_skill_match
+        from repositories.skill_match_repo import (
+            set_skill_match,
+            set_skill_match_range,
+            skill_match_range,
+            wants_skill_match,
+        )
 
         choice = (setting or "").strip().lower()
         if choice in ("on", "yes", "true"):
             current = await asyncio.to_thread(set_skill_match, ctx.author.id, True, "command")
         elif choice in ("off", "no", "false"):
             current = await asyncio.to_thread(set_skill_match, ctx.author.id, False, "command")
+        elif choice == "range":
+            try:
+                start_gap, max_gap = int(start), int(top)
+            except (TypeError, ValueError):
+                await ctx.send("Use `!skill_match range <start> <max>`, for example `!skill_match range 100 300`.")
+                return
+            await asyncio.to_thread(set_skill_match_range, ctx.author.id, start_gap, max_gap, "command")
+            current = await asyncio.to_thread(wants_skill_match, ctx.author.id)
         elif choice:
-            await ctx.send("Use `!skill_match on`, `!skill_match off`, or just `!skill_match` to see your setting.")
+            await ctx.send(
+                "Use `!skill_match on`, `!skill_match off`, `!skill_match range <start> <max>`, "
+                "or just `!skill_match` to see your setting."
+            )
             return
         else:
             current = await asyncio.to_thread(wants_skill_match, ctx.author.id)
-        await ctx.send(skill_match_text(current))
+        rng = await asyncio.to_thread(skill_match_range, ctx.author.id)
+        await ctx.send(skill_match_text(current, *rng))
 
     @commands.command(aliases=["tagme"])
     async def tag_me(self, ctx, setting: str = None):
@@ -5321,17 +5339,20 @@ class LFGCog(commands.Cog):
             logger.error(f"Forfeit command failed for {ctx.author} ({user_id}): {e}")
 
 
-def skill_match_text(on):
-    """What the bot says about a player's "Skill matching" setting."""
+def skill_match_text(on, start_gap=120, max_gap=400):
+    """What the bot says about a player's "Skill matching" setting and range."""
     if on:
         return (
             "🎯 Skill matching is **on** (test). In Ranked and Casual you're paired with players near "
-            "your rating: within 120 points at first, widening by 10 every 10 seconds "
-            "you wait, up to 400. Waits may be a little longer. Turn it off with `!skill_match off`."
+            f"your rating: within {start_gap} points at first, widening by 10 every 10 seconds "
+            f"you wait, up to {max_gap}. Waits may be a little longer. Change your range with "
+            "`!skill_match range <start> <max>` or on your profile Queue Settings (it shows an "
+            "estimated wait). Turn it off with `!skill_match off`."
         )
     return (
         "Skill matching is **off**. In Ranked and Casual you're paired with the next player in the "
-        "queue, whatever their rating. Turn it on with `!skill_match on`."
+        f"queue, whatever their rating. Your range when on: {start_gap} up to {max_gap}. "
+        "Turn it on with `!skill_match on`."
     )
 
 

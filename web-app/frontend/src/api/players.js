@@ -38,6 +38,9 @@ export const blockUser = (id, blockedUserId, reason) => post(`/api/player/${id}/
 export const unblockUser = (id, blockedUserId) => del(`/api/player/${id}/blocked-users/${blockedUserId}`)
 export const getQueueSettings = (id) => get(`/api/player/${id}/queue-settings`)
 export const setQueueSettings = (id, settings) => post(`/api/player/${id}/queue-settings`, settings)
+/** Estimated queue wait for a Skill matching range, from the real queue log (owner only). */
+export const getSkillWaitEstimate = (id, { start, max, queue = 'ranked' } = {}) =>
+  get(`/api/player/${id}/queue-settings/wait-estimate?start=${start}&max=${max}&queue=${queue}`)
 export const getPlayerCardStats = (id, { event, queue } = {}) => {
   const params = new URLSearchParams()
   if (event && event !== 'lifetime') params.set('event', event)

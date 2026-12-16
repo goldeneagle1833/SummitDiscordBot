@@ -19,6 +19,25 @@ logger = logging.getLogger("discord_bot")
 
 DB_NAME = "match_records.db"
 
+# Each player's own range, kept apart from the on/off row so turning Skill
+# matching off and on again keeps it. No row = the default range.
+CREATE_RANGES = """
+    CREATE TABLE IF NOT EXISTS skill_match_ranges (
+        user_id TEXT PRIMARY KEY,
+        start_gap INTEGER NOT NULL,
+        max_gap INTEGER NOT NULL,
+        set_at TEXT NOT NULL
+    )
+"""
+
+DEFAULT_START_GAP = 120
+DEFAULT_MAX_GAP = 400
+# What a player may pick (the website and !skill_match range enforce these)
+MIN_START_GAP = 50
+MAX_START_GAP = 400
+LARGEST_MAX_GAP = 800
+RANGE_STEP = 10
+
 
 @contextmanager
 def _get_connection():
@@ -31,6 +50,7 @@ def _get_connection():
                 source TEXT
             )
         """)
+        conn.execute(CREATE_RANGES)
         yield conn
         conn.commit()
     except Exception:
@@ -83,3 +103,47 @@ def set_skill_match(user_id, on: bool, source: str = "discord") -> bool:
             conn.execute("DELETE FROM skill_match_players WHERE user_id = ?", (str(user_id),))
     logger.info(f"Skill matching {'on' if on else 'off'} for {user_id} ({source})")
     return on
+
+
+def clean_range(start_gap, max_gap):
+    """(start, max) rounded to 10s and kept inside the allowed limits; max never below start."""
+    start = int(round(int(start_gap) / RANGE_STEP) * RANGE_STEP)
+    start = min(MAX_START_GAP, max(MIN_START_GAP, start))
+    top = int(round(int(max_gap) / RANGE_STEP) * RANGE_STEP)
+    top = min(LARGEST_MAX_GAP, max(start, top))
+    return start, top
+
+
+def skill_match_range(user_id) -> tuple[int, int]:
+    """(starting range, max range) a player picked, or the defaults."""
+    return skill_match_ranges([user_id]).get(int(user_id), (DEFAULT_START_GAP, DEFAULT_MAX_GAP))
+
+
+def skill_match_ranges(user_ids) -> dict[int, tuple[int, int]]:
+    """{user_id: (start, max)} for the given players who picked their own range."""
+    ids = [str(u) for u in user_ids if u is not None]
+    if not ids:
+        return {}
+    placeholders = ",".join("?" * len(ids))
+    with _get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT user_id, start_gap, max_gap FROM skill_match_ranges WHERE user_id IN ({placeholders})",
+            ids,
+        ).fetchall()
+    return {int(r[0]): (int(r[1]), int(r[2])) for r in rows if str(r[0]).isdigit()}
+
+
+def set_skill_match_range(user_id, start_gap, max_gap, source: str = "discord") -> tuple[int, int]:
+    """Save a player's own starting and max range. Returns the saved (start, max)."""
+    start, top = clean_range(start_gap, max_gap)
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO skill_match_ranges (user_id, start_gap, max_gap, set_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                start_gap = excluded.start_gap, max_gap = excluded.max_gap, set_at = excluded.set_at
+            """,
+            (str(user_id), start, top, datetime.datetime.now(datetime.timezone.utc).isoformat()),
+        )
+    logger.info(f"Skill matching range {start}-{top} for {user_id} ({source})")
+    return start, top

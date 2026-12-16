@@ -83,6 +83,7 @@ OWNED_TABLES = [
     ("settings", "voice_only_players", ("user_id",)),
     ("settings", "no_tag_players", ("user_id",)),
     ("settings", "skill_match_players", ("user_id",)),
+    ("settings", "skill_match_ranges", ("user_id",)),
     ("settings", "creator_access", ("user_id",)),
     ("settings", "ticket_holders", ("user_id",)),
     ("settings", "meta_report_dm_subscribers", ("discord_id",)),

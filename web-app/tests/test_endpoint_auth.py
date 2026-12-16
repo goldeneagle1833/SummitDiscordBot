@@ -149,6 +149,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.unblock_user",
     "api.players.get_queue_settings",  # owner/admin, checked in the handler
     "api.players.set_queue_settings",
+    "api.players.skill_match_wait_estimate",  # owner/admin, checked in the handler
 
     # -- Card / avatar stats (public read-only) --
     "api.cards.get_cards",

@@ -1,7 +1,8 @@
 """Play Sorcery Online can report a no-voice pairing as played with voice.
 
-Only no-voice -> voice, only when a player queued willing to voice, and the
-match record follows so top-cut voice counts and admin voice stats see it.
+Only no-voice -> voice, whatever the players ticked when queueing (PSO sends it
+when they talked in its voice chat), and the match record follows so top-cut
+voice counts and admin voice stats see it.
 """
 
 import datetime
@@ -68,42 +69,26 @@ def test_upgrade_before_recording_carries_into_match_record():
     assert get_pairing_voice(pairing_id) is True
 
 
-def test_no_voice_willing_player_keeps_no_voice():
+def test_neither_player_queued_voice_still_upgrades():
+    """PSO reports voice when both talked in its voice chat (pairing 58869 case)."""
     record_queue_voice_choice(10, "ranked", "pso", False, True)
     record_queue_voice_choice(20, "ranked", "pso", False, True)
     pairing_id = _pairing()
     _match_row(pairing_id)
-    assert upgrade_pairing_to_voice(pairing_id) == "no_voice_willing_player"
+    assert upgrade_pairing_to_voice(pairing_id) == "updated"
+    assert get_pairing_voice(pairing_id) is True
+    assert _match_voice(pairing_id) == 1
+
+
+def test_no_logged_join_still_upgrades():
+    pairing_id = _pairing()
+    assert upgrade_pairing_to_voice(pairing_id) == "updated"
+
+
+def test_limited_pairing_is_never_upgraded():
+    pairing_id = _pairing(match_type="limited")
+    assert upgrade_pairing_to_voice(pairing_id) == "limited"
     assert get_pairing_voice(pairing_id) is False
-    assert _match_voice(pairing_id) == 0
-
-
-def test_no_logged_join_keeps_no_voice():
-    pairing_id = _pairing()
-    assert upgrade_pairing_to_voice(pairing_id) == "no_voice_willing_player"
-
-
-def test_old_voice_join_from_earlier_session_does_not_count():
-    record_queue_voice_choice(10, "ranked", "pso", True, False)
-    conn = sqlite3.connect("match_records.db")
-    old = (datetime.datetime.now() - datetime.timedelta(days=1)).isoformat()
-    conn.execute("UPDATE queue_voice_joins SET joined_at = ?", (old,))
-    conn.commit()
-    conn.close()
-    pairing_id = _pairing()
-    assert upgrade_pairing_to_voice(pairing_id) == "no_voice_willing_player"
-
-
-def test_latest_join_wins_over_earlier_voice_join():
-    record_queue_voice_choice(10, "ranked", "pso", True, False)
-    conn = sqlite3.connect("match_records.db")
-    earlier = (datetime.datetime.now() - datetime.timedelta(minutes=30)).isoformat()
-    conn.execute("UPDATE queue_voice_joins SET joined_at = ?", (earlier,))
-    conn.commit()
-    conn.close()
-    record_queue_voice_choice(10, "ranked", "pso", False, True)
-    pairing_id = _pairing()
-    assert upgrade_pairing_to_voice(pairing_id) == "no_voice_willing_player"
 
 
 def test_unknown_pairing():
@@ -147,3 +132,30 @@ def test_no_contest_and_limited_are_ignored():
     assert _apply_reported_voice({"voice": True}, str(pairing_id), "ranked", "no_contest") is None
     assert _apply_reported_voice({"voice": True}, str(pairing_id), "limited") is None
     assert get_pairing_voice(pairing_id) is False
+
+
+@pytest.mark.asyncio
+async def test_resent_report_for_recorded_game_applies_voice(mock_bot):
+    """A game recorded as no-voice is fixed by PSO sending the same report again."""
+    from unittest.mock import AsyncMock, patch
+
+    from services.summit_result_reporting import record_sorcery_online_result
+
+    pairing_id = _pairing()
+    _match_row(pairing_id)
+    from repositories.elo_repo import mark_pairing_reported
+    mark_pairing_reported(1, 10, 20, pairing_id=pairing_id)
+
+    with patch(
+        "services.summit_result_reporting._execute_match_confirmation",
+        new=AsyncMock(),
+    ) as execute:
+        result = await record_sorcery_online_result(
+            mock_bot, guild_id=1, pairing_id=pairing_id,
+            queue_type="ranked", reporter_id=10, winner_id=10, loser_id=20,
+        )
+    execute.assert_not_awaited()
+    assert result["duplicate"] is True
+    assert _apply_reported_voice({"voiceType": "voice", "voiceSource": "pso_voice"},
+                                 str(pairing_id), "ranked") == "updated"
+    assert _match_voice(pairing_id) == 1

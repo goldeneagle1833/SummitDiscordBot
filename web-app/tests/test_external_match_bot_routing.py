@@ -186,6 +186,16 @@ class TestSummitPairedResultsUseBotPipeline:
         assert resp.status_code == 200, resp.get_json()
         assert req.call_args.kwargs["json"][key] == value
 
+    def test_voice_source_is_passed_to_bot(self, client, match_db):
+        _seed_pairing(match_db)
+        with patch("routes.api.matchmaking.requests.request", return_value=_bot_ok()) as req:
+            client.post(
+                "/api/report-external-match",
+                json=_payload(voiceType="voice", voiceSource="pso_voice"),
+                headers=HEADERS,
+            )
+        assert req.call_args.kwargs["json"]["voiceSource"] == "pso_voice"
+
     def test_no_voice_field_sends_nothing(self, client, match_db):
         _seed_pairing(match_db)
         with patch("routes.api.matchmaking.requests.request", return_value=_bot_ok()) as req:

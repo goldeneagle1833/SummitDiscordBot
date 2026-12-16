@@ -1,34 +1,45 @@
-"""Fun Stats: Peak Activity Hours grid (pure compute on match rows)."""
+"""Fun Stats: Peak Activity Hours sends games per UTC hour for the browser to localise."""
+import time
 
-from unittest import mock
+import pytest
 
 from routes.api.fun_stats import _compute_activity_hours
-import services.activity_hours as ah
+from services.activity_hours import utc_hour, utc_hour_counts
 
 
-def _eastern(slot):
-    # Pretend the server runs on Eastern so slots map straight through
-    from datetime import datetime
-    d = datetime.strptime(slot, "%Y-%m-%d %H")
-    return d.date().isoformat(), (d.weekday() + 1) % 7, d.hour
+@pytest.fixture()
+def eastern_server(monkeypatch):
+    """Pretend the server clock runs on US Eastern."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
 
 
-def test_empty_rows_give_empty_grid():
-    out = _compute_activity_hours([])
-    assert out["total"] == 0
-    assert len(out["grid"]) == 7 and all(len(r) == 24 for r in out["grid"])
+def test_empty_rows():
+    assert _compute_activity_hours([]) == {"hours": [], "total": 0}
 
 
-def test_counts_by_day_and_hour():
+def test_server_local_slot_becomes_utc_hour(eastern_server):
+    # Sun Dec 13 2026, 8 PM EST = Mon Dec 14, 01:00 UTC
+    assert utc_hour("2026-12-13 20") * 3600 == 1797210000
+    # Summer: Mon Oct 12 2026, 9 PM EDT = Tue Oct 13, 01:00 UTC
+    assert utc_hour("2026-10-12 21") * 3600 == 1791853200
+
+
+def test_counts_group_by_hour(eastern_server):
     rows = [
-        {"timestamp": "2026-12-13 20:05:00"},  # Sunday 8 pm
+        {"timestamp": "2026-12-13 20:05:00"},
         {"timestamp": "2026-12-13T20:55:00"},  # same hour, ISO form
-        {"timestamp": "2026-12-14 09:00:00"},  # Monday 9 am
+        {"timestamp": "2026-12-14 09:00:00"},
         {"timestamp": None},
         {"timestamp": "bad"},
     ]
-    with mock.patch.object(ah, "eastern_slot", _eastern):
-        out = _compute_activity_hours(rows)
+    out = _compute_activity_hours(rows)
     assert out["total"] == 3
-    assert out["grid"][0][20] == 2
-    assert out["grid"][1][9] == 1
+    assert out["hours"] == [[1797210000 // 3600, 2], [1797256800 // 3600, 1]]
+
+
+def test_bad_slots_are_skipped():
+    assert utc_hour_counts([("", 3), ("nope", 2)]) == []

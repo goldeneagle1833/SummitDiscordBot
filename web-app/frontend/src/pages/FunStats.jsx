@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { get } from '@/api/client'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import { isNum } from '@/utils/provisional'
 import CardPickList from '@/components/stats/CardPickList'
-import ActivityHeatmap, { easternNow } from '@/components/stats/ActivityHeatmap'
+import ActivityHeatmap, { localActivityGrid, localNow, localZoneName } from '@/components/stats/ActivityHeatmap'
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts'
@@ -405,16 +405,19 @@ function GameTimeByDay({ data }) {
   )
 }
 
-/** Games by day of week and hour (Eastern) for the picked season/event. */
+/** Games by day of week and hour, in the visitor's own time zone. */
 function PeakActivityHours({ data, label }) {
+  const grid = useMemo(() => localActivityGrid(data?.hours), [data])
   if (!data?.total) return null
+  const zone = localZoneName()
+  const scope = label ? ` for ${label === 'Current season' ? 'the current season' : label}` : ''
   return (
     <div className="lg:col-span-2" data-testid="peak-activity-hours">
       <StatCard title="Peak Activity Hours">
         <p className="text-xs text-text-muted mb-3">
-          {data.total.toLocaleString()} games by day of week and hour (Eastern time){label ? ` for ${label === 'Current season' ? 'the current season' : label}` : ''}. The outlined square is now. Scroll sideways on a phone to see every hour.
+          {data.total.toLocaleString()} games by day of week and hour in your time{zone ? ` (${zone})` : ''}{scope}. The outlined square is now. Scroll sideways on a phone to see every hour.
         </p>
-        <ActivityHeatmap data={data.grid} now={easternNow()} />
+        <ActivityHeatmap data={grid} now={localNow()} />
       </StatCard>
     </div>
   )

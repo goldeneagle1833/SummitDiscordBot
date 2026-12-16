@@ -3,13 +3,14 @@ import { Route, Routes } from 'react-router-dom'
 import { fireEvent } from '@testing-library/react'
 import { renderWithProviders as renderWithRouter, screen, waitFor, userEvent } from '@/test/test-utils'
 import MetaReport from '@/pages/MetaReport'
-import { getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
+import { getLimitedStats, getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
 import { getMe } from '@/api/auth'
 
 vi.mock('@/api/metaReports', () => ({
   listMetaReports: vi.fn(),
   getMetaReport: vi.fn(),
   getMetaMapHistory: vi.fn(),
+  getLimitedStats: vi.fn(),
   getMetaReportDm: vi.fn(),
   setMetaReportDm: vi.fn(),
 }))
@@ -160,40 +161,51 @@ describe('MetaReport', () => {
     expect(screen.queryByText('Evenly matched view.')).toBeNull()
   })
 
-  it('opens the Limited tab with colour tiers, cards and Avatars', async () => {
-    getMetaReport.mockResolvedValue({
-      ...REPORT,
-      limited: {
-        available: true,
-        definition: { minGames: 8, minMatchupGames: 6, minCardDecks: 8 },
-        summary: { games: 64, players: 21, decksRead: 120, avgMinutes: 31, firstGames: 50, firstWinRate: 54 },
-        ranked: {
-          rankedGames: 64,
-          archetypes: [{ avatar: 'Fire / Water', elements: 'Fire / Water', games: 30, wins: 19, winRate: 63.3, share: 25, tier: 'S', move: 'new' }],
-          matchups: { minGames: 6, archetypes: [], cells: [] },
-          elementTrend: REPORT.ranked.elementTrend,
-        },
-        avatars: [{ avatar: 'Spellslinger', games: 90, wins: 45, winRate: 50, share: 75, shareChange: 2 }],
-        cards: { decks: 120, minDecks: 8, mostPlayed: [{ name: 'Pudge Butcher', decks: 40, share: 33.3, winRate: 55 }], bestWinRate: [] },
+  it('opens the Limited tab on All time with Avatar and colour tiers and a format filter', async () => {
+    getLimitedStats.mockImplementation((range, format) => Promise.resolve({
+      available: true,
+      range,
+      label: range === 'all' ? 'All time' : 'Sep 16–30, 2026',
+      format: format || null,
+      formats: [{ format: 'Gothic', games: 50 }, { format: 'Cube', games: 14 }],
+      from: '2026-06-01',
+      through: '2026-09-30',
+      definition: { minGames: 8, minMatchupGames: 6, minCardDecks: 8 },
+      summary: { games: format ? 50 : 64, players: 21, decksRead: 120, avgMinutes: 31, firstGames: 50, firstWinRate: 54 },
+      ranked: {
+        archetypes: [{ avatar: 'Fire / Water', elements: 'Fire / Water', games: 30, wins: 19, winRate: 63.3, share: 25, tier: 'S' }],
+        matchups: { minGames: 6, archetypes: [], cells: [] },
+        elementShare: { Air: 20, Earth: 30, Fire: 40, Water: 45 },
       },
-    })
+      avatarRanked: {
+        archetypes: [{ avatar: 'Sorcerer', elements: '', games: 40, wins: 25, winRate: 62.5, share: 33, tier: 'S' }],
+        matchups: { minGames: 6, archetypes: [], cells: [] },
+      },
+      avatars: [{ avatar: 'Spellslinger', games: 90, wins: 45, winRate: 50, share: 75 }],
+      cards: { decks: 120, minDecks: 8, mostPlayed: [{ name: 'Pudge Butcher', decks: 40, share: 33.3, winRate: 55 }], bestWinRate: [] },
+    }))
     renderPage()
     expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Constructed' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.click(screen.getByRole('tab', { name: 'Limited' }))
     expect(screen.getByRole('tab', { name: 'Limited' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('Avatar tiers')).toBeInTheDocument()
+    expect(getLimitedStats).toHaveBeenLastCalledWith('all', '')
     expect(screen.queryByText('Pathfinder is the best deck nobody plays.')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Top players' })).toBeNull()
     expect(screen.getByText('Colour tiers')).toBeInTheDocument()
+    expect(screen.getByText('Sorcerer')).toBeInTheDocument()
     expect(screen.getByText('Pudge Butcher')).toBeInTheDocument()
-    expect(screen.getByText('Spellslinger')).toBeInTheDocument()
     expect(screen.getByText('31 min')).toBeInTheDocument()
-    await waitFor(() => expect(getMetaMapHistory).toHaveBeenLastCalledWith('2026-09-b', 'limited'))
+    fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'Gothic' } })
+    await waitFor(() => expect(getLimitedStats).toHaveBeenLastCalledWith('all', 'Gothic'))
+    fireEvent.change(screen.getByLabelText('Games from'), { target: { value: '2026-09-b' } })
+    await waitFor(() => expect(getLimitedStats).toHaveBeenLastCalledWith('2026-09-b', 'Gothic'))
   })
 
-  it('says so when a report has no Limited games', async () => {
-    renderPage('/meta-report/2026-09-b?format=limited')
-    expect(await screen.findByText(/No Limited games were played/)).toBeInTheDocument()
+  it('says so when there are no Limited games', async () => {
+    getLimitedStats.mockResolvedValue({ available: false, range: 'all', label: 'All time', formats: [] })
+    renderPage('/meta-report?format=limited')
+    expect(await screen.findByText(/No Limited games yet/)).toBeInTheDocument()
   })
 
   it('has no switch when a report has no Top players view', async () => {

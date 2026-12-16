@@ -237,6 +237,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.meta_reports.list_reports",
     "api.meta_reports.get_report",
     "api.meta_reports.get_map_history",  # saved report totals only
+    "api.meta_reports.get_limited",  # Limited totals only, released data only
     "api.meta_reports.get_data_release",  # release dates only
     "api.meta_reports.subscribe",
     "api.meta_reports.confirm_email",

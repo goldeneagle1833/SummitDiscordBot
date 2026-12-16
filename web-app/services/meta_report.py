@@ -959,6 +959,14 @@ def _limited_first(winner_went_first, loser_went_first) -> bool | None:
     return None
 
 
+def _clean_format(value) -> str | None:
+    """A Limited format name tidied for grouping ("gothic " -> "Gothic"), blank as None."""
+    if value is None:
+        return None
+    cleaned = " ".join(str(value).split())[:40]
+    return cleaned[:1].upper() + cleaned[1:] if cleaned else None
+
+
 def limited_games(period_from: str, period_through: str, db_path=None) -> list[dict]:
     """Every Limited game in the period, live and archived seasons alike.
 
@@ -996,13 +1004,13 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                 f"""SELECT json_deck_data_winner, json_deck_data_loser, timestamp, {col('match_time')},
                            {col('winner_went_first')}, {col('loser_went_first')},
                            {col('winner_id')}, {col('loser_id')},
-                           {col('winner_run_id')}, {col('loser_run_id')}
+                           {col('winner_run_id')}, {col('loser_run_id')}, {col('format')}
                     FROM {table}
                     WHERE substr(timestamp, 1, 10) BETWEEN ? AND ?""",
                 (_shift_day(period_from, -1), _shift_day(period_through, 1)),
             )
             for (w_json, l_json, stamp, mins, w_first, l_first,
-                 w_id, l_id, w_run, l_run) in rows:
+                 w_id, l_id, w_run, l_run, fmt) in rows:
                 day = _utc_day(stamp)
                 if day is None or not period_from <= day <= period_through:
                     continue
@@ -1018,6 +1026,7 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                     mins = None
                 games.append({
                     "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
+                    "format": _clean_format(fmt),
                     # Shaped like ranked_games so the same helpers work: the
                     # "archetype" here is the colour pair, shown under its own label.
                     "winner": (_deck_type_label(w_col), w_col) if w_col else None,
@@ -1097,13 +1106,36 @@ def _limited_summary(games: list[dict]) -> dict:
     }
 
 
-def limited_section(games: list[dict], previous_games: list[dict], period: "Period") -> dict:
-    """The Limited tab: colour pair tiers and map, matchups, Avatars, cards. Totals only."""
+def _by_avatar(games: list[dict]) -> list[dict]:
+    """The same games with each side's Avatar as its "archetype", for Avatar tiers."""
+    return [{**g, "winner": (g["winnerAvatar"], "") if g.get("winnerAvatar") else None,
+             "loser": (g["loserAvatar"], "") if g.get("loserAvatar") else None} for g in games]
+
+
+def limited_avatar_tiers(games: list[dict], previous_games: list[dict] | None) -> dict:
+    """Avatar tiers and Avatar matchups in Limited, like the ranked ones."""
+    cur = _by_avatar(games)
+    out = archetype_stats(cur, LIMITED_MIN_GAMES)
+    if previous_games is not None:
+        _with_moves(out["archetypes"], archetype_stats(_by_avatar(previous_games), LIMITED_MIN_GAMES)["archetypes"])
+    out["matchups"] = matchup_grid(cur, out["archetypes"], LIMITED_MIN_MATCHUP_GAMES)
+    return out
+
+
+def limited_section(games: list[dict], previous_games: list[dict] | None, period: "Period | None") -> dict:
+    """The Limited tab: colour pair and Avatar tiers, map, matchups, cards. Totals only.
+
+    previous_games None = no earlier stretch to compare with (All time): no move
+    arrows. period None = no day-by-day element trend (All time spans too long).
+    """
     ranked = archetype_stats(games, LIMITED_MIN_GAMES)
-    _with_moves(ranked["archetypes"], archetype_stats(previous_games, LIMITED_MIN_GAMES)["archetypes"])
+    if previous_games is not None:
+        _with_moves(ranked["archetypes"], archetype_stats(previous_games, LIMITED_MIN_GAMES)["archetypes"])
     ranked["matchups"] = matchup_grid(games, ranked["archetypes"], LIMITED_MIN_MATCHUP_GAMES)
     ranked["matchups"]["by"] = "colours"
-    ranked["elementTrend"] = element_trend(games, previous_games, period)
+    if period is not None:
+        ranked["elementTrend"] = element_trend(games, previous_games or [], period)
+    ranked["elementShare"] = element_shares(games)
     for row in ranked["archetypes"] + ranked["matchups"]["archetypes"]:
         row["elements"] = row["avatar"].replace("Mono ", "")  # the colour icons beside each label
     return {
@@ -1112,7 +1144,8 @@ def limited_section(games: list[dict], previous_games: list[dict], period: "Peri
                        "minCardDecks": LIMITED_MIN_CARD_DECKS},
         "summary": _limited_summary(games),
         "ranked": ranked,
-        "avatars": _limited_avatars(games, previous_games),
+        "avatars": _limited_avatars(games, previous_games or []),
+        "avatarRanked": limited_avatar_tiers(games, previous_games),
         "cards": _limited_cards(games),
     }
 
@@ -1139,6 +1172,71 @@ def with_limited(report: dict | None, repo: MetaReportRepository | None = None, 
         logger.exception("Limited backfill failed for %s", report.get("slug"))
     return report
 
+
+
+# All time and per-period Limited stats, any format. Our own records only, so
+# they're worked out on request and kept for a while per (range, format).
+# Like the ranked data pages, nothing after the latest data release is shown.
+
+LIMITED_CACHE_SECONDS = 30 * 60
+ALL_TIME_START = "2000-01-01"
+_limited_cache: dict[tuple, tuple[float, dict]] = {}
+_limited_cache_lock = threading.Lock()
+
+
+def limited_released_through(today: date | None = None) -> date:
+    """The last day of Limited data shown: the end of the latest released period."""
+    return latest_due_period(today or report_today()).end
+
+
+def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
+                  today: date | None = None) -> dict:
+    """The Limited tab for All time ("all") or one report period ("2026-12-a"),
+    in one format (None = every format). Raises ValueError for an unknown range."""
+    released = limited_released_through(today)
+    fmt = _clean_format(fmt)
+    if range_key == "all":
+        games = limited_games(ALL_TIME_START, released.isoformat(), db_path)
+        previous, period, label = None, None, "All time"
+        span_from = min((g["day"] for g in games), default=None)
+        span_through = max((g["day"] for g in games), default=None)
+    else:
+        period = Period.from_slug(range_key)
+        if period.end > released:
+            raise ValueError("That period's data isn't out yet")
+        prev = period.previous()
+        games = limited_games(period.start.isoformat(), period.end.isoformat(), db_path)
+        previous = limited_games(prev.start.isoformat(), prev.end.isoformat(), db_path)
+        label = period.label()
+        span_from, span_through = period.start.isoformat(), period.end.isoformat()
+    counts: dict[str, int] = {}
+    for g in games:
+        key = g.get("format") or "Untagged"
+        counts[key] = counts.get(key, 0) + 1
+    formats = [{"format": k, "games": n} for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if fmt:
+        pick = (lambda g: (g.get("format") or "Untagged") == fmt)
+        games = [g for g in games if pick(g)]
+        previous = [g for g in previous if pick(g)] if previous is not None else None
+    out = limited_section(games, previous, period)
+    out.update({"range": range_key, "label": label, "format": fmt, "formats": formats,
+                "from": span_from, "through": span_through, "releasedThrough": released.isoformat()})
+    return out
+
+
+def cached_limited_stats(range_key: str = "all", fmt: str | None = None) -> dict:
+    key = (range_key, _clean_format(fmt), limited_released_through().isoformat())
+    now = time.time()
+    with _limited_cache_lock:
+        hit = _limited_cache.get(key)
+        if hit and now - hit[0] < LIMITED_CACHE_SECONDS:
+            return hit[1]
+    data = limited_stats(range_key, fmt)
+    with _limited_cache_lock:
+        if len(_limited_cache) > 200:
+            _limited_cache.clear()
+        _limited_cache[key] = (now, data)
+    return data
 
 # ---------------------------------------------------------------------- #
 # PSO ranked card data                                                     #

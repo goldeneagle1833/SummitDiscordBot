@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import useViewCount from '@/hooks/useViewCount'
 import ViewCount from '@/components/ui/ViewCount'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
+import { getLimitedStats, getMetaMapHistory, getMetaReport, getMetaReportDm, listMetaReports, setMetaReportDm } from '@/api/metaReports'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
@@ -585,7 +585,7 @@ const FORMAT_LABELS = { constructed: 'Constructed', limited: 'Limited' }
 
 function FormatTabs({ format, onChange }) {
   return (
-    <div className="flex gap-1 border-b border-border mt-4" role="tablist" aria-label="Format">
+    <div className="flex gap-1 border-b border-border mt-4" role="tablist" aria-label="Constructed or Limited">
       {Object.entries(FORMAT_LABELS).map(([key, label]) => (
         <button
           key={key}
@@ -664,24 +664,49 @@ function LimitedCardList({ title, cards, empty, detail }) {
   )
 }
 
-function LimitedReport({ limited, mapHistory, slug }) {
-  if (!limited?.available) {
+function ElementShare({ share }) {
+  const rows = ELEMENT_ORDER.filter((e) => share?.[e] != null)
+  if (!rows.length) return <div className={`${panel} text-sm text-text-muted`}>No Limited decks were saved.</div>
+  return (
+    <div className={`${panel} grid gap-2.5`}>
+      {rows.map((e) => (
+        <div key={e} className="grid grid-cols-[60px_1fr_52px] gap-3 items-center text-sm">
+          <span style={{ color: ELEMENT_COLORS[e] }}>{e}</span>
+          <div className="h-2.5 rounded bg-bg-raised overflow-hidden">
+            <div className="h-full rounded" style={{ width: `${Math.min(100, share[e])}%`, background: ELEMENT_COLORS[e] }} />
+          </div>
+          <span className="font-mono tabular-nums text-right">{share[e]}%</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function LimitedReport({ limited, loading, failed }) {
+  if (failed) return <div className={`${panel} mt-6 text-text-muted`}>Couldn&apos;t load Limited stats. Try again in a moment.</div>
+  if (loading || !limited) return <Spinner className="py-20" />
+  const allTime = limited.range === 'all'
+  if (!limited.available) {
     return (
       <div className={`${panel} mt-6 text-text-muted`}>
-        No Limited games were played in this report&apos;s two weeks.
+        {allTime ? 'No Limited games yet' : "No Limited games were played in this report's two weeks"}{limited.format ? ` in ${limited.format}` : ''}.
       </div>
     )
   }
   const ranked = limited.ranked || {}
   const archetypes = ranked.archetypes || []
+  const avatarRanked = limited.avatarRanked || {}
+  const avatarTiers = avatarRanked.archetypes || []
   const sum = limited.summary || {}
   const def = limited.definition || {}
   const cards = limited.cards || {}
+  const where = allTime ? 'yet' : 'this period'
+  const moves = allTime ? '' : ' Arrows show the move since the two weeks before.'
   return (
     <div className="grid gap-9 mt-6">
       <div className="border border-secondary/45 bg-secondary/[0.06] rounded-lg px-4 py-3 text-sm -mb-3">
-        <b className="text-secondary">Limited.</b>{' '}
-        Only Limited games: league runs, Limited brackets and Play Sorcery Online event tables. In Limited the deck&apos;s colours say more than the Avatar, so this tab is grouped by deck colours (a deck&apos;s top two elements). Totals only; no deck lists or player names.
+        <b className="text-secondary">{limited.label}{limited.format ? ` · ${limited.format}` : ' · every format'}.</b>{' '}
+        Only Limited games: league runs, Limited brackets and Play Sorcery Online event tables{allTime && limited.from ? `, ${limited.from} to ${limited.through}` : ''}. Totals only; no deck lists or player names.
       </div>
 
       <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))]">
@@ -689,37 +714,50 @@ function LimitedReport({ limited, mapHistory, slug }) {
         <StatTile label="Players" value={(sum.players || 0).toLocaleString()} />
         <StatTile label="Average game" value={sum.avgMinutes != null ? `${sum.avgMinutes} min` : null} />
         <StatTile label="Going first wins" value={sum.firstWinRate != null ? `${sum.firstWinRate}%` : null}
-                  note={sum.firstGames ? `${sum.firstGames} games with turn order` : 'No turn order saved'} />
+                  note={sum.firstGames ? `${sum.firstGames.toLocaleString()} games with turn order` : 'No turn order saved'} />
       </div>
 
-      <Section title="Colour map" sub={`Play rate across, win rate up, for each colour pair in Limited.${mapHistory?.length > 1 ? ' Trails show where each pair sat in earlier reports; press Play to watch it move.' : ''}`}>
+      <Section title="Avatar tiers" sub={`Each Avatar, placed by win rate and how often it's played in Limited. An Avatar needs ${def.minGames || 8}+ decks to show.${moves}`}>
+        {avatarTiers.length ? <Tiers archetypes={avatarTiers} /> : <div className={`${panel} text-sm text-text-muted`}>No Avatar has enough Limited games {where}.</div>}
+      </Section>
+
+      <Section title="Colour map" sub="Play rate across, win rate up, for each colour pair (a deck's top two elements) in Limited.">
         {archetypes.length
-          ? <MetaMap key="limited" archetypes={archetypes} fluid noun="deck" pickLabel="Colours" history={mapHistory?.length && mapHistory[mapHistory.length - 1]?.slug === slug ? mapHistory : null} />
-          : <div className={`${panel} text-sm text-text-muted`}>Not enough Limited games for the map this period.</div>}
+          ? <MetaMap key={`limited-${limited.range}-${limited.format || ''}`} archetypes={archetypes} fluid noun="deck" pickLabel="Colours" />
+          : <div className={`${panel} text-sm text-text-muted`}>Not enough Limited games for the map {where}.</div>}
       </Section>
 
-      <Section title="Colour tiers" sub={`Each colour pair, placed by win rate and how often it's drafted. A pair needs ${def.minGames || 8}+ decks to show. Arrows show the move since the last report.`}>
-        {archetypes.length ? <Tiers archetypes={archetypes} /> : <div className={`${panel} text-sm text-text-muted`}>Not enough Limited games this period.</div>}
+      <Section title="Colour tiers" sub={`Each colour pair, placed by win rate and how often it's drafted. A pair needs ${def.minGames || 8}+ decks to show.${moves}`}>
+        {archetypes.length ? <Tiers archetypes={archetypes} /> : <div className={`${panel} text-sm text-text-muted`}>Not enough Limited games {where}.</div>}
       </Section>
 
-      <Section title="Element trend" sub="Share of Limited decks using each element, day by day across the two weeks, smoothed over three days. Two-colour decks count for both. The number after each element is its share for the period and its change since the last report.">
-        <ElementTrend trend={ranked.elementTrend} label="Element share of Limited decks by day" />
-      </Section>
+      {ranked.elementTrend ? (
+        <Section title="Element trend" sub="Share of Limited decks using each element, day by day across the two weeks, smoothed over three days. Two-colour decks count for both. The number after each element is its share for the period and its change since the two weeks before.">
+          <ElementTrend trend={ranked.elementTrend} label="Element share of Limited decks by day" />
+        </Section>
+      ) : (
+        <Section title="Elements" sub="Share of Limited decks using each element. Two-colour decks count for both, so the bars add up to more than 100%.">
+          <ElementShare share={ranked.elementShare} />
+        </Section>
+      )}
 
-      <Section title="Colour matchups" sub={`The six most-played colour pairs, row against column, in Limited games. Cells under ${ranked.matchups?.minGames || 6} games stay blank.`}>
-        <Matchups matchups={ranked.matchups} empty="Not enough Limited games between the top colour pairs for matchups this period." />
+      <Section title="What beats what" sub={`The six most-played Avatars and colour pairs, row against column, in Limited games. Cells under ${ranked.matchups?.minGames || 6} games stay blank.`}>
+        <div className="grid gap-5">
+          <Matchups matchups={avatarRanked.matchups} empty={`Not enough Limited games between the top Avatars for matchups ${where}.`} />
+          <Matchups matchups={ranked.matchups} empty={`Not enough Limited games between the top colour pairs for matchups ${where}.`} />
+        </div>
       </Section>
 
       <Section title="Cards" sub={`From the Spellbooks of Limited decks. Win rate is how often a deck running the card won; it needs ${cards.minDecks || def.minCardDecks || 8}+ decks.`}>
         <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))]">
-          <LimitedCardList title="Most drafted" cards={cards.mostPlayed} empty="No Limited decks were saved this period."
+          <LimitedCardList title="Most drafted" cards={cards.mostPlayed} empty="No Limited decks were saved."
                            detail={(c) => `in ${c.share}% of decks · ${c.decks} decks`} />
           <LimitedCardList title="Best win rate" cards={cards.bestWinRate} empty="No card was in enough decks yet."
                            detail={(c) => `${c.winRate}% wins · ${c.decks} decks`} />
         </div>
       </Section>
 
-      <Section title="Avatars" sub={`Avatars in Limited decks, most played first. An Avatar needs ${def.minGames || 8}+ decks to show.`}>
+      <Section title="Avatars" sub={`Every Avatar with ${def.minGames || 8}+ Limited decks, most played first.`}>
         <LimitedAvatars avatars={limited.avatars} />
       </Section>
     </div>
@@ -745,7 +783,11 @@ export default function MetaReport() {
   const wantsView = ['top', 'even'].includes(searchParams.get('view')) ? searchParams.get('view') : 'all'
   const format = searchParams.get('format') === 'limited' ? 'limited' : 'constructed'
   const isLimited = format === 'limited'
-  const mapView = isLimited ? 'limited' : wantsView
+  const mapView = wantsView
+  const limitedRange = /^\d{4}-\d{2}-[ab]$/.test(searchParams.get('range') || '') ? searchParams.get('range') : 'all'
+  const limitedFormat = (searchParams.get('fmt') || '').slice(0, 40)
+  const [limited, setLimited] = useState(null)
+  const [limitedFailed, setLimitedFailed] = useState(false)
 
   usePageTitle(report ? `Meta Report: ${report.period?.label}` : 'Meta Report')
 
@@ -779,6 +821,18 @@ export default function MetaReport() {
     return () => { cancelled = true }
   }, [current, mapView])
 
+  // Limited tab: All time or one period, one format or all; worked out on the server.
+  useEffect(() => {
+    if (!isLimited) return undefined
+    let cancelled = false
+    setLimited(null)
+    setLimitedFailed(false)
+    getLimitedStats(limitedRange, limitedFormat)
+      .then((res) => { if (!cancelled) setLimited(res) })
+      .catch(() => { if (!cancelled) setLimitedFailed(true) })
+    return () => { cancelled = true }
+  }, [isLimited, limitedRange, limitedFormat])
+
   const copySummary = useCallback(async () => {
     if (!report) return
     try {
@@ -794,7 +848,13 @@ export default function MetaReport() {
   const view = views.includes(wantsView) ? wantsView : 'all'
   const isTop = view === 'top'
   const isEven = view === 'even'
-  const viewQuery = isLimited ? '?format=limited' : view === 'all' ? '' : `?view=${view}`
+  const limitedQuery = () => {
+    const q = new URLSearchParams({ format: 'limited' })
+    if (limitedRange !== 'all') q.set('range', limitedRange)
+    if (limitedFormat) q.set('fmt', limitedFormat)
+    return `?${q}`
+  }
+  const viewQuery = isLimited ? limitedQuery() : view === 'all' ? '' : `?view=${view}`
   const ranked = (view === 'all' ? report?.ranked : report?.[view]?.ranked) || {}
   const topDef = report?.top?.definition || {}
   const evenDef = report?.even?.definition || {}
@@ -808,10 +868,17 @@ export default function MetaReport() {
   const setFormat = (f) => {
     const next = new URLSearchParams(searchParams)
     if (f === 'limited') next.set('format', 'limited')
-    else next.delete('format')
+    else { next.delete('format'); next.delete('range'); next.delete('fmt') }
     setSearchParams(next, { replace: true })
   }
-  const limitedSummary = report?.limited?.summary
+  const setLimitedParam = (key, value) => {
+    const next = new URLSearchParams(searchParams)
+    if (value && value !== 'all') next.set(key, value)
+    else next.delete(key)
+    setSearchParams(next, { replace: true })
+  }
+  const limitedSummary = limited?.summary
+  const limitedFormats = limited?.formats || []
   const loading = reports === null || (current && !report && !error)
 
   return (
@@ -827,6 +894,27 @@ export default function MetaReport() {
       {reports && reports.length > 0 && (
         <div className="md:sticky md:top-16 z-20 bg-bg-base/95 backdrop-blur-sm border border-border rounded-lg px-4 py-2.5">
           <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
+            {isLimited ? (
+              <>
+                <div>
+                  <label htmlFor="limited-range" className="block text-[11px] uppercase tracking-wider text-text-muted mb-0.5">Games from</label>
+                  <select id="limited-range" value={limitedRange} onChange={(e) => setLimitedParam('range', e.target.value)}
+                          className="bg-bg-surface border border-border rounded px-3 py-2 text-sm max-w-full">
+                    <option value="all">All time</option>
+                    {reports.map((r) => <option key={r.slug} value={r.slug}>{r.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="limited-format" className="block text-[11px] uppercase tracking-wider text-text-muted mb-0.5">Format</label>
+                  <select id="limited-format" value={limitedFormat} onChange={(e) => setLimitedParam('fmt', e.target.value)}
+                          className="bg-bg-surface border border-border rounded px-3 py-2 text-sm max-w-full">
+                    <option value="">All formats</option>
+                    {limitedFormat && !limitedFormats.some((f) => f.format === limitedFormat) && <option value={limitedFormat}>{limitedFormat}</option>}
+                    {limitedFormats.map((f) => <option key={f.format} value={f.format}>{`${f.format} (${f.games.toLocaleString()})`}</option>)}
+                  </select>
+                </div>
+              </>
+            ) : (
             <div>
               <label htmlFor="meta-period" className="block text-[11px] uppercase tracking-wider text-text-muted mb-0.5">Report</label>
               <select
@@ -840,8 +928,9 @@ export default function MetaReport() {
                 ))}
               </select>
             </div>
+            )}
             {!isLimited && views.length > 1 && <ViewToggle view={view} views={views} onChange={setView} />}
-            {report && isLimited && (
+            {isLimited && limited && (
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted flex-1 min-w-[200px]">
                 <span><b className="text-text-primary tabular-nums">{(limitedSummary?.games || 0).toLocaleString()}</b> Limited games</span>
                 <span><b className="text-text-primary tabular-nums">{(limitedSummary?.players || 0).toLocaleString()}</b> players</span>
@@ -856,17 +945,17 @@ export default function MetaReport() {
             {report && (
               <div className="flex gap-2 flex-wrap">
                 <ShareLinkButton
-                  path={`/meta-report/${report.slug}${viewQuery}`}
+                  path={isLimited ? `/meta-report${viewQuery}` : `/meta-report/${report.slug}${viewQuery}`}
                   nativeShare
-                  shareTitle={`Summit${isLimited ? ' Limited' : ''} Meta Report: ${report.period?.label}`}
+                  shareTitle={isLimited ? `Summit Limited Meta Report: ${limited?.label || 'All time'}${limitedFormat ? ` · ${limitedFormat}` : ''}` : `Summit Meta Report: ${report.period?.label}`}
                   shareText={report.story?.[0]?.headline}
                   hint="Share this report"
                   className="bg-secondary hover:bg-secondary/80 text-black font-medium text-sm px-4 py-2"
                 />
-                <button type="button" onClick={copySummary}
+                {!isLimited && <button type="button" onClick={copySummary}
                         className="text-sm px-4 py-2 rounded border border-border hover:border-secondary">
                   {copied ? 'Copied' : 'Copy for Discord'}
-                </button>
+                </button>}
               </div>
             )}
           </div>
@@ -875,7 +964,12 @@ export default function MetaReport() {
 
       {reports && reports.length > 0 && <FormatTabs format={format} onChange={setFormat} />}
 
-      {loading ? (
+      {isLimited && reports?.length ? (
+        <>
+          <LimitedReport limited={limited} loading={!limited && !limitedFailed} failed={limitedFailed} />
+          <div className="mt-9"><DiscordDmToggle /></div>
+        </>
+      ) : loading ? (
         <Spinner className="py-20" />
       ) : !reports?.length ? (
         <div className={`${panel} mt-6 text-text-muted`}>The first Meta Report hasn&apos;t been published yet. Check back on the 1st or 15th.</div>
@@ -883,11 +977,6 @@ export default function MetaReport() {
         <div className={`${panel} mt-6 text-text-muted`}>
           {error.status === 404 ? "That report doesn't exist." : "Couldn't load this report. Try again in a moment."}
         </div>
-      ) : isLimited ? (
-        <>
-          <LimitedReport limited={report.limited} mapHistory={mapHistory} slug={report.slug} />
-          <div className="mt-9"><DiscordDmToggle /></div>
-        </>
       ) : (
         <div className="grid gap-9 mt-6">
           {isTop && (
@@ -949,7 +1038,7 @@ export default function MetaReport() {
               <li>Small samples are hidden: an Avatar needs 20 games (or 1% of decks) for the tiers, matchups and counter picks need 10, and card win rates need 20. In Your deck&apos;s matchups, a deck type (or deck type and Avatar) needs as many games as an Avatar does for the tiers, and each opponent needs 10.</li>
               <li>The Top players view uses each Avatar&apos;s 10 highest rated players on its season ladder (8+ games on it) at the end of the period, from the rating saved with every ranked game. It only exists for seasons with Avatar ladders, needs 5 different top players and 40 games per Avatar, never names players and drops card names from counter picks.</li>
               <li>The Evenly matched view uses only games where both players&apos; ratings before the game were within 100 points (the same ratings as the Avatar pages; a rating still provisional then doesn&apos;t count). An Avatar needs 40 evenly matched games, and card names are dropped from counter picks.</li>
-              <li>The Limited tab uses only Limited games (league runs, Limited brackets and Play Sorcery Online event tables) from the same two weeks, grouped by deck colours. A colour pair or Avatar needs 8 decks, a colour matchup 6 games and a card win rate 8 decks.</li>
+              <li>The Limited tab uses only Limited games (league runs, Limited brackets and Play Sorcery Online event tables), All time or any two weeks, in one format or all of them, with Avatar and colour pair tiers. An Avatar or colour pair needs 8 decks, a matchup 6 games and a card win rate 8 decks. It stops at the latest data release, like the rest of the report.</li>
               <li>Counter pick explanations use game length, who went first, mana curve, element pairs and how often winning decks ran a card. A card is only named when 10 or more winning decks ran it.</li>
             </ul>
           </Section>

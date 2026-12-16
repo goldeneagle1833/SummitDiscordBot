@@ -32,6 +32,35 @@ export function easternNow(now = new Date()) {
   }
 }
 
+/** This device's day of week (0 = Sun) and hour, right now. */
+export function localNow(now = new Date()) {
+  return { dow: now.getDay(), hour: now.getHours() }
+}
+
+/** Short name of this device's time zone, like "CST" or "GMT+1". */
+export function localZoneName(now = new Date()) {
+  try {
+    const part = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+      .formatToParts(now).find(p => p.type === 'timeZoneName')
+    return part?.value || ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 7x24 grid (Sunday first) in this device's time zone from [UTC epoch hour, count] rows.
+ * Each hour is converted on its own date, so daylight saving lands right.
+ */
+export function localActivityGrid(hours) {
+  const grid = Array.from({ length: 7 }, () => Array(24).fill(0))
+  for (const [hour, count] of hours || []) {
+    const d = new Date(hour * 3600000)
+    grid[d.getDay()][d.getHours()] += count
+  }
+  return grid
+}
+
 export default function ActivityHeatmap({ data, now = null }) {
   if (!data?.length) return <p className="text-text-muted text-sm">No data.</p>
   const maxVal = Math.max(...data.flat(), 1)

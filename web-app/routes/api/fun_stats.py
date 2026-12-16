@@ -12,7 +12,7 @@ from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS
 from utils.auth import is_admin
 from utils.deck_sql import avatar_only
 from services import provisional
-from services.activity_hours import activity_by_hour
+from services.activity_hours import utc_hour_counts
 
 logger = logging.getLogger(__name__)
 
@@ -533,10 +533,10 @@ def _compute_match_time_by_day(rows):
 
 
 def _compute_activity_hours(rows):
-    """Games by day of week and hour (7x24, Sunday first) in Eastern time.
+    """Games per UTC hour, for the Peak Activity Hours heatmap.
 
-    Same conversion as the admin dashboard's Peak Activity Hours chart, but
-    over the Fun Stats rows, so it follows the Event and Source filters."""
+    The page turns each hour into the visitor's own time zone. Built from
+    the Fun Stats rows, so it follows the Event and Source filters."""
     slots = {}
     for r in rows:
         ts = r.get("timestamp")
@@ -544,8 +544,8 @@ def _compute_activity_hours(rows):
             continue
         slot = ts[:13].replace("T", " ")
         slots[slot] = slots.get(slot, 0) + 1
-    _, grid = activity_by_hour(slots.items())
-    return {"grid": grid, "total": sum(map(sum, grid))}
+    hours = utc_hour_counts(slots.items())
+    return {"hours": hours, "total": sum(c for _, c in hours)}
 
 
 def _compute_most_improved(rows):

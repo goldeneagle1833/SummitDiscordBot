@@ -18,6 +18,30 @@ def eastern_slot(slot: str) -> tuple[str, int, int]:
     return eastern.date().isoformat(), (eastern.weekday() + 1) % 7, eastern.hour
 
 
+def utc_hour(slot: str) -> int:
+    """Hours since the Unix epoch (UTC) for a server-local "YYYY-MM-DD HH" slot."""
+    local = datetime.strptime(slot, "%Y-%m-%d %H").astimezone()
+    return int(local.timestamp()) // 3600
+
+
+def utc_hour_counts(slot_counts) -> list[list[int]]:
+    """[UTC epoch hour, count] rows (oldest first) for server-local slot counts.
+
+    The browser turns each hour into the visitor's own day and hour, so a
+    heatmap can show local time with daylight saving handled per date.
+    """
+    totals = {}
+    for slot, count in slot_counts:
+        if not slot:
+            continue
+        try:
+            hour = utc_hour(slot)
+        except ValueError:
+            continue
+        totals[hour] = totals.get(hour, 0) + int(count)
+    return [[h, totals[h]] for h in sorted(totals)]
+
+
 def activity_by_hour(slot_counts) -> tuple[list[list], list[list[int]]]:
     """Eastern [date, hour, count] rows (oldest first) plus the all-time 7x24 grid.
 

@@ -688,6 +688,10 @@ def _record_via_bot(pairing: dict, data: dict, winner_id: str, loser_id: str, so
         if data.get(key) is not None and data.get(key) != "":
             payload[key] = data[key]
             break
+    for key in ("voiceSource", "voice_source"):
+        if data.get(key):
+            payload[key] = data[key]
+            break
 
     body, status = relay_to_bot(
         "POST",

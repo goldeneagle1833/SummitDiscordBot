@@ -252,8 +252,10 @@ def _apply_reported_voice(payload, pairing_id, queue_type, outcome="decided"):
     except Exception as exc:
         logger.warning("Could not apply reported voice for pairing %s: %r", pairing_id, exc)
         return "error"
-    if status not in ("updated", "already_voice"):
-        logger.info("Reported voice for pairing %s not applied: %s", pairing_id, status)
+    logger.info(
+        "Reported voice for pairing %s (source=%s): %s",
+        pairing_id, _pick(payload, "voiceSource", "voice_source", default="-"), status,
+    )
     return status
 
 

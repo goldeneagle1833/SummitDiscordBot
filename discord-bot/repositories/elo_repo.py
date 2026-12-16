@@ -1262,42 +1262,17 @@ def get_pairing_voice(pairing_id: int) -> bool:
     return bool(row and row[0])
 
 
-# How long before a pairing a queue join still counts as "the join that led to it"
-VOICE_UPGRADE_JOIN_WINDOW = datetime.timedelta(hours=6)
-
-
-def _queued_voice_willing(conn, user_id, paired_at: str) -> bool:
-    """Whether the player's last queue join before the pairing ticked the voice box."""
-    try:
-        paired = datetime.datetime.fromisoformat(paired_at)
-    except (TypeError, ValueError):
-        return False
-    # A few seconds of slack: the join is logged around the moment of pairing
-    latest = (paired + datetime.timedelta(seconds=30)).isoformat()
-    earliest = (paired - VOICE_UPGRADE_JOIN_WINDOW).isoformat()
-    try:
-        row = conn.execute(
-            """SELECT voice FROM queue_voice_joins
-               WHERE user_id = ? AND joined_at <= ? AND joined_at >= ?
-               ORDER BY joined_at DESC LIMIT 1""",
-            (str(user_id), latest, earliest),
-        ).fetchone()
-    except sqlite3.OperationalError:  # queue_voice_joins not created yet
-        return False
-    return bool(row and row[0])
-
-
 def upgrade_pairing_to_voice(pairing_id: int) -> str:
     """Mark a no-voice queue pairing as a voice game, as reported by Play Sorcery Online.
 
-    Only ever goes no-voice -> voice, and only when at least one of the two
-    players queued willing to play voice (their last queue join before the
-    pairing ticked the voice box). Play Sorcery Online asks the other player
-    before it reports. Also updates the match record when the result was
-    recorded first, so counts (top-cut voice games, admin voice stats) follow.
+    Only ever goes no-voice -> voice. Play Sorcery Online reports it when the
+    players agreed to voice or talked in its built-in voice chat, so Summit
+    takes its word (no check of what the players ticked when queueing). Also
+    updates the match record when the result was recorded first, so counts
+    (top-cut voice games, admin voice stats) follow. Re-sending the report for
+    an already-recorded game applies it too.
 
-    Returns one of: "updated", "already_voice", "not_found", "limited",
-    "no_voice_willing_player".
+    Returns one of: "updated", "already_voice", "not_found", "limited".
     """
     if not pairing_id:
         return "not_found"
@@ -1306,22 +1281,16 @@ def upgrade_pairing_to_voice(pairing_id: int) -> str:
     conn = sqlite3.connect("match_records.db")
     try:
         row = conn.execute(
-            "SELECT player1_id, player2_id, created_at, match_type, voice "
-            "FROM active_pairings WHERE pairing_id = ?",
+            "SELECT match_type, voice FROM active_pairings WHERE pairing_id = ?",
             (pairing_id,),
         ).fetchone()
         if not row:
             return "not_found"
-        player1_id, player2_id, created_at, match_type, voice = row
+        match_type, voice = row
         if (match_type or "ranked") == "limited":
             return "limited"
         if voice:
             return "already_voice"
-        if not (
-            _queued_voice_willing(conn, player1_id, created_at)
-            or _queued_voice_willing(conn, player2_id, created_at)
-        ):
-            return "no_voice_willing_player"
         conn.execute("UPDATE active_pairings SET voice = 1 WHERE pairing_id = ?", (pairing_id,))
         conn.execute(
             f"UPDATE {live_matches()} SET voice = 1 "

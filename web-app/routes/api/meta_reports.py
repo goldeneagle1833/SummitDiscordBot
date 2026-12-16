@@ -110,7 +110,22 @@ def get_report(slug):
     report = repo.get(slug)
     if not report or report["status"] != "published":
         return jsonify({"error": "Report not found"}), 404
-    return jsonify(meta_report.public_report(meta_report.with_limited(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo), repo)))
+    return jsonify(meta_report.public_report(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo)))
+
+
+@meta_reports_bp.route("/meta-reports/limited")
+def get_limited():
+    """Limited tab: All time (?range=all, default) or one report period
+    (?range=2026-12-a), optionally one format (?format=Gothic). Totals only,
+    from our own Limited match records; nothing after the latest data release."""
+    range_key = request.args.get("range") or "all"
+    if range_key != "all" and not _SLUG_RE.match(range_key):
+        return jsonify({"error": "Unknown range"}), 400
+    fmt = (request.args.get("format") or "").strip()[:40] or None
+    try:
+        return jsonify(meta_report.cached_limited_stats(range_key, fmt))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
 
 
 MAP_HISTORY_LIMIT = 12
@@ -268,7 +283,7 @@ def admin_get(slug):
     report = repo.get(slug)
     if not report:
         return jsonify({"error": "Report not found"}), 404
-    return jsonify({**_admin_row(repo, report), "report": meta_report.public_report(meta_report.with_limited(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo), repo))})
+    return jsonify({**_admin_row(repo, report), "report": meta_report.public_report(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo))})
 
 
 @meta_reports_bp.route("/meta-reports/admin/build", methods=["POST"])

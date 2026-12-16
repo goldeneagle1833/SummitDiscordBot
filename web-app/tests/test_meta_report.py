@@ -998,3 +998,46 @@ def test_limited_tab_saved_with_build_and_backfilled_once(limited_db, repo, no_e
     report = meta_report.with_limited(repo.get("2026-12-a"), repo, db_path=limited_db)
     assert report["payload"]["limited"]["summary"]["games"] == 8
     assert repo.get("2026-12-a")["payload"]["limited"]["available"] is True
+
+
+def test_limited_all_time_has_avatar_tiers_and_format_filter(limited_db):
+    conn = sqlite3.connect(str(limited_db))
+    conn.execute("ALTER TABLE limited_match_records ADD COLUMN format TEXT")
+    conn.commit()
+    conn.close()
+    fire = limited_deck("Sorcerer", ["Fire"])
+    water = limited_deck("Spellslinger", ["Water"])
+    for day in ("2026-10-03", "2026-11-20", "2026-12-03"):
+        for _ in range(4):
+            add_limited(limited_db, day, fire, water)
+    conn = sqlite3.connect(str(limited_db))
+    conn.execute("UPDATE limited_match_records SET format = 'cube' WHERE timestamp LIKE '2026-10%'")
+    conn.execute("UPDATE limited_match_records SET format = 'Gothic' WHERE timestamp NOT LIKE '2026-10%'")
+    conn.commit()
+    conn.close()
+    today = date(2026, 12, 15)  # Dec 1-14 is out; nothing later counts
+    add_limited(limited_db, "2026-12-15", water, fire)
+
+    alltime = meta_report.limited_stats("all", None, limited_db, today=today)
+    assert alltime["summary"]["games"] == 12
+    assert {f["format"]: f["games"] for f in alltime["formats"]} == {"Gothic": 8, "Cube": 4}
+    assert "elementTrend" not in alltime["ranked"]
+    assert all("move" not in r for r in alltime["ranked"]["archetypes"])
+    tiers = {r["avatar"]: r for r in alltime["avatarRanked"]["archetypes"]}
+    assert tiers["Sorcerer"]["winRate"] == 100.0 and tiers["Spellslinger"]["games"] == 12
+
+    gothic = meta_report.limited_stats("all", "gothic", limited_db, today=today)
+    assert gothic["summary"]["games"] == 8 and gothic["format"] == "Gothic"
+
+    period = meta_report.limited_stats("2026-12-a", None, limited_db, today=today)
+    assert period["summary"]["games"] == 4 and period["ranked"]["elementTrend"]
+    with pytest.raises(ValueError):
+        meta_report.limited_stats("2026-12-b", None, limited_db, today=today)
+
+
+def test_limited_endpoint(client, monkeypatch):
+    monkeypatch.setattr(meta_report, "cached_limited_stats",
+                        lambda r, f: {"range": r, "format": f, "summary": {"games": 0}})
+    assert client.get("/api/meta-reports/limited").get_json()["range"] == "all"
+    assert client.get("/api/meta-reports/limited?range=2026-12-a&format=Cube").get_json()["format"] == "Cube"
+    assert client.get("/api/meta-reports/limited?range=nope").status_code == 400

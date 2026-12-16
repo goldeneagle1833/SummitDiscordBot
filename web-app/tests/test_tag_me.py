@@ -123,13 +123,10 @@ class TestSkillMatchRange:
                       json={"skill_start_gap": 100, "skill_max_gap": 200}).status_code == 403
 
     def test_wait_estimate_owner_only_and_empty_log(self, client):
-        from services.skill_match_estimate import clear_cache
-
-        clear_cache()
         c = _discord_user(client)
         body = c.get("/api/player/123456789/queue-settings/wait-estimate?start=100&max=300").get_json()
         assert body["success"] is True
         assert body["start_gap"] == 100 and body["max_gap"] == 300
-        assert body["estimate"] is None  # nothing logged yet
+        assert body["ready"] is False and body["estimate"] is None  # not built yet
         c = _discord_user(client, "111")
         assert c.get("/api/player/123456789/queue-settings/wait-estimate").status_code == 403

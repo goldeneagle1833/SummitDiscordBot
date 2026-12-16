@@ -196,7 +196,7 @@ function SkillRangePanel({ playerId, startGap, maxGap, limits, onStart, onMax })
   const [estimateError, setEstimateError] = useState(null)
   const top = Math.max(startGap, maxGap)
 
-  // Re-estimate a moment after the sliders stop moving
+  // Look up the saved estimate a moment after the sliders stop moving
   useEffect(() => {
     let cancelled = false
     setEstimating(true)
@@ -205,7 +205,7 @@ function SkillRangePanel({ playerId, startGap, maxGap, limits, onStart, onMax })
         .then((data) => { if (!cancelled) { setEstimate(data); setEstimateError(null) } })
         .catch((err) => { if (!cancelled) setEstimateError(err.message || 'Could not estimate the wait') })
         .finally(() => { if (!cancelled) setEstimating(false) })
-    }, 400)
+    }, 150)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [playerId, startGap, top, queue])
 
@@ -262,8 +262,11 @@ function SkillRangePanel({ playerId, startGap, maxGap, limits, onStart, onMax })
           </div>
         </div>
         {estimateError && <p className="text-xs text-accent-red">{estimateError}</p>}
-        {!estimateError && !estimate && <p className="text-xs text-text-muted">Working it out...</p>}
-        {!estimateError && estimate && !est && (
+        {!estimateError && !estimate && <p className="text-xs text-text-muted">Loading...</p>}
+        {!estimateError && estimate && !estimate.ready && (
+          <p className="text-xs text-text-muted">Estimates are being worked out. Check back in a few minutes.</p>
+        )}
+        {!estimateError && estimate?.ready && !est && (
           <p className="text-xs text-text-muted">Not enough recent games in this queue to estimate yet.</p>
         )}
         {!estimateError && est && (
@@ -290,9 +293,9 @@ function SkillRangePanel({ playerId, startGap, maxGap, limits, onStart, onMax })
               </p>
             )}
             <p className="text-[11px] text-text-muted mt-1">
-              From the last {estimate.days} days of real {QUEUE_CHOICES.find((q) => q.value === estimate.queue)?.label || ''} queue joins
-              {estimate.same_time_of_day ? ' around this time of day' : ''}, at your rating {estimate.rating}
-              {estimate.avatar ? ` (${estimate.avatar})` : ''}. Updates as you move the sliders.
+              Rough guide from {estimate.days} days of real {QUEUE_CHOICES.find((q) => q.value === estimate.queue)?.label || ''} queue
+              joins at your rating {estimate.rating}{estimate.avatar ? ` (${estimate.avatar})` : ''}
+              {estimate.built_at ? `, updated ${new Date(estimate.built_at).toLocaleDateString()}` : ''}. Waits are longer late at night.
             </p>
           </div>
         )}

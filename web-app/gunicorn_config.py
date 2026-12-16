@@ -117,6 +117,12 @@ def post_worker_init(worker):
     except Exception as e:
         worker.log.warning("Could not warm metagame chart cache: %s", e)
     try:
+        from services.skill_match_estimate import start_refresher
+
+        start_refresher()
+    except Exception as e:
+        worker.log.warning("Could not start the Skill matching wait estimate refresh: %s", e)
+    try:
         from services.meta_report import start_scheduler
 
         start_scheduler()

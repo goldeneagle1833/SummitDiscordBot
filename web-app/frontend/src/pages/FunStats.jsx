@@ -4,6 +4,7 @@ import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import { isNum } from '@/utils/provisional'
 import CardPickList from '@/components/stats/CardPickList'
+import ActivityHeatmap, { easternNow } from '@/components/stats/ActivityHeatmap'
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts'
@@ -404,6 +405,21 @@ function GameTimeByDay({ data }) {
   )
 }
 
+/** Games by day of week and hour (Eastern) for the picked season/event. */
+function PeakActivityHours({ data, label }) {
+  if (!data?.total) return null
+  return (
+    <div className="lg:col-span-2" data-testid="peak-activity-hours">
+      <StatCard title="Peak Activity Hours">
+        <p className="text-xs text-text-muted mb-3">
+          {data.total.toLocaleString()} games by day of week and hour (Eastern time){label ? ` for ${label === 'Current season' ? 'the current season' : label}` : ''}. The outlined square is now. Scroll sideways on a phone to see every hour.
+        </p>
+        <ActivityHeatmap data={data.grid} now={easternNow()} />
+      </StatCard>
+    </div>
+  )
+}
+
 /** Public Favorite / Least Favorite card picks from profile showcases. Counts only. */
 function CardPicks() {
   const [data, setData] = useState(null)
@@ -513,6 +529,7 @@ export default function FunStats() {
           <MatchDuration data={stats.match_duration} me={stats.me} />
           <BiggestUpsets data={stats.biggest_upsets} me={stats.me} />
           <GameTimeByDay data={stats.match_time_by_day} />
+          <PeakActivityHours data={stats.activity_hours} label={eventLabel} />
           <NemesisPairs data={stats.nemesis_pairs} me={stats.me} />
           <MostDiverse data={stats.most_diverse} me={stats.me} />
           <MostImproved data={stats.most_improved} me={stats.me} />

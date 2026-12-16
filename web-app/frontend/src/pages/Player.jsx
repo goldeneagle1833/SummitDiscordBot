@@ -306,9 +306,9 @@ export default function Player() {
   const activeTab = tabs.some((t) => t.id === tab) ? tab : 'matches'
 
   const settingsItems = [
-    { label: 'Profile picture', onClick: () => setShowPictureModal(true) },
-    { label: 'Featured deck', onClick: () => setShowFeaturedModal(true) },
-    { label: 'Profile showcase', onClick: () => setShowcaseFocus('bio') },
+    // Picture, featured deck, bio, favorite cards and rival each have their own
+    // Edit button on the profile itself, so they are not repeated here. The theme
+    // has no button once picked, and its editor also holds the bio, cards and rival.
     { label: 'Profile theme', onClick: () => setShowcaseFocus('elements') },
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },

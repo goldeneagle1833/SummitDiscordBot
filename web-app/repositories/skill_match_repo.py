@@ -13,6 +13,23 @@ from pathlib import Path
 
 from webapp_config import MATCH_RECORDS_DB_PATH
 
+# Same limits as the bot (discord-bot/repositories/skill_match_repo.py)
+DEFAULT_START_GAP = 120
+DEFAULT_MAX_GAP = 400
+MIN_START_GAP = 50
+MAX_START_GAP = 400
+LARGEST_MAX_GAP = 800
+RANGE_STEP = 10
+
+
+def clean_range(start_gap, max_gap):
+    """(start, max) rounded to 10s and kept inside the allowed limits; max never below start."""
+    start = int(round(int(start_gap) / RANGE_STEP) * RANGE_STEP)
+    start = min(MAX_START_GAP, max(MIN_START_GAP, start))
+    top = int(round(int(max_gap) / RANGE_STEP) * RANGE_STEP)
+    top = min(LARGEST_MAX_GAP, max(start, top))
+    return start, top
+
 
 class SkillMatchRepository:
     """Data access for the skill_match_players table in match_records.db."""
@@ -31,6 +48,14 @@ class SkillMatchRepository:
                 user_id TEXT PRIMARY KEY,
                 set_at TEXT NOT NULL,
                 source TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS skill_match_ranges (
+                user_id TEXT PRIMARY KEY,
+                start_gap INTEGER NOT NULL,
+                max_gap INTEGER NOT NULL,
+                set_at TEXT NOT NULL
             )
         """)
         conn.commit()
@@ -59,3 +84,35 @@ class SkillMatchRepository:
         conn.commit()
         conn.close()
         return on
+
+    def opted_in_ids(self) -> set[str]:
+        conn = self._get_connection()
+        rows = conn.execute("SELECT user_id FROM skill_match_players").fetchall()
+        conn.close()
+        return {str(r[0]) for r in rows}
+
+    def get_range(self, user_id: str) -> tuple[int, int]:
+        """(starting range, max range) the player picked, or the defaults."""
+        return self.all_ranges().get(str(user_id), (DEFAULT_START_GAP, DEFAULT_MAX_GAP))
+
+    def all_ranges(self) -> dict[str, tuple[int, int]]:
+        conn = self._get_connection()
+        rows = conn.execute("SELECT user_id, start_gap, max_gap FROM skill_match_ranges").fetchall()
+        conn.close()
+        return {str(r[0]): (int(r[1]), int(r[2])) for r in rows}
+
+    def set_range(self, user_id: str, start_gap: int, max_gap: int) -> tuple[int, int]:
+        """Save the player's own starting and max range (cleaned to the limits)."""
+        start, top = clean_range(start_gap, max_gap)
+        conn = self._get_connection()
+        conn.execute(
+            """
+            INSERT INTO skill_match_ranges (user_id, start_gap, max_gap, set_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                start_gap = excluded.start_gap, max_gap = excluded.max_gap, set_at = excluded.set_at
+            """,
+            (str(user_id), start, top, datetime.datetime.now(datetime.timezone.utc).isoformat()),
+        )
+        conn.commit()
+        conn.close()
+        return start, top

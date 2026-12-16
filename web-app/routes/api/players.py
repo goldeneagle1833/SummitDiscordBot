@@ -4462,7 +4462,22 @@ def get_queue_settings(player_id):
         "voice_only": VoiceOnlyRepository().is_voice_only(key),
         "tag_me": TagMeRepository().wants_tag(key),
         "skill_match": SkillMatchRepository().wants_skill_match(key),
+        **_skill_range_json(SkillMatchRepository().get_range(key)),
     })
+
+
+def _skill_range_json(rng):
+    from repositories import skill_match_repo as r
+
+    return {
+        "skill_start_gap": rng[0],
+        "skill_max_gap": rng[1],
+        "skill_range_limits": {
+            "min_start": r.MIN_START_GAP, "max_start": r.MAX_START_GAP,
+            "largest_max": r.LARGEST_MAX_GAP, "step": r.RANGE_STEP,
+            "default_start": r.DEFAULT_START_GAP, "default_max": r.DEFAULT_MAX_GAP,
+        },
+    }
 
 
 _QUEUE_SETTINGS = ("voice_only", "tag_me", "skill_match")
@@ -4472,7 +4487,9 @@ _QUEUE_SETTINGS = ("voice_only", "tag_me", "skill_match")
 def set_queue_settings(player_id):
     """Save a player's Discord queue settings (owner only).
 
-    Send any of voice_only / tag_me / skill_match; settings left out are unchanged.
+    Send any of voice_only / tag_me / skill_match, and skill_start_gap +
+    skill_max_gap (whole numbers, both together) for the Skill matching range;
+    settings left out are unchanged.
     """
     if session.get("user_id") is None:
         return jsonify({"error": "Authentication required"}), 401
@@ -4481,8 +4498,13 @@ def set_queue_settings(player_id):
         return jsonify({"error": error}), 403
     data = request.get_json(silent=True) or {}
     sent = [name for name in _QUEUE_SETTINGS if name in data]
-    if not sent:
-        return jsonify({"error": "Send voice_only, tag_me or skill_match"}), 400
+    range_sent = "skill_start_gap" in data or "skill_max_gap" in data
+    if not sent and not range_sent:
+        return jsonify({"error": "Send voice_only, tag_me, skill_match or a skill range"}), 400
+    if range_sent:
+        gaps = (data.get("skill_start_gap"), data.get("skill_max_gap"))
+        if not all(isinstance(g, int) and not isinstance(g, bool) for g in gaps):
+            return jsonify({"error": "skill_start_gap and skill_max_gap must both be whole numbers"}), 400
     for name in sent:
         if not isinstance(data[name], bool):
             return jsonify({"error": f"{name} must be true or false"}), 400
@@ -4493,7 +4515,33 @@ def set_queue_settings(player_id):
         result["tag_me"] = TagMeRepository().set_tag_me(key, data["tag_me"])
     if "skill_match" in data:
         result["skill_match"] = SkillMatchRepository().set_skill_match(key, data["skill_match"])
+    if range_sent:
+        start, top = SkillMatchRepository().set_range(key, data["skill_start_gap"], data["skill_max_gap"])
+        result["skill_start_gap"], result["skill_max_gap"] = start, top
     return jsonify(result)
+
+
+@players_bp.route("/player/<player_id>/queue-settings/wait-estimate", methods=["GET"])
+def skill_match_wait_estimate(player_id):
+    """Estimated queue wait for a Skill matching range (owner only), from the real queue log.
+
+    ``start`` and ``max`` (default: the player's saved range), ``queue``
+    (ranked / unranked / testing, default ranked). See services/skill_match_estimate.
+    """
+    if session.get("user_id") is None:
+        return jsonify({"error": "Authentication required"}), 401
+    key, error = _queue_settings_key(player_id)
+    if key is None:
+        return jsonify({"error": error}), 403
+    from repositories.skill_match_repo import clean_range
+    from services.skill_match_estimate import estimate_wait
+
+    saved = SkillMatchRepository().get_range(key)
+    start = request.args.get("start", saved[0], type=int)
+    top = request.args.get("max", saved[1], type=int)
+    start, top = clean_range(start, top)
+    queue = (request.args.get("queue") or "ranked").strip().lower()
+    return jsonify({"success": True, **estimate_wait(key, start, top, queue)})
 
 
 @players_bp.route("/nav-prefs", methods=["GET"])

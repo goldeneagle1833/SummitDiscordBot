@@ -157,6 +157,7 @@ export default function Store({ storefrontSlug = null }) {
   const [error, setError] = useState(null)
   const [showLoginPrompt, setShowLoginPrompt] = useState(false)
   const [booking, setBooking] = useState(null) // coaching product being booked
+  const [bookCoachId, setBookCoachId] = useState(null) // coach picked from a profile link
   const [isCoach, setIsCoach] = useState(false)
   const [shipArea, setShipArea] = useState(DEFAULT_SHIP_AREA)
 
@@ -184,6 +185,23 @@ export default function Store({ storefrontSlug = null }) {
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false))
   }, [])
+
+  // /store?book=<listing>&coach=<coach>: from a coach's profile, open the booking window
+  // with that coach picked (logged-out buyers see the card's Discord login first)
+  useEffect(() => {
+    if (loading) return
+    const bookId = Number(params.get('book'))
+    if (!bookId) return
+    const p = allProducts.find((x) => x.id === bookId && isCoachingProduct(x))
+    if (p && !p.needs_discord_login) {
+      setBookCoachId(Number(params.get('coach')) || null)
+      setBooking(p)
+      const next = new URLSearchParams(params)
+      next.delete('book'); next.delete('coach')
+      setParams(next, { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, allProducts])
 
   // A saved cart may reference sold-out, hidden, or over-limit items
   useEffect(() => {
@@ -458,7 +476,13 @@ export default function Store({ storefrontSlug = null }) {
       )}
 
       {showLoginPrompt && <LoginPromptModal onClose={() => setShowLoginPrompt(false)} />}
-      {booking && <CoachingBookModal product={booking} onClose={() => setBooking(null)} />}
+      {booking && (
+        <CoachingBookModal
+          product={booking}
+          initialCoachId={bookCoachId}
+          onClose={() => { setBooking(null); setBookCoachId(null) }}
+        />
+      )}
     </div>
   )
 }

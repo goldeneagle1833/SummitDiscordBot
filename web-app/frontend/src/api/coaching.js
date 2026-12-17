@@ -2,6 +2,10 @@ import { get, post, put, patch } from './client'
 
 // Booking modal: a coaching listing's options and the approved coaches
 export const getCoachingListing = (productId) => get(`/api/store/coaching/${productId}`)
+// Profile marker: { coach: {id, display_name} | null, product_id }
+export const getCoachCard = (userId) => get(`/api/coaching/coach-card/${encodeURIComponent(userId)}`)
+// Store link that opens the booking window with this coach picked
+export const bookCoachHref = (productId, coachId) => `/store?book=${productId}&coach=${coachId}`
 
 // Coaches: their own sessions, earnings and Stripe payout setup
 export const getMyCoaching = () => get('/api/coaching/me')

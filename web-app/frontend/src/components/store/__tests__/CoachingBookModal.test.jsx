@@ -19,7 +19,7 @@ const LISTING = {
     { id: 3, name: "Bo's replay breakdown", description: '', price_cents: 2500, coach_id: 11 },
   ],
   coaches: [
-    { id: 10, display_name: 'Ana', bio: 'Top 8 regular', option_ids: null, offers: [1, 2], picture: null },
+    { id: 10, user_id: '555', display_name: 'Ana', bio: 'Top 8 regular', option_ids: null, offers: [1, 2], picture: null },
     { id: 11, display_name: 'Bo', bio: '', option_ids: [1], offers: [1, 3], picture: null },
   ],
 }
@@ -68,5 +68,12 @@ describe('CoachingBookModal', () => {
     expect(await screen.findByRole('button', { name: 'Pick a coach' })).toBeDisabled()
     await user.click(screen.getByRole('radio', { name: /Ana/ }))
     expect(screen.getByRole('button', { name: 'Pick a service' })).toBeDisabled()
+  })
+
+  it('starts with the coach from a profile link and links to coach profiles', async () => {
+    renderWithRouter(<CoachingBookModal product={{ id: 5, name: 'Coaching' }} initialCoachId={11} onClose={() => {}} />)
+    expect(await screen.findByText("Bo's replay breakdown")).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Bo/ })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('link', { name: "View Ana's Summit profile" })).toHaveAttribute('href', '/player/555')
   })
 })

@@ -135,6 +135,23 @@ def coaching_listing(product_id: int):
     })
 
 
+@coaching_bp.route("/coaching/coach-card/<user_id>", methods=["GET"])
+def coach_card(user_id: str):
+    """Profile marker: is this player a coach taking bookings, and where to book them."""
+    store = _store()
+    repo = CoachingRepository(store)
+    coach = repo.get_coach_by_user(str(user_id)[:40])
+    if coach is None or not coach["is_active"]:
+        return jsonify({"coach": None})
+    product = repo.coaching_listing_for_services()
+    if (not product or not product.get("is_active") or product.get("is_private")):
+        return jsonify({"coach": None})
+    if not any(coach_offers(coach, o) for o in repo.list_options(product["id"])):
+        return jsonify({"coach": None})
+    return jsonify({"coach": {"id": coach["id"], "display_name": coach["display_name"]},
+                    "product_id": product["id"]})
+
+
 # ----------------------------------------------------------------------
 # Coaches
 # ----------------------------------------------------------------------

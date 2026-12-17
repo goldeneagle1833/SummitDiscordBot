@@ -14,7 +14,7 @@ const offersOf = (coach, options) =>
  * Book coaching: pick an approved coach, tick one or more of that coach's services, add a note,
  * then pay through the normal Summit Store checkout (Stripe).
  */
-export default function CoachingBookModal({ product, onClose }) {
+export default function CoachingBookModal({ product, initialCoachId = null, onClose }) {
   const [listing, setListing] = useState(null)
   const [error, setError] = useState(null)
   const [picked, setPicked] = useState([])
@@ -23,8 +23,16 @@ export default function CoachingBookModal({ product, onClose }) {
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
-    getCoachingListing(product.id).then(setListing).catch((e) => setError(e.message))
-  }, [product.id])
+    getCoachingListing(product.id)
+      .then((l) => {
+        setListing(l)
+        // Opened from a coach's profile: start with that coach picked
+        if (initialCoachId != null && (l.coaches || []).some((c) => c.id === initialCoachId)) {
+          setCoachId(initialCoachId)
+        }
+      })
+      .catch((e) => setError(e.message))
+  }, [product.id, initialCoachId])
 
   useEffect(() => {
     const handler = (e) => { if (e.key === 'Escape' && !submitting) onClose() }
@@ -102,23 +110,38 @@ export default function CoachingBookModal({ product, onClose }) {
                     {coaches.map((c) => {
                       const on = c.id === coachId
                       return (
-                        <button
+                        <div
                           key={c.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={on}
-                          onClick={() => pickCoach(c.id)}
-                          className={`flex items-start gap-3 rounded-lg border p-3 text-left transition-colors ${
+                          className={`rounded-lg border transition-colors ${
                             on ? 'border-secondary bg-secondary/10' : 'border-border hover:border-secondary/50'
                           }`}
                         >
-                          <Avatar src={c.picture} alt="" size="md" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block font-medium text-text-primary">{c.display_name}</span>
-                            {c.bio && <span className="block text-xs text-text-muted mt-0.5 line-clamp-3">{c.bio}</span>}
-                          </span>
-                          <span className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 ${on ? 'border-secondary bg-secondary' : 'border-border'}`} aria-hidden="true" />
-                        </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={on}
+                            onClick={() => pickCoach(c.id)}
+                            className="flex w-full items-start gap-3 p-3 pb-1 text-left"
+                          >
+                            <Avatar src={c.picture} alt="" size="md" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block font-medium text-text-primary">{c.display_name}</span>
+                              {c.bio && <span className="block text-xs text-text-muted mt-0.5 line-clamp-3">{c.bio}</span>}
+                            </span>
+                            <span className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 ${on ? 'border-secondary bg-secondary' : 'border-border'}`} aria-hidden="true" />
+                          </button>
+                          {c.user_id && (
+                            <a
+                              href={`/player/${c.user_id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ml-[3.75rem] mb-2 inline-block text-xs text-primary hover:underline"
+                              aria-label={`View ${c.display_name}'s Summit profile`}
+                            >
+                              View Summit profile &#8599;
+                            </a>
+                          )}
+                        </div>
                       )
                     })}
                   </div>

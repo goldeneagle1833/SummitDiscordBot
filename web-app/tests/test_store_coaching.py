@@ -600,3 +600,19 @@ class TestCoachServicesApi:
                             json={"is_active": False}).status_code == 200
         data = client.get(f"/api/store/coaching/{pid}").get_json()
         assert own not in [o["id"] for o in data["options"]]
+
+    def test_coach_card_marks_coaches_taking_bookings(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        # Offers nothing yet: no marker
+        assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None
+        repo.add_coach_service(coach["id"], "Deck review", 1500)
+        data = client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()
+        assert data == {"coach": {"id": coach["id"], "display_name": "Coach Ana"},
+                        "product_id": pid}
+        assert client.get("/api/coaching/coach-card/999").get_json()["coach"] is None
+        repo.update_coach(coach["id"], is_active=False)
+        assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None

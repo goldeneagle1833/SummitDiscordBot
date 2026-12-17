@@ -733,3 +733,15 @@ class TestCoachProfileApi:
         mine = client.get("/api/store/orders/mine").get_json()["orders"][0]
         assert mine["coaching"]["rating"] == 5
         assert mine["coaching"]["delivery_url"] == "https://docs.example/n"
+
+
+class TestCoachingSetup:
+    def test_one_click_setup_makes_one_listing(self, client, store_repo, monkeypatch):
+        monkeypatch.setattr("routes.api.coaching.is_store_admin", lambda: True, raising=False)
+        monkeypatch.setattr("utils.store_auth.is_store_admin", lambda: True)
+        r = client.post("/api/store/admin/coaching/setup")
+        assert r.status_code == 201 and r.get_json()["created"] is True
+        again = client.post("/api/store/admin/coaching/setup").get_json()
+        assert again == {"product_id": r.get_json()["product_id"], "created": False}
+        p = store_repo.get_product(again["product_id"])
+        assert p["product_type"] == "coaching" and p["is_active"]

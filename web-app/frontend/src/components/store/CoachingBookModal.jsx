@@ -17,7 +17,7 @@ const STATE_NOTE = { paused: 'Not taking bookings right now', full: 'Fully booke
  * Book coaching: pick an approved coach, tick one or more of that coach's services, add a note,
  * then pay through the normal Summit Store checkout (Stripe).
  */
-export default function CoachingBookModal({ product, initialCoachId = null, onClose }) {
+export default function CoachingBookModal({ product, initialCoachId = null, onClose = () => {}, inline = false }) {
   const [listing, setListing] = useState(null)
   const [error, setError] = useState(null)
   const [picked, setPicked] = useState([])
@@ -40,10 +40,11 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
   }, [product.id, initialCoachId])
 
   useEffect(() => {
+    if (inline) return undefined
     const handler = (e) => { if (e.key === 'Escape' && !submitting) onClose() }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [onClose, submitting])
+  }, [onClose, submitting, inline])
 
   const options = listing?.options || []
   const coaches = listing?.coaches || []
@@ -100,26 +101,8 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
 
   const ready = coach != null && bookable(coach) && picked.length > 0 && unanswered === 0
 
-  return (
-    <div className="fixed inset-0 z-[1100] flex items-end sm:items-center justify-center bg-black/60" onClick={() => !submitting && onClose()}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Book ${product.name}`}
-        className="bg-bg-surface border border-border rounded-t-xl sm:rounded-lg w-full sm:max-w-2xl max-h-[92vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-border">
-          <div>
-            <h2 className="text-xl font-display text-secondary">{product.name}</h2>
-            <p className="text-sm text-text-muted">Pick your coach, then what you want from them.</p>
-          </div>
-          <button type="button" onClick={onClose} disabled={submitting} aria-label="Close" className="text-text-muted hover:text-text p-1">
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 5l10 10M15 5L5 15" /></svg>
-          </button>
-        </div>
-
-        <div className="overflow-y-auto px-5 py-4 space-y-6">
+  const content = (
+    <>
           {!listing && !error && <Spinner className="py-10" />}
           {listing && (
             <>
@@ -270,9 +253,10 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
             </>
           )}
           {error && <p className="text-sm text-accent-red">{error}</p>}
-        </div>
-
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-border bg-bg-elevated/60 rounded-b-lg">
+    </>
+  )
+  const payBar = (
+    <>
           <div>
             <span className="block text-xs text-text-muted">Total</span>
             <span className="text-xl font-semibold text-secondary">{formatMoney(total)}</span>
@@ -285,6 +269,46 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
           >
             {submitting ? 'Opening payment...' : !coach ? 'Pick a coach' : !picked.length ? 'Pick a service' : unanswered ? 'Answer the questions' : 'Continue to payment'}
           </button>
+    </>
+  )
+
+  // On the store's Coaching tab: the same steps right on the page
+  if (inline) {
+    return (
+      <section aria-label={`Book ${product.name}`} className="max-w-3xl">
+        <div className="space-y-6">{content}</div>
+        <div className="sticky bottom-0 z-10 mt-6 flex items-center justify-between gap-3 rounded-lg border border-border bg-bg-elevated/95 backdrop-blur px-5 py-4">
+          {payBar}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <div className="fixed inset-0 z-[1100] flex items-end sm:items-center justify-center bg-black/60" onClick={() => !submitting && onClose()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Book ${product.name}`}
+        className="bg-bg-surface border border-border rounded-t-xl sm:rounded-lg w-full sm:max-w-2xl max-h-[92vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-border">
+          <div>
+            <h2 className="text-xl font-display text-secondary">{product.name}</h2>
+            <p className="text-sm text-text-muted">Pick your coach, then what you want from them.</p>
+          </div>
+          <button type="button" onClick={onClose} disabled={submitting} aria-label="Close" className="text-text-muted hover:text-text p-1">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 5l10 10M15 5L5 15" /></svg>
+          </button>
+        </div>
+
+        <div className="overflow-y-auto px-5 py-4 space-y-6">
+          {content}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-border bg-bg-elevated/60 rounded-b-lg">
+          {payBar}
         </div>
       </div>
     </div>

@@ -205,20 +205,15 @@ export default function Store({ storefrontSlug = null }) {
       .finally(() => setLoading(false))
   }, [])
 
-  // /store?book=<listing>&coach=<coach>: from a coach's profile, open the booking window
-  // with that coach picked (logged-out buyers see the card's Discord login first)
+  // Old links (/store?book=<listing>&coach=<coach>) now open the Coaching tab
   useEffect(() => {
-    if (loading) return
-    const bookId = Number(params.get('book'))
-    if (!bookId) return
-    const p = allProducts.find((x) => x.id === bookId && isCoachingProduct(x))
-    if (p && !p.needs_discord_login) {
-      setBookCoachId(Number(params.get('coach')) || null)
-      setBooking(p)
-      setParams({ storefront: COACHING_TAB }, { replace: true })
-    }
+    if (!params.get('book')) return
+    const next = { storefront: COACHING_TAB }
+    if (params.get('coach')) next.coach = params.get('coach')
+    setParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, allProducts])
+  }, [])
+  const linkedCoachId = Number(params.get('coach')) || null
 
   // A saved cart may reference sold-out, hidden, or over-limit items
   useEffect(() => {
@@ -334,7 +329,24 @@ export default function Store({ storefrontSlug = null }) {
         </p>
       )}
 
-      {shown.length === 0 ? (
+      {coachingTab && hasCoaching ? (
+        shown[0].needs_discord_login ? (
+          <div className="max-w-3xl rounded-lg border border-border bg-bg-surface p-5">
+            <p className="text-text-primary font-medium mb-1">Log in to book coaching</p>
+            <p className="text-sm text-text-muted mb-3">
+              Your coach talks to you in a private channel on the Summit Discord, so booking needs your Discord account.
+            </p>
+            <a
+              href={`/auth/discord?next=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752c4] text-white text-sm font-semibold px-4 py-2 transition-colors"
+            >
+              Log in with Discord
+            </a>
+          </div>
+        ) : (
+          <CoachingBookModal key={`${shown[0].id}-${linkedCoachId}`} product={shown[0]} initialCoachId={linkedCoachId} inline />
+        )
+      ) : shown.length === 0 ? (
         <p className="text-center text-text-muted py-12">
           Nothing for sale right now. Check back soon!
         </p>
@@ -461,7 +473,7 @@ export default function Store({ storefrontSlug = null }) {
         </div>
       )}
 
-      {cartItems.length > 0 && (
+      {cartItems.length > 0 && !(coachingTab && hasCoaching) && (
         <div className="sticky bottom-4 mt-8 bg-bg-elevated border border-secondary/30 rounded-lg p-4 flex items-center justify-between shadow-harsh">
           <div className="text-sm">
             {storefronts.length > 1 && (

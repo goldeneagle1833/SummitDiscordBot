@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  adminGetCoaching, adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
+  adminGetCoaching, adminSetupCoaching, adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
   adminUpdateCoach, adminPayCoach, adminRefreshCoach, adminCoachingSessionAction,
   adminSetCoachingSettings, coachPayoutsCsvUrl, adminPartnerSetupLink, adminRefreshPartner,
   adminPayPartner,
@@ -444,6 +444,28 @@ function CoachCard({ coach, options, onChanged }) {
 
 // ------------------------------------------------------------ Options
 
+function OpenCoachingButton({ onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  return (
+    <>
+      <button
+        type="button"
+        className="rounded-lg bg-primary hover:bg-primary-dark text-white px-4 py-2 text-sm font-medium disabled:opacity-50"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          setError(null)
+          try { await adminSetupCoaching(); onDone() } catch (e) { setError(e.message) } finally { setBusy(false) }
+        }}
+      >
+        Open coaching in the store
+      </button>
+      {error && <p className="text-accent-red">{error}</p>}
+    </>
+  )
+}
+
 function OptionRow({ option, onChanged }) {
   const [form, setForm] = useState(null)
   const [error, setError] = useState(null)
@@ -667,9 +689,10 @@ export default function CoachingAdmin() {
 
       <Section title="Options and prices">
         {data.products.length === 0 ? (
-          <p className="text-sm text-text-muted">
-            No coaching listing yet. In Products, add a listing and set its type to Coaching sessions, then add its options here.
-          </p>
+          <div className="text-sm text-text-muted space-y-2">
+            <p>Coaching isn't open in the store yet. Open it to add the Coaching tab to the Summit Store.</p>
+            <OpenCoachingButton onDone={load} />
+          </div>
         ) : data.products.map((p) => <OptionsCard key={p.id} product={p} onChanged={load} />)}
       </Section>
 

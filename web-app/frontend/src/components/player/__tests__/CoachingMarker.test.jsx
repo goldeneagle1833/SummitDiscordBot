@@ -14,7 +14,7 @@ describe('CoachingMarker', () => {
     getCoachCard.mockResolvedValue({ coach: { id: 7, display_name: 'Ana' }, product_id: 3 })
     renderWithRouter(<CoachingMarker playerId="555" />)
     expect(await screen.findByText('Coaching services available')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Book coaching' })).toHaveAttribute('href', '/store?book=3&coach=7')
+    expect(screen.getByRole('link', { name: 'Book coaching' })).toHaveAttribute('href', '/store?storefront=coaching&coach=7')
   })
 
   it('shows nothing for players who are not coaching', async () => {

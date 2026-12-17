@@ -17,7 +17,7 @@ export default function CoachingMarker({ playerId, isSelf = false }) {
   }, [playerId])
 
   if (!card?.coach) return null
-  const to = isSelf ? '/coaching' : bookCoachHref(card.product_id, card.coach.id)
+  const to = isSelf ? '/coaching' : bookCoachHref(card.coach.id)
 
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-secondary/50 bg-secondary/10 px-4 py-3">

@@ -400,6 +400,28 @@ def rate_my_session(session_id: int):
 # Store Admin > Coaching
 # ----------------------------------------------------------------------
 
+@coaching_bp.route("/store/admin/coaching/setup", methods=["POST"])
+@require_store_admin
+def admin_setup_coaching():
+    """Open coaching in the store in one click: makes the hidden listing the
+    Coaching tab books against (no product to set up by hand)."""
+    repo = _repo()
+    existing = repo.coaching_listing_for_services()
+    if existing is not None:
+        if not existing.get("is_active"):
+            repo.store.update_product(existing["id"], is_active=True)
+        if existing.get("is_private"):
+            repo.store.set_private(existing["id"], False)
+        return jsonify({"product_id": existing["id"], "created": False})
+    product_id = repo.store.create_product(
+        sku="SUMMIT-COACHING", name="Summit Coaching", price_cents=0,
+        stock_quantity=1_000_000, product_type="coaching",
+        description="One-on-one help from a Summit coach.")
+    actor_id, actor_name = _actor()
+    repo.store.log_action(actor_id, actor_name, "coaching_setup", f"product={product_id}")
+    return jsonify({"product_id": product_id, "created": True}), 201
+
+
 @coaching_bp.route("/store/admin/coaching", methods=["GET"])
 @require_store_admin
 def admin_coaching():

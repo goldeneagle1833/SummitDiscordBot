@@ -4,8 +4,8 @@ import { get, post, put, patch } from './client'
 export const getCoachingListing = (productId) => get(`/api/store/coaching/${productId}`)
 // Profile marker: { coach: {id, display_name} | null, product_id }
 export const getCoachCard = (userId) => get(`/api/coaching/coach-card/${encodeURIComponent(userId)}`)
-// Store link that opens the booking window with this coach picked
-export const bookCoachHref = (productId, coachId) => `/store?book=${productId}&coach=${coachId}`
+// Store link: the Coaching tab with this coach picked
+export const bookCoachHref = (coachId) => `/store?storefront=coaching&coach=${coachId}`
 
 // Coaches: their own sessions, earnings and Stripe payout setup
 export const getMyCoaching = () => get('/api/coaching/me')
@@ -22,6 +22,8 @@ export const rateCoachingSession = (sessionId, rating, comment) =>
 
 // Store Admin > Coaching
 export const adminGetCoaching = () => get('/api/store/admin/coaching')
+// One click: make the hidden listing the store's Coaching tab books against
+export const adminSetupCoaching = () => post('/api/store/admin/coaching/setup')
 export const adminCreateCoachingOption = (data) => post('/api/store/admin/coaching/options', data)
 export const adminUpdateCoachingOption = (id, data) => patch(`/api/store/admin/coaching/options/${id}`, data)
 export const adminAddCoach = (data) => post('/api/store/admin/coaching/coaches', data)

@@ -168,7 +168,7 @@ async def _status(bot, user_id):
                 "waiting_count": len(entries),
                 "joined": queue_type in joined or matching_web_users.get(user_id) == queue_type,
                 "deck_mode": deck_mode,
-                # Every queue but Limited takes a voice / no_voice choice (voice is the default).
+                # Every queue takes a voice / no_voice choice (voice is the default).
                 "voice_options": queue_has_voice_choice(queue_type),
                 # Voice rooms are on Discord: a website-only player can only pick no voice
                 "voice_choices": (
@@ -360,7 +360,7 @@ async def start_matchmaking_api(bot):
             raise web.HTTPBadRequest(text="Invalid queue duration")
         if duration < 5 or duration > 240:
             raise web.HTTPBadRequest(text="Queue duration must be between 5 and 240 minutes")
-        # Limited has no voice choice; whatever the client sends is ignored.
+        # A queue with no voice choice ignores whatever the client sends.
         voice = (
             normalize_voice_preference(payload.get("voice"))
             if queue_has_voice_choice(queue_type) else DEFAULT_VOICE

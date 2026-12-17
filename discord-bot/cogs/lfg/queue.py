@@ -504,19 +504,18 @@ class LimitedQueueModal(discord.ui.Modal, title="Join Limited Queue"):
         max_length=200,
     )
 
-    def __init__(self, bot):
+    def __init__(self, bot, voice_answers=None):
         super().__init__()
         self.bot = bot
-        # Limited has no voice choice: players get whoever is waiting.
-        # Keep the duration field last, under the draft link.
-        self.remove_item(self.timeframe)
-        self.add_item(self.timeframe)
+        # Voice choice under the draft link; the duration field stays last.
+        self.voice_select = add_voice_select(self, voice_answers)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
 
         timeframe_value = parse_queue_timeframe(self.timeframe.value)
-        voice = DEFAULT_VOICE
+        voice, voice_flexible = selected_voice(self.voice_select)
+        remember_voice_answers(interaction.user.id, voice, voice_flexible)
 
         active_run = get_active_arena_run(interaction.user.id)
         if active_run and active_run["status"] == "active" and active_run["wins"] < 4 and active_run["losses"] < 2:
@@ -554,6 +553,8 @@ class LimitedQueueModal(discord.ui.Modal, title="Join Limited Queue"):
             deck_url,
             run_id,
             voice=voice,
+            voice_flexible=voice_flexible,
+            record_voice_choice=True,
         )
 
 
@@ -757,7 +758,7 @@ async def _process_queue_join(
         lfg_cog.clean_expired_lfg()
         matched_user_id = lfg_cog.check_if_someone_is_lfg(
             ctx, queue_type, voice=voice, voice_flexible=voice_flexible, voice_hold=voice_hold,
-            joiner_avatar=join_avatar, joiner_since=queued_since,
+            joiner_avatar=join_avatar, joiner_since=queued_since, joiner_run_id=run_id,
         )
 
         wait_ended = None
@@ -774,7 +775,7 @@ async def _process_queue_join(
             matched_deck_avatar = matched_entry.get("deck_avatar")
             matched_precon = matched_entry.get("precon")
             match_type = lfg_cog.resolve_match_type(queue_type, matched_queue_type)
-            # Limited has no voice choice, so its match-found DM says neither voice nor no voice.
+            # A queue with no voice choice has a match-found DM that says neither voice nor no voice.
             match_voice = (
                 resolve_match_voice(
                     voice, matched_entry.get("voice"), voice_flexible, entry_voice_flexible(matched_entry)
@@ -1264,7 +1265,7 @@ class JoinQueueButtons(discord.ui.View):
                 await interaction.response.send_message(new_player_message, ephemeral=True)
                 return
         if queue_type == "limited":
-            modal = LimitedQueueModal(self.bot)
+            modal = LimitedQueueModal(self.bot, voice_answers=load_voice_answers(interaction.user.id))
         elif queue_type == "precon":
             modal = PreconQueueModal(self.bot, voice_answers=load_voice_answers(interaction.user.id))
         elif queue_type == "points":

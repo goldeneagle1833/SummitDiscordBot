@@ -13,9 +13,9 @@ partner who only plays no voice is picked before one who would also play
 voice, so players willing to play voice stay free for voice games. There is no "either" option; an old
 ``either`` value (e.g. from an outdated client) is read as voice first with no
 voice OK, the same as ticking both boxes. Voice is the
-default when a join path gives no preference. Limited has no voice choice at
-all: players pair with whoever is waiting. Ranked voice matches count toward top-cut
-eligibility.
+default when a join path gives no preference. Every queue, Limited included
+(Bruce, 2026-12-17), takes a voice choice. Ranked voice matches count toward
+top-cut eligibility.
 """
 
 import datetime
@@ -27,7 +27,8 @@ VOICE_PREFERENCES = (VOICE, NO_VOICE)
 DEFAULT_VOICE = VOICE
 
 # Queues with no voice choice: players join and pair with whoever is waiting.
-NO_VOICE_CHOICE_QUEUES = ("limited",)
+# Empty: Limited got voice / no voice on 2026-12-17.
+NO_VOICE_CHOICE_QUEUES = ()
 
 
 def queue_has_voice_choice(queue_type):

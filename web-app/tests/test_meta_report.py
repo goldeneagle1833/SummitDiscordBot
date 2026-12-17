@@ -1065,7 +1065,13 @@ def test_deck_format_reads_the_set_from_the_cards():
     assert meta_report.game_format("Gothic", "Beta") == "Cube"
 
 
-def test_limited_games_get_a_format_from_their_decks(limited_db):
+@pytest.fixture()
+def no_season_formats(monkeypatch):
+    """Every game reads its format from the cards (no season format set)."""
+    monkeypatch.setattr(meta_report, "LIMITED_SEASON_FORMATS", [("2000-01-02T00:00:00", None)])
+
+
+def test_limited_games_get_a_format_from_their_decks(limited_db, no_season_formats):
     gothic = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
     cube = limited_deck("Sorcerer", ["Water"], GOTHIC_CARDS[:6] + AL_CARDS)
     for _ in range(3):
@@ -1129,7 +1135,7 @@ def add_pso_report(db, created, played, w_id=1, l_id=2, queue="limited"):
     conn.close()
 
 
-def test_games_with_no_deck_get_their_format_from_cards_pso_saw_played(limited_db):
+def test_games_with_no_deck_get_their_format_from_cards_pso_saw_played(limited_db, no_season_formats):
     add_limited(limited_db, "2026-12-03", "{}", "{}")
     add_pso_report(limited_db, "2026-12-03 12:10:00", {"1": GOTHIC_CARDS, "2": GOTHIC_CARDS[2:]})
     add_limited(limited_db, "2026-12-04", "{}", "{}", w_id=3, l_id=4)
@@ -1142,3 +1148,31 @@ def test_games_with_no_deck_get_their_format_from_cards_pso_saw_played(limited_d
                    w_id=5, l_id=6, queue="ranked")
     games = {g["winnerId"]: g["format"] for g in meta_report.limited_games("2026-12-01", "2026-12-14", limited_db)}
     assert games == {1: "Gothic", 3: "Cube (Gothic)", 5: None}
+
+
+def test_season_dates_decide_the_format(limited_db):
+    gothic_cards = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
+    add_limited(limited_db, "2026-07-01", gothic_cards, gothic_cards)   # before seasons were recorded
+    add_limited(limited_db, "2026-09-01", "{}", "{}")                   # first cube season
+    add_limited(limited_db, "2026-11-15", "{}", "{}")                   # between seasons, Gothic
+    add_limited(limited_db, "2026-12-03", gothic_cards, gothic_cards)   # cube season wins over cards
+    days = {g["day"]: g["format"] for g in meta_report.limited_games("2026-06-01", "2026-12-14", limited_db)}
+    assert days == {"2026-07-01": None, "2026-09-01": "Frogimago's Cube (Gothic)",
+                    "2026-11-15": "Gothic", "2026-12-03": "Frogimago's Cube (Gothic)"}
+
+
+def test_a_new_season_uses_the_format_saved_when_it_started(limited_db):
+    elo = sqlite3.connect(str(limited_db.parent / "elo.db"))
+    elo.execute("CREATE TABLE IF NOT EXISTS limited_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "event_name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT, is_active INTEGER, format TEXT)")
+    elo.execute("INSERT INTO limited_events (event_name, start_date, is_active, format) "
+                "VALUES ('BT launch', '2027-03-01T18:00:00', 1, 'Frogimago''s Cube')")
+    elo.execute("INSERT INTO limited_events (event_name, start_date, is_active, format) "
+                "VALUES ('No format', '2027-04-01T18:00:00', 1, NULL)")
+    elo.commit()
+    elo.close()
+    add_limited(limited_db, "2027-03-05", "{}", "{}")
+    add_limited(limited_db, "2027-04-05", "{}", "{}")
+    days = {g["day"]: g["format"] for g in meta_report.limited_games("2027-03-01", "2027-04-30", limited_db)}
+    # No BT cards in the test catalog yet, so the era is still Gothic here.
+    assert days == {"2027-03-05": "Frogimago's Cube (Gothic)", "2027-04-05": None}

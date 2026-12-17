@@ -104,8 +104,12 @@ def create_limited_tables():
         event_name TEXT NOT NULL,
         start_date TEXT NOT NULL,
         end_date TEXT,
-        is_active INTEGER NOT NULL DEFAULT 0
+        is_active INTEGER NOT NULL DEFAULT 0,
+        format TEXT
     )""")
+    # The format a season plays (e.g. "Frogimago's Cube"), set when it starts.
+    if "format" not in {r[1] for r in cur.execute("PRAGMA table_info(limited_events)")}:
+        cur.execute("ALTER TABLE limited_events ADD COLUMN format TEXT")
 
     conn.commit()
     conn.close()
@@ -769,8 +773,13 @@ def create_limited_archive_tables():
         status TEXT,
         created_at TEXT,
         completed_at TEXT,
-        archived_at TEXT
+        archived_at TEXT,
+        json_deck_data TEXT
     )""")
+    # Older archives were made without the card list column.
+    run_cols = {r[1] for r in cur.execute("PRAGMA table_info(limited_arena_runs_archive)")}
+    if "json_deck_data" not in run_cols:
+        cur.execute("ALTER TABLE limited_arena_runs_archive ADD COLUMN json_deck_data TEXT")
     conn.commit()
     conn.close()
     logger.info("Limited archive tables created/verified successfully")
@@ -802,6 +811,10 @@ def archive_limited_standings(event_id: int, event_name: str, archived_at: str) 
     return [(uid, name, elo) for uid, name, elo in rows]
 
 
+def _has_card_list(raw) -> bool:
+    return bool(raw) and str(raw).strip() not in ("", "{}", "null")
+
+
 def archive_limited_matches(event_id: int, archived_at: str) -> int:
     """Copy limited_match_records into the archive and clear the live table. Returns count."""
     create_limited_archive_tables()
@@ -812,9 +825,24 @@ def archive_limited_matches(event_id: int, archived_at: str) -> int:
     matches = cur.fetchall()
     cur.execute("PRAGMA table_info(limited_match_records)")
     columns = [col[1] for col in cur.fetchall()]
+    # Limited reports often save '{}' as the match deck; the card list lives on
+    # the player's run, which is archived next. Copy it onto the game so the
+    # archived game keeps its deck (the Meta Report reads archived games).
+    run_decks = {}
+    try:
+        run_decks = {
+            run_id: deck for run_id, deck in cur.execute(
+                "SELECT run_id, json_deck_data FROM limited_arena_runs")
+            if _has_card_list(deck)
+        }
+    except sqlite3.Error:
+        pass
 
     for match in matches:
         d = dict(zip(columns, match))
+        for side in ("winner", "loser"):
+            if not _has_card_list(d.get(f"json_deck_data_{side}")):
+                d[f"json_deck_data_{side}"] = run_decks.get(d.get(f"{side}_run_id"), d.get(f"json_deck_data_{side}"))
         cur.execute(
             """INSERT INTO limited_match_records_archive
                (event_id, original_match_id, reporter_id, winner_id, winner_display_name,
@@ -875,8 +903,9 @@ def archive_limited_arena_runs(event_id: int, archived_at: str) -> int:
         cur.execute(
             """INSERT INTO limited_arena_runs_archive
                (event_id, original_run_id, user_id, user_display_name, deck_url,
-                wins, losses, starting_elo, status, created_at, completed_at, archived_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                wins, losses, starting_elo, status, created_at, completed_at, archived_at,
+                json_deck_data)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 event_id,
                 d.get("run_id"),
@@ -890,6 +919,7 @@ def archive_limited_arena_runs(event_id: int, archived_at: str) -> int:
                 d.get("created_at"),
                 d.get("completed_at"),
                 archived_at,
+                d.get("json_deck_data"),
             ),
         )
 
@@ -913,23 +943,46 @@ def get_active_limited_event():
     return dict(row) if row else None
 
 
-def start_limited_event(event_name: str) -> dict:
-    """Start a new limited event. Returns the new event info."""
+def start_limited_event(event_name: str, season_format: str | None = None) -> dict:
+    """Start a new limited event. Returns the new event info.
+
+    season_format is what the season plays ("Frogimago's Cube", "Gothic"); the
+    Meta Report's Limited tab labels the season's games with it.
+    """
     create_limited_tables()
     conn = sqlite3.connect("elo.db")
     cur = conn.cursor()
 
     start_date = datetime.datetime.now().isoformat()
     cur.execute(
-        "INSERT INTO limited_events (event_name, start_date, is_active) VALUES (?, ?, 1)",
-        (event_name, start_date),
+        "INSERT INTO limited_events (event_name, start_date, is_active, format) VALUES (?, ?, 1, ?)",
+        (event_name, start_date, season_format or None),
     )
     event_id = cur.lastrowid
     conn.commit()
     conn.close()
 
     logger.info("Started limited event %d: %s", event_id, event_name)
-    return {"event_id": event_id, "event_name": event_name, "start_date": start_date}
+    return {"event_id": event_id, "event_name": event_name, "start_date": start_date,
+            "format": season_format or None}
+
+
+def set_limited_event_format(season_format: str | None) -> dict | None:
+    """Set (or clear) the active Limited season's format. Returns the event, or None."""
+    create_limited_tables()
+    conn = sqlite3.connect("elo.db")
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM limited_events WHERE is_active = 1 LIMIT 1")
+    row = cur.fetchone()
+    if row is None:
+        conn.close()
+        return None
+    cur.execute("UPDATE limited_events SET format = ? WHERE event_id = ?",
+                (season_format or None, row["event_id"]))
+    conn.commit()
+    conn.close()
+    return {**dict(row), "format": season_format or None}
 
 
 def end_limited_event() -> dict | None:

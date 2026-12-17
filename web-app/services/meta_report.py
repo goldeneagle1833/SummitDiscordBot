@@ -1096,7 +1096,61 @@ def _played_format(index: dict, w_id, l_id, stamp) -> str | None:
 
 
 def _era_format(fmt: str | None, day: str) -> str | None:
-    return cube_label(day) if fmt == CUBE else fmt
+    """A cube gets the main set out that day: "Frogimago's Cube (Gothic)"."""
+    if fmt == CUBE:
+        return cube_label(day)
+    if fmt and "cube" in fmt.casefold() and "(" not in fmt:
+        era = cube_era(day)
+        return f"{fmt} ({era})" if era else fmt
+    return fmt
+
+
+# What each Limited season played, by when it started (UTC). Seasons before the
+# first entry weren't recorded and stay Unknown (Bruce, 2026-12-17). The
+# archive files a season's games under the NEXT season's name, so dates decide.
+# Seasons started after the last entry take the format saved on limited_events
+# (set with !start_limited_season ... format: <format>), else the cards decide.
+LIMITED_SEASON_FORMATS = [
+    ("2026-08-22T19:35:24", "Frogimago's Cube"),
+    ("2026-09-28T01:52:00", "Gothic"),   # includes Nov 13-20, between seasons
+    ("2026-11-20T20:38:20", "Frogimago's Cube"),
+]
+NOT_RECORDED = ""
+
+
+def _season_formats(elo_db_path=None) -> list[tuple[datetime, str | None]]:
+    """(season start, format) oldest first; format None = work it out from cards."""
+    seasons = [(datetime(2000, 1, 1), NOT_RECORDED)]
+    seasons += [(datetime.fromisoformat(start), fmt) for start, fmt in LIMITED_SEASON_FORMATS]
+    last = seasons[-1][0]
+    path = elo_db_path or webapp_config.ELO_DB_PATH
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(limited_events)")}
+            if {"start_date"} <= cols:
+                fmt_col = "format" if "format" in cols else "NULL"
+                for start, fmt in conn.execute(f"SELECT start_date, {fmt_col} FROM limited_events"):
+                    moment = _stamp(start)
+                    if moment and moment > last:
+                        seasons.append((moment, _clean_format(fmt)))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    return sorted(seasons, key=lambda s: s[0])
+
+
+def _season_format(seasons, stamp) -> str | None:
+    """The season's format for a game time: a name, NOT_RECORDED, or None (use the cards)."""
+    moment = _stamp(stamp)
+    if moment is None:
+        return None
+    found = None
+    for start, fmt in seasons:
+        if start <= moment:
+            found = fmt
+    return found
 
 
 def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | None]:
@@ -1140,6 +1194,16 @@ def _clean_format(value) -> str | None:
     return cleaned[:1].upper() + cleaned[1:] if cleaned else None
 
 
+def _limited_game_format(saved, seasons, stamp, day, from_cards) -> str | None:
+    """Saved format, else the season's, else the cards played (PSO's report) or decks."""
+    if _clean_format(saved):
+        return _clean_format(saved)
+    season = _season_format(seasons, stamp)
+    if season == NOT_RECORDED:
+        return None
+    return _era_format(season or from_cards(), day)
+
+
 def limited_games(period_from: str, period_through: str, db_path=None) -> list[dict]:
     """Every Limited game in the period, live and archived seasons alike.
 
@@ -1161,6 +1225,7 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                 run_decks = {rid: js for rid, js in conn.execute(
                     "SELECT run_id, json_deck_data FROM limited_arena_runs") if _has_deck(js)}
         played = _played_cards_index(conn, tables)
+        seasons = _season_formats()
         for table in ("limited_match_records", "limited_match_records_archive"):
             if table not in tables:
                 continue
@@ -1202,8 +1267,8 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                     "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
                     # Saved format, else the cards played in this game (PSO's report),
                     # else the decks saved for the game or the run.
-                    "format": _clean_format(fmt) or _era_format(
-                        _played_format(played, w_id, l_id, stamp) or game_format(w_fmt, l_fmt), day),
+                    "format": _limited_game_format(fmt, seasons, stamp, day, lambda: (
+                        _played_format(played, w_id, l_id, stamp) or game_format(w_fmt, l_fmt))),
                     # Shaped like ranked_games so the same helpers work: the
                     # "archetype" here is the colour pair, shown under its own label.
                     "winner": (_deck_type_label(w_col), w_col) if w_col else None,

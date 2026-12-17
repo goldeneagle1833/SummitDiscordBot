@@ -1,0 +1,476 @@
+"""Coaching sessions in the Summit Store (repositories/coaching.py).
+
+Public:       a coaching listing's options and coaches (for the booking modal)
+Coaches:      /coaching/me (sessions, earnings, Stripe payout setup),
+              mark a session done
+Store admins: Store Admin > Coaching (coaches, options, sessions, payouts,
+              monthly auto pay, CSV for the books)
+
+Booking itself goes through POST /api/store/checkout with one item:
+{product_id, quantity: 1, option_ids, coach_id, note}.
+"""
+
+import csv
+import io
+import logging
+from datetime import datetime, timezone
+
+import stripe
+from flask import Blueprint, Response, jsonify, request, session
+
+from repositories.coaching import CoachingRepository
+from repositories.store import StoreRepository
+from utils.auth import require_auth
+from utils.store_auth import is_store_admin, require_store_admin
+
+logger = logging.getLogger(__name__)
+
+coaching_bp = Blueprint("coaching", __name__)
+
+STRIPE_ERROR = "Stripe didn't accept that. Try again in a minute."
+
+
+def _store() -> StoreRepository:
+    return StoreRepository()
+
+
+def _repo() -> CoachingRepository:
+    return CoachingRepository(_store())
+
+
+def _payouts():
+    from services.coaching_payouts import CoachPayoutService
+    return CoachPayoutService(_repo().store)
+
+
+def _actor() -> tuple[str, str]:
+    return str(session.get("user_id", 0)), session.get("username", "API")
+
+
+def _picture(user_id: str) -> str | None:
+    try:
+        from repositories.user_profiles import UserProfileRepository
+        from routes.api.players import _profile_picture_url
+        return _profile_picture_url(UserProfileRepository().get_by_user_id(str(user_id)))
+    except Exception:
+        return None
+
+
+def _public_coach(coach: dict) -> dict:
+    return {
+        "id": coach["id"], "user_id": coach["user_id"],
+        "display_name": coach["display_name"], "bio": coach.get("bio") or "",
+        "option_ids": coach.get("option_ids"), "picture": _picture(coach["user_id"]),
+    }
+
+
+def _session_view(s: dict, for_admin: bool = False) -> dict:
+    keys = ["id", "order_number", "order_status", "status", "coach_id", "coach_name",
+            "buyer_user_id", "buyer_username", "options", "buyer_note", "amount_cents",
+            "coach_cents", "payout_percent", "channel_id", "created_at", "paid_at",
+            "done_at", "paid_out_at", "refunded_at", "reversal_needed", "payout_id",
+            "transfer_error"]
+    if for_admin:
+        keys.append("stripe_transfer_id")
+    return {k: s.get(k) for k in keys}
+
+
+# ----------------------------------------------------------------------
+# Public: the booking modal
+# ----------------------------------------------------------------------
+
+@coaching_bp.route("/store/coaching/<int:product_id>", methods=["GET"])
+def coaching_listing(product_id: int):
+    store = _store()
+    product = store.get_product(product_id)
+    if (not product or not store.is_coaching_product(product)
+            or not product.get("is_active") or product.get("is_private")):
+        return jsonify({"error": "Coaching listing not found"}), 404
+    repo = CoachingRepository(store)
+    options = repo.list_options(product_id)
+    option_ids = {o["id"] for o in options}
+    coaches = []
+    for coach in repo.list_coaches():
+        offered = coach.get("option_ids")
+        if offered is not None and not option_ids & set(offered):
+            continue  # offers nothing on this listing
+        coaches.append(_public_coach(coach))
+    return jsonify({
+        "product": {"id": product["id"], "name": product["name"],
+                    "description": product.get("description") or "",
+                    "base_price_cents": product["price_cents"]},
+        "options": [{k: o[k] for k in ("id", "name", "description", "price_cents")}
+                    for o in options],
+        "coaches": coaches,
+    })
+
+
+# ----------------------------------------------------------------------
+# Coaches
+# ----------------------------------------------------------------------
+
+def _my_coach() -> dict | None:
+    return _repo().get_coach_by_user(str(session.get("user_id")))
+
+
+@coaching_bp.route("/coaching/me", methods=["GET"])
+@require_auth
+def my_coaching():
+    repo = _repo()
+    coach = repo.get_coach_by_user(str(session.get("user_id")))
+    if coach is None:
+        return jsonify({"coach": None})
+    totals = repo.coach_totals().get(coach["id"], {})
+    owed = sum(s["coach_cents"] for s in repo.payable_sessions(coach_id=coach["id"]))
+    return jsonify({
+        "coach": {
+            "id": coach["id"], "display_name": coach["display_name"],
+            "bio": coach.get("bio") or "", "payout_percent": coach["payout_percent"],
+            "is_active": coach["is_active"],
+            "has_stripe": bool(coach.get("stripe_account_id")),
+            "payouts_enabled": coach["payouts_enabled"],
+            "details_submitted": coach["details_submitted"],
+        },
+        "totals": {
+            "sessions": totals.get("sessions", 0),
+            "earned_cents": totals.get("earned_cents") or 0,
+            "paid_cents": totals.get("paid_cents") or 0,
+            "unpaid_cents": totals.get("unpaid_cents") or 0,
+            "ready_cents": owed,
+        },
+        "hold_days": repo.hold_days(),
+        "sessions": [_session_view(s) for s in repo.list_sessions(coach_id=coach["id"])
+                     if s["status"] != "pending_payment" and s["status"] != "cancelled"],
+        "payouts": [
+            {k: p[k] for k in ("id", "created_at", "amount_cents", "sessions", "kind", "period")}
+            for p in repo.list_payouts(coach_id=coach["id"]) if p["status"] in ("paid", "partial")
+        ],
+    })
+
+
+def _stripe_urls() -> tuple[str, str]:
+    from services.store_checkout import _site_url
+    return _site_url("/coaching?stripe=done"), _site_url("/coaching?stripe=refresh")
+
+
+@coaching_bp.route("/coaching/me/payouts/onboard", methods=["POST"])
+@require_auth
+def my_payout_onboarding():
+    coach = _my_coach()
+    if coach is None:
+        return jsonify({"error": "You're not a Summit coach"}), 403
+    service = _payouts()
+    if not service.is_configured():
+        return jsonify({"error": "Payments are not configured"}), 503
+    return_url, refresh_url = _stripe_urls()
+    try:
+        url = service.onboarding_link(coach, return_url, refresh_url)
+    except stripe.StripeError:
+        logger.exception(f"Coach onboarding link failed for coach {coach['id']}")
+        return jsonify({"error": STRIPE_ERROR}), 502
+    return jsonify({"url": url})
+
+
+@coaching_bp.route("/coaching/me/payouts/refresh", methods=["POST"])
+@require_auth
+def my_payout_refresh():
+    coach = _my_coach()
+    if coach is None:
+        return jsonify({"error": "You're not a Summit coach"}), 403
+    try:
+        ready = _payouts().refresh_account(coach)
+    except stripe.StripeError:
+        logger.exception(f"Coach account refresh failed for coach {coach['id']}")
+        return jsonify({"error": STRIPE_ERROR}), 502
+    return jsonify({"payouts_enabled": ready})
+
+
+@coaching_bp.route("/coaching/me/payouts/dashboard", methods=["POST"])
+@require_auth
+def my_payout_dashboard():
+    coach = _my_coach()
+    if coach is None or not coach.get("stripe_account_id"):
+        return jsonify({"error": "Set up payouts first"}), 400
+    try:
+        url = _payouts().dashboard_link(coach)
+    except stripe.StripeError:
+        logger.exception(f"Coach dashboard link failed for coach {coach['id']}")
+        return jsonify({"error": STRIPE_ERROR}), 502
+    return jsonify({"url": url})
+
+
+@coaching_bp.route("/coaching/sessions/<int:session_id>/done", methods=["POST"])
+@require_auth
+def mark_my_session_done(session_id: int):
+    repo = _repo()
+    s = repo.get_session(session_id)
+    user_id = str(session.get("user_id"))
+    if s is None or (s["coach_user_id"] != user_id and not is_store_admin()):
+        return jsonify({"error": "Session not found"}), 404
+    if not repo.mark_session_done(session_id, user_id):
+        return jsonify({"error": "Only paid sessions that aren't done yet can be marked done"}), 409
+    repo.store.log_action(user_id, session.get("username", ""), "coaching_session_done",
+                          f"session={session_id}")
+    return jsonify({"success": True})
+
+
+# ----------------------------------------------------------------------
+# Store Admin > Coaching
+# ----------------------------------------------------------------------
+
+@coaching_bp.route("/store/admin/coaching", methods=["GET"])
+@require_store_admin
+def admin_coaching():
+    repo = _repo()
+    store = repo.store
+    products = [p for p in store.list_products(include_inactive=True)
+                if store.is_coaching_product(p)]
+    totals = repo.coach_totals()
+    owed = {row["coach_id"]: row for row in _payouts().owed()}
+    coaches = []
+    for c in repo.list_coaches(include_inactive=True):
+        t = totals.get(c["id"], {})
+        coaches.append({
+            **{k: c.get(k) for k in ("id", "user_id", "username", "display_name", "bio",
+                                     "payout_percent", "option_ids", "is_active",
+                                     "payouts_enabled", "details_submitted", "created_at")},
+            "has_stripe": bool(c.get("stripe_account_id")),
+            "picture": _picture(c["user_id"]),
+            "sessions": t.get("sessions", 0),
+            "open_sessions": t.get("open_sessions", 0),
+            "earned_cents": t.get("earned_cents") or 0,
+            "paid_cents": t.get("paid_cents") or 0,
+            "ready_cents": owed.get(c["id"], {}).get("amount_cents", 0),
+            "ready_sessions": owed.get(c["id"], {}).get("sessions", 0),
+        })
+    from services.coaching_payouts import CoachPayoutService
+    return jsonify({
+        "products": [{
+            "id": p["id"], "name": p["name"], "price_cents": p["price_cents"],
+            "is_active": bool(p["is_active"]),
+            "options": repo.list_options(p["id"], include_inactive=True),
+        } for p in products],
+        "coaches": coaches,
+        "sessions": [_session_view(s, True) for s in repo.list_sessions(limit=300)
+                     if s["status"] != "pending_payment"],
+        "payouts": repo.list_payouts(),
+        "settings": {
+            "auto_payouts": repo.auto_payouts_on(),
+            "hold_days": repo.hold_days(),
+            "last_auto_period": repo.get_setting("last_auto_period"),
+        },
+        "stripe_configured": CoachPayoutService.is_configured(),
+    })
+
+
+def _int_or_400(value, name: str):
+    try:
+        return int(value), None
+    except (TypeError, ValueError):
+        return None, (jsonify({"error": f"{name} must be a whole number"}), 400)
+
+
+@coaching_bp.route("/store/admin/coaching/options", methods=["POST"])
+@require_store_admin
+def admin_create_option():
+    data = request.get_json(silent=True) or {}
+    product_id, err = _int_or_400(data.get("product_id"), "product_id")
+    if err:
+        return err
+    price, err = _int_or_400(data.get("price_cents"), "price_cents")
+    if err:
+        return err
+    repo = _repo()
+    try:
+        option_id = repo.create_option(product_id, data.get("name"), price,
+                                       data.get("description") or "")
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    actor_id, actor_name = _actor()
+    repo.store.log_action(actor_id, actor_name, "coaching_option_create",
+                          f"id={option_id} product={product_id} price={price}")
+    return jsonify({"id": option_id}), 201
+
+
+@coaching_bp.route("/store/admin/coaching/options/<int:option_id>", methods=["PATCH"])
+@require_store_admin
+def admin_update_option(option_id: int):
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    if repo.get_option(option_id) is None:
+        return jsonify({"error": "Option not found"}), 404
+    try:
+        updated = repo.update_option(option_id, **data)
+    except (TypeError, ValueError) as e:
+        return jsonify({"error": str(e)}), 400
+    if not updated:
+        return jsonify({"error": "No valid fields to update"}), 400
+    actor_id, actor_name = _actor()
+    repo.store.log_action(actor_id, actor_name, "coaching_option_update",
+                          f"id={option_id} fields={sorted(data.keys())}")
+    return jsonify({"success": True})
+
+
+@coaching_bp.route("/store/admin/coaching/coaches", methods=["POST"])
+@require_store_admin
+def admin_add_coach():
+    data = request.get_json(silent=True) or {}
+    user_id = str(data.get("user_id") or "").strip()
+    if not user_id.isdigit():
+        return jsonify({"error": "Coaches need a Discord account"}), 400
+    repo = _repo()
+    actor_id, actor_name = _actor()
+    is_new = repo.get_coach_by_user(user_id) is None
+    try:
+        coach = repo.add_coach(
+            user_id, str(data.get("username") or "").strip(),
+            display_name=str(data.get("display_name") or ""),
+            bio=str(data.get("bio") or ""),
+            payout_percent=data.get("payout_percent", 80),
+            added_by=actor_id,
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    repo.store.log_action(actor_id, actor_name, "coach_add",
+                          f"coach={coach['id']} user={user_id}")
+    if is_new:
+        try:
+            from services.coaching import notify_coach_added
+            notify_coach_added(repo.store, coach)
+        except Exception:
+            logger.exception(f"Coach welcome DM failed for {user_id}")
+    return jsonify({"id": coach["id"]}), 201
+
+
+@coaching_bp.route("/store/admin/coaching/coaches/<int:coach_id>", methods=["PATCH"])
+@require_store_admin
+def admin_update_coach(coach_id: int):
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    if repo.get_coach(coach_id) is None:
+        return jsonify({"error": "Coach not found"}), 404
+    try:
+        updated = repo.update_coach(coach_id, **data)
+    except (TypeError, ValueError) as e:
+        return jsonify({"error": str(e)}), 400
+    if not updated:
+        return jsonify({"error": "No valid fields to update"}), 400
+    actor_id, actor_name = _actor()
+    repo.store.log_action(actor_id, actor_name, "coach_update",
+                          f"coach={coach_id} fields={sorted(data.keys())}")
+    return jsonify({"success": True})
+
+
+@coaching_bp.route("/store/admin/coaching/coaches/<int:coach_id>/pay", methods=["POST"])
+@require_store_admin
+def admin_pay_coach(coach_id: int):
+    data = request.get_json(silent=True) or {}
+    service = _payouts()
+    if not service.is_configured():
+        return jsonify({"error": "Payments are not configured"}), 503
+    actor_id, actor_name = _actor()
+    try:
+        result = service.pay_coach(coach_id, actor_name or actor_id, "manual",
+                                   note=str(data.get("note") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 409
+    return jsonify(result), 200 if result["sessions"] else 502
+
+
+@coaching_bp.route("/store/admin/coaching/coaches/<int:coach_id>/refresh", methods=["POST"])
+@require_store_admin
+def admin_refresh_coach(coach_id: int):
+    repo = _repo()
+    coach = repo.get_coach(coach_id)
+    if coach is None:
+        return jsonify({"error": "Coach not found"}), 404
+    try:
+        ready = _payouts().refresh_account(coach)
+    except stripe.StripeError:
+        logger.exception(f"Coach account refresh failed for coach {coach_id}")
+        return jsonify({"error": STRIPE_ERROR}), 502
+    return jsonify({"payouts_enabled": ready})
+
+
+@coaching_bp.route("/store/admin/coaching/sessions/<int:session_id>/<action>",
+                   methods=["POST"])
+@require_store_admin
+def admin_session_action(session_id: int, action: str):
+    repo = _repo()
+    if repo.get_session(session_id) is None:
+        return jsonify({"error": "Session not found"}), 404
+    actor_id, actor_name = _actor()
+    if action == "done":
+        ok = repo.mark_session_done(session_id, actor_id)
+        error = "Only paid sessions that aren't done yet can be marked done"
+    elif action == "reopen":
+        ok = repo.reopen_session(session_id)
+        error = "Only done sessions that haven't been paid out can be reopened"
+    elif action == "reverse":
+        try:
+            _payouts().reverse_session(session_id, actor_name or actor_id)
+            ok, error = True, ""
+        except ValueError as e:
+            ok, error = False, str(e)
+        except stripe.StripeError as e:
+            logger.exception(f"Coach transfer reversal failed for session {session_id}")
+            ok, error = False, getattr(e, "user_message", None) or STRIPE_ERROR
+    elif action == "reversal-handled":
+        # Sorted out another way (e.g. the coach paid it back)
+        ok = repo.clear_reversal_flag(session_id)
+        error = "That session doesn't need a reversal"
+    else:
+        return jsonify({"error": "Unknown action"}), 404
+    if not ok:
+        return jsonify({"error": error}), 409
+    repo.store.log_action(actor_id, actor_name, f"coaching_session_{action}",
+                          f"session={session_id}")
+    return jsonify({"success": True})
+
+
+@coaching_bp.route("/store/admin/coaching/settings", methods=["PUT"])
+@require_store_admin
+def admin_coaching_settings():
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    if "auto_payouts" in data:
+        repo.set_setting("auto_payouts", "1" if data["auto_payouts"] else "0")
+        if data["auto_payouts"] and repo.get_setting("last_auto_period") is None:
+            # Turning it on mid-month doesn't pay out today; the first run is
+            # on the 1st of next month
+            repo.set_setting("last_auto_period",
+                             datetime.now(timezone.utc).strftime("%Y-%m"))
+    if "hold_days" in data:
+        days, err = _int_or_400(data["hold_days"], "hold_days")
+        if err:
+            return err
+        if not 0 <= days <= 60:
+            return jsonify({"error": "Hold days must be 0 to 60"}), 400
+        repo.set_setting("hold_days", str(days))
+    actor_id, actor_name = _actor()
+    repo.store.log_action(actor_id, actor_name, "coaching_settings",
+                          f"fields={sorted(data.keys())}")
+    return jsonify({"auto_payouts": repo.auto_payouts_on(), "hold_days": repo.hold_days()})
+
+
+@coaching_bp.route("/store/admin/coaching/payouts.csv", methods=["GET"])
+@require_store_admin
+def admin_coaching_payouts_csv():
+    year = request.args.get("year", type=int)
+    rows = _repo().payout_rows_for_export(year)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Paid out (UTC)", "Coach", "Coach Discord ID", "Order", "Buyer",
+                     "Options", "Sale", "Coach %", "Paid to coach", "Stripe transfer",
+                     "Payout", "Run", "Month", "Refunded after payout"])
+    for r in rows:
+        writer.writerow([
+            r["paid_out_at"], r["coach_name"], r["coach_user_id"], r["order_number"],
+            r["buyer_username"], r["options"], f"{r['amount_cents'] / 100:.2f}",
+            r["payout_percent"], f"{r['coach_cents'] / 100:.2f}", r["stripe_transfer_id"],
+            r["payout_id"], r["kind"] or "", r["period"] or "",
+            "yes" if r["reversal_needed"] else "",
+        ])
+    name = f"coach-payouts-{year or 'all'}.csv"
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={name}"})

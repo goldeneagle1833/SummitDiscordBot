@@ -124,8 +124,13 @@ def list_products():
         and session.get("auth_provider", "discord") == "discord"
     )
     for p in products:
-        if repo.is_role_product(p):
+        if repo.is_role_product(p) or repo.is_coaching_product(p):
             p["needs_discord_login"] = not signed_in_with_discord
+        if repo.is_coaching_product(p):
+            # "From $X" on the card: the cheapest single option
+            from repositories.coaching import CoachingRepository
+            prices = [o["price_cents"] for o in CoachingRepository(repo).list_options(p["id"])]
+            p["coaching_from_cents"] = p["price_cents"] + (min(prices) if prices else 0)
     roles_held = {str(r) for r in session.get("discord_roles") or []}
     from services.store_roles import resolve_role_id
     for p in products:
@@ -143,9 +148,15 @@ def list_products():
             if cap is not None:
                 p["remaining_this_month"] = max(0, cap - counts.get(p["id"], 0))
 
+    # Coaches get a "My coaching" link on the store page
+    is_coach = False
+    if user_id:
+        from repositories.coaching import CoachingRepository
+        is_coach = CoachingRepository(repo).get_coach_by_user(str(user_id)) is not None
+
     # Card tiers, so checkout can show the shipping before payment
     return jsonify({
-        "products": products, "shipping_rules": shipping_rules(),
+        "products": products, "shipping_rules": shipping_rules(), "is_coach": is_coach,
         # Where we ship, for the banner and the checkout state picker
         "ship_area": ship_area(),
     })
@@ -222,6 +233,8 @@ def admin_create_product():
         return jsonify({"error": "You can't add products to that storefront"}), 403
     if data.get("product_type") in ROLE_PRODUCT_TYPES and not is_store_admin():
         return jsonify({"error": ROLE_PRODUCT_ADMINS_ONLY}), 403
+    if data.get("product_type") == "coaching" and not is_store_admin():
+        return jsonify({"error": "Only full store admins can set up coaching listings"}), 403
 
     required = ("sku", "name", "price_cents")
     missing = [f for f in required if not data.get(f) and data.get(f) != 0]
@@ -710,6 +723,12 @@ def admin_set_order_status(order_id: int):
             queue_role_removals(repo, refunded)
         except Exception:
             logger.exception(f"Discord role removal enqueue failed for order {order_id}")
+        if repo.order_is_coaching(refunded):
+            try:
+                from services.coaching import on_order_refunded
+                on_order_refunded(repo, refunded)
+            except Exception:
+                logger.exception(f"Coaching refund notice failed for order {order_id}")
         try:
             from services.store_notifications import StoreNotificationService
             StoreNotificationService(repo).notify_order_refunded(refunded)

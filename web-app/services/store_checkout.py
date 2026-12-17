@@ -358,6 +358,9 @@ class StoreCheckoutService:
             if product.get("is_private") and product.get("private_token"):
                 sf += f"&p={product['private_token']}"
                 break
+        if self.repo.order_is_coaching(full_order):
+            # Booked from the coaching window: the pages leave the cart alone
+            sf += "&coaching=1"
         number = full_order["order_number"]
 
         session_params = {
@@ -398,8 +401,9 @@ class StoreCheckoutService:
                 products.append(self.repo.get_product(int(item.get("product_id"))))
             except (TypeError, ValueError):
                 return False
+        from repositories.store import DIGITAL_PRODUCT_TYPES
         return bool(products) and all(
-            p and p.get("product_type") == "discord_role" for p in products
+            p and p.get("product_type") in DIGITAL_PRODUCT_TYPES for p in products
         )
 
     def _storefront_for_items(self, items: list[dict]) -> dict | None:
@@ -598,6 +602,14 @@ class StoreCheckoutService:
                 obj.get("id"), bool(obj.get("charges_enabled"))
             ):
                 return {"handled": True, "reason": "storefront account updated"}
+            # A coach's payout account (Express) finished or changed sign-up
+            from services.coaching_payouts import account_ready
+            from repositories.coaching import CoachingRepository
+            ready, submitted = account_ready(obj)
+            if CoachingRepository(self.repo).set_coach_account_status(
+                obj.get("id"), ready, submitted
+            ):
+                return {"handled": True, "reason": "coach account updated"}
             return {"handled": False, "reason": "unknown account"}
 
         logger.debug(f"Ignoring Stripe event type: {etype}")
@@ -703,6 +715,14 @@ class StoreCheckoutService:
                 logger.exception(
                     f"Discord role grant enqueue failed for {order['order_number']}"
                 )
+            if self.repo.order_is_coaching(paid_order):
+                try:
+                    from services.coaching import on_order_paid
+                    on_order_paid(self.repo, paid_order, session_obj.get("payment_intent"))
+                except Exception:
+                    logger.exception(
+                        f"Coaching session start failed for {order['order_number']}"
+                    )
             try:
                 from services.store_notifications import StoreNotificationService
                 StoreNotificationService(self.repo).notify_order_paid(

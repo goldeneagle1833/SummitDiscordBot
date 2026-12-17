@@ -128,6 +128,12 @@ def post_worker_init(worker):
         start_scheduler()
     except Exception as e:
         worker.log.warning("Could not start the Meta Report scheduler: %s", e)
+    try:
+        from services.coaching_payouts import start_scheduler as start_coaching_payouts
+
+        start_coaching_payouts()
+    except Exception as e:
+        worker.log.warning("Could not start the coaching payout scheduler: %s", e)
 
 
 def worker_exit(server, worker):

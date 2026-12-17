@@ -486,6 +486,9 @@ class TestApi:
         assert body["configuration"]["recipient"]["capabilities"]["stripe_balance"][
             "stripe_transfers"] == {"requested": True}
         assert calls[1][1] == "/core/account_links"
+        # Stripe rejects anything beyond return/refresh URLs here
+        assert set(calls[1][2]["use_case"]["account_onboarding"]) == {"return_url",
+                                                                     "refresh_url"}
         assert CoachingRepository(store_repo).partner_account()["stripe_account_id"] == "acct_pso"
         # A new link stops the old one
         client.post("/api/store/admin/coaching/partner/setup-link", json={"new": True})

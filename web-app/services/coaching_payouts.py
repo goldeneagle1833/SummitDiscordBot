@@ -94,7 +94,6 @@ def onboarding_url(account_id: str, return_url: str, refresh_url: str) -> str:
     link = _v2("POST", "/core/account_links", {
         "account": account_id,
         "use_case": {"type": "account_onboarding", "account_onboarding": {
-            "configurations": ["recipient"],
             "return_url": return_url, "refresh_url": refresh_url}},
     })
     return link["url"]

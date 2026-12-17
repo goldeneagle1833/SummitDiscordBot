@@ -350,7 +350,7 @@ export default function Player() {
 
       {/* Admin Controls (admin only) */}
       {data.is_admin && (
-        <div className="ph-no-capture">
+        <div>
           <AdminControls
             playerId={playerId}
             playerName={data.name}
@@ -487,7 +487,7 @@ export default function Player() {
             />
           )}
           {sectionVisible('recent_decks') && (
-            <div className="ph-no-capture">{/* ranked deck links: never in session replays */}
+            <div>
               <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open />
             </div>
           )}
@@ -538,7 +538,7 @@ export default function Player() {
       )}
 
       {activeTab === 'cards' && (
-        <div className="ph-no-capture">{/* private Card Stats: never in session replays */}
+        <div>
           <CardStats
             playerId={playerId}
             eventFilter={eventFilter}
@@ -567,7 +567,7 @@ export default function Player() {
           {!isSelf && <PublicBuilderDecks decks={publicDecks} />}
           {hasProfileDecksTab(profileDecks) && <ProfileDecks playerId={playerId} data={profileDecks} />}
           {showRecentDecks && (
-            <div className="ph-no-capture">{/* ranked deck links: never in session replays */}
+            <div>
               <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open tiles />
             </div>
           )}

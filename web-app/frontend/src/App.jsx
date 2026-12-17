@@ -12,7 +12,6 @@ import ExplorerAdminGuard from '@/components/layout/ExplorerAdminGuard'
 import ArticleReviewerGuard from '@/components/layout/ArticleReviewerGuard'
 import Spinner from '@/components/ui/Spinner'
 import { ES_BASE, ES_PATHS, ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
-import { updateReplay } from '@/lib/analytics'
 
 /**
  * A page loaded on demand. After a deploy, a tab opened earlier still asks for
@@ -211,13 +210,9 @@ function usePageTracking(user) {
 }
 
 function TrackingProvider({ children }) {
-  const { user, loading } = useAuth()
-  const { pathname } = useLocation()
+  const { user } = useAuth()
   usePageTracking(user || null)
   useHeartbeat(user || null)
-  useEffect(() => {
-    updateReplay(pathname, loading ? undefined : (user || null))
-  }, [pathname, user, loading])
   return children
 }
 

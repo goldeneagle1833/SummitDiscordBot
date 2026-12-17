@@ -194,6 +194,7 @@ def my_coaching():
         return jsonify({"coach": None})
     totals = repo.coach_totals().get(coach["id"], {})
     owed = sum(s["coach_cents"] for s in repo.payable_sessions(coach_id=coach["id"]))
+    listing = repo.coaching_listing_for_services()
     return jsonify({
         "coach": {
             "id": coach["id"], "display_name": coach["display_name"],
@@ -222,7 +223,8 @@ def my_coaching():
         "services": [{k: o.get(k) for k in SERVICE_KEYS}
                      for o in repo.coach_services(coach["id"])],
         "max_services": MAX_COACH_SERVICES,
-        "store_open": repo.coaching_listing_for_services() is not None,
+        "store_open": listing is not None,
+        "store_live": bool(listing and listing.get("is_active") and not listing.get("is_private")),
         "hold_days": repo.hold_days(),
         "sessions": [_session_view(s) for s in repo.list_sessions(coach_id=coach["id"])
                      if s["status"] != "pending_payment" and s["status"] != "cancelled"],
@@ -403,23 +405,45 @@ def rate_my_session(session_id: int):
 @coaching_bp.route("/store/admin/coaching/setup", methods=["POST"])
 @require_store_admin
 def admin_setup_coaching():
-    """Open coaching in the store in one click: makes the hidden listing the
-    Coaching tab books against (no product to set up by hand)."""
+    """Set coaching up in one click: makes the listing the Coaching tab books
+    against. It starts HIDDEN from players (no Coaching tab, no "new in the
+    store" dot) so coaches can add services first; Go live shows it."""
     repo = _repo()
     existing = repo.coaching_listing_for_services()
     if existing is not None:
         if not existing.get("is_active"):
             repo.store.update_product(existing["id"], is_active=True)
-        if existing.get("is_private"):
-            repo.store.set_private(existing["id"], False)
         return jsonify({"product_id": existing["id"], "created": False})
     product_id = repo.store.create_product(
         sku="SUMMIT-COACHING", name="Summit Coaching", price_cents=0,
         stock_quantity=1_000_000, product_type="coaching",
         description="One-on-one help from a Summit coach.")
+    repo.store.set_private(product_id, True)
     actor_id, actor_name = _actor()
     repo.store.log_action(actor_id, actor_name, "coaching_setup", f"product={product_id}")
     return jsonify({"product_id": product_id, "created": True}), 201
+
+
+@coaching_bp.route("/store/admin/coaching/live", methods=["POST"])
+@require_store_admin
+def admin_coaching_live():
+    """Show coaching to players ({"live": true}) or hide it again."""
+    repo = _repo()
+    product = repo.coaching_listing_for_services()
+    if product is None:
+        return jsonify({"error": "Set coaching up first"}), 404
+    live = bool((request.get_json(silent=True) or {}).get("live"))
+    if live and not product.get("is_active"):
+        repo.store.update_product(product["id"], is_active=True)
+    was_live = product.get("is_active") and not product.get("is_private")
+    repo.store.set_private(product["id"], not live)
+    if live and not was_live and not repo.get_setting("live_at"):
+        # First Go live: this is when the Store menu dot / "What's new" fires
+        repo.set_setting("live_at", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+    actor_id, actor_name = _actor()
+    repo.store.log_action(actor_id, actor_name, "coaching_live" if live else "coaching_hidden",
+                          f"product={product['id']}")
+    return jsonify({"product_id": product["id"], "live": live})
 
 
 @coaching_bp.route("/store/admin/coaching", methods=["GET"])
@@ -470,6 +494,7 @@ def admin_coaching():
         "products": [{
             "id": p["id"], "name": p["name"], "price_cents": p["price_cents"],
             "is_active": bool(p["is_active"]),
+            "is_private": bool(p.get("is_private")),
             "options": [{**o, "coach_name": coach_names.get(o.get("coach_id"))}
                         for o in repo.list_options(p["id"], include_inactive=True)],
         } for p in products],

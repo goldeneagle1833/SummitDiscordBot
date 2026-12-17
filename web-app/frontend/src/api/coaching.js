@@ -24,6 +24,7 @@ export const rateCoachingSession = (sessionId, rating, comment) =>
 export const adminGetCoaching = () => get('/api/store/admin/coaching')
 // One click: make the hidden listing the store's Coaching tab books against
 export const adminSetupCoaching = () => post('/api/store/admin/coaching/setup')
+export const adminSetCoachingLive = (live) => post('/api/store/admin/coaching/live', { live })
 export const adminCreateCoachingOption = (data) => post('/api/store/admin/coaching/options', data)
 export const adminUpdateCoachingOption = (id, data) => patch(`/api/store/admin/coaching/options/${id}`, data)
 export const adminAddCoach = (data) => post('/api/store/admin/coaching/coaches', data)

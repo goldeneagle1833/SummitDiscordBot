@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  adminGetCoaching, adminSetupCoaching, adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
+  adminGetCoaching, adminSetupCoaching, adminSetCoachingLive,
+  adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
   adminUpdateCoach, adminPayCoach, adminRefreshCoach, adminCoachingSessionAction,
   adminSetCoachingSettings, coachPayoutsCsvUrl, adminPartnerSetupLink, adminRefreshPartner,
   adminPayPartner,
@@ -459,7 +460,7 @@ function OpenCoachingButton({ onDone }) {
           try { await adminSetupCoaching(); onDone() } catch (e) { setError(e.message) } finally { setBusy(false) }
         }}
       >
-        Open coaching in the store
+        Set up coaching (hidden)
       </button>
       {error && <p className="text-accent-red">{error}</p>}
     </>
@@ -513,6 +514,33 @@ function OptionRow({ option, onChanged }) {
   )
 }
 
+function LiveSwitch({ product, onChanged }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const live = product.is_active && !product.is_private
+  const flip = async () => {
+    setBusy(true)
+    setError(null)
+    try { await adminSetCoachingLive(!live); onChanged() } catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <span className={`px-2 py-0.5 rounded-full border ${live ? 'border-accent-green text-accent-green' : 'border-secondary text-secondary'}`}>
+        {live ? 'Live: players can book' : 'Hidden from players'}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={flip}
+        className={`rounded-lg px-3 py-1 font-medium disabled:opacity-50 ${live ? 'border border-border text-text-muted hover:text-text-primary' : 'bg-primary hover:bg-primary-dark text-white'}`}
+      >
+        {live ? 'Hide coaching' : 'Go live'}
+      </button>
+      {error && <span className="text-accent-red">{error}</span>}
+    </div>
+  )
+}
+
 function OptionsCard({ product, onChanged }) {
   const [form, setForm] = useState({ name: '', price: '', description: '' })
   const [error, setError] = useState(null)
@@ -536,10 +564,13 @@ function OptionsCard({ product, onChanged }) {
 
   return (
     <div className={`${card} p-4 mb-4`}>
-      <p className="font-semibold text-text-primary">
-        {product.name}
-        {!product.is_active && <span className="ml-2 text-xs text-text-muted">(listing hidden)</span>}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold text-text-primary">
+          {product.name}
+          {!product.is_active && <span className="ml-2 text-xs text-text-muted">(listing hidden)</span>}
+        </p>
+        <LiveSwitch product={product} onChanged={onChanged} />
+      </div>
       <p className="text-xs text-text-muted">
         Base price {formatMoney(product.price_cents)} plus each option the buyer ticks.
       </p>
@@ -690,7 +721,10 @@ export default function CoachingAdmin() {
       <Section title="Options and prices">
         {data.products.length === 0 ? (
           <div className="text-sm text-text-muted space-y-2">
-            <p>Coaching isn't open in the store yet. Open it to add the Coaching tab to the Summit Store.</p>
+            <p>
+              Coaching isn't set up yet. Setting it up keeps it hidden from players (no Coaching tab, no
+              "new in the store" dot) so coaches can add their services first. Press Go live when you're ready.
+            </p>
             <OpenCoachingButton onDone={load} />
           </div>
         ) : data.products.map((p) => <OptionsCard key={p.id} product={p} onChanged={load} />)}

@@ -374,6 +374,11 @@ function MyServices({ data, onChanged }) {
         These show under your name when a player books coaching. They pick you first, then choose from
         your services. Hide a service to stop new bookings for it.
       </p>
+      {data.store_open && data.store_live === false && (
+        <p className="text-xs text-secondary mb-3">
+          Coaching is still hidden from players. Add your services now; players can book once Summit opens it.
+        </p>
+      )}
       {services.length > 0 && (
         <ul className="space-y-2 mb-4">{services.map((s) => <ServiceRow key={s.id} s={s} onChanged={onChanged} />)}</ul>
       )}

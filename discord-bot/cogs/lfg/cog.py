@@ -123,9 +123,19 @@ from services.glicko2_season import TOP_CUT_MIN_GAMES, is_glicko2
 from services import provisional
 from services.pilots_service import is_pilot_active
 from services.limited_service import limited_winner_report, limited_elo_only_report, get_run_summary, forfeit_arena_run, close_arena_run, start_arena_run
-from repositories.limited_repo import get_active_arena_run, get_limited_elo, upsert_limited_elo, get_all_limited_standings, get_limited_wins_count, get_limited_losses_count
+from repositories.limited_repo import get_active_arena_run, get_limited_elo, upsert_limited_elo, get_all_limited_standings, get_limited_wins_count, get_limited_losses_count, runs_already_paired
 
 logger = logging.getLogger("discord_bot")
+
+
+def _active_limited_run_id(user_id):
+    """The player's active Limited run id, or None (never raises)."""
+    try:
+        run = get_active_arena_run(user_id)
+    except Exception as e:
+        logger.warning(f"Could not read active Limited run for {user_id}: {e}")
+        return None
+    return run["run_id"] if run else None
 
 
 def _season_end_text(scheduled_end_at) -> str:
@@ -1354,13 +1364,13 @@ class LFGCog(commands.Cog):
 
     def check_if_someone_is_lfg(
         self, ctx, queue_type="ranked", voice=DEFAULT_VOICE, voice_flexible=False, voice_hold=True,
-        joiner_avatar=None, joiner_since=None,
+        joiner_avatar=None, joiner_since=None, joiner_run_id=None,
     ):
         """Find a player in queue compatible with the given queue_type.
         All queue types use FIFO order (oldest first) with anti-rematch for ranked/limited.
         Casual (testing): No pairing restrictions, FIFO order (oldest first).
-        Every queue but Limited only pairs players who share a voice choice they'd
-        play (see cogs/lfg/voice.py); Limited pairs anyone. Among those, a partner
+        Every queue only pairs players who share a voice choice they'd
+        play (see cogs/lfg/voice.py). Among those, a partner
         that makes a voice match comes first. A no-voice match is never made for a
         voice-first, no-voice-OK player inside their voice hold: the joiner holds
         unless ``voice_hold`` is False (the hold sweep re-joining them).
@@ -1368,9 +1378,14 @@ class LFGCog(commands.Cog):
         must be within a gap that widens the longer they wait
         (cogs/lfg/skill_match.py). ``joiner_avatar`` / ``joiner_since`` give
         the joiner's avatar and first join time for that check.
+        Limited only: two players are never paired again while both are still
+        on the same arena runs (same decks); ``joiner_run_id`` is the joiner's
+        run (read from their active run when not given).
         Returns user_id if a valid match is found, None otherwise.
         """
         now = datetime.datetime.now()
+        if queue_type == "limited" and not joiner_run_id:
+            joiner_run_id = _active_limited_run_id(ctx.author.id)
         best_match = None
         best_key = None
         best_skill = None
@@ -1435,6 +1450,13 @@ class LFGCog(commands.Cog):
                     or holding_for_voice(entry.get("voice"), their_flexible, timestamp, now)
                 ):
                     continue
+
+            # Limited: no rematch while both players are still on the same runs
+            if queue_type == "limited" and runs_already_paired(joiner_run_id, entry.get("run_id")):
+                logger.info(
+                    f"Skipping {user_id} - already played {ctx.author.id} in their current Limited runs"
+                )
+                continue
 
             # Precon ladder: same anti-rematch rule as ranked, on precon games
             if queue_type == "precon":

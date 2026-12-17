@@ -745,3 +745,39 @@ class TestCoachingSetup:
         assert again == {"product_id": r.get_json()["product_id"], "created": False}
         p = store_repo.get_product(again["product_id"])
         assert p["product_type"] == "coaching" and p["is_active"]
+        # Starts hidden: no Coaching tab, nothing in the public catalog
+        assert p["is_private"]
+        assert all(x["id"] != p["id"] for x in client.get("/api/store/products").get_json()["products"])
+
+    def test_go_live_and_hide(self, client, store_repo, monkeypatch):
+        monkeypatch.setattr("utils.store_auth.is_store_admin", lambda: True)
+        assert client.post("/api/store/admin/coaching/live", json={"live": True}).status_code == 404
+        pid = client.post("/api/store/admin/coaching/setup").get_json()["product_id"]
+        r = client.post("/api/store/admin/coaching/live", json={"live": True})
+        assert r.get_json() == {"product_id": pid, "live": True}
+        assert not store_repo.get_product(pid)["is_private"]
+        assert any(x["id"] == pid for x in client.get("/api/store/products").get_json()["products"])
+        # Setup again doesn't hide a live listing
+        client.post("/api/store/admin/coaching/setup")
+        assert not store_repo.get_product(pid)["is_private"]
+        client.post("/api/store/admin/coaching/live", json={"live": False})
+        assert store_repo.get_product(pid)["is_private"]
+
+    def test_menu_dot_waits_for_go_live(self, client, store_repo, monkeypatch):
+        from services import new_content
+        monkeypatch.setattr("utils.store_auth.is_store_admin", lambda: True)
+        monkeypatch.setattr("repositories.store.STORE_DB_PATH", store_repo.db_path)
+        client.post("/api/store/admin/coaching/setup")
+        assert new_content.latest_store_product() is None
+        # Even a listing made public by hand doesn't announce itself
+        pid = [p for p in store_repo.list_products(include_inactive=True)
+               if p.get("product_type") == "coaching"][0]["id"]
+        store_repo.set_private(pid, False)
+        assert new_content.latest_store_product() is None
+        store_repo.set_private(pid, True)
+        client.post("/api/store/admin/coaching/live", json={"live": True})
+        item = new_content.latest_store_product()
+        assert item["text"] == "Coaching is open in the Summit Store"
+        assert item["link"] == "/store?storefront=coaching"
+        client.post("/api/store/admin/coaching/live", json={"live": False})
+        assert new_content.latest_store_product() is None

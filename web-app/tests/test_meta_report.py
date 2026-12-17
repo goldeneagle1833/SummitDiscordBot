@@ -1020,7 +1020,7 @@ def test_limited_all_time_has_avatar_tiers_and_format_filter(limited_db):
 
     alltime = meta_report.limited_stats("all", None, limited_db, today=today)
     assert alltime["summary"]["games"] == 12
-    assert {f["format"]: f["games"] for f in alltime["formats"]} == {"Gothic": 8, "Cube": 4}
+    assert {f["format"]: f["games"] for f in alltime["formats"]} == {"Gothic": 8, "Cube (Gothic)": 4}
     assert "elementTrend" not in alltime["ranked"]
     assert all("move" not in r for r in alltime["ranked"]["archetypes"])
     tiers = {r["avatar"]: r for r in alltime["avatarRanked"]["archetypes"]}
@@ -1176,3 +1176,21 @@ def test_a_new_season_uses_the_format_saved_when_it_started(limited_db):
     days = {g["day"]: g["format"] for g in meta_report.limited_games("2027-03-01", "2027-04-30", limited_db)}
     # No BT cards in the test catalog yet, so the era is still Gothic here.
     assert days == {"2027-03-05": "Frogimago's Cube (Gothic)", "2027-04-05": None}
+
+
+def test_a_format_pso_reports_beats_season_dates(limited_db):
+    add_limited(limited_db, "2026-12-03", "{}", "{}")
+    add_pso_report(limited_db, "2026-12-03 12:05:00", {})
+    conn = sqlite3.connect(str(limited_db))
+    conn.execute("ALTER TABLE sorcery_online_match_callbacks ADD COLUMN format TEXT")
+    conn.execute("UPDATE sorcery_online_match_callbacks SET format = 'Gothic'")
+    conn.commit()
+    conn.close()
+    add_limited(limited_db, "2026-12-04", "{}", "{}", w_id=3, l_id=4)
+    add_pso_report(limited_db, "2026-12-04 12:05:00", {}, w_id=3, l_id=4)
+    conn = sqlite3.connect(str(limited_db))
+    conn.execute("UPDATE sorcery_online_match_callbacks SET format = 'Frogimago''s Cube' WHERE winner_id = 3")
+    conn.commit()
+    conn.close()
+    games = {g["winnerId"]: g["format"] for g in meta_report.limited_games("2026-12-01", "2026-12-14", limited_db)}
+    assert games == {1: "Gothic", 3: "Frogimago's Cube (Gothic)"}

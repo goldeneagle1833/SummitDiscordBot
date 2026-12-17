@@ -1063,29 +1063,40 @@ def _played_cards_index(conn, tables) -> dict:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sorcery_online_match_callbacks)")}
     if not {"queue_type", "winner_id", "loser_id", "played_cards", "created_at"} <= cols:
         return {}
+    fmt_col = "format" if "format" in cols else "NULL"
     index: dict = {}
-    for w_id, l_id, played, created in conn.execute(
-            """SELECT winner_id, loser_id, played_cards, created_at FROM sorcery_online_match_callbacks
-               WHERE queue_type = 'limited' AND played_cards IS NOT NULL"""):
+    for w_id, l_id, played, created, reported in conn.execute(
+            f"""SELECT winner_id, loser_id, played_cards, created_at, {fmt_col}
+                FROM sorcery_online_match_callbacks
+                WHERE queue_type = 'limited' AND (played_cards IS NOT NULL OR {fmt_col} IS NOT NULL)"""):
         moment = _stamp(created)
         try:
-            cards = json.loads(played)
+            cards = json.loads(played) if played else {}
         except (TypeError, ValueError):
-            continue
+            cards = {}
         if moment is None or not isinstance(cards, dict):
             continue
-        index.setdefault((str(w_id), str(l_id)), []).append((moment, cards))
+        index.setdefault((str(w_id), str(l_id)), []).append((moment, cards, _clean_format(reported)))
     return index
+
+
+def _pso_report(index: dict, w_id, l_id, stamp):
+    """(played cards by player, reported format) of PSO's report for a saved game."""
+    moment = _stamp(stamp)
+    reports = index.get((str(w_id), str(l_id))) if moment else None
+    if not reports:
+        return {}, None
+    gap, cards, reported = min(((abs((t - moment).total_seconds()), c, f) for t, c, f in reports),
+                               key=lambda r: r[0])
+    if gap > PLAYED_MATCH_HOURS * 3600:
+        return {}, None
+    return cards, reported
 
 
 def _played_format(index: dict, w_id, l_id, stamp) -> str | None:
     """The format the cards PSO saw played point to, for one saved Limited game."""
-    moment = _stamp(stamp)
-    reports = index.get((str(w_id), str(l_id))) if moment else None
-    if not reports:
-        return None
-    gap, cards = min(((abs((t - moment).total_seconds()), c) for t, c in reports), key=lambda r: r[0])
-    if gap > PLAYED_MATCH_HOURS * 3600:
+    cards, _ = _pso_report(index, w_id, l_id, stamp)
+    if not cards:
         return None
 
     def player(pid):
@@ -1190,14 +1201,14 @@ def _clean_format(value) -> str | None:
     """A Limited format name tidied for grouping ("gothic " -> "Gothic"), blank as None."""
     if value is None:
         return None
-    cleaned = " ".join(str(value).split())[:40]
+    cleaned = " ".join(str(value).split())[:60]
     return cleaned[:1].upper() + cleaned[1:] if cleaned else None
 
 
 def _limited_game_format(saved, seasons, stamp, day, from_cards) -> str | None:
-    """Saved format, else the season's, else the cards played (PSO's report) or decks."""
+    """Saved or PSO-reported format, else the season's, else the cards played or decks."""
     if _clean_format(saved):
-        return _clean_format(saved)
+        return _era_format(_clean_format(saved), day)
     season = _season_format(seasons, stamp)
     if season == NOT_RECORDED:
         return None
@@ -1267,7 +1278,8 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                     "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
                     # Saved format, else the cards played in this game (PSO's report),
                     # else the decks saved for the game or the run.
-                    "format": _limited_game_format(fmt, seasons, stamp, day, lambda: (
+                    "format": _limited_game_format(
+                        fmt or _pso_report(played, w_id, l_id, stamp)[1], seasons, stamp, day, lambda: (
                         _played_format(played, w_id, l_id, stamp) or game_format(w_fmt, l_fmt))),
                     # Shaped like ranked_games so the same helpers work: the
                     # "archetype" here is the colour pair, shown under its own label.

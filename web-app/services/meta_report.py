@@ -938,7 +938,13 @@ SET_DRAFT_SHARE = 0.85   # share of a deck's known cards that must be printed in
 MIN_SET_CARDS = 10       # known cards needed before a deck gets a format
 NON_DRAFT_SETS = {"Promotional"}
 CUBE = "Cube"
-_card_sets_cache: dict = {"at": 0.0, "sets": None, "order": None}
+# Cube is split by set era ("Cube (Gothic)"): a new main set swaps many cards in
+# and out, so each era is its own format. An era starts on the release day of a
+# set with at least this many cards (skips precons, promos and tiny sets).
+ERA_MIN_CARDS = 200   # Gothic 447, Arthurian Legends 227; Frost Mage Vs. Lavamancer precon 120
+# A readable Limited deck with no Avatar saved played the default Avatar.
+DEFAULT_LIMITED_AVATAR = "Spellslinger"
+_card_sets_cache: dict = {"at": 0.0, "sets": None, "order": None, "eras": None}
 
 
 def _card_sets() -> tuple[dict[str, frozenset], dict[str, int]]:
@@ -980,15 +986,36 @@ def _card_sets() -> tuple[dict[str, frozenset], dict[str, int]]:
         pass
     frozen = {k: frozenset(v) for k, v in sets.items()}
     order = {name: i for i, name in enumerate(sorted(released, key=lambda n: released[n]))}
-    _card_sets_cache.update(at=now, sets=frozen, order=order)
+    size: dict[str, int] = {}
+    for card_sets in frozen.values():
+        for name in card_sets:
+            size[name] = size.get(name, 0) + 1
+    eras = sorted((released[name][:10], name) for name in released
+                  if size.get(name, 0) >= ERA_MIN_CARDS and released[name][:4] != "9999")
+    _card_sets_cache.update(at=now, sets=frozen, order=order, eras=eras)
     return frozen, order
 
 
-def deck_format(card_names) -> str | None:
+def cube_era(day: str | None) -> str | None:
+    """The newest main set out on that day (UTC date), which names its Cube era."""
+    _card_sets()
+    era = None
+    for released, name in _card_sets_cache["eras"] or []:
+        if day and released <= day:
+            era = name
+    return era
+
+
+def cube_label(day: str | None) -> str:
+    era = cube_era(day)
+    return f"{CUBE} ({era})" if era else CUBE
+
+
+def deck_format(card_names, min_cards: int = MIN_SET_CARDS) -> str | None:
     """The set a Limited deck was drafted from, "Cube" for a mix, None if unknown."""
     sets, order = _card_sets()
-    known = [sets[n.casefold()] for n in card_names if n and n.casefold() in sets]
-    if len(known) < MIN_SET_CARDS:
+    known = [sets[n.casefold()] for n in card_names if isinstance(n, str) and n and n.casefold() in sets]
+    if len(known) < min_cards:
         return None
     counts: dict[str, int] = {}
     for card_sets in known:
@@ -1010,6 +1037,68 @@ def game_format(winner_format: str | None, loser_format: str | None) -> str | No
     return found.pop()
 
 
+MIN_PLAYED_SET_CARDS = 8   # played cards needed before they name a format
+PLAYED_MATCH_HOURS = 12    # PSO's report and our saved game must be this close
+
+
+def _stamp(value) -> datetime | None:
+    """A timestamp as naive UTC (naive values are server-local, like _utc_day)."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None and " " in str(value):
+        return moment  # SQLite CURRENT_TIMESTAMP is already UTC
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _played_cards_index(conn, tables) -> dict:
+    """(winner id, loser id) -> [(time, {player id: played card names})] from PSO's Limited reports.
+
+    PSO's automatic result reports save the cards each player played. Most Limited
+    games have no saved deck, so these name the format for them.
+    """
+    if "sorcery_online_match_callbacks" not in tables:
+        return {}
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(sorcery_online_match_callbacks)")}
+    if not {"queue_type", "winner_id", "loser_id", "played_cards", "created_at"} <= cols:
+        return {}
+    index: dict = {}
+    for w_id, l_id, played, created in conn.execute(
+            """SELECT winner_id, loser_id, played_cards, created_at FROM sorcery_online_match_callbacks
+               WHERE queue_type = 'limited' AND played_cards IS NOT NULL"""):
+        moment = _stamp(created)
+        try:
+            cards = json.loads(played)
+        except (TypeError, ValueError):
+            continue
+        if moment is None or not isinstance(cards, dict):
+            continue
+        index.setdefault((str(w_id), str(l_id)), []).append((moment, cards))
+    return index
+
+
+def _played_format(index: dict, w_id, l_id, stamp) -> str | None:
+    """The format the cards PSO saw played point to, for one saved Limited game."""
+    moment = _stamp(stamp)
+    reports = index.get((str(w_id), str(l_id))) if moment else None
+    if not reports:
+        return None
+    gap, cards = min(((abs((t - moment).total_seconds()), c) for t, c in reports), key=lambda r: r[0])
+    if gap > PLAYED_MATCH_HOURS * 3600:
+        return None
+
+    def player(pid):
+        names = cards.get(str(pid)) or []
+        return deck_format(names, MIN_PLAYED_SET_CARDS) if isinstance(names, list) else None
+
+    return game_format(player(w_id), player(l_id))
+
+
+def _era_format(fmt: str | None, day: str) -> str | None:
+    return cube_label(day) if fmt == CUBE else fmt
+
+
 def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | None]:
     """(Avatar, colour label, spellbook card names, format) for a Limited deck; None when unknown."""
     if not _has_deck(raw_json):
@@ -1027,6 +1116,9 @@ def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | No
     colours = deck.elements if deck.elements not in (None, "", "None") else None
     names = frozenset(c["name"] for c in (raw.get("spellbook") or [])
                       if isinstance(c, dict) and c.get("name"))
+    if avatar is None and names:
+        # Draft decks leave the Avatar out when the player kept the default one.
+        avatar = DEFAULT_LIMITED_AVATAR
     every = names | {c["name"] for c in (raw.get("atlas") or []) if isinstance(c, dict) and c.get("name")}
     return avatar, colours, names, deck_format(every)
 
@@ -1068,6 +1160,7 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
             if {"run_id", "json_deck_data"} <= cols:
                 run_decks = {rid: js for rid, js in conn.execute(
                     "SELECT run_id, json_deck_data FROM limited_arena_runs") if _has_deck(js)}
+        played = _played_cards_index(conn, tables)
         for table in ("limited_match_records", "limited_match_records_archive"):
             if table not in tables:
                 continue
@@ -1107,7 +1200,10 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                     mins = None
                 games.append({
                     "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
-                    "format": _clean_format(fmt) or game_format(w_fmt, l_fmt),
+                    # Saved format, else the cards played in this game (PSO's report),
+                    # else the decks saved for the game or the run.
+                    "format": _clean_format(fmt) or _era_format(
+                        _played_format(played, w_id, l_id, stamp) or game_format(w_fmt, l_fmt), day),
                     # Shaped like ranked_games so the same helpers work: the
                     # "archetype" here is the colour pair, shown under its own label.
                     "winner": (_deck_type_label(w_col), w_col) if w_col else None,

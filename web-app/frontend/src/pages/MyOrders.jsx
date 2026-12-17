@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { getMyOrders, continueMyPayment, formatMoney } from '@/api/store'
+import { rateCoachingSession } from '@/api/coaching'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 
@@ -54,6 +55,82 @@ function ContinuePayment({ order }) {
       >
         {busy ? 'Opening checkout\u2026' : 'Continue payment \u2192'}
       </button>
+    </div>
+  )
+}
+
+// A coaching order: the coach's delivery link and a 1-5 rating once it's done
+function CoachingPanel({ coaching }) {
+  const [rating, setRating] = useState(coaching.rating || 0)
+  const [hover, setHover] = useState(0)
+  const [comment, setComment] = useState(coaching.rating_comment || '')
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState(null)
+  const done = coaching.status === 'done'
+
+  const save = async (stars, text) => {
+    setError(null)
+    setSaved(false)
+    try {
+      await rateCoachingSession(coaching.id, stars, text)
+      setRating(stars)
+      setSaved(true)
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  return (
+    <div className="border-t border-border/50 px-4 py-3 text-sm space-y-2">
+      <p>
+        <span className="text-text-muted">Coach:</span>{' '}
+        <span className="text-text-primary font-medium">{coaching.coach_name}</span>
+        <span className="text-text-muted"> · {done ? 'Session done' : coaching.status === 'paid' ? 'Booked' : coaching.status}</span>
+      </p>
+      {coaching.delivery_url && (
+        <p>
+          <span className="text-text-muted">From your coach:</span>{' '}
+          <a href={coaching.delivery_url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline break-all">{coaching.delivery_url}</a>
+        </p>
+      )}
+      {done && (
+        <div>
+          <div className="flex items-center gap-1" role="radiogroup" aria-label="Rate your coach" onMouseLeave={() => setHover(0)}>
+            <span className="text-text-muted mr-1">Your rating:</span>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="radio"
+                aria-checked={rating === n}
+                aria-label={`${n} star${n === 1 ? '' : 's'}`}
+                onMouseEnter={() => setHover(n)}
+                onClick={() => save(n)}
+                className={`text-xl leading-none ${(hover || rating) >= n ? 'text-secondary' : 'text-border'}`}
+              >
+                ★
+              </button>
+            ))}
+          </div>
+          {rating > 0 && (
+            <div className="flex flex-wrap gap-2 mt-2">
+              <input
+                className="flex-1 min-w-[12rem] rounded border border-border bg-bg-surface px-3 py-2 text-sm focus:outline-none focus:border-primary"
+                value={comment}
+                maxLength={500}
+                onChange={(e) => setComment(e.target.value)}
+                placeholder="Add a comment (optional)"
+                aria-label="Rating comment"
+              />
+              <button type="button" className="rounded-lg border border-border bg-bg-elevated px-3 py-2 text-sm hover:border-primary" onClick={() => save(rating, comment.trim())}>
+                Save comment
+              </button>
+            </div>
+          )}
+          {saved && <p className="text-xs text-accent-green mt-1">Thanks for rating your coach!</p>}
+          {error && <p className="text-xs text-accent-red mt-1">{error}</p>}
+        </div>
+      )}
     </div>
   )
 }
@@ -133,6 +210,8 @@ function OrderCard({ order }) {
           ) : (
             <p className="px-4 py-3 text-sm text-text-muted">No item details available.</p>
           )}
+
+          {order.coaching && <CoachingPanel coaching={order.coaching} />}
 
           {order.tracking_number && (
             <div className="border-t border-border/50 px-4 py-3 flex items-center gap-2 text-sm">

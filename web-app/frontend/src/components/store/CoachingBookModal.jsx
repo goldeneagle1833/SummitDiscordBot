@@ -3,12 +3,15 @@ import { getCoachingListing } from '@/api/coaching'
 import { createCheckout, formatMoney } from '@/api/store'
 import Avatar from '@/components/ui/Avatar'
 import Spinner from '@/components/ui/Spinner'
+import { ratingLabel, serviceSummary } from './coachingLabels'
 
 const NOTE_MAX = 1500
 
 // The option ids a coach offers (server sends `offers`; older replies used option_ids)
 const offersOf = (coach, options) =>
   coach.offers || (coach.option_ids == null ? options.map((o) => o.id) : coach.option_ids)
+const bookable = (coach) => !coach.state || coach.state === 'open'
+const STATE_NOTE = { paused: 'Not taking bookings right now', full: 'Fully booked right now' }
 
 /**
  * Book coaching: pick an approved coach, tick one or more of that coach's services, add a note,
@@ -20,6 +23,8 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
   const [picked, setPicked] = useState([])
   const [coachId, setCoachId] = useState(null)
   const [note, setNote] = useState('')
+  const [answers, setAnswers] = useState({}) // question text (lower case) -> answer
+  const [tag, setTag] = useState(null)
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
@@ -27,7 +32,7 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
       .then((l) => {
         setListing(l)
         // Opened from a coach's profile: start with that coach picked
-        if (initialCoachId != null && (l.coaches || []).some((c) => c.id === initialCoachId)) {
+        if (initialCoachId != null && (l.coaches || []).some((c) => c.id === initialCoachId && bookable(c))) {
           setCoachId(initialCoachId)
         }
       })
@@ -48,6 +53,20 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
     const ids = offersOf(coach, options)
     return options.filter((o) => ids.includes(o.id))
   }, [coach, options])
+  const allTags = useMemo(() => [...new Set(coaches.flatMap((c) => c.tags || []))], [coaches])
+  const shownCoaches = tag ? coaches.filter((c) => (c.tags || []).includes(tag)) : coaches
+  // The picked services' questions, each needing an answer
+  // (the same question on two picked services is asked once)
+  const questions = coachOptions
+    .filter((o) => picked.includes(o.id))
+    .flatMap((o) => (o.questions || []).map((q, i) => ({ key: `${o.id}:${i}`, option: o.name, question: q, id: q.trim().toLowerCase() })))
+  const asked = []
+  for (const q of questions) {
+    const seen = asked.find((a) => a.id === q.id)
+    if (seen) seen.options.push(q.option)
+    else asked.push({ id: q.id, question: q.question, options: [q.option] })
+  }
+  const unanswered = asked.filter((q) => !(answers[q.id] || '').trim()).length
   const total = (listing?.product.base_price_cents || 0) +
     coachOptions.filter((o) => picked.includes(o.id)).reduce((n, o) => n + o.price_cents, 0)
 
@@ -67,7 +86,10 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
     setError(null)
     try {
       const { checkout_url } = await createCheckout({
-        items: [{ product_id: product.id, quantity: 1, option_ids: picked, coach_id: coachId, note: note.trim() }],
+        items: [{
+          product_id: product.id, quantity: 1, option_ids: picked, coach_id: coachId, note: note.trim(),
+          answers: Object.fromEntries(questions.map((q) => [q.key, (answers[q.id] || '').trim()])),
+        }],
       })
       window.location.assign(checkout_url)
     } catch (e) {
@@ -76,7 +98,7 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
     }
   }
 
-  const ready = coach != null && picked.length > 0
+  const ready = coach != null && bookable(coach) && picked.length > 0 && unanswered === 0
 
   return (
     <div className="fixed inset-0 z-[1100] flex items-end sm:items-center justify-center bg-black/60" onClick={() => !submitting && onClose()}>
@@ -106,27 +128,59 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
                 {coaches.length === 0 ? (
                   <p className="text-sm text-text-muted">No coaches are taking sessions right now.</p>
                 ) : (
+                  <>
+                  {allTags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-3" aria-label="Filter coaches">
+                      {[null, ...allTags].map((t) => (
+                        <button
+                          key={t || 'all'}
+                          type="button"
+                          aria-pressed={tag === t}
+                          onClick={() => setTag(t)}
+                          className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${tag === t ? 'border-secondary bg-secondary/15 text-secondary' : 'border-border text-text-muted hover:border-secondary/50'}`}
+                        >
+                          {t || 'All'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Coach">
-                    {coaches.map((c) => {
+                    {shownCoaches.map((c) => {
                       const on = c.id === coachId
+                      const open = bookable(c)
                       return (
                         <div
                           key={c.id}
                           className={`rounded-lg border transition-colors ${
-                            on ? 'border-secondary bg-secondary/10' : 'border-border hover:border-secondary/50'
+                            on ? 'border-secondary bg-secondary/10' : open ? 'border-border hover:border-secondary/50' : 'border-border opacity-50'
                           }`}
                         >
                           <button
                             type="button"
                             role="radio"
                             aria-checked={on}
+                            disabled={!open}
                             onClick={() => pickCoach(c.id)}
-                            className="flex w-full items-start gap-3 p-3 pb-1 text-left"
+                            className="flex w-full items-start gap-3 p-3 pb-1 text-left disabled:cursor-not-allowed"
                           >
                             <Avatar src={c.picture} alt="" size="md" />
                             <span className="min-w-0 flex-1">
-                              <span className="block font-medium text-text-primary">{c.display_name}</span>
+                              <span className="flex flex-wrap items-baseline gap-x-2">
+                                <span className="font-medium text-text-primary">{c.display_name}</span>
+                                {ratingLabel(c.rating) && <span className="text-xs text-secondary">{ratingLabel(c.rating)}</span>}
+                              </span>
                               {c.bio && <span className="block text-xs text-text-muted mt-0.5 line-clamp-3">{c.bio}</span>}
+                              {(c.availability || c.timezone) && (
+                                <span className="block text-xs text-text-muted mt-1">
+                                  <span className="text-text-primary/80">Free:</span> {c.availability}{c.availability && c.timezone ? ' · ' : ''}{c.timezone}
+                                </span>
+                              )}
+                              {c.tags?.length > 0 && (
+                                <span className="flex flex-wrap gap-1 mt-1">
+                                  {c.tags.map((t) => <span key={t} className="text-[11px] px-1.5 py-0.5 rounded bg-bg-elevated text-text-muted">{t}</span>)}
+                                </span>
+                              )}
+                              {!open && <span className="block text-xs text-accent-red mt-1">{STATE_NOTE[c.state] || 'Not taking bookings'}</span>}
                             </span>
                             <span className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 ${on ? 'border-secondary bg-secondary' : 'border-border'}`} aria-hidden="true" />
                           </button>
@@ -145,6 +199,7 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
                       )
                     })}
                   </div>
+                  </>
                 )}
               </section>
 
@@ -171,6 +226,7 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
                               <span className="font-medium text-text-primary">{o.name}</span>
                               <span className="text-secondary font-semibold whitespace-nowrap">{formatMoney(o.price_cents)}</span>
                             </span>
+                            {serviceSummary(o) && <span className="block text-xs text-secondary/80 mt-0.5">{serviceSummary(o)}</span>}
                             {o.description && <span className="block text-xs text-text-muted mt-0.5">{o.description}</span>}
                           </span>
                         </label>
@@ -182,6 +238,23 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
 
               <section>
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-text-muted mb-2">3. What do you want help with?</h3>
+                {asked.length > 0 && (
+                  <div className="space-y-3 mb-3">
+                    {asked.map((q) => (
+                      <label key={q.id} className="block text-sm">
+                        <span className="text-text-primary">{q.question}</span>
+                        <span className="text-xs text-text-muted"> ({q.options.join(', ')})</span>
+                        <input
+                          className="mt-1 w-full rounded border border-border bg-bg-surface px-3 py-2 text-sm focus:outline-none focus:border-primary"
+                          value={answers[q.id] || ''}
+                          maxLength={1000}
+                          onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
+                          aria-label={q.question}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   value={note}
                   maxLength={NOTE_MAX}
@@ -210,7 +283,7 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
             disabled={!ready || submitting}
             className="bg-primary hover:bg-primary-dark text-white font-medium px-5 py-2.5 rounded-lg transition-colors disabled:opacity-50"
           >
-            {submitting ? 'Opening payment...' : !coach ? 'Pick a coach' : !picked.length ? 'Pick a service' : 'Continue to payment'}
+            {submitting ? 'Opening payment...' : !coach ? 'Pick a coach' : !picked.length ? 'Pick a service' : unanswered ? 'Answer the questions' : 'Continue to payment'}
           </button>
         </div>
       </div>

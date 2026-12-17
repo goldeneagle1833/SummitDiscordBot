@@ -28,7 +28,8 @@ def store_db(tmp_path):
             id INTEGER PRIMARY KEY, order_id INTEGER, coach_id INTEGER,
             buyer_user_id TEXT, buyer_username TEXT, options TEXT, buyer_note TEXT,
             amount_cents INTEGER, coach_cents INTEGER, status TEXT, channel_id TEXT,
-            done_at TEXT, done_by TEXT, updated_at TEXT);
+            done_at TEXT, done_by TEXT, updated_at TEXT, answers TEXT,
+            delivery_url TEXT, rating INTEGER, rated_at TEXT);
         INSERT INTO orders VALUES (1, 'SUM-1', 'delivered');
         INSERT INTO coaches VALUES (5, '222222222222222222', 'Coach Ana');
     """)
@@ -133,8 +134,46 @@ async def test_done_button_only_for_coach(store_db):
     interaction.user.id = int(BUYER)
     interaction.user.guild_permissions.manage_guild = False
     interaction.response.send_message = AsyncMock()
+    interaction.client, _, _, buyer_dm = _bot()
     await button.callback(interaction)
     assert "Only the coach" in interaction.response.send_message.await_args.args[0]
     interaction.user.id = int(COACH)
     await button.callback(interaction)
     assert coaching_sessions.load_session(9)["status"] == "done"
+    # The buyer is DMed the rating buttons
+    view = buyer_dm.send.await_args.kwargs["view"]
+    assert [c.custom_id for c in view.children][0] == "coaching-rate:9:1"
+
+
+@pytest.mark.asyncio
+async def test_answers_show_in_session_embed(store_db):
+    conn = sqlite3.connect(store_db)
+    conn.execute("UPDATE coaching_sessions SET answers = ? WHERE id = 9", (json.dumps(
+        [{"option": "Deck review", "question": "Deck link?", "answer": "curiosa.io/x"}]),))
+    conn.commit(); conn.close()
+    embed = coaching_sessions.session_embed(coaching_sessions.load_session(9), "t")
+    assert any(f.name == "Deck link? (Deck review)" and f.value == "curiosa.io/x"
+               for f in embed.fields)
+
+
+@pytest.mark.asyncio
+async def test_done_notice_dms_link_and_rating_saves(store_db):
+    conn = sqlite3.connect(store_db)
+    conn.execute("UPDATE coaching_sessions SET status = 'done', channel_id = '777', "
+                 "delivery_url = 'https://docs.example/notes' WHERE id = 9")
+    conn.commit(); conn.close()
+    bot, _, channel, user = _bot()
+    bot.get_channel.return_value = channel
+    await coaching_sessions.deliver_done(bot, {"body": json.dumps({"session_id": 9})})
+    assert "https://docs.example/notes" in user.send.await_args.args[0]
+    channel.send.assert_awaited_once()
+    # Only the buyer can rate
+    rate = coaching_sessions.CoachingRateButton(9, 4)
+    interaction = MagicMock()
+    interaction.response.send_message = AsyncMock()
+    interaction.user.id = int(COACH)
+    await rate.callback(interaction)
+    assert coaching_sessions.load_session(9)["rating"] is None
+    interaction.user.id = int(BUYER)
+    await rate.callback(interaction)
+    assert coaching_sessions.load_session(9)["rating"] == 4

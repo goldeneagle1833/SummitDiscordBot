@@ -58,7 +58,7 @@ describe('CoachingBookModal', () => {
     await user.type(screen.getByLabelText('What do you want help with'), 'My Geomancer list')
     await user.click(screen.getByRole('button', { name: 'Continue to payment' }))
     expect(createCheckout).toHaveBeenCalledWith({
-      items: [{ product_id: 5, quantity: 1, option_ids: [1, 2], coach_id: 10, note: 'My Geomancer list' }],
+      items: [{ product_id: 5, quantity: 1, option_ids: [1, 2], coach_id: 10, note: 'My Geomancer list', answers: {} }],
     })
   })
 
@@ -75,5 +75,30 @@ describe('CoachingBookModal', () => {
     expect(await screen.findByText("Bo's replay breakdown")).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /Bo/ })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('link', { name: "View Ana's Summit profile" })).toHaveAttribute('href', '/player/555')
+  })
+
+  it('asks the picked services\' questions, filters by tag and blocks paused coaches', async () => {
+    const user = userEvent.setup()
+    getCoachingListing.mockResolvedValue({
+      ...LISTING,
+      options: LISTING.options.map((o) => (o.id === 1 ? { ...o, questions: ['Deck link?'], delivery: 'written', turnaround_days: 3 } : o)),
+      coaches: [
+        { ...LISTING.coaches[0], tags: ['Limited'], rating: { avg: 4.8, count: 5 }, availability: 'Weeknights', timezone: 'Eastern' },
+        { ...LISTING.coaches[1], tags: ['Constructed'], state: 'paused' },
+      ],
+    })
+    renderWithRouter(<CoachingBookModal product={{ id: 5, name: 'Coaching' }} onClose={() => {}} />)
+    expect(await screen.findByText('Not taking bookings right now')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Bo/ })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Limited' }))
+    expect(screen.queryByRole('radio', { name: /Bo/ })).not.toBeInTheDocument()
+    expect(screen.getByText('★ 4.8 (5)')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: /Ana/ }))
+    expect(screen.getByText('Written · done within 3 days')).toBeInTheDocument()
+    await user.click(screen.getByText('Deck review'))
+    expect(screen.getByRole('button', { name: 'Answer the questions' })).toBeDisabled()
+    await user.type(screen.getByLabelText('Deck link?'), 'curiosa.io/x')
+    await user.click(screen.getByRole('button', { name: 'Continue to payment' }))
+    expect(createCheckout.mock.calls.at(-1)[0].items[0].answers).toEqual({ '1:0': 'curiosa.io/x' })
   })
 })

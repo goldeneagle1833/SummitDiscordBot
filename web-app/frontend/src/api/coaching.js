@@ -12,7 +12,13 @@ export const getMyCoaching = () => get('/api/coaching/me')
 export const startCoachPayoutSetup = (email = '') => post('/api/coaching/me/payouts/onboard', { email })
 export const refreshCoachPayouts = () => post('/api/coaching/me/payouts/refresh')
 export const openCoachStripeDashboard = () => post('/api/coaching/me/payouts/dashboard')
-export const markCoachingSessionDone = (sessionId) => post(`/api/coaching/sessions/${sessionId}/done`)
+export const markCoachingSessionDone = (sessionId, deliveryUrl = '') =>
+  post(`/api/coaching/sessions/${sessionId}/done`, deliveryUrl ? { delivery_url: deliveryUrl } : {})
+// Coach's availability, time zone, tags, booking limit, pause
+export const updateMyCoachProfile = (data) => patch('/api/coaching/me/profile', data)
+// Buyer rates a done session 1-5 (comment optional)
+export const rateCoachingSession = (sessionId, rating, comment) =>
+  post(`/api/coaching/sessions/${sessionId}/rate`, comment === undefined ? { rating } : { rating, comment })
 
 // Store Admin > Coaching
 export const adminGetCoaching = () => get('/api/store/admin/coaching')

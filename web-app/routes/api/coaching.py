@@ -24,7 +24,8 @@ import stripe
 from flask import Blueprint, Response, jsonify, request, session
 
 from repositories.coaching import (DEFAULT_PAYOUT_PERCENT, MAX_COACH_SERVICES,
-                                   PARTNER_NAME, CoachingRepository, coach_offers)
+                                   PARTNER_NAME, SUGGESTED_TAGS, CoachingRepository,
+                                   coach_booking_state, coach_offers)
 from repositories.store import StoreRepository
 from utils.auth import require_auth
 from utils.store_auth import is_store_admin, require_store_admin
@@ -88,7 +89,25 @@ def _public_coach(coach: dict) -> dict:
         "id": coach["id"], "user_id": coach["user_id"],
         "display_name": coach["display_name"], "bio": coach.get("bio") or "",
         "option_ids": coach.get("option_ids"), "picture": _picture(coach["user_id"]),
+        "availability": coach.get("availability") or "",
+        "timezone": coach.get("timezone") or "",
+        "tags": coach.get("tags") or [],
     }
+
+
+SERVICE_KEYS = ("id", "name", "description", "price_cents", "is_active", "delivery",
+                "turnaround_days", "duration_minutes", "questions")
+SERVICE_DETAIL_KEYS = ("delivery", "turnaround_days", "duration_minutes", "questions")
+
+
+def _session_done_notice(repo, s: dict) -> None:
+    """Tell the bot a session is done: it DMs the buyer (link + rating buttons)
+    and posts in the private channel."""
+    import json as _json
+    repo.store.enqueue_notification(
+        s["order_id"], "coaching_done", s["buyer_user_id"],
+        f"Coaching session {s['order_number']} done",
+        _json.dumps({"session_id": s["id"]}))
 
 
 def _session_view(s: dict, for_admin: bool = False) -> dict:
@@ -96,7 +115,7 @@ def _session_view(s: dict, for_admin: bool = False) -> dict:
             "buyer_user_id", "buyer_username", "options", "buyer_note", "amount_cents",
             "coach_cents", "payout_percent", "channel_id", "created_at", "paid_at",
             "done_at", "paid_out_at", "refunded_at", "reversal_needed", "payout_id",
-            "transfer_error"]
+            "transfer_error", "answers", "delivery_url", "rating", "rating_comment"]
     if for_admin:
         keys += ["stripe_transfer_id", "partner_percent", "partner_cents",
                  "partner_transfer_id", "partner_paid_out_at", "partner_transfer_error"]
@@ -116,12 +135,16 @@ def coaching_listing(product_id: int):
         return jsonify({"error": "Coaching listing not found"}), 404
     repo = CoachingRepository(store)
     options = repo.list_options(product_id)
+    open_counts = repo.open_counts()
+    ratings = repo.coach_ratings()
     coaches = []
     for coach in repo.list_coaches():
         offers = [o["id"] for o in options if coach_offers(coach, o)]
         if not offers:
             continue  # offers nothing on this listing
-        coaches.append({**_public_coach(coach), "offers": offers})
+        coaches.append({**_public_coach(coach), "offers": offers,
+                        "state": coach_booking_state(coach, open_counts.get(coach["id"], 0)),
+                        "rating": ratings.get(coach["id"])})
     # Buyers pick the coach first, then see that coach's services
     offered_ids = {i for c in coaches for i in c["offers"]}
     return jsonify({
@@ -129,7 +152,7 @@ def coaching_listing(product_id: int):
                     "description": product.get("description") or "",
                     "base_price_cents": product["price_cents"]},
         "options": [{k: o.get(k) for k in ("id", "name", "description", "price_cents",
-                                            "coach_id")}
+                                            "coach_id", *SERVICE_DETAIL_KEYS)}
                     for o in options if o["id"] in offered_ids],
         "coaches": coaches,
     })
@@ -148,6 +171,8 @@ def coach_card(user_id: str):
         return jsonify({"coach": None})
     if not any(coach_offers(coach, o) for o in repo.list_options(product["id"])):
         return jsonify({"coach": None})
+    if repo.booking_state(coach) != "open":
+        return jsonify({"coach": None})  # paused or fully booked
     return jsonify({"coach": {"id": coach["id"], "display_name": coach["display_name"]},
                     "product_id": product["id"]})
 
@@ -178,7 +203,15 @@ def my_coaching():
             "payouts_enabled": coach["payouts_enabled"],
             "details_submitted": coach["details_submitted"],
             "email": _profile_email(coach["user_id"]),
+            "availability": coach.get("availability") or "",
+            "timezone": coach.get("timezone") or "",
+            "bookings_paused": coach["bookings_paused"],
+            "max_open": coach.get("max_open"),
+            "tags": coach.get("tags") or [],
+            "open_count": repo.open_counts().get(coach["id"], 0),
+            "rating": repo.coach_ratings().get(coach["id"]),
         },
+        "suggested_tags": list(SUGGESTED_TAGS),
         "totals": {
             "sessions": totals.get("sessions", 0),
             "earned_cents": totals.get("earned_cents") or 0,
@@ -186,8 +219,7 @@ def my_coaching():
             "unpaid_cents": totals.get("unpaid_cents") or 0,
             "ready_cents": owed,
         },
-        "services": [{k: o[k] for k in ("id", "name", "description", "price_cents",
-                                        "is_active")}
+        "services": [{k: o.get(k) for k in SERVICE_KEYS}
                      for o in repo.coach_services(coach["id"])],
         "max_services": MAX_COACH_SERVICES,
         "store_open": repo.coaching_listing_for_services() is not None,
@@ -199,6 +231,27 @@ def my_coaching():
             for p in repo.list_payouts(coach_id=coach["id"]) if p["status"] in ("paid", "partial")
         ],
     })
+
+
+@coaching_bp.route("/coaching/me/profile", methods=["PATCH"])
+@require_auth
+def update_my_coach_profile():
+    """A coach sets their availability, time zone, tags, booking limit or pause."""
+    coach = _my_coach()
+    if coach is None or not coach["is_active"]:
+        return jsonify({"error": "You're not a Summit coach"}), 403
+    data = request.get_json(silent=True) or {}
+    fields = {k: data[k] for k in ("availability", "timezone", "bookings_paused",
+                                   "max_open", "tags") if k in data}
+    repo = _repo()
+    try:
+        if not repo.update_coach(coach["id"], **fields):
+            return jsonify({"error": "Nothing to change"}), 400
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    repo.store.log_action(coach["user_id"], coach["username"], "coach_profile_update",
+                          f"coach={coach['id']} fields={sorted(fields)}")
+    return jsonify({"success": True})
 
 
 def _stripe_urls() -> tuple[str, str]:
@@ -216,9 +269,10 @@ def add_my_service():
     data = request.get_json(silent=True) or {}
     repo = _repo()
     try:
-        option_id = repo.add_coach_service(coach["id"], data.get("name"),
-                                           data.get("price_cents"),
-                                           str(data.get("description") or ""))
+        option_id = repo.add_coach_service(
+            coach["id"], data.get("name"), data.get("price_cents"),
+            str(data.get("description") or ""),
+            **{k: data[k] for k in SERVICE_DETAIL_KEYS if k in data})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     repo.store.log_action(coach["user_id"], coach["username"], "coach_service_add",
@@ -312,10 +366,33 @@ def mark_my_session_done(session_id: int):
     user_id = str(session.get("user_id"))
     if s is None or (s["coach_user_id"] != user_id and not is_store_admin()):
         return jsonify({"error": "Session not found"}), 404
-    if not repo.mark_session_done(session_id, user_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        done = repo.mark_session_done(session_id, user_id, data.get("delivery_url"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not done:
         return jsonify({"error": "Only paid sessions that aren't done yet can be marked done"}), 409
+    _session_done_notice(repo, s)
     repo.store.log_action(user_id, session.get("username", ""), "coaching_session_done",
                           f"session={session_id}")
+    return jsonify({"success": True})
+
+
+@coaching_bp.route("/coaching/sessions/<int:session_id>/rate", methods=["POST"])
+@require_auth
+def rate_my_session(session_id: int):
+    """The buyer rates their coach after the session is done."""
+    repo = _repo()
+    data = request.get_json(silent=True) or {}
+    comment = data.get("comment")
+    try:
+        ok = repo.rate_session(session_id, str(session.get("user_id")), data.get("rating"),
+                               None if comment is None else str(comment))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not ok:
+        return jsonify({"error": "You can rate a session once your coach marks it done"}), 404
     return jsonify({"success": True})
 
 
@@ -340,7 +417,9 @@ def admin_coaching():
         coaches.append({
             **{k: c.get(k) for k in ("id", "user_id", "username", "display_name", "bio",
                                      "payout_percent", "option_ids", "is_active",
-                                     "payouts_enabled", "details_submitted", "created_at")},
+                                     "payouts_enabled", "details_submitted", "created_at",
+                                     "availability", "timezone", "bookings_paused",
+                                     "max_open", "tags")},
             "has_stripe": bool(c.get("stripe_account_id")),
             "picture": _picture(c["user_id"]),
             "sessions": t.get("sessions", 0),
@@ -525,6 +604,8 @@ def admin_session_action(session_id: int, action: str):
     if action == "done":
         ok = repo.mark_session_done(session_id, actor_id)
         error = "Only paid sessions that aren't done yet can be marked done"
+        if ok:
+            _session_done_notice(repo, repo.get_session(session_id))
     elif action == "reopen":
         ok = repo.reopen_session(session_id)
         error = "Only done sessions that haven't been paid out can be reopened"

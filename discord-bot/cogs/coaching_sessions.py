@@ -15,6 +15,10 @@ the session), so a failed DM never makes a second channel.
 
 "Mark session done" (coach or an admin) makes the session payable to the
 coach; the web app pays coaches monthly (services/coaching_payouts.py).
+
+When a session is marked done (here or on the website, which queues a
+``coaching_done`` row), the buyer gets a DM with the coach's delivery link
+(if any) and 1-5 star buttons, and the private channel gets a note.
 """
 
 import json
@@ -31,6 +35,8 @@ logger = logging.getLogger("discord_bot")
 SESSION_CHANNEL = "coaching_session"
 CATEGORY_NAME = "Coaching Sessions"
 DONE_PREFIX = "coaching-done:"
+DONE_CHANNEL = "coaching_done"
+RATE_PREFIX = "coaching-rate:"
 MEMBER_PERMS = dict(
     view_channel=True, send_messages=True, read_message_history=True,
     attach_files=True, embed_links=True, add_reactions=True,
@@ -65,10 +71,11 @@ def load_session(session_id: int) -> dict | None:
     if row is None:
         return None
     s = dict(row)
-    try:
-        s["options"] = json.loads(s.get("options") or "[]")
-    except (TypeError, ValueError):
-        s["options"] = []
+    for key in ("options", "answers"):
+        try:
+            s[key] = json.loads(s.get(key) or "[]")
+        except (TypeError, ValueError):
+            s[key] = []
     return s
 
 
@@ -98,6 +105,25 @@ def mark_done(session_id: int, by_user_id: int) -> bool:
         conn.close()
 
 
+def save_rating(session_id: int, buyer_id: int, rating: int) -> bool:
+    conn = sqlite3.connect(_store_db())
+    try:
+        cur = conn.execute(
+            """UPDATE coaching_sessions
+               SET rating = ?, rated_at = datetime('now'), updated_at = datetime('now')
+               WHERE id = ? AND buyer_user_id = ? AND status = 'done'""",
+            (int(rating), session_id, str(buyer_id)))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def _site(path: str) -> str:
+    base = str(getattr(config, "WEB_APP_URL", "") or "https://sorcererssummit.com").rstrip("/")
+    return f"{base}{path}"
+
+
 def _money(cents) -> str:
     return f"${(cents or 0) / 100:,.2f}"
 
@@ -116,6 +142,13 @@ def session_embed(s: dict, title: str) -> discord.Embed:
     if s.get("buyer_note"):
         embed.add_field(name="What they want help with",
                         value=s["buyer_note"][:1024], inline=False)
+    # The coach's questions and the buyer's answers (Discord allows 25 fields)
+    for a in (s.get("answers") or [])[:15]:
+        try:
+            embed.add_field(name=f"{a['question']} ({a['option']})"[:256],
+                            value=str(a["answer"])[:1024] or "-", inline=False)
+        except (KeyError, TypeError):
+            continue
     embed.set_footer(text="Sorcerers Summit coaching")
     return embed
 
@@ -240,6 +273,74 @@ async def deliver_session(bot, n: dict, send_admin) -> None:
         })
 
 
+def rating_view(session_id: int) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    for n in range(1, 6):
+        view.add_item(CoachingRateButton(session_id, n))
+    return view
+
+
+async def announce_done(bot, s: dict) -> None:
+    """DM the buyer (delivery link + rating buttons) and note it in the channel."""
+    link = s.get("delivery_url")
+    text = (f"Your coaching session with **{s['coach_name']}** is marked done.")
+    if link:
+        text += f"\n\nYour coach left this for you: {link}"
+    text += "\n\nHow was it? Tap a rating below (1 = poor, 5 = great)."
+    try:
+        user = bot.get_user(int(s["buyer_user_id"])) or await bot.fetch_user(int(s["buyer_user_id"]))
+        await user.send(text, view=rating_view(s["id"]))
+    except Exception as e:  # DMs closed etc.: the session is done either way
+        logger.info(f"Coaching done DM to {s['buyer_user_id']} not sent: {e}")
+    if s.get("channel_id") and link:
+        try:
+            channel = bot.get_channel(int(s["channel_id"])) or await bot.fetch_channel(int(s["channel_id"]))
+            await channel.send(f"<@{s['buyer_user_id']}> {s['coach_name']} marked this session "
+                               f"done and shared: {link}",
+                               allowed_mentions=discord.AllowedMentions(users=True))
+        except Exception as e:
+            logger.info(f"Coaching done note in channel {s['channel_id']} not sent: {e}")
+
+
+async def deliver_done(bot, n: dict) -> None:
+    """Handle one coaching_done outbox row (marked done on the website)."""
+    try:
+        session_id = int(json.loads(n["body"])["session_id"])
+    except (TypeError, ValueError, KeyError):
+        raise CoachingProblem("Bad coaching notification")
+    s = load_session(session_id)
+    if s is None:
+        raise CoachingProblem(f"Coaching session {session_id} not found")
+    if s["status"] != "done":
+        return  # reopened since
+    await announce_done(bot, s)
+
+
+class CoachingRateButton(discord.ui.DynamicItem[discord.ui.Button],
+                         template=r"coaching-rate:(?P<sid>\d+):(?P<n>[1-5])"):
+    """One of the 1-5 buttons in the buyer's "session done" DM."""
+
+    def __init__(self, session_id: int, rating: int):
+        self.session_id = int(session_id)
+        self.rating = int(rating)
+        super().__init__(discord.ui.Button(
+            label="★" * self.rating, style=discord.ButtonStyle.secondary,
+            custom_id=f"{RATE_PREFIX}{self.session_id}:{self.rating}"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["sid"]), int(match["n"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        if not save_rating(self.session_id, interaction.user.id, self.rating):
+            await interaction.response.send_message(
+                "I couldn't save that rating.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"Thanks! You rated this session {self.rating}/5. Want to add a comment? "
+            f"{_site('/store/orders')}")
+
+
 class CoachingDoneButton(discord.ui.DynamicItem[discord.ui.Button],
                          template=r"coaching-done:(?P<sid>\d+)"):
     """Mark session done: the coach (or an admin) says the session happened."""
@@ -275,4 +376,8 @@ class CoachingDoneButton(discord.ui.DynamicItem[discord.ui.Button],
             return
         await interaction.response.send_message(
             f"Session marked done by {interaction.user.mention}. Thanks for coaching! "
-            f"It's paid out with the next monthly coach payout.")
+            f"It's paid out with the next monthly coach payout. To share notes or a video "
+            f"link with the player, mark sessions done on {_site('/coaching')} instead.")
+        done = load_session(self.session_id)
+        if done is not None:
+            await announce_done(interaction.client, done)

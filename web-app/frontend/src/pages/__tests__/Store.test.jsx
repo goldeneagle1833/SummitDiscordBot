@@ -243,7 +243,7 @@ describe('Store storefront tabs', () => {
 
   it('titles the page and no longer offers storefront applications', async () => {
     renderStore()
-    expect(await screen.findByRole('heading', { name: 'Sorcery Community Store' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Summit Store' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Apply to have a storefront' })).not.toBeInTheDocument()
   })
 
@@ -283,8 +283,28 @@ describe('Store storefront tabs', () => {
   it('has no Explorer Apparel tab, and old apparel links open the Summit Store', async () => {
     renderStore('/store?tab=explorer-apparel')
     expect(await screen.findByText('Fire Token')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /Summit Store/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /Tokens/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('tab', { name: /Apparel/ })).not.toBeInTheDocument()
+  })
+
+  it('splits the Summit Store into Tokens and Coaching tabs', async () => {
+    const COACHING = { id: 30, name: 'Summit Coaching', price_cents: 0, coaching_from_cents: 1500, currency: 'USD',
+      stock_quantity: 100, max_per_user_monthly: null, storefront_id: 1, product_type: 'coaching' }
+    getProducts.mockResolvedValue({ products: [{ ...TOKEN, storefront_id: 1 }, COACHING, MAT] })
+    renderStore()
+    expect(await screen.findByText('Fire Token')).toBeInTheDocument()
+    expect(screen.queryByText('Summit Coaching')).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tokens/ })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(screen.getByRole('tab', { name: 'Coaching' }))
+    expect(screen.getByText('Summit Coaching')).toBeInTheDocument()
+    expect(screen.queryByText('Fire Token')).not.toBeInTheDocument()
+    expect(screen.queryByText(/US shipping only/)).not.toBeInTheDocument()
+  })
+
+  it('shows no Coaching tab when nothing is for sale there', async () => {
+    renderStore()
+    expect(await screen.findByText('Fire Token')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Coaching' })).not.toBeInTheDocument()
   })
 
   it('highlights US shipping only on every storefront, with its own note', async () => {

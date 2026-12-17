@@ -373,6 +373,7 @@ function CoachCard({ coach, options, onChanged }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-text-primary">{coach.display_name}</span>
             {!coach.is_active && <span className="text-xs bg-bg-elevated text-text-muted px-2 py-0.5 rounded-full">Removed</span>}
+            {coach.is_active && coach.bookings_paused && <span className="text-xs bg-accent-red/20 text-accent-red px-2 py-0.5 rounded-full">Bookings paused</span>}
             <PayoutStatus coach={coach} />
           </div>
           <p className="text-xs text-text-muted mt-0.5">
@@ -380,6 +381,12 @@ function CoachCard({ coach, options, onChanged }) {
             {coach.option_ids == null ? 'every Summit option' : `${coach.option_ids.length} Summit option${coach.option_ids.length === 1 ? '' : 's'}`}
           </p>
           {coach.bio && <p className="text-sm text-text-muted mt-1 line-clamp-2">{coach.bio}</p>}
+          {(coach.tags?.length > 0 || coach.max_open) && (
+            <p className="text-xs text-text-muted mt-1">
+              {coach.tags?.join(' · ')}{coach.tags?.length > 0 && coach.max_open ? ' · ' : ''}
+              {coach.max_open ? `max ${coach.max_open} open bookings` : ''}
+            </p>
+          )}
         </div>
       </div>
       <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-center">

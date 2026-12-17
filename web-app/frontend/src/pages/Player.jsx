@@ -34,6 +34,7 @@ import { AvatarHonoursSection, useAvatarHonours } from '@/components/player/Avat
 import { PaperFinishesSection, usePaperFinishes } from '@/components/player/PaperFinishes'
 import { EventAvatarBadgesSection, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
 import ManageBadgesModal from '@/components/player/ManageBadgesModal'
+import CoachingMarker from '@/components/player/CoachingMarker'
 import { profileBadges } from '@/components/player/profileBadges'
 import PrivacySettingsModal from '@/components/player/PrivacySettingsModal'
 import BlockListModal from '@/components/player/BlockListModal'
@@ -435,6 +436,8 @@ export default function Player() {
           </>
         )}
       />
+
+      <CoachingMarker playerId={playerId} isSelf={isSelf} />
 
       <PendingMatches
         matches={data.pending_matches}

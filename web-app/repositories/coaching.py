@@ -5,6 +5,9 @@ its session are written in one transaction.
 
   coaching_options   what a coaching listing offers (deck review, game
                      review, live coaching...), each with its own price.
+                     coach_id NULL = a shared option an admin set up;
+                     otherwise a coach's own service, which only that coach
+                     offers (coaches add and price these on /coaching).
   coaches            the approved coaches buyers pick from, each with their
                      cut of a sale and their Stripe Connect (Express)
                      account that payouts go to.
@@ -38,11 +41,28 @@ DEFAULT_PARTNER_PERCENT = 15
 PARTNER_NAME = "PSO"
 DEFAULT_HOLD_DAYS = 7
 MAX_NOTE_LENGTH = 1500
+MAX_COACH_SERVICES = 12
+MIN_SERVICE_CENTS = 100        # $1
+MAX_SERVICE_CENTS = 100_000    # $1,000
+# Service details a coach (or admin) can set on an option
+DELIVERY_TYPES = ("written", "replay", "live")
+MAX_TURNAROUND_DAYS = 60
+MIN_DURATION_MINUTES, MAX_DURATION_MINUTES = 15, 480
+MAX_QUESTIONS = 5
+MAX_QUESTION_LENGTH = 200
+MAX_ANSWER_LENGTH = 1000
+# Coach profile
+MAX_OPEN_LIMIT = 50
+MAX_TAGS = 8
+MAX_TAG_LENGTH = 30
+SUGGESTED_TAGS = ("Constructed", "Limited", "Air", "Earth", "Fire", "Water")
+MAX_RATING_COMMENT = 500
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS coaching_options (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL REFERENCES products(id),
+    coach_id INTEGER REFERENCES coaches(id),  -- NULL = shared option
     name TEXT NOT NULL,
     description TEXT DEFAULT '',
     price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
@@ -143,6 +163,25 @@ _ADDED_SESSION_COLUMNS = {
     "partner_transfer_id": "TEXT",
     "partner_paid_out_at": "TEXT",
     "partner_transfer_error": "TEXT",
+    "answers": "TEXT",            # JSON [{option, question, answer}]
+    "delivery_url": "TEXT",       # link the coach left when marking done
+    "rating": "INTEGER",          # buyer's 1-5 after done
+    "rating_comment": "TEXT",
+    "rated_at": "TEXT",
+}
+_ADDED_OPTION_COLUMNS = {
+    "coach_id": "INTEGER",
+    "delivery": "TEXT",           # written | replay | live | NULL
+    "turnaround_days": "INTEGER",  # "done within N days"
+    "duration_minutes": "INTEGER", # live session length
+    "questions": "TEXT",          # JSON list of what the buyer must answer
+}
+_ADDED_COACH_COLUMNS = {
+    "availability": "TEXT",       # free text, e.g. "Weeknights after 7 PM"
+    "timezone": "TEXT",
+    "bookings_paused": "INTEGER NOT NULL DEFAULT 0",
+    "max_open": "INTEGER",        # NULL = no limit on open bookings
+    "tags": "TEXT",               # JSON list: formats, elements, specialties
 }
 
 
@@ -153,6 +192,12 @@ def ensure_schema(conn) -> None:
     for name, kind in _ADDED_SESSION_COLUMNS.items():
         if name not in have:
             conn.execute(f"ALTER TABLE coaching_sessions ADD COLUMN {name} {kind}")
+    for table, columns in (("coaching_options", _ADDED_OPTION_COLUMNS),
+                           ("coaches", _ADDED_COACH_COLUMNS)):
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, kind in columns.items():
+            if name not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
     payout_cols = {r[1] for r in conn.execute("PRAGMA table_info(coach_payouts)")}
     if "payee" not in payout_cols:
         conn.execute("ALTER TABLE coach_payouts ADD COLUMN payee TEXT NOT NULL "
@@ -166,6 +211,18 @@ def _now() -> str:
 def coach_share(amount_cents: int, percent: int) -> int:
     """A payee's cents of a sale, rounded down so we never overpay."""
     return (int(amount_cents) * int(percent)) // 100
+
+
+def coach_offers(coach: dict, option: dict) -> bool:
+    """Whether a coach offers an option: their own service, or a shared one
+    their option_ids allow (None = every shared option)."""
+    owner = option.get("coach_id")
+    if owner is not None:
+        return int(owner) == int(coach["id"])
+    allowed = coach.get("option_ids")
+    if isinstance(allowed, str):
+        allowed = _json_list(allowed)
+    return allowed is None or option["id"] in allowed
 
 
 def _partner_percent(conn) -> int:
@@ -202,6 +259,7 @@ def price_coaching_item(conn, product: dict, item: dict) -> dict:
     ).fetchall()
     if len(rows) != len(option_ids):
         raise ValueError("One of those coaching options isn't available any more")
+    rows = [option_from_row(r) for r in rows]
 
     try:
         coach_id = int(item.get("coach_id"))
@@ -213,9 +271,14 @@ def price_coaching_item(conn, product: dict, item: dict) -> dict:
     if coach is None:
         raise ValueError("That coach isn't taking sessions right now")
     coach = dict(coach)
-    offered = _json_list(coach.get("option_ids"))
-    if offered is not None and not set(option_ids) <= set(offered):
+    if not all(coach_offers(coach, r) for r in rows):
         raise ValueError(f"{coach['display_name']} doesn't offer every option you picked")
+    state = coach_booking_state(coach, _open_count(conn, coach["id"]))
+    if state == "paused":
+        raise ValueError(f"{coach['display_name']} isn't taking bookings right now")
+    if state == "full":
+        raise ValueError(f"{coach['display_name']} is fully booked right now. Try again soon")
+    answers = clean_answers(rows, item.get("answers"))
 
     note = str(item.get("note") or "").strip()[:MAX_NOTE_LENGTH]
     options = [{"id": r["id"], "name": r["name"], "price_cents": r["price_cents"]}
@@ -224,7 +287,7 @@ def price_coaching_item(conn, product: dict, item: dict) -> dict:
     name = (f"{product['name']}: {', '.join(o['name'] for o in options)}"
             f" with {coach['display_name']}")
     return {"unit_price_cents": price, "name": name[:200], "options": options,
-            "coach": coach, "note": note}
+            "coach": coach, "note": note, "answers": answers}
 
 
 def insert_session(conn, order_id: int, product_id: int, user_id: str,
@@ -238,11 +301,12 @@ def insert_session(conn, order_id: int, product_id: int, user_id: str,
     conn.execute(
         """INSERT INTO coaching_sessions
            (order_id, product_id, coach_id, buyer_user_id, buyer_username,
-            options, buyer_note, amount_cents, payout_percent, coach_cents,
+            options, buyer_note, answers, amount_cents, payout_percent, coach_cents,
             partner_percent, partner_cents, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?)""",
         (order_id, product_id, coach["id"], str(user_id), username,
-         json.dumps(priced["options"]), priced["note"], amount,
+         json.dumps(priced["options"]), priced["note"],
+         json.dumps(priced.get("answers") or []), amount,
          coach_percent, coach_share(amount, coach_percent),
          partner_percent, coach_share(amount, partner_percent), now, now),
     )
@@ -258,6 +322,112 @@ def _json_list(raw) -> list[int] | None:
     if not isinstance(value, list):
         return None
     return [int(v) for v in value if str(v).lstrip("-").isdigit()]
+
+
+def option_from_row(row) -> dict:
+    """An option row with its questions list parsed."""
+    o = dict(row)
+    try:
+        q = json.loads(o.get("questions") or "[]")
+    except (TypeError, ValueError):
+        q = []
+    o["questions"] = [str(x) for x in q] if isinstance(q, list) else []
+    return o
+
+
+def clean_service_details(fields: dict) -> dict:
+    """Check the service-detail fields given (only those present). Raises ValueError."""
+    out = {}
+    if "delivery" in fields:
+        d = (fields["delivery"] or "").strip().lower() or None
+        if d is not None and d not in DELIVERY_TYPES:
+            raise ValueError("Delivery must be written, replay review or live")
+        out["delivery"] = d
+    for key, low, high, label in (
+            ("turnaround_days", 1, MAX_TURNAROUND_DAYS, f"Turnaround must be 1 to {MAX_TURNAROUND_DAYS} days"),
+            ("duration_minutes", MIN_DURATION_MINUTES, MAX_DURATION_MINUTES,
+             f"Length must be {MIN_DURATION_MINUTES} to {MAX_DURATION_MINUTES} minutes")):
+        if key in fields:
+            v = fields[key]
+            if v in (None, ""):
+                out[key] = None
+                continue
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                raise ValueError(label)
+            if not low <= v <= high:
+                raise ValueError(label)
+            out[key] = v
+    if "questions" in fields:
+        q = fields["questions"] or []
+        if not isinstance(q, (list, tuple)):
+            raise ValueError("Questions must be a list")
+        q = [str(x).strip()[:MAX_QUESTION_LENGTH] for x in q if str(x or "").strip()]
+        if len(q) > MAX_QUESTIONS:
+            raise ValueError(f"Up to {MAX_QUESTIONS} questions per service")
+        out["questions"] = json.dumps(q)
+    return out
+
+
+def clean_tags(tags) -> str:
+    if tags in (None, ""):
+        return json.dumps([])
+    if not isinstance(tags, (list, tuple)):
+        raise ValueError("Tags must be a list")
+    seen, out = set(), []
+    for t in tags:
+        t = " ".join(str(t or "").split())[:MAX_TAG_LENGTH]
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    if len(out) > MAX_TAGS:
+        raise ValueError(f"Up to {MAX_TAGS} tags")
+    return json.dumps(out)
+
+
+def clean_delivery_url(url) -> str | None:
+    url = (url or "").strip()
+    if not url:
+        return None
+    if not (url.startswith("https://") or url.startswith("http://")) or len(url) > 500:
+        raise ValueError("The delivery link must start with https://")
+    return url
+
+
+def coach_booking_state(coach: dict, open_count: int) -> str:
+    """open | paused | full | inactive."""
+    if not coach.get("is_active"):
+        return "inactive"
+    if coach.get("bookings_paused"):
+        return "paused"
+    limit = coach.get("max_open")
+    if limit and open_count >= int(limit):
+        return "full"
+    return "open"
+
+
+def _open_count(conn, coach_id: int) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM coaching_sessions WHERE coach_id = ? AND status = 'paid'",
+        (coach_id,)).fetchone()[0]
+
+
+def clean_answers(options: list[dict], raw) -> list[dict]:
+    """Match the buyer's answers to the picked services' questions. Raises ValueError."""
+    given = raw if isinstance(raw, dict) else {}
+    out = []
+    for o in options:
+        for i, question in enumerate(o.get("questions") or []):
+            answer = str(given.get(f"{o['id']}:{i}") or "").strip()[:MAX_ANSWER_LENGTH]
+            if not answer:
+                raise ValueError(f"Answer \"{question}\" for {o['name']}")
+            same = next((a for a in out if a["question"].lower() == question.lower()), None)
+            if same:  # one question on two services: keep it once
+                same["option"] += f", {o['name']}"
+            else:
+                out.append({"option": o["name"], "question": question, "answer": answer})
+    return out
 
 
 class CoachingRepository:
@@ -281,16 +451,17 @@ class CoachingRepository:
             query += " AND is_active = 1"
         query += " ORDER BY sort_order, id"
         with self._connect() as conn:
-            return [dict(r) for r in conn.execute(query, (product_id,)).fetchall()]
+            return [option_from_row(r) for r in conn.execute(query, (product_id,)).fetchall()]
 
     def get_option(self, option_id: int) -> dict | None:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM coaching_options WHERE id = ?",
                                (option_id,)).fetchone()
-            return dict(row) if row else None
+            return option_from_row(row) if row else None
 
     def create_option(self, product_id: int, name: str, price_cents: int,
-                      description: str = "") -> int:
+                      description: str = "", coach_id: int | None = None,
+                      **details) -> int:
         name = (name or "").strip()
         if not name:
             raise ValueError("Give the option a name")
@@ -300,22 +471,29 @@ class CoachingRepository:
         product = self.store.get_product(product_id)
         if not product or product.get("product_type") != "coaching":
             raise ValueError("Options can only be added to a coaching listing")
+        extra = clean_service_details(details)
         now = _now()
         with self._connect() as conn:
             cur = conn.execute(
                 """INSERT INTO coaching_options
-                   (product_id, name, description, price_cents, sort_order,
+                   (product_id, coach_id, name, description, price_cents, sort_order,
                     created_at, updated_at)
-                   VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1
+                   VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1
                            FROM coaching_options WHERE product_id = ?), ?, ?)""",
-                (product_id, name[:80], (description or "").strip()[:300],
+                (product_id, coach_id, name[:80], (description or "").strip()[:300],
                  price_cents, product_id, now, now),
             )
-            return cur.lastrowid
+            option_id = cur.lastrowid
+            if extra:
+                conn.execute(
+                    f"UPDATE coaching_options SET {', '.join(f'{k} = ?' for k in extra)} "
+                    f"WHERE id = ?", (*extra.values(), option_id))
+            return option_id
 
     def update_option(self, option_id: int, **fields) -> bool:
         allowed = {"name", "description", "price_cents", "is_active", "sort_order"}
         updates = {k: v for k, v in fields.items() if k in allowed}
+        updates.update(clean_service_details(fields))
         if "name" in updates:
             updates["name"] = (updates["name"] or "").strip()[:80]
             if not updates["name"]:
@@ -338,6 +516,58 @@ class CoachingRepository:
             return cur.rowcount > 0
 
     # ------------------------------------------------------------------
+    # A coach's own services
+    # ------------------------------------------------------------------
+
+    def coaching_listing_for_services(self) -> dict | None:
+        """The listing coaches' own services go on: the first active, public
+        coaching listing (Summit sells one), else any coaching listing."""
+        products = [p for p in self.store.list_products(include_inactive=True)
+                    if p.get("product_type") == "coaching"]
+        products.sort(key=lambda p: (not p.get("is_active"), bool(p.get("is_private")),
+                                     p["id"]))
+        return products[0] if products else None
+
+    def coach_services(self, coach_id: int, include_inactive: bool = True) -> list[dict]:
+        query = "SELECT * FROM coaching_options WHERE coach_id = ?"
+        if not include_inactive:
+            query += " AND is_active = 1"
+        query += " ORDER BY sort_order, id"
+        with self._connect() as conn:
+            return [option_from_row(r) for r in conn.execute(query, (coach_id,)).fetchall()]
+
+    @staticmethod
+    def _check_service_price(price_cents) -> int:
+        try:
+            price_cents = int(price_cents)
+        except (TypeError, ValueError):
+            raise ValueError("Give the service a price")
+        if not MIN_SERVICE_CENTS <= price_cents <= MAX_SERVICE_CENTS:
+            raise ValueError("Price must be between $1 and $1,000")
+        return price_cents
+
+    def add_coach_service(self, coach_id: int, name: str, price_cents,
+                          description: str = "", **details) -> int:
+        product = self.coaching_listing_for_services()
+        if product is None:
+            raise ValueError("Summit hasn't opened coaching in the store yet")
+        if len(self.coach_services(coach_id)) >= MAX_COACH_SERVICES:
+            raise ValueError(f"You can have up to {MAX_COACH_SERVICES} services")
+        return self.create_option(product["id"], name, self._check_service_price(price_cents),
+                                  description, coach_id=coach_id, **details)
+
+    def update_coach_service(self, coach_id: int, option_id: int, **fields) -> bool:
+        option = self.get_option(option_id)
+        if option is None or option.get("coach_id") != coach_id:
+            raise LookupError("Service not found")
+        if "price_cents" in fields:
+            fields["price_cents"] = self._check_service_price(fields["price_cents"])
+        allowed = {k: v for k, v in fields.items()
+                   if k in ("name", "description", "price_cents", "is_active",
+                            "delivery", "turnaround_days", "duration_minutes", "questions")}
+        return self.update_option(option_id, **allowed)
+
+    # ------------------------------------------------------------------
     # Coaches
     # ------------------------------------------------------------------
 
@@ -348,7 +578,30 @@ class CoachingRepository:
         coach["is_active"] = bool(coach["is_active"])
         coach["payouts_enabled"] = bool(coach["payouts_enabled"])
         coach["details_submitted"] = bool(coach["details_submitted"])
+        coach["bookings_paused"] = bool(coach.get("bookings_paused"))
+        try:
+            tags = json.loads(coach.get("tags") or "[]")
+        except (TypeError, ValueError):
+            tags = []
+        coach["tags"] = [str(t) for t in tags] if isinstance(tags, list) else []
         return coach
+
+    def open_counts(self) -> dict[int, int]:
+        """Paid, not-yet-done sessions per coach (for booking limits)."""
+        with self._connect() as conn:
+            return {r[0]: r[1] for r in conn.execute(
+                "SELECT coach_id, COUNT(*) FROM coaching_sessions WHERE status = 'paid' "
+                "GROUP BY coach_id")}
+
+    def booking_state(self, coach: dict) -> str:
+        return coach_booking_state(coach, self.open_counts().get(coach["id"], 0))
+
+    def coach_ratings(self) -> dict[int, dict]:
+        """{coach_id: {"avg": 4.7, "count": 12}} from buyers' ratings."""
+        with self._connect() as conn:
+            return {r[0]: {"avg": round(r[1], 1), "count": r[2]} for r in conn.execute(
+                "SELECT coach_id, AVG(rating), COUNT(*) FROM coaching_sessions "
+                "WHERE rating IS NOT NULL AND status = 'done' GROUP BY coach_id")}
 
     def list_coaches(self, include_inactive: bool = False) -> list[dict]:
         query = "SELECT * FROM coaches"
@@ -430,8 +683,29 @@ class CoachingRepository:
 
     def update_coach(self, coach_id: int, **fields) -> bool:
         allowed = {"display_name", "bio", "payout_percent", "option_ids",
-                   "is_active", "sort_order"}
+                   "is_active", "sort_order", "availability", "timezone",
+                   "bookings_paused", "max_open", "tags"}
         updates = {k: v for k, v in fields.items() if k in allowed}
+        if "availability" in updates:
+            updates["availability"] = (updates["availability"] or "").strip()[:300]
+        if "timezone" in updates:
+            updates["timezone"] = (updates["timezone"] or "").strip()[:60]
+        if "bookings_paused" in updates:
+            updates["bookings_paused"] = 1 if updates["bookings_paused"] else 0
+        if "max_open" in updates:
+            v = updates["max_open"]
+            if v in (None, "", 0, "0"):
+                updates["max_open"] = None
+            else:
+                try:
+                    v = int(v)
+                except (TypeError, ValueError):
+                    raise ValueError("Booking limit must be a number")
+                if not 1 <= v <= MAX_OPEN_LIMIT:
+                    raise ValueError(f"Booking limit must be 1 to {MAX_OPEN_LIMIT}")
+                updates["max_open"] = v
+        if "tags" in updates:
+            updates["tags"] = clean_tags(updates["tags"])
         if "display_name" in updates:
             updates["display_name"] = (updates["display_name"] or "").strip()[:60]
             if not updates["display_name"]:
@@ -491,6 +765,10 @@ class CoachingRepository:
             s["options"] = json.loads(s.get("options") or "[]")
         except (TypeError, ValueError):
             s["options"] = []
+        try:
+            s["answers"] = json.loads(s.get("answers") or "[]")
+        except (TypeError, ValueError):
+            s["answers"] = []
         s["reversal_needed"] = bool(s.get("reversal_needed"))
         return s
 
@@ -546,15 +824,37 @@ class CoachingRepository:
             )
             return cur.rowcount > 0
 
-    def mark_session_done(self, session_id: int, by: str) -> bool:
+    def mark_session_done(self, session_id: int, by: str,
+                          delivery_url: str | None = None) -> bool:
+        url = clean_delivery_url(delivery_url)
         now = _now()
         with self._connect() as conn:
             cur = conn.execute(
                 """UPDATE coaching_sessions
-                   SET status = 'done', done_at = ?, done_by = ?, updated_at = ?
+                   SET status = 'done', done_at = ?, done_by = ?, updated_at = ?,
+                       delivery_url = COALESCE(?, delivery_url)
                    WHERE id = ? AND status = 'paid'""",
-                (now, str(by), now, session_id),
+                (now, str(by), now, url, session_id),
             )
+            return cur.rowcount > 0
+
+    def rate_session(self, session_id: int, buyer_user_id: str, rating,
+                     comment: str | None = None) -> bool:
+        """The buyer rates a done session 1-5 (again to change it)."""
+        try:
+            rating = int(rating)
+        except (TypeError, ValueError):
+            raise ValueError("Pick 1 to 5 stars")
+        if not 1 <= rating <= 5:
+            raise ValueError("Pick 1 to 5 stars")
+        comment = (comment or "").strip()[:MAX_RATING_COMMENT] if comment is not None else None
+        with self._connect() as conn:
+            cur = conn.execute(
+                """UPDATE coaching_sessions
+                   SET rating = ?, rating_comment = COALESCE(?, rating_comment),
+                       rated_at = ?, updated_at = ?
+                   WHERE id = ? AND buyer_user_id = ? AND status = 'done'""",
+                (rating, comment, _now(), _now(), session_id, str(buyer_user_id)))
             return cur.rowcount > 0
 
     def reopen_session(self, session_id: int) -> bool:

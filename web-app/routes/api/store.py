@@ -1022,10 +1022,23 @@ def my_orders():
         "tracking_number", "tracking_carrier", "created_at", "paid_at", "shipped_at",
         "storefront_slug", "storefront_name", "storefront_contact_email",
     )
+    # Coaching orders: the coach, the delivery link and the buyer's rating
+    coaching = {}
+    try:
+        from repositories.coaching import CoachingRepository
+        for s in CoachingRepository(repo).list_sessions(buyer_user_id=user_id, limit=100):
+            coaching[s["order_id"]] = {
+                k: s.get(k) for k in ("id", "status", "coach_name", "delivery_url",
+                                      "rating", "rating_comment", "done_at")}
+    except Exception:
+        logger.exception("Coaching sessions for my orders failed")
+
     result = []
     for o in orders:
         entry = {k: o.get(k) for k in public_fields}
         entry["items"] = items_by_order.get(o["id"], [])
+        if o["id"] in coaching:
+            entry["coaching"] = coaching[o["id"]]
         result.append(entry)
 
     return jsonify({"orders": result})

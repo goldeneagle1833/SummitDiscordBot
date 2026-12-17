@@ -142,6 +142,8 @@ const MINI_SITE_STOREFRONTS = [ES_STOREFRONT_SLUG]
  * storefrontSlug: show just that storefront, with no tabs (the Explorer Series
  * site's Shop). Without it, /store shows every other storefront as tabs.
  */
+const COACHING_TAB = 'coaching'
+
 export default function Store({ storefrontSlug = null }) {
   usePageTitle(storefrontSlug ? 'Shop' : 'Store')
   const { user } = useAuth()
@@ -157,11 +159,15 @@ export default function Store({ storefrontSlug = null }) {
   const [error, setError] = useState(null)
   const [showLoginPrompt, setShowLoginPrompt] = useState(false)
   const [booking, setBooking] = useState(null) // coaching product being booked
+  const [bookCoachId, setBookCoachId] = useState(null) // coach picked from a profile link
   const [isCoach, setIsCoach] = useState(false)
   const [shipArea, setShipArea] = useState(DEFAULT_SHIP_AREA)
 
+  // Summit's own storefront shows as two tabs: Tokens (things to buy) and Coaching
+  const coachingTab = !storefrontSlug && params.get('storefront') === COACHING_TAB
   const active =
-    storefronts.find((s) => s.slug === params.get('storefront')) || storefronts[0] ||
+    (coachingTab ? storefronts[0] : storefronts.find((s) => s.slug === params.get('storefront'))) ||
+    storefronts[0] ||
     { id: -1, slug: storefrontSlug || DEFAULT_STOREFRONT, name: 'Shop', accepts_payments: false }
   // Each storefront has its own cart, because each one checks out separately
   const [cart, setCart] = useStoreCart(active.slug) // { [productId]: quantity }
@@ -169,6 +175,20 @@ export default function Store({ storefrontSlug = null }) {
     active.id == null || p.storefront_id === active.id ||
     (p.storefront_id == null && active === storefronts[0]),
   )
+  const isSummit = !storefrontSlug && active === storefronts[0]
+  const hasCoaching = isSummit && products.some(isCoachingProduct)
+  // What the grid shows: on Summit, coaching listings live on their own tab
+  const shown = !isSummit || !hasCoaching ? products
+    : products.filter((p) => (coachingTab ? isCoachingProduct(p) : !isCoachingProduct(p)))
+  const tabs = storefronts.flatMap((sf) => (
+    sf === storefronts[0] && !storefrontSlug
+      ? [{ key: sf.slug, label: 'Tokens', sf, params: {} },
+         ...(allProducts.some((p) => isCoachingProduct(p) && (p.storefront_id == null || p.storefront_id === sf.id))
+           ? [{ key: COACHING_TAB, label: 'Coaching', sf, params: { storefront: COACHING_TAB }, coaching: true }]
+           : [])]
+      : [{ key: sf.slug, label: sf.name, sf, params: { storefront: sf.slug } }]
+  ))
+  const activeTabKey = coachingTab && hasCoaching ? COACHING_TAB : active.slug
 
   useEffect(() => {
     Promise.all([
@@ -184,6 +204,16 @@ export default function Store({ storefrontSlug = null }) {
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false))
   }, [])
+
+  // Old links (/store?book=<listing>&coach=<coach>) now open the Coaching tab
+  useEffect(() => {
+    if (!params.get('book')) return
+    const next = { storefront: COACHING_TAB }
+    if (params.get('coach')) next.coach = params.get('coach')
+    setParams(next, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const linkedCoachId = Number(params.get('coach')) || null
 
   // A saved cart may reference sold-out, hidden, or over-limit items
   useEffect(() => {
@@ -217,7 +247,7 @@ export default function Store({ storefrontSlug = null }) {
   return (
     <div>
       <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-        <h1 className="text-2xl font-display text-secondary">{storefrontSlug ? active.name : 'Sorcery Community Store'}</h1>
+        <h1 className="text-2xl font-display text-secondary">{storefrontSlug ? active.name : 'Summit Store'}</h1>
         <div className="flex flex-col items-end gap-2">
           {user && (
             <Link to="/store/orders" className="text-sm text-primary hover:underline">
@@ -234,23 +264,24 @@ export default function Store({ storefrontSlug = null }) {
 
       {storefrontSlug ? <div className="border-b border-border mb-6" /> : (
       <div role="tablist" aria-label="Storefronts" className="flex gap-6 border-b border-border mb-6 overflow-x-auto no-scrollbar">
-        {storefronts.map((sf) => {
-          const selected = sf.slug === active.slug
-          const inCart = sf.slug === active.slug ? totalQty : cartCount(sf.slug)
+        {tabs.map((tab) => {
+          const { sf } = tab
+          const selected = tab.key === activeTabKey
+          const inCart = tab.coaching ? 0 : sf.slug === active.slug ? totalQty : cartCount(sf.slug)
           return (
             <button
-              key={sf.slug}
+              key={tab.key}
               type="button"
               role="tab"
               aria-selected={selected}
-              onClick={() => setParams(sf === storefronts[0] ? {} : { storefront: sf.slug })}
+              onClick={() => setParams(tab.params)}
               className={`py-3 -mb-px border-b-2 text-sm font-semibold whitespace-nowrap transition-colors flex items-center gap-2 ${
                 selected
                   ? 'border-secondary text-secondary'
                   : 'border-transparent text-text-muted hover:text-text'
               }`}
             >
-              {sf.name}
+              {tab.label}
               {inCart > 0 && (
                 <span className="text-xs bg-bg-elevated text-text rounded-full px-2 py-0.5" aria-label={`${inCart} in cart`}>
                   {inCart}
@@ -262,6 +293,13 @@ export default function Store({ storefrontSlug = null }) {
       </div>
       )}
 
+      {coachingTab && hasCoaching ? (
+        <p className="text-sm text-text-muted mb-5 max-w-3xl">
+          Book one-on-one help from a Summit coach: deck reviews, replay breakdowns and live
+          sessions. Pick your coach, then what you want from them. After you pay, Summit Bot opens
+          a private Discord channel for you and your coach.
+        </p>
+      ) : (<>
       {active.description && (
         <p className="text-sm text-text-muted mb-2 max-w-3xl whitespace-pre-line">
           <LinkifiedText text={active.description} />
@@ -283,19 +321,38 @@ export default function Store({ storefrontSlug = null }) {
         )}
       </div>
 
+      </>)}
+
       {notTakingOrders && (
         <p className="text-sm bg-secondary/10 border border-secondary/30 rounded-lg px-4 py-3 mb-5 max-w-3xl">
           {active.name} isn't taking orders yet. You can still browse their products.
         </p>
       )}
 
-      {products.length === 0 ? (
+      {coachingTab && hasCoaching ? (
+        shown[0].needs_discord_login ? (
+          <div className="max-w-3xl rounded-lg border border-border bg-bg-surface p-5">
+            <p className="text-text-primary font-medium mb-1">Log in to book coaching</p>
+            <p className="text-sm text-text-muted mb-3">
+              Your coach talks to you in a private channel on the Summit Discord, so booking needs your Discord account.
+            </p>
+            <a
+              href={`/auth/discord?next=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752c4] text-white text-sm font-semibold px-4 py-2 transition-colors"
+            >
+              Log in with Discord
+            </a>
+          </div>
+        ) : (
+          <CoachingBookModal key={`${shown[0].id}-${linkedCoachId}`} product={shown[0]} initialCoachId={linkedCoachId} inline />
+        )
+      ) : shown.length === 0 ? (
         <p className="text-center text-text-muted py-12">
           Nothing for sale right now. Check back soon!
         </p>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {products.map((p) => {
+          {shown.map((p) => {
             const qty = cart[p.id] || 0
             const max = maxQuantity(p)
             const soldOut = p.stock_quantity === 0
@@ -416,7 +473,7 @@ export default function Store({ storefrontSlug = null }) {
         </div>
       )}
 
-      {cartItems.length > 0 && (
+      {cartItems.length > 0 && !(coachingTab && hasCoaching) && (
         <div className="sticky bottom-4 mt-8 bg-bg-elevated border border-secondary/30 rounded-lg p-4 flex items-center justify-between shadow-harsh">
           <div className="text-sm">
             {storefronts.length > 1 && (
@@ -458,7 +515,13 @@ export default function Store({ storefrontSlug = null }) {
       )}
 
       {showLoginPrompt && <LoginPromptModal onClose={() => setShowLoginPrompt(false)} />}
-      {booking && <CoachingBookModal product={booking} onClose={() => setBooking(null)} />}
+      {booking && (
+        <CoachingBookModal
+          product={booking}
+          initialCoachId={bookCoachId}
+          onClose={() => { setBooking(null); setBookCoachId(null) }}
+        />
+      )}
     </div>
   )
 }

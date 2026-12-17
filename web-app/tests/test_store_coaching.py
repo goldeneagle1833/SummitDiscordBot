@@ -529,3 +529,219 @@ class TestRecipientStatus:
         active = {"configuration": {"recipient": {"capabilities": {"stripe_balance": {
             "stripe_transfers": {"status": "active"}}}}}}
         assert recipient_ready(active) == (True, True)
+
+
+class TestCoachServices:
+    def test_coach_service_only_bookable_with_that_coach(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        other = repo.add_coach("333333333333333333", "other", display_name="Coach Bo")
+        own = repo.add_coach_service(coach["id"], "Cube draft review", 2500, "Replays welcome")
+        order = store.create_order(
+            user_id=BUYER, username="Buyer", shipping_address={},
+            items=[{"product_id": pid, "quantity": 1, "option_ids": [own, opts["deck"]],
+                    "coach_id": coach["id"], "note": ""}])
+        assert store.get_order(order["id"])["total_cents"] == 4000
+        with pytest.raises(ValueError, match="doesn't offer"):
+            store.create_order(
+                user_id=BUYER, username="Buyer", shipping_address={},
+                items=[{"product_id": pid, "quantity": 1, "option_ids": [own],
+                        "coach_id": other["id"], "note": ""}])
+
+    def test_shared_option_limits_ignore_own_services(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        own = repo.add_coach_service(coach["id"], "Sealed coaching", 3000)
+        repo.update_coach(coach["id"], option_ids=[opts["deck"]])
+        from repositories.coaching import coach_offers
+        c = repo.get_coach(coach["id"])
+        assert coach_offers(c, repo.get_option(own))
+        assert coach_offers(c, repo.get_option(opts["deck"]))
+        assert not coach_offers(c, repo.get_option(opts["live"]))
+
+    def test_price_limits_and_ownership(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        with pytest.raises(ValueError, match="between"):
+            repo.add_coach_service(coach["id"], "Free chat", 0)
+        own = repo.add_coach_service(coach["id"], "Deck tune", 1000)
+        other = repo.add_coach("333333333333333333", "other", display_name="Coach Bo")
+        with pytest.raises(LookupError):
+            repo.update_coach_service(other["id"], own, price_cents=500)
+        with pytest.raises(LookupError):  # shared options aren't a coach's to edit
+            repo.update_coach_service(coach["id"], opts["deck"], price_cents=500)
+        repo.update_coach_service(coach["id"], own, price_cents=1200, is_active=False)
+        assert repo.get_option(own)["price_cents"] == 1200
+        assert repo.get_option(own)["is_active"] == 0
+
+
+class TestCoachServicesApi:
+    def test_coach_adds_service_and_listing_shows_it_under_coach(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        other = repo.add_coach("333333333333333333", "other", display_name="Coach Bo")
+        repo.create_option(pid, "Deck review", 1500)
+        _login(client, BUYER)
+        assert client.post("/api/coaching/me/services",
+                           json={"name": "X", "price_cents": 1000}).status_code == 403
+        _login(client, COACH_USER)
+        r = client.post("/api/coaching/me/services",
+                        json={"name": "Limited coaching", "price_cents": 2000,
+                              "description": "Draft + games"})
+        assert r.status_code == 201
+        own = r.get_json()["id"]
+        me = client.get("/api/coaching/me").get_json()
+        assert [s["name"] for s in me["services"]] == ["Limited coaching"]
+        data = client.get(f"/api/store/coaching/{pid}").get_json()
+        by_id = {c["id"]: c for c in data["coaches"]}
+        assert own in by_id[coach["id"]]["offers"]
+        assert own not in by_id[other["id"]]["offers"]
+        # Hidden services leave the listing
+        assert client.patch(f"/api/coaching/me/services/{own}",
+                            json={"is_active": False}).status_code == 200
+        data = client.get(f"/api/store/coaching/{pid}").get_json()
+        assert own not in [o["id"] for o in data["options"]]
+
+    def test_coach_card_marks_coaches_taking_bookings(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        # Offers nothing yet: no marker
+        assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None
+        repo.add_coach_service(coach["id"], "Deck review", 1500)
+        data = client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()
+        assert data == {"coach": {"id": coach["id"], "display_name": "Coach Ana"},
+                        "product_id": pid}
+        assert client.get("/api/coaching/coach-card/999").get_json()["coach"] is None
+        repo.update_coach(coach["id"], is_active=False)
+        assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None
+
+
+class TestServiceDetails:
+    def test_details_are_checked_and_saved(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        sid = repo.add_coach_service(coach["id"], "Replay breakdown", 2500,
+                                     delivery="replay", turnaround_days=3,
+                                     questions=["Replay links?", " ", "Your deck?"])
+        o = repo.get_option(sid)
+        assert (o["delivery"], o["turnaround_days"]) == ("replay", 3)
+        assert o["questions"] == ["Replay links?", "Your deck?"]
+        with pytest.raises(ValueError):
+            repo.update_coach_service(coach["id"], sid, delivery="carrier pigeon")
+        with pytest.raises(ValueError):
+            repo.update_coach_service(coach["id"], sid, duration_minutes=5)
+        with pytest.raises(ValueError):
+            repo.update_coach_service(coach["id"], sid, questions=["q"] * 6)
+        repo.update_coach_service(coach["id"], sid, turnaround_days=None)
+        assert repo.get_option(sid)["turnaround_days"] is None
+
+    def test_answers_required_and_saved_on_session(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.update_option(opts["deck"], questions=["Deck link?"])
+        with pytest.raises(ValueError, match="Deck link"):
+            _book(store, pid, opts, coach, option_keys=("deck",))
+        order = store.create_order(
+            user_id=BUYER, username="Buyer", shipping_address={},
+            items=[{"product_id": pid, "quantity": 1, "option_ids": [opts["deck"]],
+                    "coach_id": coach["id"],
+                    "answers": {f"{opts['deck']}:0": "curiosa.io/decks/abc"}}])
+        s = repo.get_session_for_order(order["id"])
+        assert s["answers"] == [{"option": "Deck review", "question": "Deck link?",
+                                 "answer": "curiosa.io/decks/abc"}]
+
+    def test_paused_and_full_coaches_refuse_bookings(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.update_coach(coach["id"], bookings_paused=True)
+        with pytest.raises(ValueError, match="isn't taking bookings"):
+            _book(store, pid, opts, coach)
+        repo.update_coach(coach["id"], bookings_paused=False, max_open=1)
+        order = _book(store, pid, opts, coach)
+        repo.mark_session_paid(order["id"], "pi_1")
+        assert repo.booking_state(repo.get_coach(coach["id"])) == "full"
+        with pytest.raises(ValueError, match="fully booked"):
+            _book(store, pid, opts, coach)
+        s = repo.get_session_for_order(order["id"])
+        repo.mark_session_done(s["id"], COACH_USER, "https://docs.example/n")
+        assert repo.booking_state(repo.get_coach(coach["id"])) == "open"
+        assert repo.get_session(s["id"])["delivery_url"] == "https://docs.example/n"
+        with pytest.raises(ValueError):
+            repo.update_coach(coach["id"], tags=[f"t{i}" for i in range(9)])
+
+    def test_only_buyer_rates_done_sessions(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        order = _book(store, pid, opts, coach)
+        repo.mark_session_paid(order["id"], "pi_1")
+        s = repo.get_session_for_order(order["id"])
+        assert repo.rate_session(s["id"], BUYER, 5) is False  # not done yet
+        repo.mark_session_done(s["id"], COACH_USER)
+        assert repo.rate_session(s["id"], COACH_USER, 5) is False
+        assert repo.rate_session(s["id"], BUYER, 4, "Great notes") is True
+        with pytest.raises(ValueError):
+            repo.rate_session(s["id"], BUYER, 6)
+        assert repo.coach_ratings()[coach["id"]] == {"avg": 4.0, "count": 1}
+
+
+class TestCoachProfileApi:
+    def test_profile_listing_done_and_rating(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        repo.create_option(pid, "Deck review", 1500, questions=["Deck link?"])
+        _login(client, COACH_USER)
+        r = client.patch("/api/coaching/me/profile", json={
+            "availability": "Weeknights", "timezone": "Eastern", "tags": ["Limited"],
+            "max_open": 3})
+        assert r.status_code == 200
+        assert client.patch("/api/coaching/me/profile",
+                            json={"max_open": 99}).status_code == 400
+        me = client.get("/api/coaching/me").get_json()
+        assert me["coach"]["availability"] == "Weeknights" and me["coach"]["max_open"] == 3
+        listing = client.get(f"/api/store/coaching/{pid}").get_json()
+        c = listing["coaches"][0]
+        assert (c["state"], c["tags"], c["timezone"]) == ("open", ["Limited"], "Eastern")
+        assert listing["options"][0]["questions"] == ["Deck link?"]
+        client.patch("/api/coaching/me/profile", json={"bookings_paused": True})
+        assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None
+        assert client.get(f"/api/store/coaching/{pid}").get_json()["coaches"][0]["state"] == "paused"
+
+    def test_done_link_queues_buyer_notice_and_buyer_rates(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        opt = repo.create_option(pid, "Deck review", 1500)
+        order = store_repo.create_order(
+            user_id=BUYER, username="Buyer", shipping_address={},
+            items=[{"product_id": pid, "quantity": 1, "option_ids": [opt],
+                    "coach_id": coach["id"]}])
+        repo.mark_session_paid(order["id"], "pi_1")
+        s = repo.get_session_for_order(order["id"])
+        _login(client, COACH_USER)
+        assert client.post(f"/api/coaching/sessions/{s['id']}/done",
+                           json={"delivery_url": "ftp://x"}).status_code == 400
+        assert client.post(f"/api/coaching/sessions/{s['id']}/done",
+                           json={"delivery_url": "https://docs.example/n"}).status_code == 200
+        with store_repo._connect() as conn:
+            row = conn.execute("SELECT recipient FROM notifications WHERE channel = "
+                               "'coaching_done'").fetchone()
+        assert row[0] == BUYER
+        _login(client, BUYER)
+        assert client.post(f"/api/coaching/sessions/{s['id']}/rate",
+                           json={"rating": 5, "comment": "Loved it"}).status_code == 200
+        mine = client.get("/api/store/orders/mine").get_json()["orders"][0]
+        assert mine["coaching"]["rating"] == 5
+        assert mine["coaching"]["delivery_url"] == "https://docs.example/n"
+
+
+class TestCoachingSetup:
+    def test_one_click_setup_makes_one_listing(self, client, store_repo, monkeypatch):
+        monkeypatch.setattr("routes.api.coaching.is_store_admin", lambda: True, raising=False)
+        monkeypatch.setattr("utils.store_auth.is_store_admin", lambda: True)
+        r = client.post("/api/store/admin/coaching/setup")
+        assert r.status_code == 201 and r.get_json()["created"] is True
+        again = client.post("/api/store/admin/coaching/setup").get_json()
+        assert again == {"product_id": r.get_json()["product_id"], "created": False}
+        p = store_repo.get_product(again["product_id"])
+        assert p["product_type"] == "coaching" and p["is_active"]

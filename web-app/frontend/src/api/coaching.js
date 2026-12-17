@@ -2,16 +2,28 @@ import { get, post, put, patch } from './client'
 
 // Booking modal: a coaching listing's options and the approved coaches
 export const getCoachingListing = (productId) => get(`/api/store/coaching/${productId}`)
+// Profile marker: { coach: {id, display_name} | null, product_id }
+export const getCoachCard = (userId) => get(`/api/coaching/coach-card/${encodeURIComponent(userId)}`)
+// Store link: the Coaching tab with this coach picked
+export const bookCoachHref = (coachId) => `/store?storefront=coaching&coach=${coachId}`
 
 // Coaches: their own sessions, earnings and Stripe payout setup
 export const getMyCoaching = () => get('/api/coaching/me')
 export const startCoachPayoutSetup = (email = '') => post('/api/coaching/me/payouts/onboard', { email })
 export const refreshCoachPayouts = () => post('/api/coaching/me/payouts/refresh')
 export const openCoachStripeDashboard = () => post('/api/coaching/me/payouts/dashboard')
-export const markCoachingSessionDone = (sessionId) => post(`/api/coaching/sessions/${sessionId}/done`)
+export const markCoachingSessionDone = (sessionId, deliveryUrl = '') =>
+  post(`/api/coaching/sessions/${sessionId}/done`, deliveryUrl ? { delivery_url: deliveryUrl } : {})
+// Coach's availability, time zone, tags, booking limit, pause
+export const updateMyCoachProfile = (data) => patch('/api/coaching/me/profile', data)
+// Buyer rates a done session 1-5 (comment optional)
+export const rateCoachingSession = (sessionId, rating, comment) =>
+  post(`/api/coaching/sessions/${sessionId}/rate`, comment === undefined ? { rating } : { rating, comment })
 
 // Store Admin > Coaching
 export const adminGetCoaching = () => get('/api/store/admin/coaching')
+// One click: make the hidden listing the store's Coaching tab books against
+export const adminSetupCoaching = () => post('/api/store/admin/coaching/setup')
 export const adminCreateCoachingOption = (data) => post('/api/store/admin/coaching/options', data)
 export const adminUpdateCoachingOption = (id, data) => patch(`/api/store/admin/coaching/options/${id}`, data)
 export const adminAddCoach = (data) => post('/api/store/admin/coaching/coaches', data)
@@ -33,3 +45,6 @@ export const startPartnerSetup = (key, email = '') => post('/api/coaching/partne
 export const checkPartnerSetup = (key) => post('/api/coaching/partner-setup', { key, check: true })
 export const coachPayoutsCsvUrl = (year) =>
   `/api/store/admin/coaching/payouts.csv${year ? `?year=${year}` : ''}`
+// Coaches' own services (shown only under that coach in the booking window)
+export const addMyCoachService = (data) => post('/api/coaching/me/services', data)
+export const updateMyCoachService = (id, data) => patch(`/api/coaching/me/services/${id}`, data)

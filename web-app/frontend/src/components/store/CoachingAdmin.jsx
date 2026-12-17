@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  adminGetCoaching, adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
+  adminGetCoaching, adminSetupCoaching, adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
   adminUpdateCoach, adminPayCoach, adminRefreshCoach, adminCoachingSessionAction,
   adminSetCoachingSettings, coachPayoutsCsvUrl, adminPartnerSetupLink, adminRefreshPartner,
   adminPayPartner,
@@ -302,11 +302,11 @@ function CoachEditor({ coach, options, onDone, onCancel, defaultPercent }) {
       </label>
       {options.length > 0 && (
         <fieldset className="sm:col-span-2 text-sm">
-          <legend className="text-xs text-text-muted mb-1">What they offer</legend>
+          <legend className="text-xs text-text-muted mb-1">Which Summit options they offer (they add their own services on their coach page)</legend>
           <label className="flex items-center gap-2 mb-1">
             <input type="checkbox" className="accent-secondary" checked={form.all_options}
               onChange={(e) => setForm((f) => ({ ...f, all_options: e.target.checked }))} />
-            Every option
+            Every Summit option
           </label>
           {!form.all_options && (
             <div className="flex flex-wrap gap-x-4 gap-y-1 pl-6">
@@ -373,13 +373,20 @@ function CoachCard({ coach, options, onChanged }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-text-primary">{coach.display_name}</span>
             {!coach.is_active && <span className="text-xs bg-bg-elevated text-text-muted px-2 py-0.5 rounded-full">Removed</span>}
+            {coach.is_active && coach.bookings_paused && <span className="text-xs bg-accent-red/20 text-accent-red px-2 py-0.5 rounded-full">Bookings paused</span>}
             <PayoutStatus coach={coach} />
           </div>
           <p className="text-xs text-text-muted mt-0.5">
             @{coach.username} · gets {coach.payout_percent}% ·{' '}
-            {coach.option_ids == null ? 'every option' : `${coach.option_ids.length} option${coach.option_ids.length === 1 ? '' : 's'}`}
+            {coach.option_ids == null ? 'every Summit option' : `${coach.option_ids.length} Summit option${coach.option_ids.length === 1 ? '' : 's'}`}
           </p>
           {coach.bio && <p className="text-sm text-text-muted mt-1 line-clamp-2">{coach.bio}</p>}
+          {(coach.tags?.length > 0 || coach.max_open) && (
+            <p className="text-xs text-text-muted mt-1">
+              {coach.tags?.join(' · ')}{coach.tags?.length > 0 && coach.max_open ? ' · ' : ''}
+              {coach.max_open ? `max ${coach.max_open} open bookings` : ''}
+            </p>
+          )}
         </div>
       </div>
       <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-center">
@@ -437,6 +444,28 @@ function CoachCard({ coach, options, onChanged }) {
 
 // ------------------------------------------------------------ Options
 
+function OpenCoachingButton({ onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  return (
+    <>
+      <button
+        type="button"
+        className="rounded-lg bg-primary hover:bg-primary-dark text-white px-4 py-2 text-sm font-medium disabled:opacity-50"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          setError(null)
+          try { await adminSetupCoaching(); onDone() } catch (e) { setError(e.message) } finally { setBusy(false) }
+        }}
+      >
+        Open coaching in the store
+      </button>
+      {error && <p className="text-accent-red">{error}</p>}
+    </>
+  )
+}
+
 function OptionRow({ option, onChanged }) {
   const [form, setForm] = useState(null)
   const [error, setError] = useState(null)
@@ -470,6 +499,9 @@ function OptionRow({ option, onChanged }) {
     <li className={`py-3 flex flex-wrap items-center gap-3 ${option.is_active ? '' : 'opacity-50'}`}>
       <div className="min-w-0 flex-1">
         <span className="font-medium">{option.name}</span>
+        {option.coach_id != null && (
+          <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-secondary/15 text-secondary">by {option.coach_name || 'a coach'}</span>
+        )}
         {!option.is_active && <span className="ml-2 text-xs text-text-muted">(hidden)</span>}
         {option.description && <span className="block text-xs text-text-muted">{option.description}</span>}
       </div>
@@ -622,7 +654,8 @@ export default function CoachingAdmin() {
   if (error) return <p className="text-accent-red">{error}</p>
   if (!data) return <Spinner className="py-12" />
 
-  const allOptions = data.products.flatMap((p) => p.options)
+  // Coaches' own services belong to that coach only; the coach picker lists shared options
+  const allOptions = data.products.flatMap((p) => p.options).filter((o) => o.coach_id == null)
   const sessions = data.sessions.filter((s) => {
     if (sessionFilter === 'open') return s.status === 'paid' || s.reversal_needed
     if (sessionFilter === 'unpaid') return (s.status === 'paid' || s.status === 'done') && !s.paid_out_at
@@ -656,9 +689,10 @@ export default function CoachingAdmin() {
 
       <Section title="Options and prices">
         {data.products.length === 0 ? (
-          <p className="text-sm text-text-muted">
-            No coaching listing yet. In Products, add a listing and set its type to Coaching sessions, then add its options here.
-          </p>
+          <div className="text-sm text-text-muted space-y-2">
+            <p>Coaching isn't open in the store yet. Open it to add the Coaching tab to the Summit Store.</p>
+            <OpenCoachingButton onDone={load} />
+          </div>
         ) : data.products.map((p) => <OptionsCard key={p.id} product={p} onChanged={load} />)}
       </Section>
 

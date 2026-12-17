@@ -323,6 +323,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Store (public catalog + Stripe webhook verified by signature) --
     "api.store.list_products",
     "api.coaching.coaching_listing",  # booking modal: options + approved coaches
+    "api.coaching.coach_card",  # profile "Coaching available" marker (public coach info)
     "api.coaching.partner_setup",  # PSO setup link; checks its own secret key
     "api.store.get_private_product",
     "api.store.list_storefronts",

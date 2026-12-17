@@ -3,6 +3,17 @@ import { Routes, Route } from 'react-router-dom'
 import { screen, renderWithRouter, userEvent, waitFor, within } from '@/test/test-utils'
 
 vi.mock('@/context/AuthContext', () => ({ useAuth: vi.fn() }))
+vi.mock('@/api/coaching', async () => {
+  const actual = await vi.importActual('@/api/coaching')
+  return {
+    ...actual,
+    getCoachingListing: vi.fn().mockResolvedValue({
+      product: { id: 30, name: 'Summit Coaching', description: '', base_price_cents: 0 },
+      options: [{ id: 1, name: 'Deck review', description: '', price_cents: 1500 }],
+      coaches: [{ id: 7, user_id: '5', display_name: 'Coach Ana', bio: '', offers: [1], state: 'open' }],
+    }),
+  }
+})
 vi.mock('@/api/store', async () => {
   const actual = await vi.importActual('@/api/store')
   return { ...actual, getProducts: vi.fn(), getStorefronts: vi.fn() }
@@ -243,7 +254,7 @@ describe('Store storefront tabs', () => {
 
   it('titles the page and no longer offers storefront applications', async () => {
     renderStore()
-    expect(await screen.findByRole('heading', { name: 'Sorcery Community Store' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Summit Store' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Apply to have a storefront' })).not.toBeInTheDocument()
   })
 
@@ -283,8 +294,40 @@ describe('Store storefront tabs', () => {
   it('has no Explorer Apparel tab, and old apparel links open the Summit Store', async () => {
     renderStore('/store?tab=explorer-apparel')
     expect(await screen.findByText('Fire Token')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /Summit Store/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: /Tokens/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('tab', { name: /Apparel/ })).not.toBeInTheDocument()
+  })
+
+  it('splits the Summit Store into Tokens and Coaching tabs', async () => {
+    const COACHING = { id: 30, name: 'Summit Coaching', price_cents: 0, coaching_from_cents: 1500, currency: 'USD',
+      stock_quantity: 100, max_per_user_monthly: null, storefront_id: 1, product_type: 'coaching' }
+    getProducts.mockResolvedValue({ products: [{ ...TOKEN, storefront_id: 1 }, COACHING, MAT] })
+    renderStore()
+    expect(await screen.findByText('Fire Token')).toBeInTheDocument()
+    expect(screen.queryByText('Summit Coaching')).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tokens/ })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(screen.getByRole('tab', { name: 'Coaching' }))
+    // The booking steps sit right on the tab: no listing card, no pop-up
+    expect(await screen.findByRole('radio', { name: /Coach Ana/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Book coaching' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText('Fire Token')).not.toBeInTheDocument()
+    expect(screen.queryByText(/US shipping only/)).not.toBeInTheDocument()
+  })
+
+  it('opens the Coaching tab with the coach from a profile link picked', async () => {
+    const COACHING = { id: 30, name: 'Summit Coaching', price_cents: 0, currency: 'USD',
+      stock_quantity: 100, max_per_user_monthly: null, storefront_id: 1, product_type: 'coaching' }
+    getProducts.mockResolvedValue({ products: [{ ...TOKEN, storefront_id: 1 }, COACHING] })
+    renderStore('/store?book=30&coach=7')
+    expect(await screen.findByRole('radio', { name: /Coach Ana/ })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('tab', { name: 'Coaching' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('shows no Coaching tab when nothing is for sale there', async () => {
+    renderStore()
+    expect(await screen.findByText('Fire Token')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Coaching' })).not.toBeInTheDocument()
   })
 
   it('highlights US shipping only on every storefront, with its own note', async () => {

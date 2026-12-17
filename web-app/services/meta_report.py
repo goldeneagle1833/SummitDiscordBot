@@ -930,24 +930,105 @@ def _has_deck(raw_json) -> bool:
     return bool(raw_json) and str(raw_json).strip() not in ("", "{}", "null")
 
 
-def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset]:
-    """(Avatar or None, colour label or None, spellbook card names) for a Limited deck."""
+# Limited format from the cards themselves: Limited games save no format, so a
+# deck whose cards almost all come from one set (Gothic, Beta, ...) is that set's
+# draft, and anything else is Cube. A game where either deck reads as Cube is
+# Cube (a set draft gives everyone that set). A saved format column wins.
+SET_DRAFT_SHARE = 0.85   # share of a deck's known cards that must be printed in one set
+MIN_SET_CARDS = 10       # known cards needed before a deck gets a format
+NON_DRAFT_SETS = {"Promotional"}
+CUBE = "Cube"
+_card_sets_cache: dict = {"at": 0.0, "sets": None, "order": None}
+
+
+def _card_sets() -> tuple[dict[str, frozenset], dict[str, int]]:
+    """Card name (casefold) -> the sets it's printed in; set -> release order.
+
+    From the card catalog (kept in sync with new sets), with the bundled
+    All_Cards_Array.json filling anything the catalog lacks. Cached for an hour.
+    """
+    now = time.time()
+    if _card_sets_cache["sets"] is not None and now - _card_sets_cache["at"] < 3600:
+        return _card_sets_cache["sets"], _card_sets_cache["order"]
+    sets: dict[str, set] = {}
+    released: dict[str, str] = {}
+
+    def add(name, set_list):
+        for entry in set_list or []:
+            if isinstance(entry, dict) and entry.get("name") and entry["name"] not in NON_DRAFT_SETS:
+                sets.setdefault(name.casefold(), set()).add(entry["name"])
+                released.setdefault(entry["name"], str(entry.get("releasedAt") or "9999"))
+
+    try:
+        with open(webapp_config.ALL_CARDS_PATH, encoding="utf-8") as f:
+            for raw in json.load(f):
+                if raw.get("name"):
+                    add(raw["name"], raw.get("sets"))
+    except (OSError, ValueError, AttributeError):
+        logger.warning("Meta Report: bundled card list unavailable for Limited formats")
+    try:
+        conn = sqlite3.connect(f"file:{webapp_config.ELO_DB_PATH}?mode=ro", uri=True)
+        try:
+            for name, sets_json in conn.execute("SELECT name, sets_json FROM card_catalog"):
+                try:
+                    add(name, json.loads(sets_json or "[]"))
+                except ValueError:
+                    continue
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    frozen = {k: frozenset(v) for k, v in sets.items()}
+    order = {name: i for i, name in enumerate(sorted(released, key=lambda n: released[n]))}
+    _card_sets_cache.update(at=now, sets=frozen, order=order)
+    return frozen, order
+
+
+def deck_format(card_names) -> str | None:
+    """The set a Limited deck was drafted from, "Cube" for a mix, None if unknown."""
+    sets, order = _card_sets()
+    known = [sets[n.casefold()] for n in card_names if n and n.casefold() in sets]
+    if len(known) < MIN_SET_CARDS:
+        return None
+    counts: dict[str, int] = {}
+    for card_sets in known:
+        for name in card_sets:
+            counts[name] = counts.get(name, 0) + 1
+    # The newest set that holds nearly every card: a Beta draft is also all Alpha cards.
+    fits = [name for name, n in counts.items() if n / len(known) >= SET_DRAFT_SHARE]
+    if not fits:
+        return CUBE
+    return max(fits, key=lambda name: order.get(name, -1))
+
+
+def game_format(winner_format: str | None, loser_format: str | None) -> str | None:
+    found = {f for f in (winner_format, loser_format) if f}
+    if not found:
+        return None
+    if CUBE in found or len(found) > 1:
+        return CUBE
+    return found.pop()
+
+
+def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | None]:
+    """(Avatar, colour label, spellbook card names, format) for a Limited deck; None when unknown."""
     if not _has_deck(raw_json):
-        return None, None, frozenset()
+        return None, None, frozenset(), None
     try:
         raw = json.loads(raw_json)
     except (TypeError, ValueError):
-        return None, None, frozenset()
+        return None, None, frozenset(), None
     from repositories.archetype_decks import deck_from_json
 
     deck = deck_from_json(raw, "x", None)
     if deck is None:
-        return None, None, frozenset()
+        return None, None, frozenset(), None
     avatar = deck.avatar if deck.avatar not in (None, "", "Unknown") else None
     colours = deck.elements if deck.elements not in (None, "", "None") else None
     names = frozenset(c["name"] for c in (raw.get("spellbook") or [])
                       if isinstance(c, dict) and c.get("name"))
-    return avatar, colours, names
+    every = names | {c["name"] for c in (raw.get("atlas") or []) if isinstance(c, dict) and c.get("name")}
+    return avatar, colours, names, deck_format(every)
 
 
 def _limited_first(winner_went_first, loser_went_first) -> bool | None:
@@ -1018,15 +1099,15 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                     w_json = run_decks.get(w_run)
                 if live and not _has_deck(l_json):
                     l_json = run_decks.get(l_run)
-                w_av, w_col, w_cards = _limited_deck(w_json)
-                l_av, l_col, l_cards = _limited_deck(l_json)
+                w_av, w_col, w_cards, w_fmt = _limited_deck(w_json)
+                l_av, l_col, l_cards, l_fmt = _limited_deck(l_json)
                 try:
                     mins = int(mins) if mins is not None and 0 < int(mins) < 240 else None
                 except (TypeError, ValueError):
                     mins = None
                 games.append({
                     "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
-                    "format": _clean_format(fmt),
+                    "format": _clean_format(fmt) or game_format(w_fmt, l_fmt),
                     # Shaped like ranked_games so the same helpers work: the
                     # "archetype" here is the colour pair, shown under its own label.
                     "winner": (_deck_type_label(w_col), w_col) if w_col else None,
@@ -1211,11 +1292,11 @@ def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
         span_from, span_through = period.start.isoformat(), period.end.isoformat()
     counts: dict[str, int] = {}
     for g in games:
-        key = g.get("format") or "Untagged"
+        key = g.get("format") or "Unknown"
         counts[key] = counts.get(key, 0) + 1
     formats = [{"format": k, "games": n} for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
     if fmt:
-        pick = (lambda g: (g.get("format") or "Untagged") == fmt)
+        pick = (lambda g: (g.get("format") or "Unknown") == fmt)
         games = [g for g in games if pick(g)]
         previous = [g for g in previous if pick(g)] if previous is not None else None
     out = limited_section(games, previous, period)

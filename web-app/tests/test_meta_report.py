@@ -1041,3 +1041,37 @@ def test_limited_endpoint(client, monkeypatch):
     assert client.get("/api/meta-reports/limited").get_json()["range"] == "all"
     assert client.get("/api/meta-reports/limited?range=2026-12-a&format=Cube").get_json()["format"] == "Cube"
     assert client.get("/api/meta-reports/limited?range=nope").status_code == 400
+
+
+GOTHIC_CARDS = ['Aaj-kegon Ghost Crabs', 'Abaddon Succubus', 'Abyssal Assault', 'Accursed Desert',
+                'Accursed Tower', 'Accusation', 'Acid Rain', 'Active Volcano', 'Aethermoeba', 'Aino',
+                'Alabaster Box', 'Algae Bloom']
+BETA_CARDS = ['Blood Ravens', 'Candlemas Monks', 'Cloud Spirit', 'Daperyll Vampire', 'Dead of Night Demon',
+              'East-West Dragon', 'Grim Reaper', 'Gyre Hippogriffs', 'Haast Eagle', 'Highland Clansmen',
+              'Highland Falconer', 'Highland Princess']
+AL_CARDS = ['13 Treasures of Britain', "A Midsummer Night's Dream", 'Amulet of Niniane', 'Annual Fair',
+            'Arcane Barrage', 'Arc Lightning']
+
+
+def test_deck_format_reads_the_set_from_the_cards():
+    assert meta_report.deck_format(GOTHIC_CARDS) == "Gothic"
+    # Alpha/Beta cards are in both: the newer set wins.
+    assert meta_report.deck_format(BETA_CARDS) == "Beta"
+    assert meta_report.deck_format(GOTHIC_CARDS[:6] + AL_CARDS) == "Cube"
+    assert meta_report.deck_format(GOTHIC_CARDS[:5]) is None  # too few known cards
+    assert meta_report.game_format("Gothic", "Gothic") == "Gothic"
+    assert meta_report.game_format("Gothic", None) == "Gothic"
+    assert meta_report.game_format("Gothic", "Cube") == "Cube"
+    assert meta_report.game_format("Gothic", "Beta") == "Cube"
+
+
+def test_limited_games_get_a_format_from_their_decks(limited_db):
+    gothic = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
+    cube = limited_deck("Sorcerer", ["Water"], GOTHIC_CARDS[:6] + AL_CARDS)
+    for _ in range(3):
+        add_limited(limited_db, "2026-12-03", gothic, gothic)
+    add_limited(limited_db, "2026-12-03", gothic, cube)
+    add_limited(limited_db, "2026-12-03", "{}", "{}")
+    stats = meta_report.limited_stats("all", None, limited_db, today=date(2026, 12, 15))
+    assert {f["format"]: f["games"] for f in stats["formats"]} == {"Gothic": 3, "Cube": 1, "Unknown": 1}
+    assert meta_report.limited_stats("all", "Gothic", limited_db, today=date(2026, 12, 15))["summary"]["games"] == 3

@@ -60,7 +60,8 @@ class TestBooking:
         assert "Deck review" in item["product_name"] and "Coach Ana" in item["product_name"]
         s = repo.get_session_for_order(order["id"])
         assert s["status"] == "pending_payment"
-        assert s["coach_cents"] == coach_share(3500, 80) == 2800
+        assert s["coach_cents"] == coach_share(3500, 65) == 2275
+        assert s["partner_cents"] == 525 and s["partner_percent"] == 15
         assert s["buyer_note"] == "Help with my deck"
         assert [o["name"] for o in s["options"]] == ["Deck review", "Game review"]
         assert store.order_is_digital(order) and store.order_is_coaching(order)
@@ -185,11 +186,11 @@ class TestPayouts:
         mock_stripe.Transfer.create.side_effect = [MagicMock(id="tr_1"), MagicMock(id="tr_2")]
         result = self._service(store).pay_coach(coach["id"], "admin")
         assert result["status"] == "paid"
-        assert result["amount_cents"] == 2 * 2800 and result["sessions"] == 2
+        assert result["amount_cents"] == 2 * 2275 and result["sessions"] == 2
         call = mock_stripe.Transfer.create.call_args_list[0].kwargs
         assert call["destination"] == "acct_coach"
         assert call["source_transaction"] == "ch_1"
-        assert call["amount"] == 2800
+        assert call["amount"] == 2275
         assert repo.get_session(s1["id"])["stripe_transfer_id"] == "tr_1"
         assert repo.payable_sessions() == []
         with pytest.raises(ValueError, match="Nothing to pay"):
@@ -248,7 +249,7 @@ class TestPayouts:
             assert svc.run_monthly(next_month) == []  # auto pay off
             repo.set_setting("auto_payouts", "1")
             results = svc.run_monthly(next_month)
-            assert len(results) == 1 and results[0]["amount_cents"] == 2800
+            assert len(results) == 1 and results[0]["amount_cents"] == 2275
             assert svc.run_monthly(next_month) == []  # already ran this month
         payouts = repo.list_payouts()
         assert payouts[0]["kind"] == "monthly"
@@ -273,6 +274,108 @@ class TestPayouts:
         result = StoreCheckoutService(repo=store).handle_event(event)
         assert result["reason"] == "coach account updated"
         assert repo.get_coach(coach["id"])["payouts_enabled"] is True
+
+    def _partner_ready(self, repo):
+        repo.set_setting("partner_stripe_account_id", "acct_pso")
+        repo.set_partner_account_status("acct_pso", True, True)
+
+    def test_three_way_split(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        # $35 sale: coach 65%, PSO 15%, Summit keeps 20%
+        assert (s["coach_cents"], s["partner_cents"]) == (2275, 525)
+        split = repo.split_totals()
+        assert split["sales_cents"] == 3500 and split["summit_cents"] == 700
+
+    def test_split_never_over_100(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        with pytest.raises(ValueError, match="most the coach can get is 85%"):
+            repo.update_coach(coach["id"], payout_percent=90)
+        with pytest.raises(ValueError, match="at most 35%"):
+            repo.set_partner_percent(40)
+        repo.set_partner_percent(10)
+        repo.update_coach(coach["id"], payout_percent=90)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        assert (s["payout_percent"], s["partner_percent"]) == (90, 10)
+
+    def test_percent_change_keeps_past_sales(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        repo.set_partner_percent(20)
+        assert repo.get_session(s["id"])["partner_cents"] == 525
+
+    def test_pay_partner_transfers_its_cut(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        svc = self._service(store)
+        with pytest.raises(ValueError, match="PSO hasn't finished"):
+            svc.pay_partner("admin")
+        self._partner_ready(repo)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_pso")
+        result = svc.pay_partner("admin")
+        assert result["amount_cents"] == 525 and result["status"] == "paid"
+        call = mock_stripe.Transfer.create.call_args.kwargs
+        assert call["destination"] == "acct_pso" and call["amount"] == 525
+        assert call["idempotency_key"] == f"summit-coaching-pso-{s['id']}"
+        # The coach's cut is separate and still owed
+        assert [p["id"] for p in repo.payable_sessions()] == [s["id"]]
+        assert repo.partner_payable_sessions() == []
+        assert repo.list_payouts()[0]["coach_name"] == "PSO"
+
+    def test_partner_paid_outside_stripe(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        result = self._service(store).record_partner_paid_outside("admin", "Invoice 12")
+        assert result["amount_cents"] == 525
+        mock_stripe.Transfer.create.assert_not_called()
+        assert repo.get_session(s["id"])["partner_transfer_id"].startswith("manual-")
+        assert repo.partner_payable_sessions() == []
+
+    def test_reversal_takes_back_both(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._partner_ready(repo)
+        order, s = self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.side_effect = [MagicMock(id="tr_c"), MagicMock(id="tr_p")]
+        svc = self._service(store)
+        svc.pay_coach(coach["id"], "admin")
+        svc.pay_partner("admin")
+        store.refund_order(order["id"])
+        mock_stripe.Transfer.create_reversal.side_effect = [MagicMock(id="trr_c"),
+                                                            MagicMock(id="trr_p")]
+        result = svc.reverse_session(s["id"], "admin")
+        assert result["reversal_ids"] == ["trr_c", "trr_p"]
+        amounts = [c.kwargs["amount"] for c in
+                   mock_stripe.Transfer.create_reversal.call_args_list]
+        assert amounts == [2275, 525]
+
+    def test_monthly_run_pays_partner_too(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._partner_ready(repo)
+        self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.side_effect = [MagicMock(id="tr_c"), MagicMock(id="tr_p")]
+        next_month = (datetime.now(timezone.utc).replace(day=1) + timedelta(days=40)
+                      ).replace(day=1, hour=12)
+        repo.set_setting("auto_payouts", "1")
+        with patch("services.store_checkout.STRIPE_SECRET_KEY", "sk_test"):
+            results = self._service(store).run_monthly(next_month)
+        assert sorted(r["amount_cents"] for r in results) == [525, 2275]
+        assert repo.partner_monthly_payout_exists(next_month.strftime("%Y-%m"))
+
+    def test_account_updated_webhook_marks_partner_ready(self, mock_stripe, tmp_path):
+        from services.store_checkout import StoreCheckoutService
+        store, repo, *_ = _setup(tmp_path)
+        repo.set_setting("partner_stripe_account_id", "acct_pso")
+        event = {"type": "account.updated", "account": "acct_pso", "data": {"object": {
+            "id": "acct_pso", "payouts_enabled": True, "details_submitted": True,
+            "charges_enabled": False, "capabilities": {"transfers": "active"}}}}
+        result = StoreCheckoutService(repo=store).handle_event(event)
+        assert result["reason"] == "coaching partner account updated"
+        assert repo.partner_account()["payouts_enabled"] is True
 
 
 # ----------------------------------------------------------------------
@@ -349,3 +452,34 @@ class TestApi:
         assert me["sessions"][0]["buyer_username"] == "Buyer"
         assert client.post(f"/api/coaching/sessions/{s['id']}/done").status_code == 200
         assert repo.get_session(s["id"])["status"] == "done"
+
+    @patch("utils.store_auth.STORE_ADMIN_IDS", ["store_admin_1"])
+    def test_partner_setup_link_needs_key(self, client, store_repo):
+        r = client.post("/api/coaching/partner-setup", json={"key": "guess"})
+        assert r.status_code == 403
+        _login(client, "store_admin_1")
+        url = client.post("/api/store/admin/coaching/partner/setup-link").get_json()["url"]
+        key = url.split("key=")[1]
+        with patch("services.coaching_payouts.CoachPayoutService.is_configured",
+                   return_value=True), \
+                patch("services.coaching_payouts.stripe") as mock_stripe:
+            mock_stripe.Account.create.return_value = MagicMock(id="acct_pso")
+            mock_stripe.AccountLink.create.return_value = MagicMock(url="https://stripe/x")
+            r = client.post("/api/coaching/partner-setup", json={"key": key})
+        assert r.status_code == 200 and r.get_json()["url"] == "https://stripe/x"
+        assert mock_stripe.Account.create.call_args.kwargs["business_type"] == "company"
+        # A new link stops the old one
+        client.post("/api/store/admin/coaching/partner/setup-link", json={"new": True})
+        assert client.post("/api/coaching/partner-setup",
+                           json={"key": key}).status_code == 403
+
+    @patch("utils.store_auth.STORE_ADMIN_IDS", ["store_admin_1"])
+    def test_admin_sets_partner_percent(self, client, store_repo):
+        self._listing(store_repo)
+        _login(client, "store_admin_1")
+        r = client.put("/api/store/admin/coaching/settings", json={"partner_percent": 50})
+        assert r.status_code == 400
+        r = client.put("/api/store/admin/coaching/settings", json={"partner_percent": 20})
+        assert r.get_json()["partner_percent"] == 20
+        data = client.get("/api/store/admin/coaching").get_json()
+        assert data["partner"]["percent"] == 20 and data["partner"]["name"] == "PSO"

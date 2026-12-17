@@ -4,21 +4,26 @@ Public:       a coaching listing's options and coaches (for the booking modal)
 Coaches:      /coaching/me (sessions, earnings, Stripe payout setup),
               mark a session done
 Store admins: Store Admin > Coaching (coaches, options, sessions, payouts,
-              monthly auto pay, CSV for the books)
+              PSO's cut, monthly auto pay, CSV for the books)
+PSO:          a private setup link (key in the URL) that opens Stripe sign-up
+              for PSO's payout account
 
 Booking itself goes through POST /api/store/checkout with one item:
 {product_id, quantity: 1, option_ids, coach_id, note}.
 """
 
 import csv
+import hmac
 import io
 import logging
+import secrets
 from datetime import datetime, timezone
 
 import stripe
 from flask import Blueprint, Response, jsonify, request, session
 
-from repositories.coaching import CoachingRepository
+from repositories.coaching import (DEFAULT_PAYOUT_PERCENT, PARTNER_NAME,
+                                   CoachingRepository)
 from repositories.store import StoreRepository
 from utils.auth import require_auth
 from utils.store_auth import is_store_admin, require_store_admin
@@ -71,7 +76,8 @@ def _session_view(s: dict, for_admin: bool = False) -> dict:
             "done_at", "paid_out_at", "refunded_at", "reversal_needed", "payout_id",
             "transfer_error"]
     if for_admin:
-        keys.append("stripe_transfer_id")
+        keys += ["stripe_transfer_id", "partner_percent", "partner_cents",
+                 "partner_transfer_id", "partner_paid_out_at", "partner_transfer_error"]
     return {k: s.get(k) for k in keys}
 
 
@@ -244,7 +250,21 @@ def admin_coaching():
             "ready_sessions": owed.get(c["id"], {}).get("sessions", 0),
         })
     from services.coaching_payouts import CoachPayoutService
+    partner_account = repo.partner_account()
+    partner_owed = _payouts().partner_owed()
     return jsonify({
+        "partner": {
+            "name": PARTNER_NAME,
+            "percent": repo.partner_percent(),
+            "has_stripe": bool(partner_account["stripe_account_id"]),
+            "payouts_enabled": partner_account["payouts_enabled"],
+            "details_submitted": partner_account["details_submitted"],
+            "has_setup_link": bool(repo.get_setting("partner_setup_key")),
+            "ready_cents": partner_owed["amount_cents"],
+            "ready_sessions": partner_owed["sessions"],
+        },
+        "split": repo.split_totals(),
+        "default_coach_percent": DEFAULT_PAYOUT_PERCENT,
         "products": [{
             "id": p["id"], "name": p["name"], "price_cents": p["price_cents"],
             "is_active": bool(p["is_active"]),
@@ -326,7 +346,7 @@ def admin_add_coach():
             user_id, str(data.get("username") or "").strip(),
             display_name=str(data.get("display_name") or ""),
             bio=str(data.get("bio") or ""),
-            payout_percent=data.get("payout_percent", 80),
+            payout_percent=data.get("payout_percent", DEFAULT_PAYOUT_PERCENT),
             added_by=actor_id,
         )
     except ValueError as e:
@@ -440,6 +460,11 @@ def admin_coaching_settings():
             # on the 1st of next month
             repo.set_setting("last_auto_period",
                              datetime.now(timezone.utc).strftime("%Y-%m"))
+    if "partner_percent" in data:
+        try:
+            repo.set_partner_percent(data["partner_percent"])
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
     if "hold_days" in data:
         days, err = _int_or_400(data["hold_days"], "hold_days")
         if err:
@@ -450,7 +475,85 @@ def admin_coaching_settings():
     actor_id, actor_name = _actor()
     repo.store.log_action(actor_id, actor_name, "coaching_settings",
                           f"fields={sorted(data.keys())}")
-    return jsonify({"auto_payouts": repo.auto_payouts_on(), "hold_days": repo.hold_days()})
+    return jsonify({"auto_payouts": repo.auto_payouts_on(), "hold_days": repo.hold_days(),
+                    "partner_percent": repo.partner_percent()})
+
+
+# ----------------------------------------------------------------------
+# PSO's cut (the partner)
+# ----------------------------------------------------------------------
+
+def _partner_setup_url(key: str) -> str:
+    from services.store_checkout import _site_url
+    return _site_url(f"/coaching/partner-setup?key={key}")
+
+
+@coaching_bp.route("/store/admin/coaching/partner/setup-link", methods=["POST"])
+@require_store_admin
+def admin_partner_setup_link():
+    """The private link to send PSO. new=true makes a new one (old one stops)."""
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    key = repo.get_setting("partner_setup_key")
+    if not key or data.get("new"):
+        key = secrets.token_urlsafe(24)
+        repo.set_setting("partner_setup_key", key)
+        actor_id, actor_name = _actor()
+        repo.store.log_action(actor_id, actor_name, "partner_setup_link", "new link")
+    return jsonify({"url": _partner_setup_url(key)})
+
+
+@coaching_bp.route("/coaching/partner-setup", methods=["POST"])
+def partner_setup():
+    """PSO opens its setup link: send it on to Stripe sign-up (key checked)."""
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    key = repo.get_setting("partner_setup_key") or ""
+    given = str(data.get("key") or "")
+    if not key or not given or not hmac.compare_digest(key, given):
+        return jsonify({"error": "This setup link isn't valid. Ask Sorcerers Summit "
+                                 "for a new one."}), 403
+    service = _payouts()
+    if not service.is_configured():
+        return jsonify({"error": "Payments are not configured"}), 503
+    url = _partner_setup_url(key)
+    try:
+        link = service.partner_onboarding_link(url + "&stripe=done", url)
+    except stripe.StripeError:
+        logger.exception("Partner onboarding link failed")
+        return jsonify({"error": STRIPE_ERROR}), 502
+    return jsonify({"url": link, "name": PARTNER_NAME})
+
+
+@coaching_bp.route("/store/admin/coaching/partner/refresh", methods=["POST"])
+@require_store_admin
+def admin_refresh_partner():
+    try:
+        ready = _payouts().refresh_partner()
+    except stripe.StripeError:
+        logger.exception("Partner account refresh failed")
+        return jsonify({"error": STRIPE_ERROR}), 502
+    return jsonify({"payouts_enabled": ready})
+
+
+@coaching_bp.route("/store/admin/coaching/partner/pay", methods=["POST"])
+@require_store_admin
+def admin_pay_partner():
+    data = request.get_json(silent=True) or {}
+    service = _payouts()
+    actor_id, actor_name = _actor()
+    note = str(data.get("note") or "")
+    try:
+        if data.get("outside"):
+            # Paid another way (bank transfer, invoice): just record it
+            result = service.record_partner_paid_outside(actor_name or actor_id, note)
+        else:
+            if not service.is_configured():
+                return jsonify({"error": "Payments are not configured"}), 503
+            result = service.pay_partner(actor_name or actor_id, "manual", note=note)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 409
+    return jsonify(result), 200 if result["sessions"] else 502
 
 
 @coaching_bp.route("/store/admin/coaching/payouts.csv", methods=["GET"])
@@ -462,13 +565,19 @@ def admin_coaching_payouts_csv():
     writer = csv.writer(buf)
     writer.writerow(["Paid out (UTC)", "Coach", "Coach Discord ID", "Order", "Buyer",
                      "Options", "Sale", "Coach %", "Paid to coach", "Stripe transfer",
-                     "Payout", "Run", "Month", "Refunded after payout"])
+                     "Payout", "Run", "Month", f"{PARTNER_NAME} %",
+                     f"{PARTNER_NAME} cut", f"{PARTNER_NAME} paid (UTC)",
+                     f"{PARTNER_NAME} transfer", "Summit keeps",
+                     "Refunded after payout"])
     for r in rows:
         writer.writerow([
-            r["paid_out_at"], r["coach_name"], r["coach_user_id"], r["order_number"],
+            r["paid_out_at"] or "", r["coach_name"], r["coach_user_id"], r["order_number"],
             r["buyer_username"], r["options"], f"{r['amount_cents'] / 100:.2f}",
-            r["payout_percent"], f"{r['coach_cents'] / 100:.2f}", r["stripe_transfer_id"],
+            r["payout_percent"], f"{r['coach_cents'] / 100:.2f}", r["stripe_transfer_id"] or "",
             r["payout_id"], r["kind"] or "", r["period"] or "",
+            r["partner_percent"], f"{r['partner_cents'] / 100:.2f}",
+            r["partner_paid_out_at"] or "", r["partner_transfer_id"] or "",
+            f"{(r['amount_cents'] - r['coach_cents'] - r['partner_cents']) / 100:.2f}",
             "yes" if r["reversal_needed"] else "",
         ])
     name = f"coach-payouts-{year or 'all'}.csv"

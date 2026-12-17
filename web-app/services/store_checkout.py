@@ -610,6 +610,10 @@ class StoreCheckoutService:
                 obj.get("id"), ready, submitted
             ):
                 return {"handled": True, "reason": "coach account updated"}
+            if CoachingRepository(self.repo).set_partner_account_status(
+                obj.get("id"), ready, submitted
+            ):
+                return {"handled": True, "reason": "coaching partner account updated"}
             return {"handled": False, "reason": "unknown account"}
 
         logger.debug(f"Ignoring Stripe event type: {etype}")

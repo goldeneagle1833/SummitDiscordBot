@@ -22,5 +22,13 @@ export const adminRefreshCoach = (id) => post(`/api/store/admin/coaching/coaches
 export const adminCoachingSessionAction = (id, action) =>
   post(`/api/store/admin/coaching/sessions/${id}/${action}`)
 export const adminSetCoachingSettings = (data) => put('/api/store/admin/coaching/settings', data)
+// PSO's cut: private setup link, Stripe check, pay (or record paid outside Stripe)
+export const adminPartnerSetupLink = (fresh = false) =>
+  post('/api/store/admin/coaching/partner/setup-link', { new: fresh })
+export const adminRefreshPartner = () => post('/api/store/admin/coaching/partner/refresh')
+export const adminPayPartner = (outside = false, note = '') =>
+  post('/api/store/admin/coaching/partner/pay', { outside, note })
+// PSO's setup page (no login, key from the link)
+export const startPartnerSetup = (key) => post('/api/coaching/partner-setup', { key })
 export const coachPayoutsCsvUrl = (year) =>
   `/api/store/admin/coaching/payouts.csv${year ? `?year=${year}` : ''}`

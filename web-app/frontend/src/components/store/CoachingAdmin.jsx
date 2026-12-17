@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   adminGetCoaching, adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
   adminUpdateCoach, adminPayCoach, adminRefreshCoach, adminCoachingSessionAction,
-  adminSetCoachingSettings, coachPayoutsCsvUrl,
+  adminSetCoachingSettings, coachPayoutsCsvUrl, adminPartnerSetupLink, adminRefreshPartner,
+  adminPayPartner,
 } from '@/api/coaching'
 import { formatMoney } from '@/api/store'
 import Avatar from '@/components/ui/Avatar'
@@ -81,15 +82,15 @@ function SettingsCard({ settings, stripeConfigured, onSaved }) {
             disabled={busy}
             onChange={(e) => {
               if (e.target.checked && !window.confirm(
-                'Turn on monthly auto pay? On the 1st of each month, every coach with payouts set up is paid for last month\'s finished sessions through Stripe.',
+                'Turn on monthly auto pay? On the 1st of each month, every coach (and PSO) with payouts set up is paid for last month\'s finished sessions through Stripe.',
               )) return
               save({ auto_payouts: e.target.checked })
             }}
           />
           <span>
-            <span className="font-medium">Pay coaches automatically each month</span>
+            <span className="font-medium">Pay coaches and PSO automatically each month</span>
             <span className="block text-xs text-text-muted mt-0.5 max-w-md">
-              On the 1st, each coach is paid for sessions bought the month before that are marked done,
+              On the 1st, each coach and PSO are paid for sessions bought the month before that are marked done,
               or are older than the hold below. {settings.auto_payouts
                 ? (settings.last_auto_period ? `Last run: ${settings.last_auto_period}.` : 'First run: the 1st of next month.')
                 : 'Off: coaches are only paid when you press Pay now.'}
@@ -124,13 +125,141 @@ function SettingsCard({ settings, stripeConfigured, onSaved }) {
   )
 }
 
+// ------------------------------------------------------------ Split + PSO
+
+function SplitCard({ split, partner, coaches }) {
+  const coachPercents = [...new Set(coaches.filter((c) => c.is_active).map((c) => c.payout_percent))]
+  const coachLabel = coachPercents.length === 1 ? `${coachPercents[0]}%` : 'per coach'
+  const summitLabel = coachPercents.length === 1 ? `${100 - coachPercents[0] - partner.percent}%` : 'the rest'
+  const tiles = [
+    ['Coaching sales', split.sales_cents, `${split.sessions} session${split.sessions === 1 ? '' : 's'}`],
+    ['Coaches', split.coach_cents, coachLabel],
+    [partner.name, split.partner_cents, `${partner.percent}% replay service`],
+    ['Summit keeps', split.summit_cents, summitLabel],
+  ]
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+      {tiles.map(([label, cents, sub]) => (
+        <div key={label} className={`${card} p-3`}>
+          <p className="text-xs text-text-muted">{label}</p>
+          <p className="text-xl font-semibold text-text-primary">{formatMoney(cents)}</p>
+          <p className="text-xs text-text-muted">{sub}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function PartnerCard({ partner, stripeConfigured, onChanged }) {
+  const [percent, setPercent] = useState(String(partner.percent))
+  const [link, setLink] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState(null)
+  const [error, setError] = useState(null)
+
+  const run = async (fn, done) => {
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const result = await fn()
+      if (done) setMessage(done(result))
+      onChanged()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const getLink = async (fresh) => {
+    if (fresh && !window.confirm(`Make a new setup link? The old link stops working.`)) return
+    setError(null)
+    try {
+      const { url } = await adminPartnerSetupLink(fresh)
+      setLink(url)
+      try { await navigator.clipboard.writeText(url) } catch { /* shown below to copy by hand */ }
+      onChanged()
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+  const owed = formatMoney(partner.ready_cents)
+
+  return (
+    <div className={`${card} p-4 mb-8`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-semibold text-text-primary">{partner.name} (replay service)</h3>
+        <PayoutStatus coach={partner} />
+      </div>
+      <p className="text-xs text-text-muted mt-1 max-w-2xl">
+        {partner.name} gets {partner.percent}% of every coaching sale for the replay service, paid on the same
+        schedule as coaches. The percent is saved with each sale, so a change only affects new sales.
+      </p>
+      <div className="flex flex-wrap items-end gap-3 mt-3">
+        <label className="text-xs text-text-muted">
+          {partner.name}'s cut (%)
+          <span className="flex gap-2 mt-1">
+            <input className={`${inputCls} w-20`} inputMode="numeric" aria-label={`${partner.name}'s cut`}
+              value={percent} onChange={(e) => setPercent(e.target.value)} />
+            <button type="button" className={btn} disabled={busy || percent === String(partner.percent)}
+              onClick={() => run(() => adminSetCoachingSettings({ partner_percent: Number(percent) }))}>
+              Save
+            </button>
+          </span>
+        </label>
+        <div className="text-sm">
+          Ready to pay: <b className="text-secondary">{owed}</b>
+          <span className="text-text-muted"> ({partner.ready_sessions} session{partner.ready_sessions === 1 ? '' : 's'})</span>
+        </div>
+        <span className="flex-1" />
+        {!partner.payouts_enabled && (
+          <button type="button" className={btn} onClick={() => getLink(false)}>
+            {partner.has_setup_link ? 'Copy setup link' : 'Get setup link'}
+          </button>
+        )}
+        {partner.has_stripe && (
+          <button type="button" className={btn} disabled={busy}
+            onClick={() => run(adminRefreshPartner, (r) => (r.payouts_enabled ? 'Payouts are ready.' : 'Stripe sign-up still isn\'t finished.'))}>
+            Check Stripe
+          </button>
+        )}
+        <button type="button" className={btn} disabled={busy || !partner.ready_sessions || !partner.payouts_enabled || !stripeConfigured}
+          onClick={() => {
+            if (!window.confirm(`Send ${owed} to ${partner.name} through Stripe now?`)) return
+            run(() => adminPayPartner(false), (r) => `Sent ${formatMoney(r.amount_cents)} for ${r.sessions} session${r.sessions === 1 ? '' : 's'}.`)
+          }}>
+          Pay now
+        </button>
+        <button type="button" className={btn} disabled={busy || !partner.ready_sessions}
+          onClick={() => {
+            if (!window.confirm(`Mark ${owed} as paid to ${partner.name} outside Stripe (bank transfer, invoice)? No money moves from here.`)) return
+            run(() => adminPayPartner(true), (r) => `Recorded ${formatMoney(r.amount_cents)} as paid.`)
+          }}>
+          Paid outside Stripe
+        </button>
+      </div>
+      {link && (
+        <div className="mt-3 text-xs">
+          <p className="text-text-muted">Send this private link to {partner.name}. It opens Stripe sign-up for their company payout account (copied):</p>
+          <div className="flex flex-wrap gap-2 mt-1">
+            <input readOnly className={`${inputCls} flex-1 min-w-0 text-xs`} value={link} onFocus={(e) => e.target.select()} aria-label="Setup link" />
+            <button type="button" className={btn} onClick={() => getLink(true)}>New link</button>
+          </div>
+        </div>
+      )}
+      {message && <p className="text-sm text-accent-green mt-2">{message}</p>}
+      {error && <p className="text-sm text-accent-red mt-2">{error}</p>}
+    </div>
+  )
+}
+
 // ------------------------------------------------------------ Coaches
 
-function CoachEditor({ coach, options, onDone, onCancel }) {
+function CoachEditor({ coach, options, onDone, onCancel, defaultPercent }) {
   const [form, setForm] = useState({
     display_name: coach.display_name || '',
     bio: coach.bio || '',
-    payout_percent: String(coach.payout_percent ?? 80),
+    payout_percent: String(coach.payout_percent ?? defaultPercent ?? 65),
     all_options: coach.option_ids == null,
     option_ids: coach.option_ids || [],
   })
@@ -428,13 +557,19 @@ function SessionRow({ s, onChanged }) {
       <p className="text-sm text-text-muted">{s.options.map((o) => o.name).join(', ')}</p>
       {s.buyer_note && <p className="text-xs text-text-muted mt-1 italic line-clamp-2">“{s.buyer_note}”</p>}
       <div className="flex flex-wrap items-center gap-2 mt-2">
-        <span className="text-sm">Sale <b>{formatMoney(s.amount_cents)}</b> · coach <b>{formatMoney(s.coach_cents)}</b> ({s.payout_percent}%)</span>
+        <span className="text-sm">
+          Sale <b>{formatMoney(s.amount_cents)}</b> · coach <b>{formatMoney(s.coach_cents)}</b> ({s.payout_percent}%)
+          {s.partner_cents > 0 && <> · PSO <b>{formatMoney(s.partner_cents)}</b> ({s.partner_percent}%)</>}
+          {' '}· Summit <b>{formatMoney(s.amount_cents - s.coach_cents - (s.partner_cents || 0))}</b>
+        </span>
         <span className="flex-1" />
         {s.status === 'paid' && <button type="button" className={btn} onClick={() => act('done')}>Mark done</button>}
         {s.status === 'done' && !s.paid_out_at && <button type="button" className={btn} onClick={() => act('reopen')}>Not done</button>}
         {s.reversal_needed && (
           <>
-            <button type="button" className={`${btn} border-accent-red/50 text-accent-red`} onClick={() => act('reverse', `Take ${formatMoney(s.coach_cents)} back from ${s.coach_name}'s Stripe account?`)}>
+            <button type="button" className={`${btn} border-accent-red/50 text-accent-red`} onClick={() => act('reverse', `Take ${formatMoney(s.coach_cents)} back from ${s.coach_name}${
+              s.partner_transfer_id?.startsWith('tr_') ? ` and ${formatMoney(s.partner_cents)} back from PSO` : ''}? ${
+              s.partner_transfer_id?.startsWith('manual-') ? 'PSO was paid outside Stripe, so settle their share with them.' : ''}`)}>
               Reverse payout
             </button>
             <button type="button" className={btn} onClick={() => act('reversal-handled', 'Mark this as sorted out without a Stripe reversal?')}>Handled another way</button>
@@ -454,7 +589,7 @@ function PayoutsList({ payouts }) {
       {payouts.map((p) => (
         <li key={p.id} className={`${card} p-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm`}>
           <span className="font-medium text-text-primary">{p.coach_name}</span>
-          <span className="text-text-muted">{p.kind === 'monthly' ? `Monthly (${p.period})` : 'Pay now'} · {fmtDate(p.created_at)}</span>
+          <span className="text-text-muted">{p.kind === 'monthly' ? `Monthly (${p.period})` : p.kind === 'outside' ? 'Paid outside Stripe' : 'Pay now'} · {fmtDate(p.created_at)}</span>
           <span className="flex-1" />
           <span>{p.sessions} session{p.sessions === 1 ? '' : 's'}</span>
           <span className="font-semibold text-secondary">{formatMoney(p.amount_cents)}</span>
@@ -496,7 +631,9 @@ export default function CoachingAdmin() {
 
   return (
     <div>
+      <SplitCard split={data.split} partner={data.partner} coaches={data.coaches} />
       <SettingsCard settings={data.settings} stripeConfigured={data.stripe_configured} onSaved={load} />
+      <PartnerCard key={data.partner.percent} partner={data.partner} stripeConfigured={data.stripe_configured} onChanged={load} />
 
       <Section
         title="Coaches"
@@ -505,7 +642,7 @@ export default function CoachingAdmin() {
         {newCoach && (
           <div className={`${card} p-4 mb-4 border-secondary/50`}>
             <p className="text-sm">Adding <b>{newCoach.display_name}</b> as a coach. The bot DMs them a link to set up payouts.</p>
-            <CoachEditor coach={newCoach} options={allOptions} onCancel={() => setNewCoach(null)} onDone={() => { setNewCoach(null); load() }} />
+            <CoachEditor coach={newCoach} options={allOptions} defaultPercent={data.default_coach_percent} onCancel={() => setNewCoach(null)} onDone={() => { setNewCoach(null); load() }} />
           </div>
         )}
         {data.coaches.length === 0 && !newCoach ? (

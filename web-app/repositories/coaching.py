@@ -12,9 +12,16 @@ its session are written in one transaction.
                      picked (snapshot), the buyer's note, the Discord
                      channel the bot opened, and the Stripe transfer that
                      paid the coach.
-  coach_payouts      one per payout run per coach (monthly or "Pay now"),
-                     grouping the per-session transfers for the books.
-  coaching_settings  key/value: auto pay on/off, hold days, last auto run.
+  coach_payouts      one per payout run per payee (a coach, or the partner)
+                     (monthly or "Pay now"), grouping the per-session
+                     transfers for the books.
+  coaching_settings  key/value: auto pay on/off, hold days, last auto run,
+                     the partner's cut and payout account.
+
+Each sale is split three ways: the coach's cut (per coach, default 65%), the
+partner's cut (PSO, for the replay service; one setting, default 15%) and
+Summit keeps the rest (20% by default). Both cuts are saved on the session
+at purchase, so changing a percent later never changes past sales.
 
 Session statuses: pending_payment -> paid -> done, or cancelled (checkout
 never paid) / refunded. A session becomes payable once it is marked done,
@@ -26,7 +33,9 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 SESSION_STATUSES = ("pending_payment", "paid", "done", "cancelled", "refunded")
-DEFAULT_PAYOUT_PERCENT = 80
+DEFAULT_PAYOUT_PERCENT = 65
+DEFAULT_PARTNER_PERCENT = 15
+PARTNER_NAME = "PSO"
 DEFAULT_HOLD_DAYS = 7
 MAX_NOTE_LENGTH = 1500
 
@@ -49,7 +58,7 @@ CREATE TABLE IF NOT EXISTS coaches (
     username TEXT NOT NULL,
     display_name TEXT NOT NULL,
     bio TEXT DEFAULT '',
-    payout_percent INTEGER NOT NULL DEFAULT 80
+    payout_percent INTEGER NOT NULL DEFAULT 65
         CHECK (payout_percent BETWEEN 0 AND 100),
     option_ids TEXT,                       -- JSON list; NULL = every option
     is_active INTEGER NOT NULL DEFAULT 1,
@@ -74,6 +83,8 @@ CREATE TABLE IF NOT EXISTS coaching_sessions (
     amount_cents INTEGER NOT NULL,
     payout_percent INTEGER NOT NULL,       -- snapshot at purchase
     coach_cents INTEGER NOT NULL,
+    partner_percent INTEGER NOT NULL DEFAULT 0, -- PSO's cut, snapshot
+    partner_cents INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending_payment',
     payment_intent TEXT,                   -- Stripe PaymentIntent of the order
     channel_id TEXT,                       -- private Discord channel
@@ -85,6 +96,10 @@ CREATE TABLE IF NOT EXISTS coaching_sessions (
     stripe_transfer_id TEXT,
     paid_out_at TEXT,
     transfer_error TEXT,
+    partner_payout_id INTEGER REFERENCES coach_payouts(id),
+    partner_transfer_id TEXT,              -- tr_... or manual-<payout id>
+    partner_paid_out_at TEXT,
+    partner_transfer_error TEXT,
     reversal_needed INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -92,9 +107,10 @@ CREATE TABLE IF NOT EXISTS coaching_sessions (
 
 CREATE TABLE IF NOT EXISTS coach_payouts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    coach_id INTEGER NOT NULL REFERENCES coaches(id),
+    payee TEXT NOT NULL DEFAULT 'coach',   -- coach | partner
+    coach_id INTEGER REFERENCES coaches(id), -- NULL for the partner
     period TEXT,                           -- YYYY-MM for monthly runs
-    kind TEXT NOT NULL DEFAULT 'manual',   -- monthly | manual
+    kind TEXT NOT NULL DEFAULT 'manual',   -- monthly | manual | outside
     amount_cents INTEGER NOT NULL DEFAULT 0,
     sessions INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending', -- pending | paid | partial | failed
@@ -120,9 +136,27 @@ CREATE INDEX IF NOT EXISTS idx_coach_payouts_coach ON coach_payouts(coach_id);
 """
 
 
+_ADDED_SESSION_COLUMNS = {
+    "partner_percent": "INTEGER NOT NULL DEFAULT 0",
+    "partner_cents": "INTEGER NOT NULL DEFAULT 0",
+    "partner_payout_id": "INTEGER",
+    "partner_transfer_id": "TEXT",
+    "partner_paid_out_at": "TEXT",
+    "partner_transfer_error": "TEXT",
+}
+
+
 def ensure_schema(conn) -> None:
     """Create the coaching tables (called from StoreRepository._init_db)."""
     conn.executescript(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(coaching_sessions)")}
+    for name, kind in _ADDED_SESSION_COLUMNS.items():
+        if name not in have:
+            conn.execute(f"ALTER TABLE coaching_sessions ADD COLUMN {name} {kind}")
+    payout_cols = {r[1] for r in conn.execute("PRAGMA table_info(coach_payouts)")}
+    if "payee" not in payout_cols:
+        conn.execute("ALTER TABLE coach_payouts ADD COLUMN payee TEXT NOT NULL "
+                     "DEFAULT 'coach'")
 
 
 def _now() -> str:
@@ -130,8 +164,17 @@ def _now() -> str:
 
 
 def coach_share(amount_cents: int, percent: int) -> int:
-    """The coach's cents of a sale, rounded down so we never overpay."""
+    """A payee's cents of a sale, rounded down so we never overpay."""
     return (int(amount_cents) * int(percent)) // 100
+
+
+def _partner_percent(conn) -> int:
+    row = conn.execute("SELECT value FROM coaching_settings WHERE key = 'partner_percent'"
+                       ).fetchone()
+    try:
+        return max(0, min(100, int(row[0]))) if row else DEFAULT_PARTNER_PERCENT
+    except (TypeError, ValueError):
+        return DEFAULT_PARTNER_PERCENT
 
 
 def price_coaching_item(conn, product: dict, item: dict) -> dict:
@@ -189,16 +232,19 @@ def insert_session(conn, order_id: int, product_id: int, user_id: str,
     """Write the session for a new coaching order (same transaction as the order)."""
     coach = priced["coach"]
     amount = priced["unit_price_cents"]
+    coach_percent = int(coach["payout_percent"])
+    # The two cuts can never add up to more than the sale
+    partner_percent = min(_partner_percent(conn), 100 - coach_percent)
     conn.execute(
         """INSERT INTO coaching_sessions
            (order_id, product_id, coach_id, buyer_user_id, buyer_username,
             options, buyer_note, amount_cents, payout_percent, coach_cents,
-            status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?)""",
+            partner_percent, partner_cents, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, ?)""",
         (order_id, product_id, coach["id"], str(user_id), username,
          json.dumps(priced["options"]), priced["note"], amount,
-         coach["payout_percent"], coach_share(amount, coach["payout_percent"]),
-         now, now),
+         coach_percent, coach_share(amount, coach_percent),
+         partner_percent, coach_share(amount, partner_percent), now, now),
     )
 
 
@@ -337,6 +383,7 @@ class CoachingRepository:
         if not user_id:
             raise ValueError("Pick the coach's Discord account")
         payout_percent = self._clean_percent(payout_percent)
+        self._check_split(payout_percent, self.partner_percent())
         display_name = (display_name or username or "").strip()[:60]
         if not display_name:
             raise ValueError("Give the coach a name")
@@ -365,6 +412,13 @@ class CoachingRepository:
         return self.get_coach(coach_id)
 
     @staticmethod
+    def _check_split(coach_percent: int, partner_percent: int) -> None:
+        if coach_percent + partner_percent > 100:
+            raise ValueError(
+                f"Coach's cut plus {PARTNER_NAME}'s {partner_percent}% can't be "
+                f"over 100% (most the coach can get is {100 - partner_percent}%)")
+
+    @staticmethod
     def _clean_percent(value) -> int:
         try:
             value = int(value)
@@ -386,6 +440,7 @@ class CoachingRepository:
             updates["bio"] = (updates["bio"] or "").strip()[:500]
         if "payout_percent" in updates:
             updates["payout_percent"] = self._clean_percent(updates["payout_percent"])
+            self._check_split(updates["payout_percent"], self.partner_percent())
         if "option_ids" in updates:
             ids = updates["option_ids"]
             if ids is None:
@@ -509,7 +564,8 @@ class CoachingRepository:
             cur = conn.execute(
                 """UPDATE coaching_sessions
                    SET status = 'paid', done_at = NULL, done_by = NULL, updated_at = ?
-                   WHERE id = ? AND status = 'done' AND stripe_transfer_id IS NULL""",
+                   WHERE id = ? AND status = 'done' AND stripe_transfer_id IS NULL
+                     AND partner_transfer_id IS NULL""",
                 (now, session_id),
             )
             return cur.rowcount > 0
@@ -563,6 +619,26 @@ class CoachingRepository:
         with self._connect() as conn:
             return [self._session_from_row(r) for r in conn.execute(query, params).fetchall()]
 
+    def partner_payable_sessions(self, paid_before: str | None = None,
+                                 now: datetime | None = None) -> list[dict]:
+        """Sessions whose partner (PSO) cut is owed and not paid yet (same rules)."""
+        now = now or datetime.now(timezone.utc)
+        hold_cutoff = (now - timedelta(days=self.hold_days())).isoformat()
+        conditions = [
+            "cs.partner_transfer_id IS NULL",
+            "cs.partner_cents > 0",
+            "o.status NOT IN ('refunded', 'cancelled')",
+            "(cs.status = 'done' OR (cs.status = 'paid' AND cs.paid_at <= ?))",
+        ]
+        params: list = [hold_cutoff]
+        if paid_before:
+            conditions.append("cs.paid_at < ?")
+            params.append(paid_before)
+        query = (self._SESSION_SELECT + " WHERE " + " AND ".join(conditions)
+                 + " ORDER BY cs.paid_at")
+        with self._connect() as conn:
+            return [self._session_from_row(r) for r in conn.execute(query, params).fetchall()]
+
     def coach_totals(self) -> dict[int, dict]:
         """Per coach: sessions sold, earned, paid out, and waiting (not payable yet)."""
         with self._connect() as conn:
@@ -583,14 +659,36 @@ class CoachingRepository:
             ).fetchall()
         return {r["coach_id"]: dict(r) for r in rows}
 
-    def create_payout(self, coach_id: int, kind: str, period: str | None,
-                      created_by: str, note: str = "") -> int:
+    def split_totals(self) -> dict:
+        """All sold sessions: sales, coaches' cut, partner's cut, Summit's share."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT COUNT(*) AS sessions,
+                          COALESCE(SUM(cs.amount_cents), 0) AS sales_cents,
+                          COALESCE(SUM(cs.coach_cents), 0) AS coach_cents,
+                          COALESCE(SUM(cs.partner_cents), 0) AS partner_cents,
+                          COALESCE(SUM(CASE WHEN cs.partner_transfer_id IS NOT NULL
+                                       THEN cs.partner_cents ELSE 0 END), 0)
+                              AS partner_paid_cents
+                   FROM coaching_sessions cs
+                   JOIN orders o ON o.id = cs.order_id
+                   WHERE cs.status IN ('paid', 'done')
+                     AND o.status NOT IN ('refunded', 'cancelled')"""
+            ).fetchone()
+        totals = dict(row)
+        totals["summit_cents"] = (totals["sales_cents"] - totals["coach_cents"]
+                                  - totals["partner_cents"])
+        return totals
+
+    def create_payout(self, coach_id: int | None, kind: str, period: str | None,
+                      created_by: str, note: str = "", payee: str = "coach") -> int:
         with self._connect() as conn:
             cur = conn.execute(
                 """INSERT INTO coach_payouts
-                   (coach_id, period, kind, note, created_by, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (coach_id, period, kind, (note or "").strip()[:200], created_by, _now()),
+                   (payee, coach_id, period, kind, note, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (payee, coach_id, period, kind, (note or "").strip()[:200],
+                 created_by, _now()),
             )
             return cur.lastrowid
 
@@ -606,6 +704,29 @@ class CoachingRepository:
                 (transfer_id, payout_id, now, now, session_id),
             )
             return cur.rowcount > 0
+
+    def record_partner_transfer(self, session_id: int, payout_id: int,
+                                transfer_id: str) -> bool:
+        """Mark the partner's cut of one session paid. Only once."""
+        now = _now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """UPDATE coaching_sessions
+                   SET partner_transfer_id = ?, partner_payout_id = ?,
+                       partner_paid_out_at = ?, partner_transfer_error = NULL,
+                       updated_at = ?
+                   WHERE id = ? AND partner_transfer_id IS NULL""",
+                (transfer_id, payout_id, now, now, session_id),
+            )
+            return cur.rowcount > 0
+
+    def record_partner_transfer_error(self, session_id: int, error: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE coaching_sessions SET partner_transfer_error = ?, updated_at = ?
+                   WHERE id = ?""",
+                ((error or "")[:300], _now(), session_id),
+            )
 
     def record_transfer_error(self, session_id: int, error: str) -> None:
         with self._connect() as conn:
@@ -626,8 +747,11 @@ class CoachingRepository:
             )
 
     def list_payouts(self, coach_id: int | None = None, limit: int = 200) -> list[dict]:
-        query = """SELECT p.*, c.display_name AS coach_name, c.user_id AS coach_user_id
-                   FROM coach_payouts p JOIN coaches c ON c.id = p.coach_id"""
+        query = f"""SELECT p.*,
+                          CASE WHEN p.payee = 'partner' THEN '{PARTNER_NAME}'
+                               ELSE c.display_name END AS coach_name,
+                          c.user_id AS coach_user_id
+                   FROM coach_payouts p LEFT JOIN coaches c ON c.id = p.coach_id"""
         params: list = []
         if coach_id is not None:
             query += " WHERE p.coach_id = ?"
@@ -640,9 +764,18 @@ class CoachingRepository:
     def monthly_payout_exists(self, coach_id: int, period: str) -> bool:
         with self._connect() as conn:
             return conn.execute(
-                """SELECT 1 FROM coach_payouts WHERE coach_id = ? AND period = ?
-                   AND kind = 'monthly' AND status IN ('paid', 'partial', 'pending')""",
+                """SELECT 1 FROM coach_payouts WHERE payee = 'coach' AND coach_id = ?
+                   AND period = ? AND kind = 'monthly'
+                   AND status IN ('paid', 'partial', 'pending')""",
                 (coach_id, period),
+            ).fetchone() is not None
+
+    def partner_monthly_payout_exists(self, period: str) -> bool:
+        with self._connect() as conn:
+            return conn.execute(
+                """SELECT 1 FROM coach_payouts WHERE payee = 'partner' AND period = ?
+                   AND kind = 'monthly' AND status IN ('paid', 'partial', 'pending')""",
+                (period,),
             ).fetchone() is not None
 
     def payout_rows_for_export(self, year: int | None = None) -> list[dict]:
@@ -651,17 +784,21 @@ class CoachingRepository:
             SELECT cs.paid_out_at, c.display_name AS coach_name, c.user_id AS coach_user_id,
                    o.order_number, cs.buyer_username, cs.options, cs.amount_cents,
                    cs.payout_percent, cs.coach_cents, cs.stripe_transfer_id,
-                   cs.payout_id, p.kind, p.period, cs.reversal_needed
+                   cs.payout_id, p.kind, p.period, cs.reversal_needed,
+                   cs.partner_percent, cs.partner_cents, cs.partner_transfer_id,
+                   cs.partner_paid_out_at
             FROM coaching_sessions cs
             JOIN orders o ON o.id = cs.order_id
             JOIN coaches c ON c.id = cs.coach_id
             LEFT JOIN coach_payouts p ON p.id = cs.payout_id
-            WHERE cs.stripe_transfer_id IS NOT NULL"""
+            WHERE (cs.stripe_transfer_id IS NOT NULL
+                   OR cs.partner_transfer_id IS NOT NULL)"""
         params: list = []
         if year:
-            query += " AND substr(cs.paid_out_at, 1, 4) = ?"
-            params.append(str(year))
-        query += " ORDER BY cs.paid_out_at"
+            query += (" AND (substr(cs.paid_out_at, 1, 4) = ?"
+                      " OR substr(cs.partner_paid_out_at, 1, 4) = ?)")
+            params.extend([str(year), str(year)])
+        query += " ORDER BY COALESCE(cs.paid_out_at, cs.partner_paid_out_at)"
         with self._connect() as conn:
             rows = [dict(r) for r in conn.execute(query, params).fetchall()]
         for r in rows:
@@ -693,6 +830,44 @@ class CoachingRepository:
         # Off until an admin turns it on, so nothing pays out by surprise
         return self.get_setting("auto_payouts", "0") == "1"
 
+    def partner_percent(self) -> int:
+        try:
+            value = int(self.get_setting("partner_percent", str(DEFAULT_PARTNER_PERCENT)))
+        except (TypeError, ValueError):
+            return DEFAULT_PARTNER_PERCENT
+        return max(0, min(100, value))
+
+    def set_partner_percent(self, value) -> int:
+        """PSO's cut of new sales. Can't push any active coach over 100%."""
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{PARTNER_NAME}'s cut must be a whole percent")
+        if not 0 <= value <= 100:
+            raise ValueError(f"{PARTNER_NAME}'s cut must be between 0 and 100%")
+        top = max((c["payout_percent"] for c in self.list_coaches()), default=0)
+        if top + value > 100:
+            raise ValueError(f"A coach gets {top}%, so {PARTNER_NAME} can get at most "
+                             f"{100 - top}%")
+        self.set_setting("partner_percent", str(value))
+        return value
+
+    def partner_account(self) -> dict:
+        return {
+            "stripe_account_id": self.get_setting("partner_stripe_account_id") or None,
+            "payouts_enabled": self.get_setting("partner_payouts_enabled", "0") == "1",
+            "details_submitted": self.get_setting("partner_details_submitted", "0") == "1",
+        }
+
+    def set_partner_account_status(self, account_id: str, payouts_enabled: bool,
+                                   details_submitted: bool) -> bool:
+        """From Stripe. False if that isn't the partner's account."""
+        if not account_id or account_id != self.get_setting("partner_stripe_account_id"):
+            return False
+        self.set_setting("partner_payouts_enabled", "1" if payouts_enabled else "0")
+        self.set_setting("partner_details_submitted", "1" if details_submitted else "0")
+        return True
+
     def hold_days(self) -> int:
         try:
             return max(0, int(self.get_setting("hold_days", str(DEFAULT_HOLD_DAYS))))
@@ -707,6 +882,7 @@ def session_refunded(conn, order_id: int, now: str) -> None:
             """UPDATE coaching_sessions
                SET status = 'refunded', refunded_at = ?, updated_at = ?,
                    reversal_needed = CASE WHEN stripe_transfer_id IS NOT NULL
+                                       OR partner_transfer_id IS NOT NULL
                                      THEN 1 ELSE 0 END
                WHERE order_id = ? AND status != 'refunded'""",
             (now, now, order_id),

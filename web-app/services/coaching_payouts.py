@@ -14,9 +14,14 @@ to Summit's bank don't get in the way). Every transfer carries an
 idempotency key, and a session records its transfer once, so a retry can't
 pay twice.
 
+PSO (the partner) gets its cut of every session the same way, to its own
+connected account (a company Express account opened from a private setup
+link Store Admin gives out), or an admin records it as paid outside Stripe.
+
 Monthly run: once auto pay is on (Store Admin > Coaching), the first tick on
 or after day 1 of a month pays every coach for sessions paid before that
-month. Coaches with money owed but no payout account get an admin alert.
+month, and PSO for its cut of the same sessions. Anyone owed money without
+a payout account gets an admin alert.
 """
 
 import fcntl
@@ -28,7 +33,7 @@ from datetime import datetime, timezone
 
 import stripe
 
-from repositories.coaching import CoachingRepository
+from repositories.coaching import PARTNER_NAME, CoachingRepository
 from repositories.store import StoreRepository
 
 logger = logging.getLogger(__name__)
@@ -98,6 +103,44 @@ class CoachPayoutService:
         return stripe.Account.create_login_link(coach["stripe_account_id"]).url
 
     # ------------------------------------------------------------------
+    # Partner (PSO) payout account
+    # ------------------------------------------------------------------
+
+    def partner_onboarding_link(self, return_url: str, refresh_url: str) -> str:
+        """Stripe's sign-up page for PSO's company account, opening it if needed."""
+        account_id = self.repo.partner_account()["stripe_account_id"]
+        if not account_id:
+            account = stripe.Account.create(
+                type="express",
+                country="US",
+                business_type="company",
+                capabilities={"transfers": {"requested": True}},
+                business_profile={
+                    "product_description": "Replay service share of Sorcerers Summit "
+                                           "coaching sessions",
+                },
+                metadata={"coaching_partner": PARTNER_NAME},
+            )
+            account_id = account.id
+            self.repo.set_setting("partner_stripe_account_id", account_id)
+            self.repo.set_partner_account_status(account_id, False, False)
+            self.store.log_action("coaching", "system", "partner_account_created",
+                                  f"account={account_id}")
+        link = stripe.AccountLink.create(
+            account=account_id, type="account_onboarding",
+            return_url=return_url, refresh_url=refresh_url,
+        )
+        return link.url
+
+    def refresh_partner(self) -> bool:
+        account_id = self.repo.partner_account()["stripe_account_id"]
+        if not account_id:
+            return False
+        ready, submitted = account_ready(stripe.Account.retrieve(account_id))
+        self.repo.set_partner_account_status(account_id, ready, submitted)
+        return ready
+
+    # ------------------------------------------------------------------
     # Paying
     # ------------------------------------------------------------------
 
@@ -123,6 +166,103 @@ class CoachPayoutService:
             charge = charge.get("id")
         return charge
 
+    def partner_owed(self, paid_before: str | None = None) -> dict:
+        sessions = self.repo.partner_payable_sessions(paid_before=paid_before)
+        return {"amount_cents": sum(s["partner_cents"] for s in sessions),
+                "sessions": len(sessions)}
+
+    def _transfer_sessions(self, sessions: list[dict], destination: str, payout_id: int,
+                           partner: bool) -> tuple[int, int, list[str]]:
+        """One transfer per session to destination. (cents paid, count, errors)."""
+        cents_key = "partner_cents" if partner else "coach_cents"
+        error_key = "partner_transfer_error" if partner else "transfer_error"
+        key_prefix = "summit-coaching-pso" if partner else "summit-coaching-session"
+        record = (self.repo.record_partner_transfer if partner
+                  else self.repo.record_transfer)
+        record_error = (self.repo.record_partner_transfer_error if partner
+                        else self.repo.record_transfer_error)
+        paid_cents, paid_count, errors = 0, 0, []
+        for s in sessions:
+            what = f"{PARTNER_NAME} share of coaching" if partner else "Coaching"
+            try:
+                params = {
+                    "amount": s[cents_key],
+                    "currency": CURRENCY,
+                    "destination": destination,
+                    "transfer_group": f"coaching-{s['order_number']}",
+                    "description": f"{what} {s['order_number']} "
+                                   f"({', '.join(o['name'] for o in s['options'])})"[:300],
+                    "metadata": {"session_id": str(s["id"]), "payout_id": str(payout_id),
+                                 "order_number": s["order_number"],
+                                 "payee": "partner" if partner else "coach"},
+                }
+                charge = self._charge_for(s)
+                if charge:
+                    params["source_transaction"] = charge
+                # Same key for two clicks at once (one transfer); a new key
+                # once an attempt has failed, so a fix can be retried
+                key = f"{key_prefix}-{s['id']}"
+                if s.get(error_key):
+                    key += f"-{s['updated_at']}"
+                transfer = stripe.Transfer.create(**params, idempotency_key=key)
+            except stripe.StripeError as e:
+                message = getattr(e, "user_message", None) or str(e)
+                errors.append(f"{s['order_number']}: {message}")
+                record_error(s["id"], message)
+                logger.error(f"Coaching transfer failed for session {s['id']} "
+                             f"(partner={partner}): {e}")
+                continue
+            if record(s["id"], payout_id, transfer.id):
+                paid_cents += s[cents_key]
+                paid_count += 1
+        return paid_cents, paid_count, errors
+
+    def pay_partner(self, actor: str, kind: str = "manual", period: str | None = None,
+                    paid_before: str | None = None, note: str = "") -> dict:
+        """Pay PSO its cut of everything payable. Raises ValueError if it can't."""
+        sessions = self.repo.partner_payable_sessions(paid_before=paid_before)
+        if not sessions:
+            raise ValueError(f"Nothing to pay {PARTNER_NAME} right now")
+        account = self.repo.partner_account()
+        if not account["stripe_account_id"] or not account["payouts_enabled"]:
+            raise ValueError(f"{PARTNER_NAME} hasn't finished setting up payouts on Stripe")
+        payout_id = self.repo.create_payout(None, kind, period, actor, note, payee="partner")
+        paid_cents, paid_count, errors = self._transfer_sessions(
+            sessions, account["stripe_account_id"], payout_id, partner=True)
+        status = "paid" if not errors else ("partial" if paid_count else "failed")
+        self.repo.finish_payout(payout_id, paid_cents, paid_count, status,
+                                "; ".join(errors) or None)
+        self.store.log_action(actor, actor, "partner_payout",
+                              f"payout={payout_id} kind={kind} amount={paid_cents} "
+                              f"sessions={paid_count} status={status}")
+        if errors:
+            self.store.enqueue_notification(
+                None, "discord_admin", "store-admins",
+                f"{PARTNER_NAME} coaching payout had problems",
+                "Some transfers didn't go through:\n" + "\n".join(errors[:10]) +
+                "\n\nThey stay owed and are tried again on the next payout.",
+            )
+        return {"payout_id": payout_id, "status": status, "amount_cents": paid_cents,
+                "sessions": paid_count, "errors": errors}
+
+    def record_partner_paid_outside(self, actor: str, note: str = "") -> dict:
+        """PSO was paid another way (bank transfer, invoice): mark its cut paid."""
+        sessions = self.repo.partner_payable_sessions()
+        if not sessions:
+            raise ValueError(f"Nothing owed to {PARTNER_NAME} right now")
+        payout_id = self.repo.create_payout(None, "outside", None, actor, note,
+                                            payee="partner")
+        paid_cents, paid_count = 0, 0
+        for s in sessions:
+            if self.repo.record_partner_transfer(s["id"], payout_id, f"manual-{payout_id}"):
+                paid_cents += s["partner_cents"]
+                paid_count += 1
+        self.repo.finish_payout(payout_id, paid_cents, paid_count, "paid")
+        self.store.log_action(actor, actor, "partner_paid_outside",
+                              f"payout={payout_id} amount={paid_cents} sessions={paid_count}")
+        return {"payout_id": payout_id, "status": "paid", "amount_cents": paid_cents,
+                "sessions": paid_count, "errors": []}
+
     def pay_coach(self, coach_id: int, actor: str, kind: str = "manual",
                   period: str | None = None, paid_before: str | None = None,
                   note: str = "") -> dict:
@@ -141,37 +281,8 @@ class CoachPayoutService:
                 f"{coach['display_name']} hasn't finished setting up payouts on Stripe")
 
         payout_id = self.repo.create_payout(coach_id, kind, period, actor, note)
-        paid_cents, paid_count, errors = 0, 0, []
-        for s in sessions:
-            try:
-                params = {
-                    "amount": s["coach_cents"],
-                    "currency": CURRENCY,
-                    "destination": coach["stripe_account_id"],
-                    "transfer_group": f"coaching-{s['order_number']}",
-                    "description": f"Coaching {s['order_number']} "
-                                   f"({', '.join(o['name'] for o in s['options'])})"[:300],
-                    "metadata": {"session_id": str(s["id"]), "payout_id": str(payout_id),
-                                 "order_number": s["order_number"]},
-                }
-                charge = self._charge_for(s)
-                if charge:
-                    params["source_transaction"] = charge
-                # Same key for two clicks at once (one transfer); a new key
-                # once an attempt has failed, so a fix can be retried
-                key = f"summit-coaching-session-{s['id']}"
-                if s.get("transfer_error"):
-                    key += f"-{s['updated_at']}"
-                transfer = stripe.Transfer.create(**params, idempotency_key=key)
-            except stripe.StripeError as e:
-                message = getattr(e, "user_message", None) or str(e)
-                errors.append(f"{s['order_number']}: {message}")
-                self.repo.record_transfer_error(s["id"], message)
-                logger.error(f"Coach transfer failed for session {s['id']}: {e}")
-                continue
-            if self.repo.record_transfer(s["id"], payout_id, transfer.id):
-                paid_cents += s["coach_cents"]
-                paid_count += 1
+        paid_cents, paid_count, errors = self._transfer_sessions(
+            sessions, coach["stripe_account_id"], payout_id, partner=False)
 
         status = "paid" if not errors else ("partial" if paid_count else "failed")
         self.repo.finish_payout(payout_id, paid_cents, paid_count, status,
@@ -198,21 +309,35 @@ class CoachPayoutService:
                 "sessions": paid_count, "errors": errors}
 
     def reverse_session(self, session_id: int, actor: str) -> dict:
-        """Take back the transfer of a session refunded after its coach was paid."""
+        """Take back the transfers of a session refunded after it was paid out.
+
+        Reverses the coach's transfer and PSO's (when PSO was paid through
+        Stripe; a cut paid outside Stripe has to be settled with PSO).
+        """
         s = self.repo.get_session(session_id)
-        if s is None or not s.get("stripe_transfer_id"):
+        if s is None or not (s.get("stripe_transfer_id") or s.get("partner_transfer_id")):
             raise ValueError("That session wasn't paid out")
         if not s["reversal_needed"]:
             raise ValueError("That session doesn't need a reversal")
-        reversal = stripe.Transfer.create_reversal(
-            s["stripe_transfer_id"], amount=s["coach_cents"],
-            idempotency_key=f"summit-coaching-reversal-{session_id}",
-        )
+        reversal_ids = []
+        if s.get("stripe_transfer_id"):
+            reversal = stripe.Transfer.create_reversal(
+                s["stripe_transfer_id"], amount=s["coach_cents"],
+                idempotency_key=f"summit-coaching-reversal-{session_id}",
+            )
+            reversal_ids.append(reversal.id)
+        partner_transfer = s.get("partner_transfer_id") or ""
+        if partner_transfer.startswith("tr_"):
+            reversal = stripe.Transfer.create_reversal(
+                partner_transfer, amount=s["partner_cents"],
+                idempotency_key=f"summit-coaching-pso-reversal-{session_id}",
+            )
+            reversal_ids.append(reversal.id)
         self.repo.clear_reversal_flag(session_id)
         self.store.log_action(actor, actor, "coach_transfer_reversed",
-                              f"session={session_id} transfer={s['stripe_transfer_id']} "
-                              f"reversal={reversal.id}")
-        return {"reversal_id": reversal.id}
+                              f"session={session_id} reversals={','.join(reversal_ids)}")
+        return {"reversal_ids": reversal_ids,
+                "partner_paid_outside": partner_transfer.startswith("manual-")}
 
     # ------------------------------------------------------------------
     # Monthly run
@@ -241,16 +366,26 @@ class CoachPayoutService:
                                               period, paid_before=month_start))
             except Exception:
                 logger.exception(f"Monthly payout failed for coach {row['coach_id']}")
+        partner_due = self.partner_owed(paid_before=month_start)
+        if partner_due["sessions"] and not self.repo.partner_monthly_payout_exists(period):
+            if self.repo.partner_account()["payouts_enabled"]:
+                try:
+                    results.append(self.pay_partner("auto-payout", "monthly", period,
+                                                    paid_before=month_start))
+                except Exception:
+                    logger.exception("Monthly PSO payout failed")
+            else:
+                not_ready.append({"coach_name": PARTNER_NAME, **partner_due})
         self.repo.set_setting("last_auto_period", period)
         if not_ready:
             lines = "\n".join(f"{r['coach_name']}: ${r['amount_cents'] / 100:,.2f} "
                               f"({r['sessions']} sessions)" for r in not_ready)
             self.store.enqueue_notification(
                 None, "discord_admin", "store-admins",
-                "Coaches owed money but not set up for payouts",
-                f"These coaches weren't paid this month because they haven't "
-                f"finished Stripe sign-up:\n{lines}\n\nThey're paid on the next "
-                f"run once they do, or use Pay now in Store Admin > Coaching.",
+                "Coaching payees owed money but not set up for payouts",
+                f"These weren't paid this month because they haven't finished "
+                f"Stripe sign-up:\n{lines}\n\nThey're paid on the next run once "
+                f"they do, or use Pay now in Store Admin > Coaching.",
             )
         return results
 

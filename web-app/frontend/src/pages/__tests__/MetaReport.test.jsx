@@ -183,6 +183,11 @@ describe('MetaReport', () => {
       },
       avatars: [{ avatar: 'Spellslinger', games: 90, wins: 45, winRate: 50, share: 75 }],
       cards: { decks: 120, minDecks: 8, mostPlayed: [{ name: 'Pudge Butcher', decks: 40, share: 33.3, winRate: 55 }], bestWinRate: [] },
+      psoCards: format === 'Gothic' ? {
+        source: 'gothic', label: 'Gothic', games: 300, releasedThrough: '2026-12-14',
+        cards: [{ card: 'Accusation', deckShare: 12.5, included: { winRate: 55, games: 40 },
+                  drawn: { winRate: 60, games: 25 }, played: { winRate: null, games: 10 } }],
+      } : null,
     }))
     renderPage()
     expect(await screen.findByText('Pathfinder is the best deck nobody plays.')).toBeInTheDocument()
@@ -198,6 +203,9 @@ describe('MetaReport', () => {
     expect(screen.getByText('31 min')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'Gothic' } })
     await waitFor(() => expect(getLimitedStats).toHaveBeenLastCalledWith('all', 'Gothic'))
+    expect(await screen.findByText('Card win rates on Play Sorcery Online')).toBeInTheDocument()
+    expect(screen.getByText('Accusation')).toBeInTheDocument()
+    expect(screen.getByText('60.0%')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Games from'), { target: { value: '2026-09-b' } })
     await waitFor(() => expect(getLimitedStats).toHaveBeenLastCalledWith('2026-09-b', 'Gothic'))
   })

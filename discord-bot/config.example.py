@@ -37,6 +37,8 @@ LEADERBOARD_CHANNEL_ID = 000000000000000000  # Replace with your test channel ID
 DM_DISABLED_CHANNEL_ID = 000000000000000000  # Replace with your test channel ID
 DECKLISTS_CHANNEL_ID = 000000000000000000  # Replace with your test channel ID
 STORE_ORDERS_CHANNEL_ID = 000000000000000000  # Admin-only channel for paid-order pings
+# Optional: category for private Summit Store coaching channels (default: finds or makes "Coaching Sessions")
+# COACHING_CATEGORY_ID = 000000000000000000
 MATCH_CORRECTION_CHANNEL_ID = 000000000000000000  # Where players run !correct_match
 # Private channel per avatar: stream alerts and the LFG "Alert my avatar's channel" option post here.
 # Leave empty to hide the LFG option. Example: {"Sorcerer": 000000000000000000}

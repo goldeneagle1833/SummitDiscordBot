@@ -1,0 +1,485 @@
+"""Coaching listings: booking, session start, refunds and coach payouts."""
+
+import json
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from repositories.coaching import CoachingRepository, coach_share
+from repositories.store import StoreRepository
+
+BUYER = "111111111111111111"
+COACH_USER = "222222222222222222"
+
+
+def _setup(tmp_path):
+    store = StoreRepository(db_path=tmp_path / "store.db")
+    repo = CoachingRepository(store)
+    pid = store.create_product(sku="COACH", name="Coaching", price_cents=0,
+                               stock_quantity=100, product_type="coaching")
+    deck = repo.create_option(pid, "Deck review", 1500)
+    game = repo.create_option(pid, "Game review", 2000)
+    live = repo.create_option(pid, "Live coaching (1 hour)", 4000)
+    coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+    return store, repo, pid, {"deck": deck, "game": game, "live": live}, coach
+
+
+def _book(store, pid, opts, coach, option_keys=("deck", "game"), note="Help with my deck"):
+    return store.create_order(
+        user_id=BUYER, username="Buyer", shipping_address={},
+        items=[{"product_id": pid, "quantity": 1,
+                "option_ids": [opts[k] for k in option_keys],
+                "coach_id": coach["id"], "note": note}],
+    )
+
+
+def _paid_event(store, order, pi="pi_123"):
+    return {"type": "checkout.session.completed", "data": {"object": {
+        "id": "cs_coach", "payment_status": "paid", "payment_intent": pi,
+        "amount_total": store.get_order(order["id"])["total_cents"],
+        "currency": "usd", "metadata": {"order_id": str(order["id"])},
+    }}}
+
+
+def _pay(store, order):
+    from services.store_checkout import StoreCheckoutService
+    store.attach_payment(order["id"], "stripe", "cs_coach")
+    with patch("services.store_notifications.StoreNotificationService"):
+        return StoreCheckoutService(repo=store).handle_event(_paid_event(store, order))
+
+
+class TestBooking:
+    def test_price_comes_from_options(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        order = store.get_order(_book(store, pid, opts, coach)["id"])
+        assert order["total_cents"] == 3500
+        assert order["shipping_cents"] == 0
+        item = order["items"][0]
+        assert item["unit_price_cents"] == 3500
+        assert "Deck review" in item["product_name"] and "Coach Ana" in item["product_name"]
+        s = repo.get_session_for_order(order["id"])
+        assert s["status"] == "pending_payment"
+        assert s["coach_cents"] == coach_share(3500, 65) == 2275
+        assert s["partner_cents"] == 525 and s["partner_percent"] == 15
+        assert s["buyer_note"] == "Help with my deck"
+        assert [o["name"] for o in s["options"]] == ["Deck review", "Game review"]
+        assert store.order_is_digital(order) and store.order_is_coaching(order)
+
+    def test_needs_an_option_and_a_coach(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        with pytest.raises(ValueError, match="at least one"):
+            _book(store, pid, opts, coach, option_keys=())
+        with pytest.raises(ValueError, match="Pick a coach"):
+            store.create_order(user_id=BUYER, username="B", shipping_address={},
+                               items=[{"product_id": pid, "quantity": 1,
+                                       "option_ids": [opts["deck"]]}])
+
+    def test_removed_coach_or_option_refused(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.update_option(opts["live"], is_active=False)
+        with pytest.raises(ValueError, match="isn't available"):
+            _book(store, pid, opts, coach, option_keys=("live",))
+        repo.update_coach(coach["id"], is_active=False)
+        with pytest.raises(ValueError, match="isn't taking sessions"):
+            _book(store, pid, opts, coach)
+
+    def test_coach_limited_to_some_options(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.update_coach(coach["id"], option_ids=[opts["deck"]])
+        with pytest.raises(ValueError, match="doesn't offer"):
+            _book(store, pid, opts, coach, option_keys=("deck", "live"))
+        assert _book(store, pid, opts, coach, option_keys=("deck",))
+
+    def test_discord_only_and_booked_alone(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        with pytest.raises(ValueError, match="Sign in with Discord"):
+            store.create_order(user_id="google_x", username="B", shipping_address={},
+                               auth_provider="google",
+                               items=[{"product_id": pid, "quantity": 1,
+                                       "option_ids": [opts["deck"]], "coach_id": coach["id"]}])
+        token = store.create_product(sku="TOK", name="Token", price_cents=100,
+                                     stock_quantity=5)
+        with pytest.raises(ValueError, match="on its own"):
+            store.create_order(user_id=BUYER, username="B", shipping_address={},
+                               items=[{"product_id": pid, "quantity": 1,
+                                       "option_ids": [opts["deck"]], "coach_id": coach["id"]},
+                                      {"product_id": token, "quantity": 1}])
+
+    def test_summit_store_only(self, tmp_path):
+        store = StoreRepository(db_path=tmp_path / "store.db")
+        other = store.create_storefront("other", "Other")
+        with pytest.raises(ValueError, match="only for the Summit Store"):
+            store.create_product(sku="C2", name="C", price_cents=0,
+                                 product_type="coaching", storefront_id=other)
+
+    @patch("services.store_checkout.stripe")
+    def test_checkout_collects_no_address(self, mock_stripe, tmp_path):
+        from services.store_checkout import StoreCheckoutService
+        mock_stripe.checkout.Session.create.return_value = MagicMock(id="cs_1", url="u")
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        StoreCheckoutService(repo=store).create_checkout(
+            user_id=BUYER, username="Buyer",
+            items=[{"product_id": pid, "quantity": 1, "option_ids": [opts["deck"]],
+                    "coach_id": coach["id"]}])
+        params = mock_stripe.checkout.Session.create.call_args.kwargs
+        assert "shipping_address_collection" not in params
+        assert params["line_items"][0]["price_data"]["unit_amount"] == 1500
+
+
+class TestPaidAndRefunded:
+    def test_paid_starts_session_once(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        order = _book(store, pid, opts, coach)
+        assert _pay(store, order)["handled"] is True
+        _pay(store, order)  # duplicate webhook
+        s = repo.get_session_for_order(order["id"])
+        assert s["status"] == "paid" and s["payment_intent"] == "pi_123"
+        assert store.get_order(order["id"])["status"] == "delivered"
+        rows = store.fetch_pending_notifications(("coaching_session",))
+        assert len(rows) == 1
+        assert rows[0]["recipient"] == COACH_USER
+        assert json.loads(rows[0]["body"]) == {"session_id": s["id"]}
+
+    def test_expired_checkout_cancels_session(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        order = _book(store, pid, opts, coach)
+        store.cancel_order(order["id"], from_statuses=("pending_payment",))
+        assert repo.get_session_for_order(order["id"])["status"] == "cancelled"
+
+    def test_refund_before_payout_not_owed(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        order = _book(store, pid, opts, coach)
+        _pay(store, order)
+        s = repo.get_session_for_order(order["id"])
+        repo.mark_session_done(s["id"], COACH_USER)
+        assert store.refund_order(order["id"])
+        s = repo.get_session_for_order(order["id"])
+        assert s["status"] == "refunded" and not s["reversal_needed"]
+        assert repo.payable_sessions() == []
+
+
+@patch("services.coaching_payouts.stripe")
+class TestPayouts:
+    def _ready(self, repo, coach):
+        repo.set_coach_stripe(coach["id"], "acct_coach")
+        repo.set_coach_account_status("acct_coach", True, True)
+
+    def _paid_session(self, store, repo, pid, opts, coach, done=True):
+        order = _book(store, pid, opts, coach)
+        _pay(store, order)
+        s = repo.get_session_for_order(order["id"])
+        if done:
+            repo.mark_session_done(s["id"], COACH_USER)
+        return order, s
+
+    def _service(self, store):
+        from services.coaching_payouts import CoachPayoutService
+        return CoachPayoutService(store)
+
+    def test_pay_coach_transfers_each_session(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        _, s1 = self._paid_session(store, repo, pid, opts, coach)
+        _, s2 = self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.side_effect = [MagicMock(id="tr_1"), MagicMock(id="tr_2")]
+        result = self._service(store).pay_coach(coach["id"], "admin")
+        assert result["status"] == "paid"
+        assert result["amount_cents"] == 2 * 2275 and result["sessions"] == 2
+        call = mock_stripe.Transfer.create.call_args_list[0].kwargs
+        assert call["destination"] == "acct_coach"
+        assert call["source_transaction"] == "ch_1"
+        assert call["amount"] == 2275
+        assert repo.get_session(s1["id"])["stripe_transfer_id"] == "tr_1"
+        assert repo.payable_sessions() == []
+        with pytest.raises(ValueError, match="Nothing to pay"):
+            self._service(store).pay_coach(coach["id"], "admin")
+
+    def test_not_payable_until_done_or_hold(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach, done=False)
+        assert repo.payable_sessions() == []
+        later = datetime.now(timezone.utc) + timedelta(days=8)
+        assert [p["id"] for p in repo.payable_sessions(now=later)] == [s["id"]]
+
+    def test_needs_payout_account(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._paid_session(store, repo, pid, opts, coach)
+        with pytest.raises(ValueError, match="setting up payouts"):
+            self._service(store).pay_coach(coach["id"], "admin")
+        mock_stripe.Transfer.create.assert_not_called()
+
+    def test_failed_transfer_stays_owed(self, mock_stripe, tmp_path):
+        import stripe as real_stripe
+        mock_stripe.StripeError = real_stripe.StripeError
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.side_effect = real_stripe.InvalidRequestError("nope", None)
+        result = self._service(store).pay_coach(coach["id"], "admin")
+        assert result["status"] == "failed" and result["sessions"] == 0
+        assert [p["id"] for p in repo.payable_sessions()] == [s["id"]]
+
+    def test_refund_after_payout_flags_reversal(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        order, s = self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_1")
+        self._service(store).pay_coach(coach["id"], "admin")
+        store.refund_order(order["id"])
+        assert repo.get_session(s["id"])["reversal_needed"] is True
+        mock_stripe.Transfer.create_reversal.return_value = MagicMock(id="trr_1")
+        self._service(store).reverse_session(s["id"], "admin")
+        mock_stripe.Transfer.create_reversal.assert_called_once()
+        assert repo.get_session(s["id"])["reversal_needed"] is False
+
+    def test_monthly_run_once_and_only_when_on(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_1")
+        next_month = (datetime.now(timezone.utc).replace(day=1) + timedelta(days=40)
+                      ).replace(day=1, hour=12)
+        with patch("services.store_checkout.STRIPE_SECRET_KEY", "sk_test"):
+            svc = self._service(store)
+            assert svc.run_monthly(next_month) == []  # auto pay off
+            repo.set_setting("auto_payouts", "1")
+            results = svc.run_monthly(next_month)
+            assert len(results) == 1 and results[0]["amount_cents"] == 2275
+            assert svc.run_monthly(next_month) == []  # already ran this month
+        payouts = repo.list_payouts()
+        assert payouts[0]["kind"] == "monthly"
+        assert payouts[0]["period"] == next_month.strftime("%Y-%m")
+
+    def test_monthly_skips_this_months_sales(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._paid_session(store, repo, pid, opts, coach)
+        repo.set_setting("auto_payouts", "1")
+        with patch("services.store_checkout.STRIPE_SECRET_KEY", "sk_test"):
+            assert self._service(store).run_monthly(datetime.now(timezone.utc)) == []
+        mock_stripe.Transfer.create.assert_not_called()
+
+    def test_account_updated_webhook_marks_coach_ready(self, mock_stripe, tmp_path):
+        from services.store_checkout import StoreCheckoutService
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.set_coach_stripe(coach["id"], "acct_coach")
+        event = {"type": "account.updated", "account": "acct_coach", "data": {"object": {
+            "id": "acct_coach", "payouts_enabled": True, "details_submitted": True,
+            "charges_enabled": False, "capabilities": {"transfers": "active"}}}}
+        result = StoreCheckoutService(repo=store).handle_event(event)
+        assert result["reason"] == "coach account updated"
+        assert repo.get_coach(coach["id"])["payouts_enabled"] is True
+
+    def _partner_ready(self, repo):
+        repo.set_setting("partner_stripe_account_id", "acct_pso")
+        repo.set_partner_account_status("acct_pso", True, True)
+
+    def test_three_way_split(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        # $35 sale: coach 65%, PSO 15%, Summit keeps 20%
+        assert (s["coach_cents"], s["partner_cents"]) == (2275, 525)
+        split = repo.split_totals()
+        assert split["sales_cents"] == 3500 and split["summit_cents"] == 700
+
+    def test_split_never_over_100(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        with pytest.raises(ValueError, match="most the coach can get is 85%"):
+            repo.update_coach(coach["id"], payout_percent=90)
+        with pytest.raises(ValueError, match="at most 35%"):
+            repo.set_partner_percent(40)
+        repo.set_partner_percent(10)
+        repo.update_coach(coach["id"], payout_percent=90)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        assert (s["payout_percent"], s["partner_percent"]) == (90, 10)
+
+    def test_percent_change_keeps_past_sales(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        repo.set_partner_percent(20)
+        assert repo.get_session(s["id"])["partner_cents"] == 525
+
+    def test_pay_partner_transfers_its_cut(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        svc = self._service(store)
+        with pytest.raises(ValueError, match="PSO hasn't finished"):
+            svc.pay_partner("admin")
+        self._partner_ready(repo)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_pso")
+        result = svc.pay_partner("admin")
+        assert result["amount_cents"] == 525 and result["status"] == "paid"
+        call = mock_stripe.Transfer.create.call_args.kwargs
+        assert call["destination"] == "acct_pso" and call["amount"] == 525
+        assert call["idempotency_key"] == f"summit-coaching-pso-{s['id']}"
+        # The coach's cut is separate and still owed
+        assert [p["id"] for p in repo.payable_sessions()] == [s["id"]]
+        assert repo.partner_payable_sessions() == []
+        assert repo.list_payouts()[0]["coach_name"] == "PSO"
+
+    def test_partner_paid_outside_stripe(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        result = self._service(store).record_partner_paid_outside("admin", "Invoice 12")
+        assert result["amount_cents"] == 525
+        mock_stripe.Transfer.create.assert_not_called()
+        assert repo.get_session(s["id"])["partner_transfer_id"].startswith("manual-")
+        assert repo.partner_payable_sessions() == []
+
+    def test_reversal_takes_back_both(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._partner_ready(repo)
+        order, s = self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.side_effect = [MagicMock(id="tr_c"), MagicMock(id="tr_p")]
+        svc = self._service(store)
+        svc.pay_coach(coach["id"], "admin")
+        svc.pay_partner("admin")
+        store.refund_order(order["id"])
+        mock_stripe.Transfer.create_reversal.side_effect = [MagicMock(id="trr_c"),
+                                                            MagicMock(id="trr_p")]
+        result = svc.reverse_session(s["id"], "admin")
+        assert result["reversal_ids"] == ["trr_c", "trr_p"]
+        amounts = [c.kwargs["amount"] for c in
+                   mock_stripe.Transfer.create_reversal.call_args_list]
+        assert amounts == [2275, 525]
+
+    def test_monthly_run_pays_partner_too(self, mock_stripe, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._partner_ready(repo)
+        self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
+        mock_stripe.Transfer.create.side_effect = [MagicMock(id="tr_c"), MagicMock(id="tr_p")]
+        next_month = (datetime.now(timezone.utc).replace(day=1) + timedelta(days=40)
+                      ).replace(day=1, hour=12)
+        repo.set_setting("auto_payouts", "1")
+        with patch("services.store_checkout.STRIPE_SECRET_KEY", "sk_test"):
+            results = self._service(store).run_monthly(next_month)
+        assert sorted(r["amount_cents"] for r in results) == [525, 2275]
+        assert repo.partner_monthly_payout_exists(next_month.strftime("%Y-%m"))
+
+    def test_account_updated_webhook_marks_partner_ready(self, mock_stripe, tmp_path):
+        from services.store_checkout import StoreCheckoutService
+        store, repo, *_ = _setup(tmp_path)
+        repo.set_setting("partner_stripe_account_id", "acct_pso")
+        event = {"type": "account.updated", "account": "acct_pso", "data": {"object": {
+            "id": "acct_pso", "payouts_enabled": True, "details_submitted": True,
+            "charges_enabled": False, "capabilities": {"transfers": "active"}}}}
+        result = StoreCheckoutService(repo=store).handle_event(event)
+        assert result["reason"] == "coaching partner account updated"
+        assert repo.partner_account()["payouts_enabled"] is True
+
+
+# ----------------------------------------------------------------------
+# API
+# ----------------------------------------------------------------------
+
+@pytest.fixture()
+def store_repo(tmp_path):
+    repo = StoreRepository(db_path=tmp_path / "store.db")
+    with patch("routes.api.store._repo", return_value=repo), \
+            patch("routes.api.coaching._store", return_value=repo):
+        yield repo
+
+
+def _login(client, user_id, provider="discord"):
+    with client.session_transaction() as sess:
+        sess["user_id"] = user_id
+        sess["username"] = "Someone"
+        sess["auth_provider"] = provider
+
+
+class TestApi:
+    def _listing(self, store_repo):
+        repo = CoachingRepository(store_repo)
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        repo.create_option(pid, "Deck review", 1500)
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        return pid, coach
+
+    def test_public_listing(self, client, store_repo):
+        pid, coach = self._listing(store_repo)
+        data = client.get(f"/api/store/coaching/{pid}").get_json()
+        assert [o["name"] for o in data["options"]] == ["Deck review"]
+        assert data["coaches"][0]["display_name"] == "Coach Ana"
+        assert "payout_percent" not in data["coaches"][0]
+        assert "stripe_account_id" not in data["coaches"][0]
+
+    def test_admin_only(self, client, store_repo):
+        _login(client, "regular_user_1")
+        assert client.get("/api/store/admin/coaching").status_code == 403
+        assert client.post("/api/store/admin/coaching/coaches",
+                           json={"user_id": "333333333333333333"}).status_code == 403
+
+    def test_admin_adds_coach_and_dm_queued(self, client, store_repo):
+        with patch("utils.store_auth.STORE_ADMIN_IDS", ["store_admin_1"]):
+            _login(client, "store_admin_1")
+            r = client.post("/api/store/admin/coaching/coaches", json={
+                "user_id": "333333333333333333", "username": "newcoach",
+                "display_name": "New Coach", "payout_percent": 75})
+            assert r.status_code == 201
+            data = client.get("/api/store/admin/coaching").get_json()
+        coach = [c for c in data["coaches"] if c["display_name"] == "New Coach"][0]
+        assert coach["payout_percent"] == 75
+        dms = store_repo.fetch_pending_notifications(("discord_dm",))
+        assert any(d["recipient"] == "333333333333333333" for d in dms)
+
+    def test_coach_page_and_mark_done(self, client, store_repo):
+        pid, coach = self._listing(store_repo)
+        repo = CoachingRepository(store_repo)
+        order = store_repo.create_order(
+            user_id=BUYER, username="Buyer", shipping_address={},
+            items=[{"product_id": pid, "quantity": 1,
+                    "option_ids": [repo.list_options(pid)[0]["id"]], "coach_id": coach["id"]}])
+        store_repo.mark_paid(order["id"])
+        repo.mark_session_paid(order["id"], "pi_1")
+        s = repo.get_session_for_order(order["id"])
+        _login(client, BUYER)
+        assert client.get("/api/coaching/me").get_json()["coach"] is None
+        assert client.post(f"/api/coaching/sessions/{s['id']}/done").status_code == 404
+        _login(client, COACH_USER)
+        me = client.get("/api/coaching/me").get_json()
+        assert me["coach"]["display_name"] == "Coach Ana"
+        assert me["sessions"][0]["buyer_username"] == "Buyer"
+        assert client.post(f"/api/coaching/sessions/{s['id']}/done").status_code == 200
+        assert repo.get_session(s["id"])["status"] == "done"
+
+    @patch("utils.store_auth.STORE_ADMIN_IDS", ["store_admin_1"])
+    def test_partner_setup_link_needs_key(self, client, store_repo):
+        r = client.post("/api/coaching/partner-setup", json={"key": "guess"})
+        assert r.status_code == 403
+        _login(client, "store_admin_1")
+        url = client.post("/api/store/admin/coaching/partner/setup-link").get_json()["url"]
+        key = url.split("key=")[1]
+        with patch("services.coaching_payouts.CoachPayoutService.is_configured",
+                   return_value=True), \
+                patch("services.coaching_payouts.stripe") as mock_stripe:
+            mock_stripe.Account.create.return_value = MagicMock(id="acct_pso")
+            mock_stripe.AccountLink.create.return_value = MagicMock(url="https://stripe/x")
+            r = client.post("/api/coaching/partner-setup", json={"key": key})
+        assert r.status_code == 200 and r.get_json()["url"] == "https://stripe/x"
+        assert mock_stripe.Account.create.call_args.kwargs["business_type"] == "company"
+        # A new link stops the old one
+        client.post("/api/store/admin/coaching/partner/setup-link", json={"new": True})
+        assert client.post("/api/coaching/partner-setup",
+                           json={"key": key}).status_code == 403
+
+    @patch("utils.store_auth.STORE_ADMIN_IDS", ["store_admin_1"])
+    def test_admin_sets_partner_percent(self, client, store_repo):
+        self._listing(store_repo)
+        _login(client, "store_admin_1")
+        r = client.put("/api/store/admin/coaching/settings", json={"partner_percent": 50})
+        assert r.status_code == 400
+        r = client.put("/api/store/admin/coaching/settings", json={"partner_percent": 20})
+        assert r.get_json()["partner_percent"] == 20
+        data = client.get("/api/store/admin/coaching").get_json()
+        assert data["partner"]["percent"] == 20 and data["partner"]["name"] == "PSO"

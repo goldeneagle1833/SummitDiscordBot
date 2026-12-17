@@ -4,8 +4,9 @@ import { useAuth } from '@/context/AuthContext'
 import { getProducts, getStorefronts, formatMoney } from '@/api/store'
 import { DEFAULT_SHIP_AREA, SHIP_AREA_HEADLINE } from '@/utils/storeShipArea'
 import useStoreCart, {
-  DEFAULT_STOREFRONT, cartCount, isRoleOnly, isRoleProduct, maxQuantity, reconcileCart,
+  DEFAULT_STOREFRONT, cartCount, isCoachingProduct, isRoleOnly, isRoleProduct, maxQuantity, reconcileCart,
 } from '@/hooks/useStoreCart'
+import CoachingBookModal from '@/components/store/CoachingBookModal'
 import Spinner from '@/components/ui/Spinner'
 import FramedImage from '@/components/store/FramedImage'
 import LinkifiedText from '@/components/ui/LinkifiedText'
@@ -155,6 +156,8 @@ export default function Store({ storefrontSlug = null }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showLoginPrompt, setShowLoginPrompt] = useState(false)
+  const [booking, setBooking] = useState(null) // coaching product being booked
+  const [isCoach, setIsCoach] = useState(false)
   const [shipArea, setShipArea] = useState(DEFAULT_SHIP_AREA)
 
   const active =
@@ -174,6 +177,7 @@ export default function Store({ storefrontSlug = null }) {
     ])
       .then(([data, sf]) => {
         setAllProducts(data.products || [])
+        setIsCoach(Boolean(data.is_coach))
         if (data.ship_area) setShipArea(data.ship_area)
         if (sf?.storefronts?.length) setStorefronts(sf.storefronts)
       })
@@ -218,6 +222,11 @@ export default function Store({ storefrontSlug = null }) {
           {user && (
             <Link to="/store/orders" className="text-sm text-primary hover:underline">
               My orders
+            </Link>
+          )}
+          {isCoach && (
+            <Link to="/coaching" className="text-sm text-primary hover:underline">
+              My coaching
             </Link>
           )}
         </div>
@@ -292,6 +301,7 @@ export default function Store({ storefrontSlug = null }) {
             const soldOut = p.stock_quantity === 0
             const limitReached = !soldOut && p.remaining_this_month === 0
             const isRole = isRoleProduct(p)
+            const isCoaching = isCoachingProduct(p)
             const hasRole = isRole && p.has_role
             const lowStock = !soldOut && p.stock_quantity <= 5
             return (
@@ -319,18 +329,24 @@ export default function Store({ storefrontSlug = null }) {
                         : 'Includes a Discord role · added after payment, the rest ships'}
                     </p>
                   )}
+                  {isCoaching && (
+                    <p className="mt-1 text-xs font-medium text-secondary">
+                      Coaching · pick your options and coach, then chat in a private Discord channel
+                    </p>
+                  )}
                   {p.description && (
                     <p className="text-sm text-text-muted mt-1 flex-1">{p.description}</p>
                   )}
                   <div className="flex items-center justify-between mt-3">
                     <span className="text-secondary font-semibold text-lg">
-                      {formatMoney(p.price_cents, p.currency)}
+                      {isCoaching && <span className="text-xs font-normal text-text-muted mr-1">From</span>}
+                      {formatMoney(isCoaching ? (p.coaching_from_cents ?? p.price_cents) : p.price_cents, p.currency)}
                     </span>
                     {soldOut ? (
                       <span className="text-xs font-medium bg-accent-red/20 text-accent-red px-2.5 py-1 rounded-full">
                         Sold out
                       </span>
-                    ) : isRole && p.needs_discord_login ? (
+                    ) : (isRole || isCoaching) && p.needs_discord_login ? (
                       <a
                         href={`/auth/discord?next=${encodeURIComponent(window.location.pathname + window.location.search)}`}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865F2] hover:bg-[#4752c4] text-white text-sm font-semibold px-3 py-2 transition-colors"
@@ -340,6 +356,14 @@ export default function Store({ storefrontSlug = null }) {
                         </svg>
                         Log in with Discord
                       </a>
+                    ) : isCoaching ? (
+                      <button
+                        type="button"
+                        onClick={() => setBooking(p)}
+                        className="bg-primary hover:bg-primary-dark text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors"
+                      >
+                        Book coaching
+                      </button>
                     ) : hasRole ? (
                       <span className="text-xs font-medium bg-[#5865F2]/20 text-[#8f99f7] px-2.5 py-1 rounded-full">
                         You have this role
@@ -434,6 +458,7 @@ export default function Store({ storefrontSlug = null }) {
       )}
 
       {showLoginPrompt && <LoginPromptModal onClose={() => setShowLoginPrompt(false)} />}
+      {booking && <CoachingBookModal product={booking} onClose={() => setBooking(null)} />}
     </div>
   )
 }

@@ -100,6 +100,8 @@ const StorePrivateProduct = lazyPage(() => import('@/pages/StorePrivateProduct')
 const FindPlayer = lazyPage(() => import('@/pages/FindPlayer'))
 const FindPerson = lazyPage(() => import('@/pages/FindPerson'))
 const StoreSuccess = lazyPage(() => import('@/pages/StoreSuccess'))
+const MyCoaching = lazyPage(() => import('@/pages/MyCoaching'))
+const CoachingPartnerSetup = lazyPage(() => import('@/pages/CoachingPartnerSetup'))
 const StoreCancelled = lazyPage(() => import('@/pages/StoreCancelled'))
 const MyOrders = lazyPage(() => import('@/pages/MyOrders'))
 const Feedback = lazyPage(() => import('@/pages/Feedback'))
@@ -364,6 +366,8 @@ const router = createBrowserRouter([
       { path: '/store/success', element: <StoreSuccess /> },
       { path: '/store/cancelled', element: <StoreCancelled /> },
       { path: '/store/orders', element: <LoginGuard><MyOrders /></LoginGuard> },
+      { path: '/coaching', element: <MyCoaching /> },
+      { path: '/coaching/partner-setup', element: <CoachingPartnerSetup /> },
       // Storefront applications are closed; old links land on the store
       { path: '/store/apply', element: <Navigate to="/store" replace /> },
       { path: '/admin/store', element: <StoreAdminGuard><StoreAdmin /></StoreAdminGuard> },

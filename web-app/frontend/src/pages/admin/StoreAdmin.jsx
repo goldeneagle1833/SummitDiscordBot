@@ -19,6 +19,7 @@ import ImageFramer from '@/components/store/ImageFramer'
 import LinkifiedText from '@/components/ui/LinkifiedText'
 import { DEFAULT_SHIPPING_RULES, cartShipping } from '@/utils/storeShipping'
 import usePageTitle from '@/hooks/usePageTitle'
+import CoachingAdmin from '@/components/store/CoachingAdmin'
 
 const inputCls =
   'rounded border border-border bg-bg-surface px-3 py-2 text-sm focus:outline-none focus:border-primary'
@@ -137,8 +138,9 @@ function ProductForm({ initial, onSaved, onCancel, storefronts = [], defaultStor
   const productStorefrontId = editing ? initial.storefront_id : storefrontId
   // Role only, or a bundle that ships and also gives the role
   const isRole = form.product_type === 'discord_role' || form.product_type === 'bundle'
+  const isCoaching = form.product_type === 'coaching'
   // Full admins pick the type on Summit products; anyone else just sees it
-  const showType = (canSellRoles && productStorefrontId != null && productStorefrontId === summitId) || isRole
+  const showType = (canSellRoles && productStorefrontId != null && productStorefrontId === summitId) || isRole || isCoaching
   const setImages = (fn) => setForm((x) => ({ ...x, images: fn(x.images) }))
   // Which image the framing preview is adjusting
   const [framingUrl, setFramingUrl] = useState(null)
@@ -229,7 +231,7 @@ function ProductForm({ initial, onSaved, onCancel, storefronts = [], defaultStor
     }
     const payload = {
       // Type fields only when it is (or was) a Discord role product
-      ...(canSellRoles && (isRole || (initial?.product_type && initial.product_type !== 'physical')) ? {
+      ...(canSellRoles && (isRole || isCoaching || (initial?.product_type && initial.product_type !== 'physical')) ? {
         product_type: form.product_type,
         discord_role_id: isRole ? roleId : null,
       } : {}),
@@ -304,15 +306,24 @@ function ProductForm({ initial, onSaved, onCancel, storefronts = [], defaultStor
                     ...x,
                     product_type,
                     // Most role listings are season tickets
-                    discord_role_id: product_type !== 'physical' && !x.discord_role_id ? CURRENT_SEASON_TICKET : x.discord_role_id,
+                    discord_role_id: (product_type === 'discord_role' || product_type === 'bundle') && !x.discord_role_id ? CURRENT_SEASON_TICKET : x.discord_role_id,
                   }))
                 }}
               >
                 <option value="physical">Physical item (shipped)</option>
                 <option value="discord_role">Discord role (e.g. season ticket)</option>
                 <option value="bundle">Bundle: shipped item plus a Discord role</option>
+                <option value="coaching">Coaching sessions (buyer picks options and a coach)</option>
               </select>
             </label>
+            {isCoaching && (
+              <p className="sm:col-span-2 text-xs text-text-muted">
+                The store shows a Book coaching button. Buyers pick one or more options and a coach,
+                then pay the base price below plus each option's price (set the base to $0 if the
+                options carry the whole price). Set up the options and coaches in the Coaching tab.
+                Stock is how many sessions can still be booked. Buyers need a Discord login; nothing ships.
+              </p>
+            )}
             {isRole && (
               <label className="flex flex-col gap-1 text-xs text-text-muted">
                 Which role
@@ -420,9 +431,9 @@ function ProductForm({ initial, onSaved, onCancel, storefronts = [], defaultStor
           </span>
         </label>
 
-        {form.product_type === 'discord_role' ? (
+        {form.product_type === 'discord_role' || isCoaching ? (
           <p className="sm:col-span-2 text-xs text-text-muted rounded border border-border p-3">
-            Shipping: none. A Discord role has nothing to mail, so checkout skips the address and shipping.
+            Shipping: none. {isCoaching ? 'Coaching' : 'A Discord role'} has nothing to mail, so checkout skips the address and shipping.
           </p>
         ) : (
         <fieldset className="sm:col-span-2 min-w-0 rounded border border-border p-3">
@@ -588,7 +599,7 @@ function GripIcon() {
 
 // Short shipping note under a listing's price in the products table
 function ListingShippingTag({ product }) {
-  if (product.product_type === 'discord_role') {
+  if (product.product_type === 'discord_role' || product.product_type === 'coaching') {
     return <span className="block text-xs text-text-muted whitespace-nowrap">no shipping</span>
   }
   const parts = []
@@ -938,6 +949,11 @@ function ProductsPanel({ storefrontId, storefronts, canSellRoles = false, season
                       <span className="ml-2 text-[10px] font-medium uppercase tracking-wide bg-[#5865F2]/20 text-[#8f99f7] px-1.5 py-0.5 rounded">
                         {p.product_type === 'bundle' ? 'Bundle + role' : 'Discord role'}
                         {p.discord_role_id === CURRENT_SEASON_TICKET && ' · season ticket'}
+                      </span>
+                    )}
+                    {p.product_type === 'coaching' && (
+                      <span className="ml-2 text-[10px] font-medium uppercase tracking-wide bg-secondary/20 text-secondary px-1.5 py-0.5 rounded">
+                        Coaching
                       </span>
                     )}
                     {storefrontId == null && storefronts.length > 1 && (
@@ -2251,8 +2267,11 @@ export default function StoreAdmin() {
     canEditProducts && { key: 'products', label: 'Products' },
     (full || selected?.role === 'manager') && { key: 'team', label: 'Admins' },
     full && { key: 'storefronts', label: 'Storefronts' },
+    full && { key: 'coaching', label: 'Coaching' },
   ].filter(Boolean)
   const current = tabs.some((t) => t.key === tab) ? tab : 'orders'
+  // Tabs about the whole store, not the storefront picked above
+  const storeWide = current === 'storefronts' || current === 'coaching'
   const pills = storefronts.length > 1
     ? [{ id: null, name: 'All storefronts' }, ...storefronts]
     : storefronts
@@ -2272,7 +2291,7 @@ export default function StoreAdmin() {
         )}
       </div>
 
-      {current !== 'storefronts' && (
+      {!storeWide && (
         <div className="flex flex-wrap items-center gap-2 mb-2">
           <span className="text-sm text-text-muted mr-1">Managing</span>
           {pills.map((sf) => (
@@ -2292,7 +2311,7 @@ export default function StoreAdmin() {
           ))}
         </div>
       )}
-      {selected && !selected.uses_summit_stripe && current !== 'storefronts' && (
+      {selected && !selected.uses_summit_stripe && !storeWide && (
         <PaymentsCard
           key={`payments-${selected.id}`}
           storefront={selected}
@@ -2303,13 +2322,13 @@ export default function StoreAdmin() {
           onChanged={loadMe}
         />
       )}
-      {current !== 'storefronts' && canEditProducts && (
+      {!storeWide && canEditProducts && (
         <SalesDashboard
           storefrontId={storefrontId}
           title={selected ? selected.name : 'All storefronts'}
         />
       )}
-      {current !== 'storefronts' && (selected ? [selected] : storefronts)
+      {!storeWide && (selected ? [selected] : storefronts)
         .filter((sf) => sf.sale_alerts != null)
         .map((sf) => <SaleAlertsToggle key={`alerts-${sf.id}`} storefront={sf} onChanged={loadMe} />)}
       {!full && (
@@ -2345,6 +2364,7 @@ export default function StoreAdmin() {
           ? <TeamPanel key={`team-${selected.id}`} storefront={selected} onDescriptionSaved={loadMe} />
           : <p className="text-sm text-text-muted">Pick a storefront above to see and change its admins.</p>
       )}
+      {current === 'coaching' && <CoachingAdmin />}
       {current === 'storefronts' && <StorefrontsPanel storefronts={storefronts} keyEnvs={me.stripe_key_envs || []} onChanged={loadMe} />}
     </div>
   )

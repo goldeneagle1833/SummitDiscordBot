@@ -25,6 +25,8 @@ LEADERBOARD_REFRESH_DELAY = 5  # seconds
 # Discord role products in the Summit Store (e.g. a season ticket): the web
 # app queues one row per role, recipient = buyer's Discord id, body = role id
 ROLE_CHANNELS = ("discord_role_add", "discord_role_remove")
+# Coaching sessions: open a private buyer + coach channel (cogs/coaching_sessions.py)
+COACHING_CHANNEL = "coaching_session"
 
 
 class RoleGrantProblem(Exception):
@@ -44,6 +46,12 @@ class StoreNotificationsCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.store_channel_id = getattr(config, "STORE_ORDERS_CHANNEL_ID", 0)
+        from cogs.coaching_sessions import CoachingDoneButton
+        try:
+            # "Mark session done" keeps working after a restart
+            self.bot.add_dynamic_items(CoachingDoneButton)
+        except Exception as e:
+            logger.warning(f"Coaching done button not registered: {e}")
         self.deliver_notifications.start()
         logger.info("StoreNotificationsCog initialized")
 
@@ -62,10 +70,10 @@ class StoreNotificationsCog(commands.Cog):
                 dict(r) for r in conn.execute(
                     """SELECT * FROM notifications
                        WHERE status = 'pending'
-                         AND channel IN ('discord_dm', 'discord_admin', ?, ?)
+                         AND channel IN ('discord_dm', 'discord_admin', ?, ?, ?)
                          AND attempts < ?
                        ORDER BY created_at ASC LIMIT 10""",
-                    (*ROLE_CHANNELS, MAX_ATTEMPTS),
+                    (*ROLE_CHANNELS, COACHING_CHANNEL, MAX_ATTEMPTS),
                 ).fetchall()
             ]
         except sqlite3.OperationalError:
@@ -128,6 +136,9 @@ class StoreNotificationsCog(commands.Cog):
         for n in pending:
             if n["channel"] in ROLE_CHANNELS:
                 roles_changed |= await self._deliver_role(n)
+                continue
+            if n["channel"] == COACHING_CHANNEL:
+                await self._deliver_coaching(n)
                 continue
             try:
                 if n["channel"] == "discord_admin":
@@ -201,6 +212,35 @@ class StoreNotificationsCog(commands.Cog):
             except Exception as e:
                 logger.error(f"Store role failure alert not sent: {e}")
         return False
+
+    async def _deliver_coaching(self, n: dict) -> None:
+        """Open the private coaching channel and DM both people."""
+        from cogs.coaching_sessions import CoachingProblem, deliver_session
+        try:
+            await deliver_session(self.bot, n, self._send_admin)
+            self._mark(n["id"], success=True)
+            return
+        except CoachingProblem as e:
+            error, final = str(e), True
+        except discord.Forbidden:
+            error = ("The bot isn't allowed to make the coaching channel. Give it "
+                     "Manage Channels and Manage Roles.")
+            final = True
+        except Exception as e:
+            error = str(e)[:500]
+            final = n["attempts"] + 1 >= MAX_ATTEMPTS
+        self._mark(n["id"], success=False, error=error, final=final)
+        logger.warning(f"Coaching session setup {n['id']} failed: {error}")
+        if final:
+            try:
+                await self._send_admin({
+                    "subject": "Couldn't set up a coaching session",
+                    "body": f"{n['subject']}\nCoach: <@{n['recipient']}>\n"
+                            f"Problem: {error}\n\nPlease make a private channel for the "
+                            f"player and coach by hand.",
+                })
+            except Exception as e:
+                logger.error(f"Coaching failure alert not sent: {e}")
 
     async def _change_role(self, n: dict):
         guild = self.bot.get_guild(config.GUILD_ID)

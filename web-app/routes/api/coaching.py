@@ -23,8 +23,8 @@ from datetime import datetime, timezone
 import stripe
 from flask import Blueprint, Response, jsonify, request, session
 
-from repositories.coaching import (DEFAULT_PAYOUT_PERCENT, PARTNER_NAME,
-                                   CoachingRepository)
+from repositories.coaching import (DEFAULT_PAYOUT_PERCENT, MAX_COACH_SERVICES,
+                                   PARTNER_NAME, CoachingRepository, coach_offers)
 from repositories.store import StoreRepository
 from utils.auth import require_auth
 from utils.store_auth import is_store_admin, require_store_admin
@@ -116,19 +116,21 @@ def coaching_listing(product_id: int):
         return jsonify({"error": "Coaching listing not found"}), 404
     repo = CoachingRepository(store)
     options = repo.list_options(product_id)
-    option_ids = {o["id"] for o in options}
     coaches = []
     for coach in repo.list_coaches():
-        offered = coach.get("option_ids")
-        if offered is not None and not option_ids & set(offered):
+        offers = [o["id"] for o in options if coach_offers(coach, o)]
+        if not offers:
             continue  # offers nothing on this listing
-        coaches.append(_public_coach(coach))
+        coaches.append({**_public_coach(coach), "offers": offers})
+    # Buyers pick the coach first, then see that coach's services
+    offered_ids = {i for c in coaches for i in c["offers"]}
     return jsonify({
         "product": {"id": product["id"], "name": product["name"],
                     "description": product.get("description") or "",
                     "base_price_cents": product["price_cents"]},
-        "options": [{k: o[k] for k in ("id", "name", "description", "price_cents")}
-                    for o in options],
+        "options": [{k: o.get(k) for k in ("id", "name", "description", "price_cents",
+                                            "coach_id")}
+                    for o in options if o["id"] in offered_ids],
         "coaches": coaches,
     })
 
@@ -167,6 +169,11 @@ def my_coaching():
             "unpaid_cents": totals.get("unpaid_cents") or 0,
             "ready_cents": owed,
         },
+        "services": [{k: o[k] for k in ("id", "name", "description", "price_cents",
+                                        "is_active")}
+                     for o in repo.coach_services(coach["id"])],
+        "max_services": MAX_COACH_SERVICES,
+        "store_open": repo.coaching_listing_for_services() is not None,
         "hold_days": repo.hold_days(),
         "sessions": [_session_view(s) for s in repo.list_sessions(coach_id=coach["id"])
                      if s["status"] != "pending_payment" and s["status"] != "cancelled"],
@@ -180,6 +187,49 @@ def my_coaching():
 def _stripe_urls() -> tuple[str, str]:
     from services.store_checkout import _site_url
     return _site_url("/coaching?stripe=done"), _site_url("/coaching?stripe=refresh")
+
+
+@coaching_bp.route("/coaching/me/services", methods=["POST"])
+@require_auth
+def add_my_service():
+    """A coach adds one of their own services (name, description, price)."""
+    coach = _my_coach()
+    if coach is None or not coach["is_active"]:
+        return jsonify({"error": "You're not a Summit coach"}), 403
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    try:
+        option_id = repo.add_coach_service(coach["id"], data.get("name"),
+                                           data.get("price_cents"),
+                                           str(data.get("description") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    repo.store.log_action(coach["user_id"], coach["username"], "coach_service_add",
+                          f"coach={coach['id']} option={option_id} "
+                          f"price={data.get('price_cents')}")
+    return jsonify({"id": option_id}), 201
+
+
+@coaching_bp.route("/coaching/me/services/<int:option_id>", methods=["PATCH"])
+@require_auth
+def update_my_service(option_id: int):
+    coach = _my_coach()
+    if coach is None or not coach["is_active"]:
+        return jsonify({"error": "You're not a Summit coach"}), 403
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    try:
+        updated = repo.update_coach_service(coach["id"], option_id, **data)
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
+    except (TypeError, ValueError) as e:
+        return jsonify({"error": str(e)}), 400
+    if not updated:
+        return jsonify({"error": "No valid fields to update"}), 400
+    repo.store.log_action(coach["user_id"], coach["username"], "coach_service_update",
+                          f"coach={coach['id']} option={option_id} "
+                          f"fields={sorted(data.keys())}")
+    return jsonify({"success": True})
 
 
 @coaching_bp.route("/coaching/me/payouts/onboard", methods=["POST"])
@@ -265,6 +315,8 @@ def admin_coaching():
                 if store.is_coaching_product(p)]
     totals = repo.coach_totals()
     owed = {row["coach_id"]: row for row in _payouts().owed()}
+    coach_names = {c["id"]: c["display_name"]
+                   for c in repo.list_coaches(include_inactive=True)}
     coaches = []
     for c in repo.list_coaches(include_inactive=True):
         t = totals.get(c["id"], {})
@@ -300,7 +352,8 @@ def admin_coaching():
         "products": [{
             "id": p["id"], "name": p["name"], "price_cents": p["price_cents"],
             "is_active": bool(p["is_active"]),
-            "options": repo.list_options(p["id"], include_inactive=True),
+            "options": [{**o, "coach_name": coach_names.get(o.get("coach_id"))}
+                        for o in repo.list_options(p["id"], include_inactive=True)],
         } for p in products],
         "coaches": coaches,
         "sessions": [_session_view(s, True) for s in repo.list_sessions(limit=300)

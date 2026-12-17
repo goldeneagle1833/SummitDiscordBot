@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   getMyCoaching, startCoachPayoutSetup, refreshCoachPayouts, openCoachStripeDashboard,
-  markCoachingSessionDone,
+  markCoachingSessionDone, addMyCoachService, updateMyCoachService,
 } from '@/api/coaching'
 import { formatMoney } from '@/api/store'
 import { useAuth } from '@/context/AuthContext'
@@ -94,6 +94,124 @@ function PayoutSetup({ coach, onChanged }) {
       </div>
       {error && <p className="text-sm text-accent-red mt-2">{error}</p>}
     </div>
+  )
+}
+
+const input = 'w-full rounded border border-border bg-bg-surface px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-primary'
+const toCents = (v) => Math.round(parseFloat(v) * 100)
+
+function ServiceForm({ initial, submitLabel, onSubmit, onCancel }) {
+  const [name, setName] = useState(initial?.name || '')
+  const [price, setPrice] = useState(initial ? (initial.price_cents / 100).toFixed(2) : '')
+  const [description, setDescription] = useState(initial?.description || '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const cents = toCents(price)
+  const ok = name.trim() && Number.isFinite(cents) && cents >= 100 && cents <= 100000
+
+  const save = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await onSubmit({ name: name.trim(), price_cents: cents, description: description.trim() })
+      if (!initial) { setName(''); setPrice(''); setDescription('') }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="grid gap-2 sm:grid-cols-[1fr_8rem]">
+      <input className={input} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Service name, e.g. Deck review" aria-label="Service name" />
+      <div className="relative">
+        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-muted">$</span>
+        <input className={`${input} pl-6`} value={price} inputMode="decimal" onChange={(e) => setPrice(e.target.value)} placeholder="25.00" aria-label="Price" />
+      </div>
+      <textarea className={`${input} sm:col-span-2 min-h-16`} value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} placeholder="What the player gets (optional)" aria-label="Service description" />
+      <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+        <button type="submit" className="rounded-lg bg-primary hover:bg-primary-dark text-white px-4 py-2 text-sm font-medium disabled:opacity-50" disabled={busy || !ok}>
+          {submitLabel}
+        </button>
+        {onCancel && <button type="button" className={btn} onClick={onCancel}>Cancel</button>}
+        <span className="text-xs text-text-muted">Price $1 to $1,000</span>
+      </div>
+      {error && <p className="sm:col-span-2 text-sm text-accent-red">{error}</p>}
+    </form>
+  )
+}
+
+function ServiceRow({ s, onChanged }) {
+  const [editing, setEditing] = useState(false)
+  const [error, setError] = useState(null)
+  if (editing) {
+    return (
+      <li className={`${card} p-3`}>
+        <ServiceForm
+          initial={s}
+          submitLabel="Save"
+          onCancel={() => setEditing(false)}
+          onSubmit={async (d) => { await updateMyCoachService(s.id, d); setEditing(false); onChanged() }}
+        />
+      </li>
+    )
+  }
+  return (
+    <li className={`${card} p-3 ${s.is_active ? '' : 'opacity-60'}`}>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="font-medium text-text-primary">{s.name}</span>
+            <span className="text-secondary font-semibold">{formatMoney(s.price_cents)}</span>
+            {!s.is_active && <span className="text-xs px-2 py-0.5 rounded-full bg-bg-elevated text-text-muted">Hidden</span>}
+          </div>
+          {s.description && <p className="text-sm text-text-muted mt-1 whitespace-pre-line">{s.description}</p>}
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button type="button" className={btn} onClick={() => setEditing(true)}>Edit</button>
+          <button
+            type="button"
+            className={btn}
+            onClick={async () => {
+              setError(null)
+              try { await updateMyCoachService(s.id, { is_active: !s.is_active }); onChanged() } catch (e) { setError(e.message) }
+            }}
+          >
+            {s.is_active ? 'Hide' : 'Show'}
+          </button>
+        </div>
+      </div>
+      {error && <p className="text-sm text-accent-red mt-1">{error}</p>}
+    </li>
+  )
+}
+
+function MyServices({ data, onChanged }) {
+  const services = data.services || []
+  const full = services.length >= (data.max_services || 12)
+  return (
+    <section className="mb-8">
+      <h2 className="text-lg font-display text-secondary">My services</h2>
+      <p className="text-xs text-text-muted mb-3">
+        These show under your name when a player books coaching. They pick you first, then choose from
+        your services. Hide a service to stop new bookings for it.
+      </p>
+      {services.length > 0 && (
+        <ul className="space-y-2 mb-4">{services.map((s) => <ServiceRow key={s.id} s={s} onChanged={onChanged} />)}</ul>
+      )}
+      {data.store_open === false ? (
+        <p className="text-sm text-text-muted">Coaching isn't open in the store yet. You can add services once it is.</p>
+      ) : full ? (
+        <p className="text-sm text-text-muted">You've reached the limit of {data.max_services} services. Edit or hide one instead.</p>
+      ) : (
+        <div className={`${card} p-4`}>
+          <h3 className="text-sm font-semibold text-text-primary mb-2">Add a service</h3>
+          <ServiceForm submitLabel="Add service" onSubmit={async (d) => { await addMyCoachService(d); onChanged() }} />
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -191,6 +309,8 @@ export default function MyCoaching() {
       </p>
 
       <PayoutSetup coach={coach} onChanged={load} />
+
+      {coach.is_active && <MyServices data={data} onChanged={load} />}
 
       <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8 text-center">
         {[

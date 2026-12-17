@@ -302,11 +302,11 @@ function CoachEditor({ coach, options, onDone, onCancel, defaultPercent }) {
       </label>
       {options.length > 0 && (
         <fieldset className="sm:col-span-2 text-sm">
-          <legend className="text-xs text-text-muted mb-1">What they offer</legend>
+          <legend className="text-xs text-text-muted mb-1">Which Summit options they offer (they add their own services on their coach page)</legend>
           <label className="flex items-center gap-2 mb-1">
             <input type="checkbox" className="accent-secondary" checked={form.all_options}
               onChange={(e) => setForm((f) => ({ ...f, all_options: e.target.checked }))} />
-            Every option
+            Every Summit option
           </label>
           {!form.all_options && (
             <div className="flex flex-wrap gap-x-4 gap-y-1 pl-6">
@@ -377,7 +377,7 @@ function CoachCard({ coach, options, onChanged }) {
           </div>
           <p className="text-xs text-text-muted mt-0.5">
             @{coach.username} · gets {coach.payout_percent}% ·{' '}
-            {coach.option_ids == null ? 'every option' : `${coach.option_ids.length} option${coach.option_ids.length === 1 ? '' : 's'}`}
+            {coach.option_ids == null ? 'every Summit option' : `${coach.option_ids.length} Summit option${coach.option_ids.length === 1 ? '' : 's'}`}
           </p>
           {coach.bio && <p className="text-sm text-text-muted mt-1 line-clamp-2">{coach.bio}</p>}
         </div>
@@ -470,6 +470,9 @@ function OptionRow({ option, onChanged }) {
     <li className={`py-3 flex flex-wrap items-center gap-3 ${option.is_active ? '' : 'opacity-50'}`}>
       <div className="min-w-0 flex-1">
         <span className="font-medium">{option.name}</span>
+        {option.coach_id != null && (
+          <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-secondary/15 text-secondary">by {option.coach_name || 'a coach'}</span>
+        )}
         {!option.is_active && <span className="ml-2 text-xs text-text-muted">(hidden)</span>}
         {option.description && <span className="block text-xs text-text-muted">{option.description}</span>}
       </div>
@@ -622,7 +625,8 @@ export default function CoachingAdmin() {
   if (error) return <p className="text-accent-red">{error}</p>
   if (!data) return <Spinner className="py-12" />
 
-  const allOptions = data.products.flatMap((p) => p.options)
+  // Coaches' own services belong to that coach only; the coach picker lists shared options
+  const allOptions = data.products.flatMap((p) => p.options).filter((o) => o.coach_id == null)
   const sessions = data.sessions.filter((s) => {
     if (sessionFilter === 'open') return s.status === 'paid' || s.reversal_needed
     if (sessionFilter === 'unpaid') return (s.status === 'paid' || s.status === 'done') && !s.paid_out_at

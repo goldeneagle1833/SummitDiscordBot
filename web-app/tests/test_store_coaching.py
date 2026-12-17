@@ -529,3 +529,74 @@ class TestRecipientStatus:
         active = {"configuration": {"recipient": {"capabilities": {"stripe_balance": {
             "stripe_transfers": {"status": "active"}}}}}}
         assert recipient_ready(active) == (True, True)
+
+
+class TestCoachServices:
+    def test_coach_service_only_bookable_with_that_coach(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        other = repo.add_coach("333333333333333333", "other", display_name="Coach Bo")
+        own = repo.add_coach_service(coach["id"], "Cube draft review", 2500, "Replays welcome")
+        order = store.create_order(
+            user_id=BUYER, username="Buyer", shipping_address={},
+            items=[{"product_id": pid, "quantity": 1, "option_ids": [own, opts["deck"]],
+                    "coach_id": coach["id"], "note": ""}])
+        assert store.get_order(order["id"])["total_cents"] == 4000
+        with pytest.raises(ValueError, match="doesn't offer"):
+            store.create_order(
+                user_id=BUYER, username="Buyer", shipping_address={},
+                items=[{"product_id": pid, "quantity": 1, "option_ids": [own],
+                        "coach_id": other["id"], "note": ""}])
+
+    def test_shared_option_limits_ignore_own_services(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        own = repo.add_coach_service(coach["id"], "Sealed coaching", 3000)
+        repo.update_coach(coach["id"], option_ids=[opts["deck"]])
+        from repositories.coaching import coach_offers
+        c = repo.get_coach(coach["id"])
+        assert coach_offers(c, repo.get_option(own))
+        assert coach_offers(c, repo.get_option(opts["deck"]))
+        assert not coach_offers(c, repo.get_option(opts["live"]))
+
+    def test_price_limits_and_ownership(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        with pytest.raises(ValueError, match="between"):
+            repo.add_coach_service(coach["id"], "Free chat", 0)
+        own = repo.add_coach_service(coach["id"], "Deck tune", 1000)
+        other = repo.add_coach("333333333333333333", "other", display_name="Coach Bo")
+        with pytest.raises(LookupError):
+            repo.update_coach_service(other["id"], own, price_cents=500)
+        with pytest.raises(LookupError):  # shared options aren't a coach's to edit
+            repo.update_coach_service(coach["id"], opts["deck"], price_cents=500)
+        repo.update_coach_service(coach["id"], own, price_cents=1200, is_active=False)
+        assert repo.get_option(own)["price_cents"] == 1200
+        assert repo.get_option(own)["is_active"] == 0
+
+
+class TestCoachServicesApi:
+    def test_coach_adds_service_and_listing_shows_it_under_coach(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        other = repo.add_coach("333333333333333333", "other", display_name="Coach Bo")
+        repo.create_option(pid, "Deck review", 1500)
+        _login(client, BUYER)
+        assert client.post("/api/coaching/me/services",
+                           json={"name": "X", "price_cents": 1000}).status_code == 403
+        _login(client, COACH_USER)
+        r = client.post("/api/coaching/me/services",
+                        json={"name": "Limited coaching", "price_cents": 2000,
+                              "description": "Draft + games"})
+        assert r.status_code == 201
+        own = r.get_json()["id"]
+        me = client.get("/api/coaching/me").get_json()
+        assert [s["name"] for s in me["services"]] == ["Limited coaching"]
+        data = client.get(f"/api/store/coaching/{pid}").get_json()
+        by_id = {c["id"]: c for c in data["coaches"]}
+        assert own in by_id[coach["id"]]["offers"]
+        assert own not in by_id[other["id"]]["offers"]
+        # Hidden services leave the listing
+        assert client.patch(f"/api/coaching/me/services/{own}",
+                            json={"is_active": False}).status_code == 200
+        data = client.get(f"/api/store/coaching/{pid}").get_json()
+        assert own not in [o["id"] for o in data["options"]]

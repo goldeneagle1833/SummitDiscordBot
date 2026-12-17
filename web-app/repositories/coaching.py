@@ -5,6 +5,9 @@ its session are written in one transaction.
 
   coaching_options   what a coaching listing offers (deck review, game
                      review, live coaching...), each with its own price.
+                     coach_id NULL = a shared option an admin set up;
+                     otherwise a coach's own service, which only that coach
+                     offers (coaches add and price these on /coaching).
   coaches            the approved coaches buyers pick from, each with their
                      cut of a sale and their Stripe Connect (Express)
                      account that payouts go to.
@@ -38,11 +41,15 @@ DEFAULT_PARTNER_PERCENT = 15
 PARTNER_NAME = "PSO"
 DEFAULT_HOLD_DAYS = 7
 MAX_NOTE_LENGTH = 1500
+MAX_COACH_SERVICES = 12
+MIN_SERVICE_CENTS = 100        # $1
+MAX_SERVICE_CENTS = 100_000    # $1,000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS coaching_options (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL REFERENCES products(id),
+    coach_id INTEGER REFERENCES coaches(id),  -- NULL = shared option
     name TEXT NOT NULL,
     description TEXT DEFAULT '',
     price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
@@ -153,6 +160,9 @@ def ensure_schema(conn) -> None:
     for name, kind in _ADDED_SESSION_COLUMNS.items():
         if name not in have:
             conn.execute(f"ALTER TABLE coaching_sessions ADD COLUMN {name} {kind}")
+    option_cols = {r[1] for r in conn.execute("PRAGMA table_info(coaching_options)")}
+    if "coach_id" not in option_cols:
+        conn.execute("ALTER TABLE coaching_options ADD COLUMN coach_id INTEGER")
     payout_cols = {r[1] for r in conn.execute("PRAGMA table_info(coach_payouts)")}
     if "payee" not in payout_cols:
         conn.execute("ALTER TABLE coach_payouts ADD COLUMN payee TEXT NOT NULL "
@@ -166,6 +176,18 @@ def _now() -> str:
 def coach_share(amount_cents: int, percent: int) -> int:
     """A payee's cents of a sale, rounded down so we never overpay."""
     return (int(amount_cents) * int(percent)) // 100
+
+
+def coach_offers(coach: dict, option: dict) -> bool:
+    """Whether a coach offers an option: their own service, or a shared one
+    their option_ids allow (None = every shared option)."""
+    owner = option.get("coach_id")
+    if owner is not None:
+        return int(owner) == int(coach["id"])
+    allowed = coach.get("option_ids")
+    if isinstance(allowed, str):
+        allowed = _json_list(allowed)
+    return allowed is None or option["id"] in allowed
 
 
 def _partner_percent(conn) -> int:
@@ -213,8 +235,7 @@ def price_coaching_item(conn, product: dict, item: dict) -> dict:
     if coach is None:
         raise ValueError("That coach isn't taking sessions right now")
     coach = dict(coach)
-    offered = _json_list(coach.get("option_ids"))
-    if offered is not None and not set(option_ids) <= set(offered):
+    if not all(coach_offers(coach, dict(r)) for r in rows):
         raise ValueError(f"{coach['display_name']} doesn't offer every option you picked")
 
     note = str(item.get("note") or "").strip()[:MAX_NOTE_LENGTH]
@@ -290,7 +311,7 @@ class CoachingRepository:
             return dict(row) if row else None
 
     def create_option(self, product_id: int, name: str, price_cents: int,
-                      description: str = "") -> int:
+                      description: str = "", coach_id: int | None = None) -> int:
         name = (name or "").strip()
         if not name:
             raise ValueError("Give the option a name")
@@ -304,11 +325,11 @@ class CoachingRepository:
         with self._connect() as conn:
             cur = conn.execute(
                 """INSERT INTO coaching_options
-                   (product_id, name, description, price_cents, sort_order,
+                   (product_id, coach_id, name, description, price_cents, sort_order,
                     created_at, updated_at)
-                   VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1
+                   VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1
                            FROM coaching_options WHERE product_id = ?), ?, ?)""",
-                (product_id, name[:80], (description or "").strip()[:300],
+                (product_id, coach_id, name[:80], (description or "").strip()[:300],
                  price_cents, product_id, now, now),
             )
             return cur.lastrowid
@@ -336,6 +357,57 @@ class CoachingRepository:
             cur = conn.execute(f"UPDATE coaching_options SET {set_clause} WHERE id = ?",
                                (*updates.values(), option_id))
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # A coach's own services
+    # ------------------------------------------------------------------
+
+    def coaching_listing_for_services(self) -> dict | None:
+        """The listing coaches' own services go on: the first active, public
+        coaching listing (Summit sells one), else any coaching listing."""
+        products = [p for p in self.store.list_products(include_inactive=True)
+                    if p.get("product_type") == "coaching"]
+        products.sort(key=lambda p: (not p.get("is_active"), bool(p.get("is_private")),
+                                     p["id"]))
+        return products[0] if products else None
+
+    def coach_services(self, coach_id: int, include_inactive: bool = True) -> list[dict]:
+        query = "SELECT * FROM coaching_options WHERE coach_id = ?"
+        if not include_inactive:
+            query += " AND is_active = 1"
+        query += " ORDER BY sort_order, id"
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(query, (coach_id,)).fetchall()]
+
+    @staticmethod
+    def _check_service_price(price_cents) -> int:
+        try:
+            price_cents = int(price_cents)
+        except (TypeError, ValueError):
+            raise ValueError("Give the service a price")
+        if not MIN_SERVICE_CENTS <= price_cents <= MAX_SERVICE_CENTS:
+            raise ValueError("Price must be between $1 and $1,000")
+        return price_cents
+
+    def add_coach_service(self, coach_id: int, name: str, price_cents,
+                          description: str = "") -> int:
+        product = self.coaching_listing_for_services()
+        if product is None:
+            raise ValueError("Summit hasn't opened coaching in the store yet")
+        if len(self.coach_services(coach_id)) >= MAX_COACH_SERVICES:
+            raise ValueError(f"You can have up to {MAX_COACH_SERVICES} services")
+        return self.create_option(product["id"], name, self._check_service_price(price_cents),
+                                  description, coach_id=coach_id)
+
+    def update_coach_service(self, coach_id: int, option_id: int, **fields) -> bool:
+        option = self.get_option(option_id)
+        if option is None or option.get("coach_id") != coach_id:
+            raise LookupError("Service not found")
+        if "price_cents" in fields:
+            fields["price_cents"] = self._check_service_price(fields["price_cents"])
+        allowed = {k: v for k, v in fields.items()
+                   if k in ("name", "description", "price_cents", "is_active")}
+        return self.update_option(option_id, **allowed)
 
     # ------------------------------------------------------------------
     # Coaches

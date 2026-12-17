@@ -33,3 +33,6 @@ export const startPartnerSetup = (key, email = '') => post('/api/coaching/partne
 export const checkPartnerSetup = (key) => post('/api/coaching/partner-setup', { key, check: true })
 export const coachPayoutsCsvUrl = (year) =>
   `/api/store/admin/coaching/payouts.csv${year ? `?year=${year}` : ''}`
+// Coaches' own services (shown only under that coach in the booking window)
+export const addMyCoachService = (data) => post('/api/coaching/me/services', data)
+export const updateMyCoachService = (id, data) => patch(`/api/coaching/me/services/${id}`, data)

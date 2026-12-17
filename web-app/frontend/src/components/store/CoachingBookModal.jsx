@@ -6,12 +6,12 @@ import Spinner from '@/components/ui/Spinner'
 
 const NOTE_MAX = 1500
 
-// A coach can be picked when they offer every option the buyer ticked
-const coachOffers = (coach, optionIds) =>
-  coach.option_ids == null || optionIds.every((id) => coach.option_ids.includes(id))
+// The option ids a coach offers (server sends `offers`; older replies used option_ids)
+const offersOf = (coach, options) =>
+  coach.offers || (coach.option_ids == null ? options.map((o) => o.id) : coach.option_ids)
 
 /**
- * Book coaching: tick one or more options, pick an approved coach, add a note,
+ * Book coaching: pick an approved coach, tick one or more of that coach's services, add a note,
  * then pay through the normal Summit Store checkout (Stripe).
  */
 export default function CoachingBookModal({ product, onClose }) {
@@ -34,15 +34,22 @@ export default function CoachingBookModal({ product, onClose }) {
 
   const options = listing?.options || []
   const coaches = listing?.coaches || []
-  const available = useMemo(() => coaches.filter((c) => coachOffers(c, picked)), [coaches, picked])
-  const coach = available.find((c) => c.id === coachId) || null
+  const coach = coaches.find((c) => c.id === coachId) || null
+  const coachOptions = useMemo(() => {
+    if (!coach) return []
+    const ids = offersOf(coach, options)
+    return options.filter((o) => ids.includes(o.id))
+  }, [coach, options])
   const total = (listing?.product.base_price_cents || 0) +
-    options.filter((o) => picked.includes(o.id)).reduce((n, o) => n + o.price_cents, 0)
+    coachOptions.filter((o) => picked.includes(o.id)).reduce((n, o) => n + o.price_cents, 0)
 
-  // Unticking or ticking options can rule out the coach picked earlier
-  useEffect(() => {
-    if (coachId != null && !available.some((c) => c.id === coachId)) setCoachId(null)
-  }, [available, coachId])
+  // Switching coach drops services the new coach doesn't offer
+  const pickCoach = (id) => {
+    setCoachId(id)
+    const c = coaches.find((x) => x.id === id)
+    const ids = c ? offersOf(c, options) : []
+    setPicked((p) => p.filter((x) => ids.includes(x)))
+  }
 
   const toggle = (id) =>
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
@@ -61,7 +68,7 @@ export default function CoachingBookModal({ product, onClose }) {
     }
   }
 
-  const ready = picked.length > 0 && coach != null
+  const ready = coach != null && picked.length > 0
 
   return (
     <div className="fixed inset-0 z-[1100] flex items-end sm:items-center justify-center bg-black/60" onClick={() => !submitting && onClose()}>
@@ -75,7 +82,7 @@ export default function CoachingBookModal({ product, onClose }) {
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-border">
           <div>
             <h2 className="text-xl font-display text-secondary">{product.name}</h2>
-            <p className="text-sm text-text-muted">Pick what you want, then your coach.</p>
+            <p className="text-sm text-text-muted">Pick your coach, then what you want from them.</p>
           </div>
           <button type="button" onClick={onClose} disabled={submitting} aria-label="Close" className="text-text-muted hover:text-text p-1">
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 5l10 10M15 5L5 15" /></svg>
@@ -87,12 +94,46 @@ export default function CoachingBookModal({ product, onClose }) {
           {listing && (
             <>
               <section>
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-text-muted mb-2">1. What's included</h3>
-                {options.length === 0 ? (
-                  <p className="text-sm text-text-muted">No coaching options are set up yet.</p>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-text-muted mb-2">1. Pick your coach</h3>
+                {coaches.length === 0 ? (
+                  <p className="text-sm text-text-muted">No coaches are taking sessions right now.</p>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Coach">
+                    {coaches.map((c) => {
+                      const on = c.id === coachId
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => pickCoach(c.id)}
+                          className={`flex items-start gap-3 rounded-lg border p-3 text-left transition-colors ${
+                            on ? 'border-secondary bg-secondary/10' : 'border-border hover:border-secondary/50'
+                          }`}
+                        >
+                          <Avatar src={c.picture} alt="" size="md" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-medium text-text-primary">{c.display_name}</span>
+                            {c.bio && <span className="block text-xs text-text-muted mt-0.5 line-clamp-3">{c.bio}</span>}
+                          </span>
+                          <span className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 ${on ? 'border-secondary bg-secondary' : 'border-border'}`} aria-hidden="true" />
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-text-muted mb-2">2. {coach ? `${coach.display_name}'s services` : 'Services'}</h3>
+                {!coach ? (
+                  <p className="text-sm text-text-muted">Pick a coach to see what they offer.</p>
+                ) : coachOptions.length === 0 ? (
+                  <p className="text-sm text-text-muted">{coach.display_name} hasn't listed any services yet.</p>
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
-                    {options.map((o) => {
+                    {coachOptions.map((o) => {
                       const on = picked.includes(o.id)
                       return (
                         <label
@@ -110,42 +151,6 @@ export default function CoachingBookModal({ product, onClose }) {
                             {o.description && <span className="block text-xs text-text-muted mt-0.5">{o.description}</span>}
                           </span>
                         </label>
-                      )
-                    })}
-                  </div>
-                )}
-              </section>
-
-              <section>
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-text-muted mb-2">2. Your coach</h3>
-                {coaches.length === 0 ? (
-                  <p className="text-sm text-text-muted">No coaches are taking sessions right now.</p>
-                ) : (
-                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Coach">
-                    {coaches.map((c) => {
-                      const offers = coachOffers(c, picked)
-                      const on = c.id === coachId
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={on}
-                          disabled={!offers}
-                          onClick={() => setCoachId(c.id)}
-                          className={`flex items-start gap-3 rounded-lg border p-3 text-left transition-colors ${
-                            on ? 'border-secondary bg-secondary/10'
-                              : offers ? 'border-border hover:border-secondary/50' : 'border-border opacity-40 cursor-not-allowed'
-                          }`}
-                        >
-                          <Avatar src={c.picture} alt="" size="md" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block font-medium text-text-primary">{c.display_name}</span>
-                            {c.bio && <span className="block text-xs text-text-muted mt-0.5 line-clamp-3">{c.bio}</span>}
-                            {!offers && <span className="block text-xs text-text-muted mt-0.5">Doesn't offer everything you picked</span>}
-                          </span>
-                          <span className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 ${on ? 'border-secondary bg-secondary' : 'border-border'}`} aria-hidden="true" />
-                        </button>
                       )
                     })}
                   </div>
@@ -182,7 +187,7 @@ export default function CoachingBookModal({ product, onClose }) {
             disabled={!ready || submitting}
             className="bg-primary hover:bg-primary-dark text-white font-medium px-5 py-2.5 rounded-lg transition-colors disabled:opacity-50"
           >
-            {submitting ? 'Opening payment...' : !picked.length ? 'Pick an option' : !coach ? 'Pick a coach' : 'Continue to payment'}
+            {submitting ? 'Opening payment...' : !coach ? 'Pick a coach' : !picked.length ? 'Pick a service' : 'Continue to payment'}
           </button>
         </div>
       </div>

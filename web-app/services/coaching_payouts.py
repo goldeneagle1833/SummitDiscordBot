@@ -1,10 +1,17 @@
 """Paying coaches through Stripe Connect.
 
-Each coach has an Express connected account on Summit's Stripe platform.
-They open it themselves from /coaching ("Set up payouts"): Stripe's own page
-asks for their identity and bank details, and the site keeps only the
-account id. account.updated events (Connect webhook) or "Refresh" tell us
-when the account can take transfers.
+Each coach has a connected account on Summit's Stripe platform, made with
+Stripe's Accounts v2 API as a "recipient" (it can only receive transfers
+from Summit) with the Express dashboard. Stripe refuses the old v1
+``type=express`` accounts for platforms that carry losses, so v2 it is.
+Summit is the losses and fees collector, as a marketplace paying sellers
+with separate charges and transfers. Coaches open it themselves from
+/coaching ("Set up payouts"): Stripe's own page asks for their identity
+and bank details, and the site keeps only the account id. account.updated
+events (Connect webhook) or "Check again" tell us when it can be paid.
+
+The v2 calls go over plain HTTPS (``_v2``) so they don't depend on the
+installed stripe-python version; transfers stay on v1.
 
 A payout pays a coach for every payable session (repositories/coaching.py)
 with one Stripe transfer per session, made with ``source_transaction`` set
@@ -31,6 +38,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+import requests
 import stripe
 
 from repositories.coaching import PARTNER_NAME, CoachingRepository
@@ -39,6 +47,75 @@ from repositories.store import StoreRepository
 logger = logging.getLogger(__name__)
 
 CURRENCY = "usd"
+STRIPE_V2_URL = "https://api.stripe.com/v2"
+STRIPE_V2_VERSION = os.environ.get("STRIPE_V2_API_VERSION", "2026-11-18.endive")
+RECIPIENT_INCLUDE = ["configuration.recipient", "requirements"]
+
+
+def _v2(method: str, path: str, body: dict | None = None,
+        params: list | None = None) -> dict:
+    """Call Stripe's v2 API. Raises stripe.InvalidRequestError with Stripe's reason."""
+    from services.store_checkout import STRIPE_SECRET_KEY
+    resp = requests.request(
+        method, f"{STRIPE_V2_URL}{path}", json=body, params=params, timeout=30,
+        headers={"Authorization": f"Bearer {STRIPE_SECRET_KEY}",
+                 "Stripe-Version": STRIPE_V2_VERSION},
+    )
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    if resp.status_code >= 400:
+        err = data.get("error") or {}
+        message = err.get("message") or f"Stripe answered {resp.status_code}"
+        raise stripe.InvalidRequestError(message, None, http_status=resp.status_code)
+    return data
+
+
+def create_recipient_account(email: str, display_name: str, entity_type: str,
+                             description: str) -> str:
+    """A v2 recipient account with the Express dashboard. Returns its id."""
+    account = _v2("POST", "/core/accounts", {
+        "contact_email": email,
+        "display_name": display_name[:100],
+        "dashboard": "express",
+        "identity": {"country": "us", "entity_type": entity_type},
+        "defaults": {"responsibilities": {"fees_collector": "application",
+                                          "losses_collector": "application"}},
+        "configuration": {"recipient": {"capabilities": {
+            "stripe_balance": {"stripe_transfers": {"requested": True}}}}},
+        "metadata": {"purpose": description[:200]},
+        "include": RECIPIENT_INCLUDE,
+    })
+    return account["id"]
+
+
+def onboarding_url(account_id: str, return_url: str, refresh_url: str) -> str:
+    link = _v2("POST", "/core/account_links", {
+        "account": account_id,
+        "use_case": {"type": "account_onboarding", "account_onboarding": {
+            "configurations": ["recipient"],
+            "return_url": return_url, "refresh_url": refresh_url}},
+    })
+    return link["url"]
+
+
+def fetch_account_status(account_id: str) -> tuple[bool, bool]:
+    """(can be paid, finished sign-up) for a v2 recipient account."""
+    account = _v2("GET", f"/core/accounts/{account_id}",
+                  params=[("include", i) for i in RECIPIENT_INCLUDE])
+    return recipient_ready(account)
+
+
+def recipient_ready(account: dict) -> tuple[bool, bool]:
+    transfers = (((((account.get("configuration") or {}).get("recipient") or {})
+                   .get("capabilities") or {}).get("stripe_balance") or {})
+                 .get("stripe_transfers") or {})
+    ready = transfers.get("status") == "active"
+    summary = (account.get("requirements") or {}).get("summary") or {}
+    deadline = summary.get("minimum_deadline") or {}
+    submitted = ready or deadline.get("status") in (None, "eventually_due")
+    return ready, bool(submitted)
 
 
 def account_ready(account) -> tuple[bool, bool]:
@@ -46,6 +123,8 @@ def account_ready(account) -> tuple[bool, bool]:
     caps = account.get("capabilities") or {}
     transfers = caps.get("transfers")
     ready = transfers == "active" and bool(account.get("payouts_enabled"))
+    if not ready and account.get("configuration"):
+        return recipient_ready(account)  # a v2 account object
     return ready, bool(account.get("details_submitted"))
 
 
@@ -63,37 +142,26 @@ class CoachPayoutService:
     # Coach payout accounts
     # ------------------------------------------------------------------
 
-    def onboarding_link(self, coach: dict, return_url: str, refresh_url: str) -> str:
+    def onboarding_link(self, coach: dict, return_url: str, refresh_url: str,
+                        email: str = "") -> str:
         """Stripe's sign-up page for the coach, opening their account if needed."""
         account_id = coach.get("stripe_account_id")
         if not account_id:
-            account = stripe.Account.create(
-                type="express",
-                country="US",
-                business_type="individual",
-                capabilities={"transfers": {"requested": True}},
-                business_profile={
-                    "product_description": "Sorcery: Contested Realm coaching sessions "
-                                           "sold through the Sorcerers Summit store",
-                },
-                metadata={"coach_id": str(coach["id"]),
-                          "discord_id": str(coach["user_id"])},
-            )
-            account_id = account.id
+            if not email:
+                raise ValueError("Enter the email Stripe should use for you")
+            account_id = create_recipient_account(
+                email, coach["display_name"], "individual",
+                f"Summit coach {coach['id']} (Discord {coach['user_id']}): "
+                f"coaching sessions sold through the Sorcerers Summit store")
             self.repo.set_coach_stripe(coach["id"], account_id)
             self.store.log_action("coaching", "system", "coach_account_created",
                                   f"coach={coach['id']} account={account_id}")
-        link = stripe.AccountLink.create(
-            account=account_id, type="account_onboarding",
-            return_url=return_url, refresh_url=refresh_url,
-        )
-        return link.url
+        return onboarding_url(account_id, return_url, refresh_url)
 
     def refresh_account(self, coach: dict) -> bool:
         if not coach.get("stripe_account_id"):
             return False
-        account = stripe.Account.retrieve(coach["stripe_account_id"])
-        ready, submitted = account_ready(account)
+        ready, submitted = fetch_account_status(coach["stripe_account_id"])
         self.repo.set_coach_account_status(coach["stripe_account_id"], ready, submitted)
         return ready
 
@@ -106,37 +174,27 @@ class CoachPayoutService:
     # Partner (PSO) payout account
     # ------------------------------------------------------------------
 
-    def partner_onboarding_link(self, return_url: str, refresh_url: str) -> str:
+    def partner_onboarding_link(self, return_url: str, refresh_url: str,
+                                email: str = "") -> str:
         """Stripe's sign-up page for PSO's company account, opening it if needed."""
         account_id = self.repo.partner_account()["stripe_account_id"]
         if not account_id:
-            account = stripe.Account.create(
-                type="express",
-                country="US",
-                business_type="company",
-                capabilities={"transfers": {"requested": True}},
-                business_profile={
-                    "product_description": "Replay service share of Sorcerers Summit "
-                                           "coaching sessions",
-                },
-                metadata={"coaching_partner": PARTNER_NAME},
-            )
-            account_id = account.id
+            if not email:
+                raise ValueError("Enter the email Stripe should use for your company")
+            account_id = create_recipient_account(
+                email, PARTNER_NAME, "company",
+                f"{PARTNER_NAME}: replay service share of Sorcerers Summit coaching")
             self.repo.set_setting("partner_stripe_account_id", account_id)
             self.repo.set_partner_account_status(account_id, False, False)
             self.store.log_action("coaching", "system", "partner_account_created",
                                   f"account={account_id}")
-        link = stripe.AccountLink.create(
-            account=account_id, type="account_onboarding",
-            return_url=return_url, refresh_url=refresh_url,
-        )
-        return link.url
+        return onboarding_url(account_id, return_url, refresh_url)
 
     def refresh_partner(self) -> bool:
         account_id = self.repo.partner_account()["stripe_account_id"]
         if not account_id:
             return False
-        ready, submitted = account_ready(stripe.Account.retrieve(account_id))
+        ready, submitted = fetch_account_status(account_id)
         self.repo.set_partner_account_status(account_id, ready, submitted)
         return ready
 

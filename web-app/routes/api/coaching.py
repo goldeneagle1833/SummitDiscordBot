@@ -16,6 +16,7 @@ import csv
 import hmac
 import io
 import logging
+import re
 import secrets
 from datetime import datetime, timezone
 
@@ -33,6 +34,27 @@ logger = logging.getLogger(__name__)
 coaching_bp = Blueprint("coaching", __name__)
 
 STRIPE_ERROR = "Stripe didn't accept that. Try again in a minute."
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _stripe_error(e) -> str:
+    """Stripe's own reason when it gave one (it never holds card or bank data)."""
+    message = getattr(e, "user_message", None) or getattr(e, "_message", None) or ""
+    return f"Stripe said: {message}" if message else STRIPE_ERROR
+
+
+def _clean_email(raw) -> str | None:
+    email = str(raw or "").strip()[:200]
+    return email if EMAIL_RE.match(email) else None
+
+
+def _profile_email(user_id: str) -> str:
+    try:
+        from repositories.user_profiles import UserProfileRepository
+        profile = UserProfileRepository().get_by_user_id(str(user_id)) or {}
+        return profile.get("email") or ""
+    except Exception:
+        return ""
 
 
 def _store() -> StoreRepository:
@@ -136,6 +158,7 @@ def my_coaching():
             "has_stripe": bool(coach.get("stripe_account_id")),
             "payouts_enabled": coach["payouts_enabled"],
             "details_submitted": coach["details_submitted"],
+            "email": _profile_email(coach["user_id"]),
         },
         "totals": {
             "sessions": totals.get("sessions", 0),
@@ -168,12 +191,21 @@ def my_payout_onboarding():
     service = _payouts()
     if not service.is_configured():
         return jsonify({"error": "Payments are not configured"}), 503
+    data = request.get_json(silent=True) or {}
+    email = ""
+    if not coach.get("stripe_account_id"):
+        email = _clean_email(data.get("email") or _profile_email(coach["user_id"]))
+        if not email:
+            return jsonify({"error": "Enter the email Stripe should use for you",
+                            "needs_email": True}), 400
     return_url, refresh_url = _stripe_urls()
     try:
-        url = service.onboarding_link(coach, return_url, refresh_url)
-    except stripe.StripeError:
+        url = service.onboarding_link(coach, return_url, refresh_url, email=email)
+    except ValueError as e:
+        return jsonify({"error": str(e), "needs_email": True}), 400
+    except stripe.StripeError as e:
         logger.exception(f"Coach onboarding link failed for coach {coach['id']}")
-        return jsonify({"error": STRIPE_ERROR}), 502
+        return jsonify({"error": _stripe_error(e)}), 502
     return jsonify({"url": url})
 
 
@@ -185,9 +217,9 @@ def my_payout_refresh():
         return jsonify({"error": "You're not a Summit coach"}), 403
     try:
         ready = _payouts().refresh_account(coach)
-    except stripe.StripeError:
+    except stripe.StripeError as e:
         logger.exception(f"Coach account refresh failed for coach {coach['id']}")
-        return jsonify({"error": STRIPE_ERROR}), 502
+        return jsonify({"error": _stripe_error(e)}), 502
     return jsonify({"payouts_enabled": ready})
 
 
@@ -199,9 +231,9 @@ def my_payout_dashboard():
         return jsonify({"error": "Set up payouts first"}), 400
     try:
         url = _payouts().dashboard_link(coach)
-    except stripe.StripeError:
+    except stripe.StripeError as e:
         logger.exception(f"Coach dashboard link failed for coach {coach['id']}")
-        return jsonify({"error": STRIPE_ERROR}), 502
+        return jsonify({"error": _stripe_error(e)}), 502
     return jsonify({"url": url})
 
 
@@ -406,9 +438,9 @@ def admin_refresh_coach(coach_id: int):
         return jsonify({"error": "Coach not found"}), 404
     try:
         ready = _payouts().refresh_account(coach)
-    except stripe.StripeError:
+    except stripe.StripeError as e:
         logger.exception(f"Coach account refresh failed for coach {coach_id}")
-        return jsonify({"error": STRIPE_ERROR}), 502
+        return jsonify({"error": _stripe_error(e)}), 502
     return jsonify({"payouts_enabled": ready})
 
 
@@ -516,12 +548,29 @@ def partner_setup():
     service = _payouts()
     if not service.is_configured():
         return jsonify({"error": "Payments are not configured"}), 503
+    account = repo.partner_account()
+    if data.get("check"):
+        # Back from Stripe: read where sign-up stands
+        ready = False
+        if account["stripe_account_id"]:
+            try:
+                ready = service.refresh_partner()
+            except stripe.StripeError:
+                logger.exception("Partner account refresh failed")
+        return jsonify({"name": PARTNER_NAME, "payouts_enabled": ready,
+                        "has_stripe": bool(account["stripe_account_id"])})
+    email = ""
+    if not account["stripe_account_id"]:
+        email = _clean_email(data.get("email"))
+        if not email:
+            return jsonify({"error": "Enter the email Stripe should use for your company",
+                            "needs_email": True}), 400
     url = _partner_setup_url(key)
     try:
-        link = service.partner_onboarding_link(url + "&stripe=done", url)
-    except stripe.StripeError:
+        link = service.partner_onboarding_link(url + "&stripe=done", url, email=email)
+    except stripe.StripeError as e:
         logger.exception("Partner onboarding link failed")
-        return jsonify({"error": STRIPE_ERROR}), 502
+        return jsonify({"error": _stripe_error(e)}), 502
     return jsonify({"url": link, "name": PARTNER_NAME})
 
 
@@ -530,9 +579,9 @@ def partner_setup():
 def admin_refresh_partner():
     try:
         ready = _payouts().refresh_partner()
-    except stripe.StripeError:
+    except stripe.StripeError as e:
         logger.exception("Partner account refresh failed")
-        return jsonify({"error": STRIPE_ERROR}), 502
+        return jsonify({"error": _stripe_error(e)}), 502
     return jsonify({"payouts_enabled": ready})
 
 

@@ -5,7 +5,7 @@ export const getCoachingListing = (productId) => get(`/api/store/coaching/${prod
 
 // Coaches: their own sessions, earnings and Stripe payout setup
 export const getMyCoaching = () => get('/api/coaching/me')
-export const startCoachPayoutSetup = () => post('/api/coaching/me/payouts/onboard')
+export const startCoachPayoutSetup = (email = '') => post('/api/coaching/me/payouts/onboard', { email })
 export const refreshCoachPayouts = () => post('/api/coaching/me/payouts/refresh')
 export const openCoachStripeDashboard = () => post('/api/coaching/me/payouts/dashboard')
 export const markCoachingSessionDone = (sessionId) => post(`/api/coaching/sessions/${sessionId}/done`)
@@ -29,6 +29,7 @@ export const adminRefreshPartner = () => post('/api/store/admin/coaching/partner
 export const adminPayPartner = (outside = false, note = '') =>
   post('/api/store/admin/coaching/partner/pay', { outside, note })
 // PSO's setup page (no login, key from the link)
-export const startPartnerSetup = (key) => post('/api/coaching/partner-setup', { key })
+export const startPartnerSetup = (key, email = '') => post('/api/coaching/partner-setup', { key, email })
+export const checkPartnerSetup = (key) => post('/api/coaching/partner-setup', { key, check: true })
 export const coachPayoutsCsvUrl = (year) =>
   `/api/store/admin/coaching/payouts.csv${year ? `?year=${year}` : ''}`

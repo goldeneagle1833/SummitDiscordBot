@@ -460,14 +460,33 @@ class TestApi:
         _login(client, "store_admin_1")
         url = client.post("/api/store/admin/coaching/partner/setup-link").get_json()["url"]
         key = url.split("key=")[1]
+        calls = []
+
+        def fake_v2(method, path, body=None, params=None):
+            calls.append((method, path, body))
+            if path == "/core/accounts":
+                return {"id": "acct_pso"}
+            return {"url": "https://stripe/x"}
+
         with patch("services.coaching_payouts.CoachPayoutService.is_configured",
                    return_value=True), \
-                patch("services.coaching_payouts.stripe") as mock_stripe:
-            mock_stripe.Account.create.return_value = MagicMock(id="acct_pso")
-            mock_stripe.AccountLink.create.return_value = MagicMock(url="https://stripe/x")
+                patch("services.coaching_payouts._v2", side_effect=fake_v2):
             r = client.post("/api/coaching/partner-setup", json={"key": key})
+            assert r.status_code == 400 and r.get_json()["needs_email"]
+            r = client.post("/api/coaching/partner-setup",
+                            json={"key": key, "email": "pay@pso.example"})
         assert r.status_code == 200 and r.get_json()["url"] == "https://stripe/x"
-        assert mock_stripe.Account.create.call_args.kwargs["business_type"] == "company"
+        body = calls[0][2]
+        # Accounts v2 recipient, Express dashboard, Summit carries losses (no v1 type)
+        assert "type" not in body and body["dashboard"] == "express"
+        assert body["identity"]["entity_type"] == "company"
+        assert body["contact_email"] == "pay@pso.example"
+        assert body["defaults"]["responsibilities"] == {"fees_collector": "application",
+                                                        "losses_collector": "application"}
+        assert body["configuration"]["recipient"]["capabilities"]["stripe_balance"][
+            "stripe_transfers"] == {"requested": True}
+        assert calls[1][1] == "/core/account_links"
+        assert CoachingRepository(store_repo).partner_account()["stripe_account_id"] == "acct_pso"
         # A new link stops the old one
         client.post("/api/store/admin/coaching/partner/setup-link", json={"new": True})
         assert client.post("/api/coaching/partner-setup",
@@ -483,3 +502,27 @@ class TestApi:
         assert r.get_json()["partner_percent"] == 20
         data = client.get("/api/store/admin/coaching").get_json()
         assert data["partner"]["percent"] == 20 and data["partner"]["name"] == "PSO"
+
+    def test_coach_onboarding_v2_and_stripe_reason_shown(self, client, store_repo):
+        import stripe as real_stripe
+        self._listing(store_repo)
+        _login(client, COACH_USER)
+        with patch("services.coaching_payouts.CoachPayoutService.is_configured",
+                   return_value=True), \
+                patch("services.coaching_payouts._v2",
+                      side_effect=real_stripe.InvalidRequestError("Platform profile not done", None)):
+            r = client.post("/api/coaching/me/payouts/onboard", json={"email": "c@x.example"})
+        assert r.status_code == 502
+        assert r.get_json()["error"] == "Stripe said: Platform profile not done"
+
+
+class TestRecipientStatus:
+    def test_ready_only_when_transfers_active(self):
+        from services.coaching_payouts import recipient_ready
+        pending = {"configuration": {"recipient": {"capabilities": {"stripe_balance": {
+            "stripe_transfers": {"status": "pending"}}}}},
+            "requirements": {"summary": {"minimum_deadline": {"status": "currently_due"}}}}
+        assert recipient_ready(pending) == (False, False)
+        active = {"configuration": {"recipient": {"capabilities": {"stripe_balance": {
+            "stripe_transfers": {"status": "active"}}}}}}
+        assert recipient_ready(active) == (True, True)

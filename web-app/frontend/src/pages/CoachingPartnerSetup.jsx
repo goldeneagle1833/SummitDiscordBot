@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { startPartnerSetup } from '@/api/coaching'
+import { checkPartnerSetup, startPartnerSetup } from '@/api/coaching'
 import usePageTitle from '@/hooks/usePageTitle'
 
 // The private link Store Admin gives PSO: opens Stripe sign-up for the
@@ -12,12 +12,21 @@ export default function CoachingPartnerSetup() {
   const finished = params.get('stripe') === 'done'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [email, setEmail] = useState('')
+  const [status, setStatus] = useState(null)
+
+  // Where sign-up stands (an account already opened skips the email box)
+  useEffect(() => {
+    if (!key) return
+    checkPartnerSetup(key).then(setStatus).catch((e) => setError(e.message))
+  }, [key])
+  const needsEmail = status && !status.has_stripe
 
   const go = async () => {
     setBusy(true)
     setError(null)
     try {
-      const { url } = await startPartnerSetup(key)
+      const { url } = await startPartnerSetup(key, email)
       window.location.assign(url)
     } catch (e) {
       setError(e.message)
@@ -29,7 +38,12 @@ export default function CoachingPartnerSetup() {
     <div className="max-w-xl mx-auto px-4 py-10">
       <div className="bg-bg-surface border border-border rounded-lg p-6">
         <h1 className="text-2xl font-display text-secondary mb-2">Coaching payout setup</h1>
-        {finished ? (
+        {status?.payouts_enabled ? (
+          <p className="text-text-secondary">
+            <span className="text-accent-green font-medium">All set.</span> Your payout account is ready,
+            and your share of Sorcerers Summit coaching sales is paid to it.
+          </p>
+        ) : finished ? (
           <p className="text-text-secondary">
             Thanks. Stripe has your details. Once Stripe finishes checking them, your share of
             Sorcerers Summit coaching sales is paid to this account. If Stripe asked for anything
@@ -43,9 +57,22 @@ export default function CoachingPartnerSetup() {
               payments go to. Your bank details stay with Stripe; Summit only sees whether the
               account is ready.
             </p>
+            {needsEmail && (
+              <label className="block text-sm text-text-muted mb-3 max-w-sm">
+                Company email for Stripe
+                <input
+                  type="email"
+                  className="mt-1 w-full rounded border border-border bg-bg-surface px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-primary"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="payments@company.com"
+                  aria-label="Company email for Stripe"
+                />
+              </label>
+            )}
             <button
               type="button"
-              disabled={busy || !key}
+              disabled={busy || !key || !status || (needsEmail && !email.includes('@'))}
               onClick={go}
               className="rounded-lg bg-brand-blue border border-brand-blue-light px-4 py-2 text-white font-medium disabled:opacity-50"
             >

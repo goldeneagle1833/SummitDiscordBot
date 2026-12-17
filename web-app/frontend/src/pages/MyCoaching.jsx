@@ -20,6 +20,7 @@ const STATUS = {
 }
 
 function PayoutSetup({ coach, onChanged }) {
+  const [email, setEmail] = useState(coach.email || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
@@ -53,9 +54,22 @@ function PayoutSetup({ coach, onChanged }) {
           own secure page. Summit never sees them.
         </p>
       )}
+      {!coach.has_stripe && (
+        <label className="block text-xs text-text-muted mt-3 max-w-sm">
+          Email for Stripe
+          <input
+            type="email"
+            className="mt-1 w-full rounded border border-border bg-bg-surface px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-primary"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            aria-label="Email for Stripe"
+          />
+        </label>
+      )}
       <div className="flex flex-wrap gap-2 mt-3">
         {!coach.payouts_enabled && (
-          <button type="button" className="rounded-lg bg-primary hover:bg-primary-dark text-white px-4 py-2 text-sm font-medium disabled:opacity-50" disabled={busy} onClick={() => go(startCoachPayoutSetup)}>
+          <button type="button" className="rounded-lg bg-primary hover:bg-primary-dark text-white px-4 py-2 text-sm font-medium disabled:opacity-50" disabled={busy || (!coach.has_stripe && !email.includes('@'))} onClick={() => go(() => startCoachPayoutSetup(email))}>
             {coach.has_stripe ? 'Finish Stripe sign-up' : 'Set up payouts'}
           </button>
         )}

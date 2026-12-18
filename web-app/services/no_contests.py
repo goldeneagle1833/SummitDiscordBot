@@ -148,6 +148,9 @@ def admin_summary(days=30):
     earliest = min((r["reported_at"] for r in rows), default="")
     joins = repo.queue_joins_after(player_ids, earliest) if rows else {}
     awards = repo.awards_for([r["id"] for r in rows]) if rows else {}
+    replays = repo.replay_links(
+        [r["pairing_id"] for r in rows if r["queue_type"] != "limited"]
+    ) if rows else {}
 
     games = []
     totals = {}
@@ -190,6 +193,7 @@ def admin_summary(days=30):
             "reporter_known": bool(row["reporter_id"]),
             "players": players,
             "winner_pick": _award_view(awards.get(row["id"]), names),
+            "replay_url": _safe_link(replays.get(row["pairing_id"])) if row["queue_type"] != "limited" else None,
         })
 
     players = []
@@ -242,3 +246,9 @@ def pick_winner(no_contest_id, winner_id, by_id, by_name):
     loser_id = players[1] if winner_id == players[0] else players[0]
     award, created = repo.request_award(game["id"], winner_id, loser_id, by_id, by_name)
     return _award_view(award, _names(players)), created
+
+
+def _safe_link(url):
+    """Only http(s) links reach the page."""
+    url = (url or "").strip()
+    return url if url.startswith(("https://", "http://")) else None

@@ -62,6 +62,37 @@ def since(since_iso="", limit=500):
     return [dict(r) for r in rows], first
 
 
+def replay_links(pairing_ids):
+    """{pairing_id: Play Sorcery Online replay link} saved on queue pairings.
+
+    PSO sends the link when the table opens, so a no contest game often has
+    one. Limited pairings keep no replay link.
+    """
+    ids = sorted({int(i) for i in pairing_ids if i is not None})
+    out = {}
+    if not ids:
+        return out
+    conn = _connect()
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(active_pairings)")}
+        if "replay_url" not in cols:
+            return out
+        for start in range(0, len(ids), 400):
+            chunk = ids[start:start + 400]
+            marks = ",".join("?" * len(chunk))
+            for pid, url in conn.execute(
+                f"SELECT pairing_id, replay_url FROM active_pairings"
+                f" WHERE pairing_id IN ({marks}) AND replay_url IS NOT NULL AND replay_url != ''",
+                chunk,
+            ):
+                out[int(pid)] = url
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        conn.close()
+    return out
+
+
 def queue_joins_after(user_ids, since_iso):
     """{user_id: [join times]} for queue joins and pairings on or after ``since_iso``.
 

@@ -14,6 +14,9 @@ from utils.auth import require_admin, require_api_key, require_feedback_automati
 feedback_bp = Blueprint("feedback", __name__)
 
 
+_EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+
+
 @feedback_bp.route("/feedback", methods=["POST"])
 def submit_feedback():
     """Submit feedback (public, no login required)."""
@@ -33,6 +36,17 @@ def submit_feedback():
     if len(description) > 2000:
         return jsonify({"error": "Description must be 2000 characters or less"}), 400
 
+    # Contact us form: needs an email to answer, and a hidden "website"
+    # box that only spam bots fill in (they get a fake success).
+    contact_email = (data.get("email") or "").strip() or None
+    if feedback_type == "contact":
+        if (data.get("website") or "").strip():
+            return jsonify({"success": True, "id": 0}), 201
+        if not contact_email:
+            return jsonify({"error": "Please give an email so we can write back"}), 400
+    if contact_email and (len(contact_email) > 254 or not _EMAIL_RE.match(contact_email)):
+        return jsonify({"error": "That email address doesn't look right"}), 400
+
     # Attach user info if logged in
     user_id = session.get("user_id")
     username = session.get("username")
@@ -44,6 +58,7 @@ def submit_feedback():
         description=description,
         user_id=str(user_id) if user_id else None,
         username=username,
+        contact_email=contact_email,
     )
 
     return jsonify({"success": True, "id": feedback_id}), 201
@@ -112,6 +127,9 @@ def mark_feedback_notified(feedback_id):
 def queue_feedback_for_auto_pr(feedback_id):
     """Put an item (old, failed or skipped) in line for the auto PR run (admin)."""
     repo = FeedbackRepository()
+    item = repo.get_by_id(feedback_id)
+    if item and item.get("type") == "contact":
+        return jsonify({"error": "Contact us messages don't go to auto PR"}), 400
     if not repo.queue_for_automation(feedback_id):
         return jsonify({"error": "Feedback item not found"}), 404
     return jsonify({"success": True, "item": repo.get_by_id(feedback_id)})

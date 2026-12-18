@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import PageTabs from '@/components/ui/PageTabs'
 import { HELP_TABS } from '@/utils/pageTabs'
+import ContactForm from '@/components/ContactForm'
 
 export const DISCORD_INVITE = 'https://discord.gg/ZDqHSK9VGx'
 
@@ -23,7 +24,8 @@ export default function Contact() {
       <div>
         <h1 className="text-2xl font-display text-secondary">Contact us</h1>
         <p className="text-sm text-text-muted mt-1">
-          The quickest way to reach the Sorcerers Summit team is our Discord server.
+          The quickest way to reach the Sorcerers Summit team is our Discord server. You can also
+          send us a message below and we&apos;ll answer by email.
         </p>
       </div>
 
@@ -47,11 +49,13 @@ export default function Contact() {
         </a>
       </section>
 
+      <ContactForm />
+
       <div className="grid gap-4 sm:grid-cols-2">
         <Card title="Store orders">
           <p className="text-text-muted">
-            Questions about an order, shipping or a refund? Message us on Discord with your order
-            number (it starts with SUM- and is in your receipt email).
+            Questions about an order, shipping or a refund? Use the form above or message us on
+            Discord, with your order number (it starts with SUM- and is in your receipt email).
           </p>
           <p>
             <Link to="/store/orders" className="text-primary hover:underline">See your orders</Link>

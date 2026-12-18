@@ -10,6 +10,8 @@ import logging
 import threading
 import time
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 from flask import Blueprint, jsonify, request, session
 
@@ -53,10 +55,18 @@ def _allow(key: str, per_minute: int) -> bool:
 MAX_OFFSET = 96
 
 
-def _page(search, q: str, limit: int, key: str) -> dict:
-    """One page of finder results: "Show more" asks for the next page with
-    offset=<shown so far>, so nothing already shown comes back."""
-    offset = max(0, min(request.args.get("offset", 0, type=int) or 0, MAX_OFFSET))
+# The longest a visitor waits for a finder answer. The finders build their
+# indexes on first use after a restart; the review found /search/players
+# averaging 22 s (worst 271 s) while that happened. Past the limit the visitor
+# gets a "still loading" answer and the search carries on in the background,
+# so its build is ready for the next try.
+SEARCH_TIME_LIMIT = 12
+STILL_LOADING_HINT = "Search is still loading after a site update. Try again in a minute."
+# Few threads: at most this many finder searches run at once; more wait their turn.
+_search_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="finder")
+
+
+def _results_page(search, q: str, limit: int, key: str, offset: int) -> dict:
     result = search(q, offset + limit + 1)
     items = result.get(key, [])
     result[key] = items[offset:offset + limit]
@@ -65,13 +75,36 @@ def _page(search, q: str, limit: int, key: str) -> dict:
     return result
 
 
+def _page(search, q: str, limit: int, key: str) -> dict:
+    """One page of finder results: "Show more" asks for the next page with
+    offset=<shown so far>, so nothing already shown comes back.
+
+    Answers within SEARCH_TIME_LIMIT seconds: a slower search returns mode
+    "loading" with no results and a hint (not logged as a search)."""
+    offset = max(0, min(request.args.get("offset", 0, type=int) or 0, MAX_OFFSET))
+    future = _search_pool.submit(_results_page, search, q, limit, key, offset)
+    try:
+        return future.result(timeout=SEARCH_TIME_LIMIT)
+    except FutureTimeout:
+        logger.warning("%s finder took over %ss for %r; answered 'still loading'",
+                       key, SEARCH_TIME_LIMIT, q[:80])
+        return {"query": q, "mode": "loading", key: [], "offset": offset, "more": False,
+                "hint": STILL_LOADING_HINT}
+
+
 @site_search_bp.route("/search", methods=["GET"])
 def site_search():
     """GET /api/search?q=<text>&types=players,cards,...&limit=5"""
     q = request.args.get("q", "")
     types = {t for t in request.args.get("types", "").split(",") if t in TYPES} or None
     limit = max(1, min(request.args.get("limit", 5, type=int) or 5, 20))
-    result = search_site(q, types, limit)
+    future = _search_pool.submit(search_site, q, types, limit)
+    try:
+        result = future.result(timeout=SEARCH_TIME_LIMIT)
+    except FutureTimeout:
+        logger.warning("site search took over %ss for %r; answered 'still loading'",
+                       SEARCH_TIME_LIMIT, q[:80])
+        return jsonify({"query": q, "groups": {}, "mode": "loading", "hint": STILL_LOADING_HINT})
     # save=1 is sent for finished searches (the /search page), not for each
     # keystroke in the home box.
     if request.args.get("save") == "1":
@@ -97,7 +130,7 @@ def deck_finder():
         mode = result.get("mode")
         if result.get("vectors"):
             mode = f"{mode}+vectors"
-        if request.args.get("save") != "0" and not result["offset"]:  # Everything logs one combined entry; "more" pages aren't new searches
+        if request.args.get("save") != "0" and not result["offset"] and mode != "loading":  # Everything logs one combined entry; "more" pages aren't new searches
             get_history().record("decks", q, len(result.get("decks", [])), mode)
         return jsonify(result)
     except Exception:
@@ -122,7 +155,7 @@ def player_finder():
     try:
         from services.player_finder import get_player_finder
         result = _page(get_player_finder().search, q, limit, "players")
-        if request.args.get("save") != "0" and not result["offset"]:
+        if request.args.get("save") != "0" and not result["offset"] and result.get("mode") != "loading":
             get_history().record("players", q, len(result.get("players", [])), result.get("mode"))
         return jsonify(result)
     except Exception:
@@ -146,7 +179,7 @@ def card_finder():
     try:
         from services.card_finder import get_card_finder
         result = _page(get_card_finder().search, q, limit, "cards")
-        if request.args.get("save") != "0" and not result["offset"]:
+        if request.args.get("save") != "0" and not result["offset"] and result.get("mode") != "loading":
             get_history().record("cards", q, len(result.get("cards", [])), result.get("mode"))
         return jsonify(result)
     except Exception:

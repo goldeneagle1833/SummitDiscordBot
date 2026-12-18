@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import pickle
 import sqlite3
 import threading
 import time
@@ -29,6 +31,7 @@ import webapp_config
 logger = logging.getLogger(__name__)
 
 TTL_SECONDS = 30 * 60
+SAVED_VERSION = 1      # bump when the saved shape changes
 MIN_AVATAR_GAMES = 10   # same bar as the public Avatar Top Players page
 MIN_CARD_GAMES = 5
 PER_ITEM = 25           # players kept per Avatar / card
@@ -55,15 +58,63 @@ class PlayerAffinity:
     def _locked_build(self):
         try:
             self._build()
+            self._save()
         except Exception:
             logger.warning("player affinity build failed", exc_info=True)
         self._at = time.time()
 
+    # -- saved copy ---------------------------------------------------------- #
+    # The search worker restarts after each deploy and every few thousand
+    # requests, and each start rebuilt this from scratch while searches
+    # waited. The last build is saved next to the other shared caches, so a
+    # new worker loads it at once and refreshes it in the background when
+    # it is older than TTL_SECONDS.
+
+    @staticmethod
+    def _saved_path():
+        from services import shared_stats_cache
+        return shared_stats_cache.CACHE_DIR / f"player-affinity-v{SAVED_VERSION}.pickle"
+
+    def _save(self):
+        try:
+            path = self._saved_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            with open(tmp, "wb") as f:
+                pickle.dump({"by_avatar": self.by_avatar, "by_card": self.by_card,
+                             "players": self.players, "at": time.time()}, f)
+            os.replace(tmp, path)
+        except Exception:
+            logger.warning("player affinity: could not save a copy", exc_info=True)
+
+    def _load_saved(self) -> bool:
+        """Load the last saved build; its age decides when it is refreshed."""
+        try:
+            with open(self._saved_path(), "rb") as f:
+                saved = pickle.load(f)
+            by_avatar, by_card, players = saved["by_avatar"], saved["by_card"], saved["players"]
+            at = float(saved["at"])
+        except FileNotFoundError:
+            return False
+        except Exception:
+            logger.warning("player affinity: saved copy unreadable, rebuilding", exc_info=True)
+            return False
+        self.by_avatar, self.by_card, self.players = by_avatar, by_card, players
+        self._at = min(at, time.time())
+        return True
+
     def ensure(self):
         """Build on first use; later refreshes run in the background so a
-        search never waits for one (the previous data is used meanwhile)."""
+        search never waits for one (the previous data is used meanwhile).
+        A new worker starts from the saved copy when there is one."""
         if self._at and time.time() - self._at < TTL_SECONDS:
             return
+        if not self._at:
+            with self._lock:
+                if not self._at:
+                    self._load_saved()
+            if self._at and time.time() - self._at < TTL_SECONDS:
+                return
         if self._at:
             if self._lock.acquire(blocking=False):
                 def run():

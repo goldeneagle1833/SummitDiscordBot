@@ -6,9 +6,11 @@ Endpoints:
   POST /api/deck-rec/<deck_id>/pso-table          — open a Play Sorcery Online table with the deck
 """
 
+import fcntl
 import json
 import logging
 import os
+import pickle
 import random
 import re
 import sqlite3
@@ -202,6 +204,91 @@ def _build_corpus() -> DeckCorpus:
     return DeckCorpus(repo, seeds, community, clusters, community_index, community_lengths, outcomes)
 
 
+
+# ---------------------------------------------------------------------------
+# Saved corpus, shared by every worker
+# ---------------------------------------------------------------------------
+#
+# Building the corpus takes 40-120 s of CPU. Every worker used to build its own
+# at start (each deploy, each max_requests recycle) and again every 15 minutes,
+# and Deck Rec visitors to a fresh worker waited for it: those were the
+# 1-2 minute Deck Rec loads and the worker timeouts after deploys. Now one
+# worker builds at a time (a lock file), saves the snapshot to the shared cache
+# dir, and the others, and every newly started worker, load that file in a few
+# seconds instead. Bump _CORPUS_FILE_VERSION when DeckCorpus or DeckRecord
+# change shape.
+
+_CORPUS_FILE_VERSION = 1
+
+
+def _corpus_path():
+    from services import shared_stats_cache  # read at call time: tests point it elsewhere
+
+    return shared_stats_cache.CACHE_DIR / f"deck-corpus-v{_CORPUS_FILE_VERSION}.pickle"
+
+
+def _save_corpus(corpus: DeckCorpus) -> None:
+    path = _corpus_path()
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "wb") as f:
+            # The repo is a stateless reader; a fresh one is made on load.
+            pickle.dump(corpus._replace(repo=None), f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, path)
+    except Exception as e:
+        logger.warning("Could not save deck corpus: %s", e)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _load_saved_corpus(max_age: float | None = None) -> tuple[DeckCorpus, float] | None:
+    """(corpus, age in seconds) from the saved file, or None when missing,
+    older than max_age or unreadable."""
+    path = _corpus_path()
+    try:
+        age = time.time() - path.stat().st_mtime
+        if max_age is not None and age >= max_age:
+            return None
+        started = time.monotonic()
+        with open(path, "rb") as f:
+            corpus = pickle.load(f)
+        if not isinstance(corpus, DeckCorpus):
+            return None
+        logger.info("Loaded saved deck corpus (%.0fs old) in %.1fs", age, time.monotonic() - started)
+        return corpus._replace(repo=DeckRecRepository()), age
+    except FileNotFoundError:
+        return None
+    except Exception as e:
+        logger.warning("Could not load saved deck corpus: %s", e)
+        return None
+
+
+def _discard_saved_corpus() -> None:
+    try:
+        _corpus_path().unlink()
+    except OSError:
+        pass
+
+
+def _obtain_corpus() -> tuple[DeckCorpus, float]:
+    """A fresh corpus and its age: another worker's saved one when it is
+    newer than the TTL, otherwise built here and saved for the others.
+    Only one worker builds at a time; the rest wait for its file."""
+    path = _corpus_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved = _load_saved_corpus(max_age=_CORPUS_CACHE_TTL)
+        if saved is not None:
+            return saved
+        corpus = _build_corpus()
+        _save_corpus(corpus)
+        return corpus, 0.0
+
+
 def _refresh_corpus_async() -> None:
     """Rebuild the corpus on a background thread, if one is not already running."""
     global _corpus_refreshing
@@ -212,14 +299,16 @@ def _refresh_corpus_async() -> None:
 
     def run() -> None:
         global _corpus_cache, _corpus_cache_time, _corpus_refreshing
+        age = 0.0
         try:
-            _corpus_cache = _build_corpus()
+            _corpus_cache, age = _obtain_corpus()
         except Exception:
             logger.exception("Background deck corpus refresh failed; serving the previous snapshot")
         finally:
-            # Either way, wait a full TTL before trying again rather than
-            # rebuilding on every request while the data source is unhappy.
-            _corpus_cache_time = time.monotonic()
+            # Either way, wait until the snapshot is a full TTL old before
+            # trying again rather than rebuilding on every request while the
+            # data source is unhappy.
+            _corpus_cache_time = time.monotonic() - age
             _corpus_refreshing = False
 
     threading.Thread(target=run, name="deck-rec-corpus-refresh", daemon=True).start()
@@ -243,9 +332,19 @@ def _load_and_cluster() -> DeckCorpus:
     with _corpus_lock:
         if _corpus_cache is not None:
             return _corpus_cache
-        _corpus_cache = _build_corpus()
-        _corpus_cache_time = time.monotonic()
-        return _corpus_cache
+        # A worker that just started: take the saved snapshot whatever its age
+        # (a few seconds) and refresh it in the background if it is stale.
+        saved = _load_saved_corpus()
+        if saved is not None:
+            _corpus_cache, age = saved
+            _corpus_cache_time = time.monotonic() - age
+        else:
+            _corpus_cache, age = _obtain_corpus()
+            _corpus_cache_time = time.monotonic() - age
+            return _corpus_cache
+    if age >= _CORPUS_CACHE_TTL:
+        _refresh_corpus_async()
+    return _corpus_cache
 
 
 def warm_deck_caches() -> None:
@@ -258,6 +357,8 @@ def _invalidate_cluster_cache():
     global _corpus_cache, _corpus_cache_time, _seed_cache, _seed_cache_time
     _corpus_cache = None
     _corpus_cache_time = 0.0
+    # Admin edits must not come back from another worker's saved copy.
+    _discard_saved_corpus()
     _seed_cache = None
     _seed_cache_time = 0.0
 

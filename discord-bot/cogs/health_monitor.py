@@ -2,7 +2,9 @@
 
 import asyncio
 import logging
+import os
 import time
+from pathlib import Path
 
 import aiohttp
 import discord
@@ -17,6 +19,13 @@ SLOW_RESPONSE_MS = 2000       # 2 seconds = slow
 DOWN_TIMEOUT_S = 10            # 10 seconds = consider down
 CHECK_INTERVAL_SECONDS = 300   # check every 5 minutes (outage alert within ~10 minutes)
 ALERT_COOLDOWN_SECONDS = 3600  # while still failing, re-alert at most hourly
+# A deploy restarts the web app and/or bot: ~1 min of timeouts/502s, then the web
+# app's 10-minute latency/5xx window still holds the slow cold-start requests and
+# the 503s from the restart, so /api/health says "degraded" for several minutes.
+# Failures inside this window after a deploy are logged but never DMed.
+DEPLOY_GRACE_SECONDS = 15 * 60
+# Touched by both deploy workflows (.github/workflows/deploy-*.yml) just before restart.
+DEPLOY_MARKER = Path(__file__).resolve().parents[2] / ".last-deploy"
 
 # Base URLs
 WEB_APP_URL = getattr(config, "WEB_APP_URL", "https://sorcererssummit.com")
@@ -77,6 +86,14 @@ class HealthMonitorCog(commands.Cog):
 
     def cog_unload(self):
         self.health_check_loop.cancel()
+
+    def _deploy_grace_left(self) -> float:
+        """Seconds left in the quiet window after the last deploy (0 when none)."""
+        try:
+            age = time.time() - os.path.getmtime(DEPLOY_MARKER)
+        except OSError:
+            return 0
+        return max(0.0, DEPLOY_GRACE_SECONDS - age)
 
     def _should_alert(self, service: str) -> bool:
         last = self._last_alerts.get(service, 0)
@@ -151,11 +168,17 @@ class HealthMonitorCog(commands.Cog):
     @tasks.loop(seconds=CHECK_INTERVAL_SECONDS)
     async def health_check_loop(self):
         checks = await self._run_checks(ALERT_ENDPOINTS)
+        grace_left = self._deploy_grace_left()
 
         for result in checks:
             service = result["name"]
             label, healthy = _status_label(result)
 
+            if not healthy and grace_left > 0:
+                # Expected while a deploy restarts things; don't count it toward an alert.
+                logger.info("Health check %s for %s during deploy (%ds of grace left)",
+                            label, service, grace_left)
+                continue
             if not healthy:
                 self._consecutive_failures[service] = self._consecutive_failures.get(service, 0) + 1
                 threshold = 3 if label == "SLOW" else 2

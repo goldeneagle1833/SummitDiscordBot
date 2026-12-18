@@ -141,3 +141,4 @@ web-app/private_uploads/
 web-app/static/uploads/profile-pictures/
 web-app/data/deck_finder_embeddings.cache.db
 web-app/data/search_history.db
+.last-deploy

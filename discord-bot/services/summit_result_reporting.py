@@ -10,6 +10,7 @@ from cogs.lfg.helpers import correction_tip, outstanding_match_tip, scrub_urls
 from cogs.lfg.persistent_confirm import (
     _execute_match_confirmation,
     load_match_card_for_pairing,
+    run_followups_in_background,
 )
 from cogs.lfg.state import processed_matches, processed_matches_lock
 from repositories.elo_repo import get_pairing_by_id, mark_pairing_reported
@@ -466,6 +467,7 @@ async def record_sorcery_online_result(
                 0,
                 data,
                 interaction_valid=False,
+                background_followups=True,
             )
         except Exception:
             async with processed_matches_lock:
@@ -491,20 +493,23 @@ async def record_sorcery_online_result(
                 processed_matches.pop(match_key, None)
             raise RuntimeError("Match result could not be recorded")
 
-        await _notify_sorcery_online_match_recorded(
-            bot,
-            match_id=match_id,
-            match_type=stored_type,
-            winner_id=winner_id,
-            winner_name=winner_global,
-            loser_id=loser_id,
-            loser_name=loser_global,
-        )
-
         _save_callback(
             guild_id, pairing_id, queue_type, outcome,
             reporter_id, winner_id, loser_id, match_id,
             played_cards, players,
+        )
+        # Reply to Play Sorcery Online now; the players' DMs follow.
+        run_followups_in_background(
+            lambda: _notify_sorcery_online_match_recorded(
+                bot,
+                match_id=match_id,
+                match_type=stored_type,
+                winner_id=winner_id,
+                winner_name=winner_global,
+                loser_id=loser_id,
+                loser_name=loser_global,
+            ),
+            f"match #{match_id} DMs",
         )
         return {"recorded": True, "duplicate": False, "match_id": match_id}
 
@@ -602,6 +607,7 @@ async def record_standalone_result(
         }
         match_id = await _execute_match_confirmation(
             ApiInteraction(bot), 0, data, interaction_valid=False,
+            background_followups=True,
         )
         if match_id is None:
             async with processed_matches_lock:
@@ -614,15 +620,19 @@ async def record_standalone_result(
             played_cards, None,
         )
 
-    await _notify_sorcery_online_match_recorded(
-        bot,
-        match_id=match_id,
-        match_type="ranked",
-        winner_id=winner_id,
-        winner_name=data["winner_global"],
-        loser_id=loser_id,
-        loser_name=data["loser_global"],
-        played_on=played_on,
+    # Reply now; the players' DMs follow.
+    run_followups_in_background(
+        lambda: _notify_sorcery_online_match_recorded(
+            bot,
+            match_id=match_id,
+            match_type="ranked",
+            winner_id=winner_id,
+            winner_name=data["winner_global"],
+            loser_id=loser_id,
+            loser_name=data["loser_global"],
+            played_on=played_on,
+        ),
+        f"match #{match_id} DMs",
     )
     return {"recorded": True, "duplicate": False, "match_id": match_id}
 
@@ -711,23 +721,28 @@ async def record_no_contest_winner(bot, award):
         }
         match_id = await _execute_match_confirmation(
             ApiInteraction(bot), 0, data, interaction_valid=False,
+            background_followups=True,
         )
         if match_id is None:
             async with processed_matches_lock:
                 processed_matches.pop(data["dedupe_key"], None)
             raise RuntimeError("Match result could not be recorded")
 
-    await _notify_sorcery_online_match_recorded(
-        bot,
-        match_id=match_id,
-        match_type=stored_type,
-        winner_id=winner_id,
-        winner_name=winner_global,
-        loser_id=loser_id,
-        loser_name=loser_global,
-        note=(
-            "This game was reported as a no contest. A Summit moderator reviewed it "
-            "and picked the winner."
+    # Reply to the website now; the players' DMs follow.
+    run_followups_in_background(
+        lambda: _notify_sorcery_online_match_recorded(
+            bot,
+            match_id=match_id,
+            match_type=stored_type,
+            winner_id=winner_id,
+            winner_name=winner_global,
+            loser_id=loser_id,
+            loser_name=loser_global,
+            note=(
+                "This game was reported as a no contest. A Summit moderator reviewed it "
+                "and picked the winner."
+            ),
         ),
+        f"match #{match_id} DMs",
     )
     return {"match_id": match_id, "winner_name": winner_global, "loser_name": loser_global}

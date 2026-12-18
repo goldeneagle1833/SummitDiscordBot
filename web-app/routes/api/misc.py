@@ -98,6 +98,10 @@ def recent_event():
     from repositories.events import EventRepository
     repo = EventRepository()
     event = repo.get_recent_event(hours=48)
+    if event:
+        # Home promo background: the winning deck's Avatar art.
+        from services.spotlight import _find_avatar_image
+        event["image_url"] = _find_avatar_image(event.get("winner_avatar"))
     return jsonify({"event": event})
 
 

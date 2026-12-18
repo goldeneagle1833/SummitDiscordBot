@@ -43,7 +43,7 @@ export default function NoContestGames({ playerId }) {
     <section data-testid="no-contest-games">
       <h3 className="text-lg font-semibold text-text-primary mb-1">No Contest Games</h3>
       <p className="text-xs text-text-muted mb-3">
-        Games reported as a no contest on Play Sorcery Online. They don't change ratings or records.
+        Games reported as a no contest on Play Sorcery Online. They don't change ratings or records unless a moderator picked the winner, which makes them a normal match.
       </p>
       <ul className="divide-y divide-border/50 border-y border-border/50">
         {games.map((g) => (
@@ -56,6 +56,12 @@ export default function NoContestGames({ playerId }) {
             <span className="text-xs text-text-muted">{g.queue_label}</span>
             {(g.avatar || g.opponent_avatar) && (
               <span className="text-xs text-text-muted">{g.avatar || '?'} vs {g.opponent_avatar || '?'}</span>
+            )}
+            {g.winner_picked && (
+              <span className="text-xs font-semibold text-secondary">
+                Moderator picked {g.winner_picked.won ? 'a win' : 'a loss'}
+                {g.winner_picked.match_id ? ` · Match #${g.winner_picked.match_id}` : ''}
+              </span>
             )}
             {g.reported_by && (
               <span className={`text-xs ${g.reported_by === 'you' ? 'text-secondary' : 'text-text-muted'}`}>{REPORTED_BY[g.reported_by]}</span>

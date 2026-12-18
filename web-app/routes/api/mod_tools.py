@@ -530,4 +530,46 @@ def no_contest_summary():
     each one and how soon each player queued again, plus per-player totals (moderators and admins)."""
     from services.no_contests import admin_summary
 
-    return jsonify({"success": True, **admin_summary(request.args.get("days", 30, type=int))})
+    return jsonify({
+        "success": True,
+        **admin_summary(request.args.get("days", 30, type=int)),
+        "can_pick_winner": _role() == "admin",
+    })
+
+
+@mod_tools_bp.route("/mod-tools/no-contests/<int:no_contest_id>/winner", methods=["POST"])
+@require_admin
+def no_contest_pick_winner(no_contest_id):
+    """Pick the winner of a no contest game (admins only). Body: winner_id, confirm.
+
+    The bot records it like a normal result of that queue (rated and counted)
+    within about 30 seconds and DMs both players. One pick per game; a pick
+    that failed can be tried again.
+    """
+    from services.no_contests import PickWinnerError, pick_winner
+
+    data = request.get_json(silent=True) or {}
+    if data.get("confirm") is not True:
+        return jsonify({"success": False, "error": "Confirmation required"}), 400
+    by_id, by_name = _me()
+    try:
+        pick, created = pick_winner(no_contest_id, data.get("winner_id"), by_id, by_name)
+    except PickWinnerError as e:
+        status = 404 if "not found" in str(e) else 400
+        return jsonify({"success": False, "error": str(e)}), status
+    if not created:
+        return jsonify({
+            "success": False,
+            "error": "A winner was already picked for this game.",
+            "winner_pick": pick,
+        }), 409
+    try:
+        from repositories.audit import AuditRepository
+        AuditRepository().log_action(
+            by_id, by_name, "web_no_contest_winner", target_id=str(no_contest_id),
+            new_state={"winner_id": pick["winner_id"]},
+            details=f"Picked {pick['winner_name']} as the winner of no contest game #{no_contest_id}",
+        )
+    except Exception as e:
+        logger.warning(f"No contest winner pick not audit-logged: {e}")
+    return jsonify({"success": True, "winner_pick": pick}), 201

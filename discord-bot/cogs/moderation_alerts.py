@@ -1205,6 +1205,7 @@ class ModerationAlertsCog(commands.Cog):
         await self.follow_up_web_pairing_blocks()
         await self.post_requested_summaries()
         await self.run_match_flips()
+        await self.run_no_contest_awards()
         await self.thank_reporters_for_new_bans()
         reports = get_unsent_reports()
         blocks = get_unsent_blocks()
@@ -1385,6 +1386,60 @@ class ModerationAlertsCog(commands.Cog):
                  if by == "Play Sorcery Online"
                  else f"**{by}** flipped match results for **{name}** from the website:\n") + _join_lines(lines),
             )
+        return len(pending)
+
+    async def run_no_contest_awards(self) -> int:
+        """No contest games an admin picked a winner for on the website's Mod Tools page.
+
+        The game is recorded like a normal result for that queue (rated and
+        counted), both players are told by DM, and the mod channel gets a line.
+        """
+        from repositories.no_contest_repo import finish_award, get_pending_awards
+        from services.summit_result_reporting import record_no_contest_winner
+
+        pending = get_pending_awards()
+        if not pending:
+            return 0
+        lines = []
+        recorded = 0
+        for award in pending:
+            by = award.get("requested_by_name") or "an admin"
+            try:
+                result = await record_no_contest_winner(self.bot, award)
+            except ValueError as e:
+                finish_award(award["id"], "error", str(e))
+                lines.append(f"No contest #{award['no_contest_id']}: not recorded ({e})")
+                continue
+            except Exception as e:
+                logger.error(f"No contest winner pick {award['id']} failed: {e}", exc_info=True)
+                finish_award(award["id"], "error", f"Something went wrong: {e}")
+                lines.append(f"No contest #{award['no_contest_id']}: not recorded (error)")
+                continue
+            recorded += 1
+            text = f"{result['winner_name']} beat {result['loser_name']}, match #{result['match_id']}"
+            finish_award(award["id"], "done", text, match_id=result["match_id"])
+            lines.append(f"**{by}** picked a winner for a no contest game: {text}")
+            try:
+                log_admin_action(
+                    award.get("requested_by_id") or 0, by, "no_contest_winner",
+                    target_id=result["match_id"],
+                    new_state={"no_contest_id": award["no_contest_id"],
+                               "winner_id": str(award["winner_id"]),
+                               "loser_id": str(award["loser_id"])},
+                    details=f"Recorded no contest game #{award['no_contest_id']} as match "
+                            f"#{result['match_id']} from the Mod Tools page",
+                )
+            except Exception as e:
+                logger.error(f"No contest winner recorded but not logged: {e}", exc_info=True)
+        if recorded:
+            lfg = self.bot.get_cog("LFGCog")
+            if lfg is not None and hasattr(lfg, "update_leaderboard"):
+                try:
+                    await lfg.update_leaderboard()
+                except Exception as e:
+                    logger.warning(f"Leaderboard refresh after no contest winners failed: {e}")
+        if lines:
+            await _post_to_mod_channel(self.bot, _join_lines(lines))
         return len(pending)
 
     async def check_repeat_offender(self, target_id, recipients=None, channel=None) -> bool:

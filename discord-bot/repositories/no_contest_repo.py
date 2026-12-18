@@ -160,3 +160,85 @@ def record_no_contest(pairing, queue_type, reporter_id=None, guild_id=None,
         return (cur.rowcount or 0) > 0
     finally:
         conn.close()
+
+
+# ── winner picked by an admin (website Mod Tools) ─────────────────────
+# The website queues a pick in no_contest_awards; the moderation alerts loop
+# (every 30 s) records the game through the normal match pipeline and writes
+# back the match id. Only then does the game count anywhere.
+
+CREATE_AWARDS_TABLE = """
+    CREATE TABLE IF NOT EXISTS no_contest_awards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no_contest_id INTEGER NOT NULL,
+        winner_id TEXT NOT NULL,
+        loser_id TEXT NOT NULL,
+        requested_by_id TEXT,
+        requested_by_name TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        match_id INTEGER,
+        result TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        done_at TEXT
+    )
+"""
+
+
+def ensure_awards_table(conn):
+    conn.execute(CREATE_AWARDS_TABLE)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_no_contest_awards_nc ON no_contest_awards (no_contest_id)"
+    )
+
+
+def get_pending_awards(limit=10):
+    """Winner picks waiting for the bot, oldest first, each with its no contest game."""
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        if not _table_exists(conn, "no_contest_awards") or not _table_exists(conn, "no_contest_games"):
+            return []
+        rows = conn.execute(
+            """SELECT a.id, a.no_contest_id, a.winner_id, a.loser_id,
+                      a.requested_by_id, a.requested_by_name,
+                      g.guild_id, g.pairing_id, g.queue_type, g.player1_id, g.player2_id,
+                      g.player1_avatar, g.player2_avatar, g.paired_at, g.reported_at
+               FROM no_contest_awards a
+               JOIN no_contest_games g ON g.id = a.no_contest_id
+               WHERE a.status = 'pending'
+               ORDER BY a.id LIMIT ?""",
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def award_already_done(no_contest_id):
+    """Match id of an earlier finished pick for this no contest game, if any."""
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        if not _table_exists(conn, "no_contest_awards"):
+            return None
+        row = conn.execute(
+            "SELECT match_id FROM no_contest_awards WHERE no_contest_id = ? AND status = 'done'"
+            " ORDER BY id LIMIT 1",
+            (int(no_contest_id),),
+        ).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def finish_award(award_id, status, result, match_id=None):
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        ensure_awards_table(conn)
+        conn.execute(
+            "UPDATE no_contest_awards SET status = ?, result = ?, match_id = ?,"
+            " done_at = datetime('now') WHERE id = ?",
+            (status, result, match_id, int(award_id)),
+        )
+        conn.commit()
+    finally:
+        conn.close()

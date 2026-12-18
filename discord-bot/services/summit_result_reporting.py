@@ -19,7 +19,7 @@ from repositories.limited_repo import (
 )
 
 import config
-from repositories.no_contest_repo import record_no_contest
+from repositories.no_contest_repo import award_already_done, record_no_contest
 from repositories.tag_me_repo import send_with_tag_me
 from utils.player_ids import is_summit_player_number
 
@@ -222,6 +222,7 @@ async def _notify_sorcery_online_match_recorded(
     loser_id,
     loser_name,
     played_on="Play Sorcery Online",
+    note="",
 ):
     """Best-effort Discord delivery for a result reported outside Discord.
 
@@ -243,6 +244,8 @@ async def _notify_sorcery_online_match_recorded(
     # Nobody clicked a button to produce this result, so both tips matter here:
     # the id to correct it with, and where to find buttons for another match.
     tips = f"\n\n{outstanding_match_tip()}\n{correction_tip(match_id, match_type)}"
+    if note:
+        tips = f"\n{note}{tips}"
     messages = (
         (
             winner_id,
@@ -622,3 +625,109 @@ async def record_standalone_result(
         played_on=played_on,
     )
     return {"recorded": True, "duplicate": False, "match_id": match_id}
+
+
+def _minutes_between(start, end):
+    try:
+        a = datetime.datetime.fromisoformat(str(start).replace(" ", "T"))
+        b = datetime.datetime.fromisoformat(str(end).replace(" ", "T"))
+        return max(0, int((b - a).total_seconds() / 60))
+    except (TypeError, ValueError):
+        return 0
+
+
+async def record_no_contest_winner(bot, award):
+    """Record a no contest game with the winner an admin picked on the website.
+
+    ``award`` is a row from ``no_contest_repo.get_pending_awards``: the pick
+    plus its no contest game. The game goes through the same pipeline as a
+    Play Sorcery Online decided result for that pairing (same queue type,
+    decks, Limited runs, precons), so it is rated and counted like any other
+    game of that queue. Both players get a DM saying a moderator picked the
+    winner. Returns the new match id.
+    """
+    no_contest_id = int(award["no_contest_id"])
+    winner_id = int(award["winner_id"])
+    loser_id = int(award["loser_id"])
+    if {str(winner_id), str(loser_id)} != {str(award["player1_id"]), str(award["player2_id"])}:
+        raise ValueError("Winner and loser are not the two players of this game")
+    queue_type = award["queue_type"] or "ranked"
+    is_limited = queue_type == "limited"
+    pairing_id = int(award["pairing_id"])
+    guild_id = award.get("guild_id") or getattr(config, "GUILD_ID", None)
+
+    async with _result_lock:
+        done = award_already_done(no_contest_id)
+        if done is not None:
+            raise ValueError(f"A winner was already picked for this game (match #{done})")
+        pairing = (
+            get_limited_pairing_by_id(guild_id, pairing_id)
+            if is_limited
+            else get_pairing_by_id(guild_id, pairing_id)
+        ) or {}
+        stored_type = "limited" if is_limited else pairing.get("match_type") or queue_type
+        try:
+            card = load_match_card_for_pairing(pairing_id, stored_type) or {}
+        except sqlite3.Error:
+            card = {}  # names and ladder info only; the game records without them
+        names = {
+            int(card.get("player1_id", 0) or 0): card.get("player1_global"),
+            int(card.get("player2_id", 0) or 0): card.get("player2_global"),
+        }
+        winner_global = names.get(winner_id) or await _display_name(bot, winner_id)
+        loser_global = names.get(loser_id) or await _display_name(bot, loser_id)
+        p1 = int(award["player1_id"])
+        decks = {
+            p1: pairing.get("player1_deck_url"),
+            int(award["player2_id"]): pairing.get("player2_deck_url"),
+        }
+        runs = {
+            p1: pairing.get("player1_run_id", 0),
+            int(award["player2_id"]): pairing.get("player2_run_id", 0),
+        }
+        by = award.get("requested_by_name") or "an admin"
+        data = {
+            "reporter_id": winner_id,
+            "opponent_id": loser_id,
+            "winner_id": winner_id,
+            "winner_global": winner_global,
+            "loser_id": loser_id,
+            "loser_global": loser_global,
+            "reporter_global": winner_global,
+            "opponent_global": loser_global,
+            "first_player": None,
+            "match_time": _minutes_between(award.get("paired_at"), award.get("reported_at")),
+            "match_comment": f"No contest game, winner picked by {by} (Mod Tools)",
+            "winner_deck_url": decks.get(winner_id),
+            "loser_deck_url": decks.get(loser_id),
+            "ladder_info": card.get("ladder_info") or {},
+            "match_type": stored_type,
+            "guild_id": int(guild_id) if guild_id else None,
+            "winner_run_id": runs.get(winner_id, 0),
+            "loser_run_id": runs.get(loser_id, 0),
+            "pairing_id": pairing_id,
+            "notify_reporter": False,
+            "dedupe_key": f"no_contest:{no_contest_id}",
+        }
+        match_id = await _execute_match_confirmation(
+            ApiInteraction(bot), 0, data, interaction_valid=False,
+        )
+        if match_id is None:
+            async with processed_matches_lock:
+                processed_matches.pop(data["dedupe_key"], None)
+            raise RuntimeError("Match result could not be recorded")
+
+    await _notify_sorcery_online_match_recorded(
+        bot,
+        match_id=match_id,
+        match_type=stored_type,
+        winner_id=winner_id,
+        winner_name=winner_global,
+        loser_id=loser_id,
+        loser_name=loser_global,
+        note=(
+            "This game was reported as a no contest. A Summit moderator reviewed it "
+            "and picked the winner."
+        ),
+    )
+    return {"match_id": match_id, "winner_name": winner_global, "loser_name": loser_global}

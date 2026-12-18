@@ -66,7 +66,9 @@ describe('CoachingBookModal', () => {
     const user = userEvent.setup()
     renderWithRouter(<CoachingBookModal product={{ id: 5, name: 'Coaching' }} onClose={() => {}} />)
     expect(await screen.findByRole('button', { name: 'Pick a coach' })).toBeDisabled()
-    await user.click(screen.getByRole('radio', { name: /Ana/ }))
+    // The button reads "Pick a coach" while the coaches are still loading,
+    // so wait for the coach list itself before clicking a coach.
+    await user.click(await screen.findByRole('radio', { name: /Ana/ }))
     expect(screen.getByRole('button', { name: 'Pick a service' })).toBeDisabled()
   })
 

@@ -10,7 +10,7 @@ const body = {
   success: true, days: 30, quick_requeue_minutes: 10, total: 1, quick_requeue_games: 1,
   games: [{
     id: 1, pairing_id: 5, queue_type: 'ranked', queue_label: 'Ranked', reported_at: '2026-12-11T20:00:00',
-    paired_at: '2026-12-11T19:58:00', minutes_at_table: 2, reporter_known: true,
+    paired_at: '2026-12-11T19:58:00', minutes_at_table: 2, reporter_known: true, replay_url: 'https://example.test/replay/5',
     players: [
       { id: '10', name: 'Dodger', avatar: 'Sparkmage', reported: true, requeue_minutes: 3, quick_requeue: true },
       { id: '20', name: 'Strong Player', avatar: 'Witch', reported: false, requeue_minutes: null, quick_requeue: false },
@@ -32,6 +32,7 @@ describe('NoContestsSection', () => {
     expect(screen.getByText('2 min after pairing')).toBeInTheDocument()
     expect(screen.getAllByText('Dodger')).toHaveLength(2)
     expect(screen.getByText('Pairing #5')).toBeInTheDocument()
+    expect(screen.getByText(/Watch replay/).closest('a')).toHaveAttribute('href', 'https://example.test/replay/5')
     // By player starts folded
     expect(screen.getByTestId('by-player')).not.toHaveAttribute('open')
     fireEvent.click(screen.getByText('By player'))

@@ -240,3 +240,31 @@ def test_players_without_a_ladder_name_get_their_match_card_name(admin_session, 
     game = admin_session.get("/api/mod-tools/no-contests").get_json()["games"][0]
     assert [p["name"] for p in game["players"]] == ["Dodger", "Newcomer"]
     assert game["pairing_id"] == 1
+
+
+def test_games_carry_the_pso_replay_link(admin_session, db, monkeypatch):
+    """Replay link saved on the pairing (bot's own active_pairings layout); Limited has none."""
+    conn = sqlite3.connect(str(db))
+    try:
+        # Same shape the bot builds (create_active_pairings_table + replay_url migration)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS active_pairings (pairing_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " guild_id INTEGER, player1_id INTEGER, player2_id INTEGER, created_at TEXT,"
+            " status TEXT DEFAULT 'active', match_type TEXT DEFAULT 'ranked')"
+        )
+        conn.execute("ALTER TABLE active_pairings ADD COLUMN replay_url TEXT")
+        conn.execute("INSERT INTO active_pairings (pairing_id, replay_url) VALUES (7, 'https://play.example/replay/7')")
+        conn.execute("INSERT INTO active_pairings (pairing_id, replay_url) VALUES (8, 'javascript:alert(1)')")
+        conn.commit()
+    finally:
+        conn.close()
+    now = datetime.now()
+    _no_contest(7, 10, 20, now - timedelta(minutes=5))
+    _no_contest(8, 10, 30, now - timedelta(minutes=6))
+    _no_contest(9, 20, 30, now - timedelta(minutes=7))
+    _no_contest(7, 20, 30, now - timedelta(minutes=8), queue="limited")  # Limited pairing ids are separate
+    games = {(g["pairing_id"], g["queue_type"]): g for g in admin_session.get("/api/mod-tools/no-contests").get_json()["games"]}
+    assert games[(7, "ranked")]["replay_url"] == "https://play.example/replay/7"
+    assert games[(8, "ranked")]["replay_url"] is None
+    assert games[(9, "ranked")]["replay_url"] is None
+    assert games[(7, "limited")]["replay_url"] is None

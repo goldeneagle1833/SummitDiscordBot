@@ -262,6 +262,13 @@ export default function NoContestsSection() {
                     <span>{g.queue_label}</span>
                     {g.minutes_at_table != null && <span>{Math.round(g.minutes_at_table)} min after pairing</span>}
                     {!g.reporter_known && <span>reporter not sent</span>}
+                    {g.replay_url ? (
+                      <a href={g.replay_url} target="_blank" rel="noopener noreferrer" className="text-secondary hover:underline font-medium">
+                        Watch replay &#8599;
+                      </a>
+                    ) : (
+                      <span>no replay</span>
+                    )}
                   </div>
                   {g.players.map((p) => <PlayerSide key={p.id} p={p} />)}
                   <WinnerPick game={g} canPick={!!data.can_pick_winner} onPicked={onPicked} />

@@ -26,7 +26,13 @@ from cogs.lfg.voice import (
     queue_has_voice_choice,
     willing_voice_choices,
 )
-from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users, pending_web_matches
+from cogs.lfg.state import (
+    lfg_queue,
+    lfg_queue_lock,
+    matching_web_users,
+    pending_web_matches,
+    rejoining_users,
+)
 from cogs.lfg.queue_waits import log_user_left
 from repositories.turn_order_repo import normalize_choice, save_choice, winner_went_first_from_choice
 from repositories.limited_repo import get_active_arena_run
@@ -166,7 +172,12 @@ async def _status(bot, user_id):
                 "label": definition["label"],
                 "emoji": definition["emoji"],
                 "waiting_count": len(entries),
-                "joined": queue_type in joined or matching_web_users.get(user_id) == queue_type,
+                "joined": (
+                    queue_type in joined
+                    or matching_web_users.get(user_id) == queue_type
+                    # A bot sweep is re-joining them right now
+                    or rejoining_users.get(user_id) == queue_type
+                ),
                 "deck_mode": deck_mode,
                 # Every queue takes a voice / no_voice choice (voice is the default).
                 "voice_options": queue_has_voice_choice(queue_type),
@@ -323,6 +334,9 @@ async def start_matchmaking_api(bot):
         return web.json_response(await _status(bot, user_id))
 
     async def join(request):
+        # When the join came in: if the player is paired before it is processed
+        # (for example a doubled request), it is dropped instead of queuing them again
+        requested_at = time.monotonic()
         user_id = int(request.match_info["user_id"])
         guild, member = await _summit_member(bot, user_id)
         if not member:
@@ -410,6 +424,7 @@ async def start_matchmaking_api(bot):
             bot, interaction, queue_type, duration, deck_url,
             run_id=run_id, origin="sorcery_online", voice=voice, voice_flexible=voice_flexible,
             precon=precon, record_voice_choice=not is_website_player(member),
+            requested_at=requested_at,
         )
         if avatar_required and DECK_UNREADABLE_MESSAGE in interaction.followup.messages:
             raise web.HTTPBadRequest(text=DECK_UNREADABLE_MESSAGE)

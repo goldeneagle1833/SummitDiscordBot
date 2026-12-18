@@ -9,7 +9,14 @@ import time
 
 import config
 from repositories.tag_me_repo import send_with_tag_me
-from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users, pending_web_matches
+from cogs.lfg.state import (
+    lfg_queue,
+    lfg_queue_lock,
+    mark_paired,
+    matching_web_users,
+    paired_since,
+    pending_web_matches,
+)
 from cogs.lfg.voice_offer import offer_no_voice_game
 from cogs.lfg.queue_definitions import queue_definition, queue_is_enabled
 from cogs.lfg.helpers import correction_tip, match_type_presentation
@@ -671,8 +678,14 @@ async def _process_queue_join(
     bot, interaction, queue_type, timeframe_value, deck_url, run_id=None, origin="discord",
     voice=DEFAULT_VOICE, alert_avatar=False, deck_avatar=None, voice_flexible=False, voice_hold=True,
     precon=None, queued_since=None, record_voice_choice=False, wait_since=None,
+    requested_at=None,
 ):
     """Handle queue join flow after modal validation.
+
+    ``requested_at``: time.monotonic() when this join was asked for (when a
+    bot sweep took the player out of the queue, for its re-joins). If the
+    player was paired after that, the join is dropped: it was already on its
+    way before that pairing, and going ahead would put them in a second game.
 
     ``record_voice_choice``: a player's own join (Discord menu or Play Sorcery
     Online), so the boxes they ticked are logged for the admin Queue Voice
@@ -692,6 +705,8 @@ async def _process_queue_join(
     the avatar already known for the deck (a recent-deck pick), so it needn't
     be read again.
     """
+    if requested_at is None:
+        requested_at = time.monotonic()
     # Limited decks come from a draft run and precons are fixed, so neither has an avatar alert
     alert_avatar = bool(alert_avatar) and queue_type not in ("limited", "precon")
     # Precons are assigned at random when the pair is made; any pick sent is ignored
@@ -747,6 +762,19 @@ async def _process_queue_join(
             return
 
     async with lfg_queue_lock:
+        # Paired while this join was on its way (a doubled join request, or a bot
+        # re-join racing the player's own join): don't queue them for a second game.
+        if paired_since(interaction.user.id, requested_at):
+            logger.warning(
+                f"LFG join {interaction.user.id} for {queue_type} via {origin} dropped: "
+                f"already paired while the join was on its way"
+            )
+            await interaction.followup.send(
+                "You were just paired for a game, so you weren't queued again. Check your match!",
+                ephemeral=True,
+            )
+            return
+
         # Check if already in this specific queue type
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
@@ -823,6 +851,7 @@ async def _process_queue_join(
             lfg_queue.pop(matched_user_id, None)
             # Also remove the joiner from any other queues they may be in
             lfg_queue.pop(interaction.user.id, None)
+            mark_paired(interaction.user.id, matched_user_id)
             if origin == "sorcery_online":
                 matching_web_users[interaction.user.id] = queue_type
             if matched_user_origin == "sorcery_online":

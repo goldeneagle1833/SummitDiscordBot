@@ -5,7 +5,7 @@ import logging
 
 import config
 from repositories.tag_me_repo import send_with_tag_me
-from cogs.lfg.state import lfg_queue
+from cogs.lfg.state import lfg_queue, mark_paired
 from cogs.lfg.persistent_confirm import create_match_card_view
 from cogs.lfg.pairing_messages import (
     PairingPlayer,
@@ -217,6 +217,8 @@ class ChallengeAcceptModal(discord.ui.Modal, title="Accept Challenge"):
             logger.info(
                 f"Removed accepter {interaction.user.id} from LFG queue (accepted challenge)"
             )
+
+        mark_paired(self.challenger_id, interaction.user.id)
 
         # Record match start time when challenge is accepted
         match_start_time = datetime.datetime.now()

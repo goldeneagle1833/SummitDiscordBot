@@ -5093,6 +5093,60 @@ paths:
                 type: object
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/store/admin/orders/{order_id}/messages:
+    get:
+      tags:
+      - store
+      summary: Messages this order's buyer has been sent (emails + Discord DMs), plus which ways they can be reached.
+      operationId: store_admin_order_messages
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/store/admin/orders/{order_id}/message:
+    post:
+      tags:
+      - store
+      summary: Send the buyer an order update (email from the store address and/or website + Discord message).
+      operationId: store_admin_message_buyer
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subject:
+                  type: string
+                body:
+                  type: string
+                email:
+                  type: boolean
+                in_app:
+                  type: boolean
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/store/admin/orders/export:
     get:
       tags:

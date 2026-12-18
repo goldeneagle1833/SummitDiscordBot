@@ -91,6 +91,11 @@ export const adminSetOrderStatus = (id, status) =>
 // Pair paid orders from one buyer so they ship in one package
 export const adminPairOrders = (order_ids) => post('/api/store/admin/orders/pair', { order_ids })
 export const adminUnpairOrder = (id) => post(`/api/store/admin/orders/${id}/unpair`, {})
+// Message the buyer about their order: email from the store's address and/or
+// a website + Discord message. GET lists what the buyer has been sent.
+export const adminGetOrderMessages = (id) => get(`/api/store/admin/orders/${id}/messages`)
+export const adminMessageBuyer = (id, { subject, body, email, in_app }) =>
+  post(`/api/store/admin/orders/${id}/message`, { subject, body, email, in_app })
 
 // Storefronts, their admins, and applications (full store admins)
 export const adminCreateStorefront = (data) => post('/api/store/admin/storefronts', data)

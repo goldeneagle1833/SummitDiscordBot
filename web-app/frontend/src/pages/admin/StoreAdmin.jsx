@@ -20,6 +20,7 @@ import LinkifiedText from '@/components/ui/LinkifiedText'
 import { DEFAULT_SHIPPING_RULES, cartShipping } from '@/utils/storeShipping'
 import usePageTitle from '@/hooks/usePageTitle'
 import CoachingAdmin from '@/components/store/CoachingAdmin'
+import MessageBuyer from '@/components/store/MessageBuyer'
 
 const inputCls =
   'rounded border border-border bg-bg-surface px-3 py-2 text-sm focus:outline-none focus:border-primary'
@@ -1097,6 +1098,7 @@ function OrderRow({ order, onChanged, showStorefront = false, pairedWith = 0, pr
   const [detail, setDetail] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [messaging, setMessaging] = useState(false)
 
   const toggle = async () => {
     if (!expanded && !detail) {
@@ -1269,6 +1271,24 @@ function OrderRow({ order, onChanged, showStorefront = false, pairedWith = 0, pr
             >
               Mark refunded
             </button>
+          )}
+          {detail && (
+            <div className={order.status === 'paid' && pairedWith === 0 ? '' : 'pt-1'}>
+              {messaging ? (
+                <MessageBuyer order={detail} onClose={() => setMessaging(false)} />
+              ) : (
+                <button
+                  onClick={() => setMessaging(true)}
+                  className="inline-flex items-center gap-1.5 text-primary hover:underline"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="16" rx="2" />
+                    <path d="M22 6l-10 7L2 6" />
+                  </svg>
+                  Message buyer
+                </button>
+              )}
+            </div>
           )}
           {error && <p className="text-accent-red">{error}</p>}
         </div>

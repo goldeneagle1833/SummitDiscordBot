@@ -747,6 +747,51 @@ def admin_set_order_status(order_id: int):
     return jsonify({"success": True})
 
 
+@store_bp.route("/store/admin/orders/<int:order_id>/messages", methods=["GET"])
+@require_store_staff
+def admin_order_messages(order_id: int):
+    """Messages this order's buyer has been sent, for the Message buyer box."""
+    repo = _repo()
+    order = _scoped_order(repo, order_id)
+    if not order:
+        return _not_found("Order")
+    from services.store_notifications import StoreNotificationService
+    return jsonify({
+        "messages": repo.buyer_messages_for_order(order),
+        "email": order.get("email") or None,
+        "email_configured": StoreNotificationService(repo).email_configured(),
+        "discord_buyer": (order.get("auth_provider") or "discord") == "discord"
+                         and not str(order["user_id"]).startswith("google_"),
+    })
+
+
+@store_bp.route("/store/admin/orders/<int:order_id>/message", methods=["POST"])
+@require_store_staff
+def admin_message_buyer(order_id: int):
+    """Send the buyer an order update: email from the store's address
+    and/or a website + Discord message."""
+    data = request.get_json(silent=True) or {}
+    repo = _repo()
+    order = _scoped_order(repo, order_id)
+    if not order:
+        return _not_found("Order")
+    actor_id, actor_name = _actor()
+    from services.store_notifications import StoreNotificationService
+    try:
+        result = StoreNotificationService(repo).send_buyer_message(
+            order, data.get("subject"), data.get("body"),
+            email=bool(data.get("email", True)),
+            in_app=bool(data.get("in_app", True)),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    repo.log_action(actor_id, actor_name, "message_buyer",
+                    f"id={order_id} email={result['email']} "
+                    f"discord={result['discord']} site={result['site']}")
+    return jsonify({"success": True, "result": result,
+                    "messages": repo.buyer_messages_for_order(order)})
+
+
 @store_bp.route("/store/admin/orders/export", methods=["GET"])
 @require_store_staff
 def admin_export_orders():

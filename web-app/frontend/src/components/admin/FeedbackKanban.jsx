@@ -11,6 +11,7 @@ const TYPE_BADGES = {
   feature_request: { label: 'Feature', className: 'bg-blue-500/20 text-blue-400' },
   bug_report: { label: 'Bug', className: 'bg-red-500/20 text-red-400' },
   general: { label: 'General', className: 'bg-gray-500/20 text-gray-400' },
+  contact: { label: 'Contact us', className: 'bg-amber-500/20 text-amber-300' },
 }
 
 // What the "Feedback auto PR" GitHub Action did with an item.
@@ -104,11 +105,16 @@ function FeedbackCard({ item, onStatusChange, onDelete, onNotesChange, onQueue }
           by <span className="text-primary">{item.username}</span>
         </p>
       )}
+      {item.contact_email && (
+        <p className="text-xs text-text-muted break-all">
+          Email: <a href={`mailto:${item.contact_email}`} className="text-primary hover:underline">{item.contact_email}</a>
+        </p>
+      )}
       <p className="text-xs text-text-muted/60">
         {new Date(item.created_at).toLocaleDateString()}
       </p>
 
-      <AutoPrRow item={item} onQueue={onQueue} />
+      {item.type !== 'contact' && <AutoPrRow item={item} onQueue={onQueue} />}
 
       {/* Admin notes */}
       {editing ? (

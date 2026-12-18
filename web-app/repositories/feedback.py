@@ -11,7 +11,9 @@ class FeedbackRepository:
     """Data access for the feedback table in feedback.db."""
 
     VALID_STATUSES = ("backlog", "next_up", "resolved", "not_planned")
-    VALID_TYPES = ("feature_request", "bug_report", "general")
+    VALID_TYPES = ("feature_request", "bug_report", "general", "contact")
+    # Contact us messages: a person writing to the team, never a code change.
+    NO_AUTOMATION_TYPES = ("contact",)
     VALID_SOURCES = ("site", "discord")
 
     # What the "Feedback auto PR" GitHub Action can say about an item.
@@ -34,7 +36,7 @@ class FeedbackRepository:
         "id", "type", "title", "description", "status", "user_id",
         "username", "admin_notes", "created_at", "updated_at",
         "resolved_at", "notified", "source", "source_ref", "auto_status",
-        "auto_pr_url", "auto_note", "auto_updated_at",
+        "auto_pr_url", "auto_note", "auto_updated_at", "contact_email",
     )
 
     # Columns added after the table first shipped (added on startup).
@@ -45,6 +47,7 @@ class FeedbackRepository:
         ("auto_pr_url", "TEXT"),
         ("auto_note", "TEXT"),
         ("auto_updated_at", "TEXT"),
+        ("contact_email", "TEXT"),
     )
 
     # A claim older than this is handed out again (the run probably died).
@@ -97,18 +100,21 @@ class FeedbackRepository:
 
     def create(self, type: str, title: str, description: str,
                user_id: str | None = None, username: str | None = None,
-               source: str = "site", source_ref: str | None = None) -> int:
-        """Save a new item. New items wait for the auto PR run ('pending')."""
+               source: str = "site", source_ref: str | None = None,
+               contact_email: str | None = None) -> int:
+        """Save a new item. New items wait for the auto PR run ('pending'),
+        except Contact us messages, which the Action never sees."""
         now = datetime.datetime.now().isoformat()
+        auto_status = None if type in self.NO_AUTOMATION_TYPES else "pending"
         conn = self._get_connection()
         cur = conn.cursor()
         cur.execute(
             """INSERT INTO feedback (type, title, description, user_id, username,
                                      created_at, updated_at, source, source_ref,
-                                     auto_status, auto_updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                                     auto_status, auto_updated_at, contact_email)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (type, title, description, user_id, username, now, now,
-             source, source_ref, now),
+             source, source_ref, auto_status, now, contact_email),
         )
         row_id = cur.lastrowid
         conn.commit()
@@ -226,6 +232,7 @@ class FeedbackRepository:
                 row[0] for row in conn.execute(
                     """SELECT id FROM feedback
                        WHERE status IN ('backlog', 'next_up')
+                         AND type != 'contact'
                          AND (auto_status = 'pending'
                               OR (auto_status = 'claimed' AND auto_updated_at < ?))
                        ORDER BY id ASC LIMIT ?""",
@@ -282,7 +289,7 @@ class FeedbackRepository:
         cur.execute(
             """UPDATE feedback
                SET auto_status = 'pending', auto_note = NULL, auto_updated_at = ?
-               WHERE id = ?""",
+               WHERE id = ? AND type != 'contact'""",
             (now, feedback_id),
         )
         changed = cur.rowcount > 0

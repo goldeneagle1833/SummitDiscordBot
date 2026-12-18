@@ -231,14 +231,25 @@ def update_confirmation_confirmer_comment(confirmation_id: int, comment: str):
 # drops) takes 3-7 s. Play Sorcery Online and the website don't need to wait
 # for it, so their reports run it in the background: one game at a time, in
 # the order the games were saved, so leaderboard edits never overlap.
-_followup_lock = asyncio.Lock()
+_followup_locks: dict = {}  # one lock per event loop (the bot has one; tests make many)
 _followup_tasks: set = set()
+
+
+def _followup_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    for old in [l for l in _followup_locks if l is not loop and l.is_closed()]:
+        _followup_locks.pop(old, None)
+    if loop not in _followup_locks:
+        _followup_locks[loop] = asyncio.Lock()
+    return _followup_locks[loop]
 
 
 def run_followups_in_background(make_coro, label: str):
     """Run ``make_coro()`` after earlier follow-ups finish; errors are logged."""
+    lock = _followup_lock()
+
     async def runner():
-        async with _followup_lock:
+        async with lock:
             try:
                 await make_coro()
             except Exception:
@@ -251,9 +262,13 @@ def run_followups_in_background(make_coro, label: str):
 
 
 async def wait_for_followups():
-    """Wait until every background follow-up has finished (tests use this)."""
-    while _followup_tasks:
-        await asyncio.gather(*list(_followup_tasks), return_exceptions=True)
+    """Wait until every background follow-up on this loop has finished (tests use this)."""
+    loop = asyncio.get_running_loop()
+    while True:
+        pending = [t for t in _followup_tasks if t.get_loop() is loop and not t.done()]
+        if not pending:
+            return
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def _execute_match_confirmation(

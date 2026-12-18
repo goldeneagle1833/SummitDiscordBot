@@ -1260,6 +1260,24 @@ class StoreRepository:
             )
             return cur.lastrowid
 
+    def buyer_messages_for_order(self, order: dict, limit: int = 50) -> list[dict]:
+        """Emails and Discord DMs this order's buyer was sent (receipt,
+        shipped, refunded and Store Admin messages), newest first. Staff
+        sale alerts and the admin channel ping are left out."""
+        with self._connect() as conn:
+            return [
+                dict(r) for r in conn.execute(
+                    """SELECT id, channel, recipient, subject, body, status,
+                              last_error, created_at, sent_at
+                       FROM notifications
+                       WHERE order_id = ?
+                         AND (channel = 'email'
+                              OR (channel = 'discord_dm' AND recipient = ?))
+                       ORDER BY created_at DESC, id DESC LIMIT ?""",
+                    (order["id"], str(order["user_id"]), limit),
+                ).fetchall()
+            ]
+
     def fetch_pending_notifications(self, channels: tuple[str, ...],
                                     max_attempts: int = 5,
                                     limit: int = 20) -> list[dict]:

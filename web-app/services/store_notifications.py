@@ -29,6 +29,11 @@ SMTP_USER = os.environ.get("SMTP_USER", "")
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USER)
 STORE_NAME = os.environ.get("STORE_NAME", "Summit Store")
+# Optional: where buyer replies to store emails go (SMTP_FROM is often a
+# no-reply address). Unset = no Reply-To header.
+STORE_REPLY_TO = os.environ.get("STORE_REPLY_TO", "")
+MESSAGE_SUBJECT_MAX = 150
+MESSAGE_BODY_MAX = 5000
 PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "http://localhost:5173")
 
 
@@ -172,6 +177,62 @@ class StoreNotificationService:
             f"{total} is on its way back to your card.",
         )
 
+    def send_buyer_message(self, order: dict, subject: str, body: str,
+                           email: bool = True, in_app: bool = True) -> dict:
+        """A message a store admin writes to one buyer from Store Admin.
+
+        email:  sent now from the store's address (SMTP_FROM).
+        in_app: the bell on the website, plus a Discord DM when the buyer
+                checked out with Discord.
+        Returns what happened on each channel.
+        """
+        subject = (subject or "").strip()
+        body = (body or "").strip()
+        if not subject or not body:
+            raise ValueError("Write a subject and a message")
+        if len(subject) > MESSAGE_SUBJECT_MAX:
+            raise ValueError(f"Subject is too long (max {MESSAGE_SUBJECT_MAX})")
+        if len(body) > MESSAGE_BODY_MAX:
+            raise ValueError(f"Message is too long (max {MESSAGE_BODY_MAX})")
+        if not email and not in_app:
+            raise ValueError("Pick at least one way to send it")
+
+        store = _storefront_name(self.repo, order)
+        number = order["order_number"]
+        result = {"email": None, "discord": None, "site": None}
+
+        if email:
+            to_addr = order.get("email")
+            if not to_addr:
+                result["email"] = "no_email"
+            elif not self.email_configured():
+                result["email"] = "not_configured"
+            else:
+                full_subject = f"{store}: {subject}"
+                plain = _buyer_message_plain(order, body, store)
+                nid = self.repo.enqueue_notification(
+                    order["id"], "email", to_addr, full_subject, plain)
+                ok = self._try_send_email(
+                    nid, to_addr, full_subject, plain,
+                    html=_buyer_message_html(order, body, store))
+                result["email"] = "sent" if ok else "failed"
+
+        if in_app:
+            self.repo.create_web_notification(
+                order["user_id"], "order_message",
+                f"Order {number}: {subject}", body,
+            )
+            result["site"] = "sent"
+            if _is_discord_buyer(order):
+                self.repo.enqueue_notification(
+                    order["id"], "discord_dm", str(order["user_id"]),
+                    f"{store}: {subject}",
+                    f"{body}\n\n(Order {number})",
+                )
+                result["discord"] = "queued"
+
+        return result
+
     # ------------------------------------------------------------------
     # Routing (for non-receipt notifications like shipping)
     # ------------------------------------------------------------------
@@ -209,17 +270,19 @@ class StoreNotificationService:
         return bool(SMTP_HOST and SMTP_FROM)
 
     def _try_send_email(self, notification_id: int, to_addr: str,
-                        subject: str, body: str, html: str | None = None) -> None:
+                        subject: str, body: str, html: str | None = None) -> bool:
         if not self.email_configured():
             self.repo.mark_notification(
                 notification_id, success=False, error="SMTP not configured"
             )
-            return
+            return False
         try:
             msg = EmailMessage()
             msg["From"] = SMTP_FROM
             msg["To"] = to_addr
             msg["Subject"] = subject
+            if STORE_REPLY_TO:
+                msg["Reply-To"] = STORE_REPLY_TO
             msg.set_content(body)
             if html:
                 msg.add_alternative(html, subtype="html")
@@ -230,9 +293,11 @@ class StoreNotificationService:
                 smtp.send_message(msg)
             self.repo.mark_notification(notification_id, success=True)
             logger.info(f"Order email sent to {to_addr}")
+            return True
         except Exception as e:
             self.repo.mark_notification(notification_id, success=False, error=str(e))
             logger.warning(f"Order email to {to_addr} failed: {e}")
+            return False
 
     def retry_pending_emails(self) -> int:
         """Retry unsent emails; call opportunistically or from cron."""
@@ -240,6 +305,57 @@ class StoreNotificationService:
         for n in pending:
             self._try_send_email(n["id"], n["recipient"], n["subject"], n["body"])
         return len(pending)
+
+
+def _is_discord_buyer(order: dict) -> bool:
+    provider = order.get("auth_provider") or "discord"
+    return provider == "discord" and not str(order["user_id"]).startswith("google_")
+
+
+def _storefront_name(repo: StoreRepository, order: dict) -> str:
+    sid = order.get("storefront_id")
+    if sid:
+        try:
+            name = (repo.get_storefront(sid) or {}).get("name")
+            if name:
+                return name
+        except Exception:
+            pass
+    return STORE_NAME
+
+
+def _buyer_message_footer(order: dict, store: str) -> str:
+    lines = [f"Order {order['order_number']}"]
+    if STORE_REPLY_TO:
+        lines.append("Questions? Just reply to this email.")
+    else:
+        lines.append(f"Questions? Contact us at {PUBLIC_SITE_URL.rstrip('/')}")
+    return f"{store}\n" + "\n".join(lines)
+
+
+def _buyer_message_plain(order: dict, body: str, store: str) -> str:
+    return f"{body}\n\n--\n{_buyer_message_footer(order, store)}"
+
+
+def _buyer_message_html(order: dict, body: str, store: str) -> str:
+    from html import escape
+    paras = "".join(
+        f'<p style="margin:0 0 14px">{escape(p).replace(chr(10), "<br>")}</p>'
+        for p in body.split("\n\n") if p.strip()
+    )
+    footer = escape(_buyer_message_footer(order, store)).replace("\n", "<br>")
+    return (
+        '<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#f4f5f7;'
+        'font-family:Arial,Helvetica,sans-serif;color:#1f2328">'
+        '<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;'
+        'overflow:hidden;border:1px solid #e1e4e8">'
+        f'<div style="background:#0D1117;color:#FFD700;padding:16px 24px;font-size:18px;'
+        f'font-weight:bold">{escape(store)}</div>'
+        f'<div style="padding:24px;font-size:15px;line-height:1.5">{paras}</div>'
+        f'<div style="padding:16px 24px;border-top:1px solid #e1e4e8;font-size:12px;'
+        f'color:#6a737d">{footer}</div>'
+        '</div></body></html>'
+    )
 
 
 # ======================================================================

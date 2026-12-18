@@ -18,6 +18,7 @@ from flask import Blueprint, current_app, jsonify, request
 from repositories.card_catalog import CardCatalogRepository
 from services.data_release import cutoff_timestamp, released_connection
 from services.shared_stats_cache import SharedStatsCache, StatsBuilding
+from utils.response_cache import shared_json_response
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
 from services import provisional, rating_parity
 from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS, AVATAR_IMAGES_DIR
@@ -72,6 +73,9 @@ _page_cache = SharedStatsCache("avatars-page", version=1, ttl=30 * 60)
 # Same idea for each Avatar's own page (/avatar/<name>): stats, matchups and
 # the rating matrix took 8-25 s a visit. One entry per Avatar and filter.
 _avatar_cache = SharedStatsCache("avatar-detail", version=1, ttl=30 * 60, max_keys=256)
+# The home page's season top player per Avatar (live data, 2-3 s to build):
+# one shared copy, at most a minute old.
+_season_top_cache = SharedStatsCache("season-top-players", version=1, ttl=60)
 _CACHE_ARGS = {
     "event": re.compile(r"^(all|current|season_\d{1,6}|\d{1,12})$"),
     "source": re.compile(r"^[\w-]{1,40}$"),
@@ -972,6 +976,7 @@ def _has_active_event():
 
 
 @avatars_bp.route("/avatars/season-top-players")
+@shared_json_response(_season_top_cache)
 def get_season_avatar_badges():
     """Top player per avatar for the current season, for leaderboard badges.
 

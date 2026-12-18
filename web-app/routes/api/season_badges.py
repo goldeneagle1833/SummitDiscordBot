@@ -13,11 +13,17 @@ from flask import Blueprint, jsonify, request
 
 from services import avatar_honours
 from services.brackets import BracketService
+from services.shared_stats_cache import SharedStatsCache
 from utils.api_auth import require_integration_api_key
+from utils.response_cache import shared_json_response
 
 logger = logging.getLogger(__name__)
 
 season_badges_bp = Blueprint("season_badges", __name__)
+
+# Honours only change when a season ends, but building them reads every ended
+# season (about 1 s); profiles and the home page ask on every visit.
+_honours_cache = SharedStatsCache("avatar-honours", version=1, ttl=10 * 60)
 
 MAX_USER_IDS = 200
 
@@ -37,6 +43,7 @@ def bracket_season(bracket: dict) -> str:
 
 
 @season_badges_bp.route("/avatar-honours", methods=["GET"])
+@shared_json_response(_honours_cache)
 def get_avatar_honours():
     """Top three per avatar for every ended season, keyed by player id."""
     try:

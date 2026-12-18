@@ -11,10 +11,18 @@ from services.ticket_leaderboard import TicketLeaderboardService
 from utils.api_auth import require_integration_api_key
 from webapp_config import SEASON_FILTERS, MATCH_RECORDS_DB_PATH
 from services.summit_player_numbers import bot_player_id
+from services.shared_stats_cache import SharedStatsCache
+from utils.response_cache import shared_json_response
 
 logger = logging.getLogger(__name__)
 
 leaderboard_bp = Blueprint("leaderboard", __name__)
+
+# The season ladders rebuild the whole season from match_records.db (1-3 s),
+# and the home page plus Play Sorcery Online's server ask for them constantly.
+# One saved copy per query, shared by every worker; a new game shows within
+# about a minute.
+_season_cache = SharedStatsCache("season-leaderboards", version=1, ttl=60, max_keys=64)
 
 
 @leaderboard_bp.route("/leaderboard")
@@ -30,6 +38,7 @@ def get_leaderboard():
 
 
 @leaderboard_bp.route("/leaderboard/event")
+@shared_json_response(_season_cache)
 def get_event_leaderboard():
     """Get current event ELO leaderboard."""
     try:
@@ -42,6 +51,13 @@ def get_event_leaderboard():
 
 
 @leaderboard_bp.route("/leaderboard/avatars")
+@shared_json_response(_season_cache, {
+    "avatar": r"[\w' .,-]{1,60}",
+    "limit": r"\d{1,4}",
+    "rank_by": r"elo|avatar_score",
+    "min_games": r"\d{1,4}",
+    "scope": r"season|lifetime",
+})
 def get_avatar_leaderboards():
     """The current season's ladder split per avatar (Avatar-mode seasons).
 
@@ -82,6 +98,7 @@ def get_avatar_leaderboards():
 
 
 @leaderboard_bp.route("/leaderboard/combined")
+@shared_json_response(_season_cache)
 def get_combined_leaderboard():
     """Get both lifetime and event leaderboards."""
     try:

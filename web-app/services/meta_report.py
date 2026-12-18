@@ -333,7 +333,8 @@ def archetype_stats(games: list[dict], floor: int = MIN_ARCHETYPE_GAMES) -> dict
             "archetypes": rows}
 
 
-def matchup_grid(games: list[dict], archetypes: list[dict] | None = None) -> dict:
+def matchup_grid(games: list[dict], archetypes: list[dict] | None = None,
+                 min_games: int = MIN_MATCHUP_GAMES) -> dict:
     """Avatar against Avatar. Element pairs split the games too thin for matchups."""
     totals: dict[str, int] = {}
     for g in games:
@@ -354,13 +355,13 @@ def matchup_grid(games: list[dict], archetypes: list[dict] | None = None) -> dic
             n = wins[i][j] + wins[j][i]
             if i == j:
                 row.append(None)
-            elif n < MIN_MATCHUP_GAMES:
+            elif n < min_games:
                 row.append({"games": n, "winRate": None})
             else:
                 row.append({"games": n, "winRate": round(wins[i][j] / n * 100, 1)})
         cells.append(row)
     return {"archetypes": [{"avatar": a, "elements": ""} for a in keys], "cells": cells,
-            "minGames": MIN_MATCHUP_GAMES, "by": "avatar"}
+            "minGames": min_games, "by": "avatar"}
 
 
 ELEMENTS = ("Air", "Earth", "Fire", "Water")
@@ -910,6 +911,415 @@ def with_even_matches(report: dict | None, repo: MetaReportRepository | None = N
 
 
 # ---------------------------------------------------------------------- #
+# Limited tab                                                              #
+# ---------------------------------------------------------------------- #
+# The Limited format (draft/sealed league games, Limited brackets and PSO
+# event tables), worked out only from our own Limited match records in
+# match_records.db, never PSO. In Limited most decks share a handful of
+# Avatars, so deck colours (the deck's top two elements, like the Deck
+# Archetypes page) lead the tab; Avatars come second. Totals only: no deck
+# lists, no player names, and card names only as counts across many decks.
+
+LIMITED_MIN_GAMES = 8          # deck-games before a colour pair or Avatar is listed
+LIMITED_MIN_MATCHUP_GAMES = 6  # games before a colour matchup cell shows a number
+LIMITED_MIN_CARD_DECKS = 8     # decks that must run a card before its win rate shows
+LIMITED_CARD_ROWS = 10
+
+
+def _has_deck(raw_json) -> bool:
+    return bool(raw_json) and str(raw_json).strip() not in ("", "{}", "null")
+
+
+# Limited format from the cards themselves: Limited games save no format, so a
+# deck whose cards almost all come from one set (Gothic, Beta, ...) is that set's
+# draft, and anything else is Cube. A game where either deck reads as Cube is
+# Cube (a set draft gives everyone that set). A saved format column wins.
+SET_DRAFT_SHARE = 0.85   # share of a deck's known cards that must be printed in one set
+MIN_SET_CARDS = 10       # known cards needed before a deck gets a format
+NON_DRAFT_SETS = {"Promotional"}
+CUBE = "Cube"
+_card_sets_cache: dict = {"at": 0.0, "sets": None, "order": None}
+
+
+def _card_sets() -> tuple[dict[str, frozenset], dict[str, int]]:
+    """Card name (casefold) -> the sets it's printed in; set -> release order.
+
+    From the card catalog (kept in sync with new sets), with the bundled
+    All_Cards_Array.json filling anything the catalog lacks. Cached for an hour.
+    """
+    now = time.time()
+    if _card_sets_cache["sets"] is not None and now - _card_sets_cache["at"] < 3600:
+        return _card_sets_cache["sets"], _card_sets_cache["order"]
+    sets: dict[str, set] = {}
+    released: dict[str, str] = {}
+
+    def add(name, set_list):
+        for entry in set_list or []:
+            if isinstance(entry, dict) and entry.get("name") and entry["name"] not in NON_DRAFT_SETS:
+                sets.setdefault(name.casefold(), set()).add(entry["name"])
+                released.setdefault(entry["name"], str(entry.get("releasedAt") or "9999"))
+
+    try:
+        with open(webapp_config.ALL_CARDS_PATH, encoding="utf-8") as f:
+            for raw in json.load(f):
+                if raw.get("name"):
+                    add(raw["name"], raw.get("sets"))
+    except (OSError, ValueError, AttributeError):
+        logger.warning("Meta Report: bundled card list unavailable for Limited formats")
+    try:
+        conn = sqlite3.connect(f"file:{webapp_config.ELO_DB_PATH}?mode=ro", uri=True)
+        try:
+            for name, sets_json in conn.execute("SELECT name, sets_json FROM card_catalog"):
+                try:
+                    add(name, json.loads(sets_json or "[]"))
+                except ValueError:
+                    continue
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    frozen = {k: frozenset(v) for k, v in sets.items()}
+    order = {name: i for i, name in enumerate(sorted(released, key=lambda n: released[n]))}
+    _card_sets_cache.update(at=now, sets=frozen, order=order)
+    return frozen, order
+
+
+def deck_format(card_names) -> str | None:
+    """The set a Limited deck was drafted from, "Cube" for a mix, None if unknown."""
+    sets, order = _card_sets()
+    known = [sets[n.casefold()] for n in card_names if n and n.casefold() in sets]
+    if len(known) < MIN_SET_CARDS:
+        return None
+    counts: dict[str, int] = {}
+    for card_sets in known:
+        for name in card_sets:
+            counts[name] = counts.get(name, 0) + 1
+    # The newest set that holds nearly every card: a Beta draft is also all Alpha cards.
+    fits = [name for name, n in counts.items() if n / len(known) >= SET_DRAFT_SHARE]
+    if not fits:
+        return CUBE
+    return max(fits, key=lambda name: order.get(name, -1))
+
+
+def game_format(winner_format: str | None, loser_format: str | None) -> str | None:
+    found = {f for f in (winner_format, loser_format) if f}
+    if not found:
+        return None
+    if CUBE in found or len(found) > 1:
+        return CUBE
+    return found.pop()
+
+
+def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | None]:
+    """(Avatar, colour label, spellbook card names, format) for a Limited deck; None when unknown."""
+    if not _has_deck(raw_json):
+        return None, None, frozenset(), None
+    try:
+        raw = json.loads(raw_json)
+    except (TypeError, ValueError):
+        return None, None, frozenset(), None
+    from repositories.archetype_decks import deck_from_json
+
+    deck = deck_from_json(raw, "x", None)
+    if deck is None:
+        return None, None, frozenset(), None
+    avatar = deck.avatar if deck.avatar not in (None, "", "Unknown") else None
+    colours = deck.elements if deck.elements not in (None, "", "None") else None
+    names = frozenset(c["name"] for c in (raw.get("spellbook") or [])
+                      if isinstance(c, dict) and c.get("name"))
+    every = names | {c["name"] for c in (raw.get("atlas") or []) if isinstance(c, dict) and c.get("name")}
+    return avatar, colours, names, deck_format(every)
+
+
+def _limited_first(winner_went_first, loser_went_first) -> bool | None:
+    """True when the winner went first, None when unknown (admin reports save "n" twice)."""
+    w = str(winner_went_first or "").strip().lower()
+    lo = str(loser_went_first or "").strip().lower()
+    if w in ("y", "n") and lo in ("y", "n") and w != lo:
+        return w == "y"
+    return None
+
+
+def _clean_format(value) -> str | None:
+    """A Limited format name tidied for grouping ("gothic " -> "Gothic"), blank as None."""
+    if value is None:
+        return None
+    cleaned = " ".join(str(value).split())[:40]
+    return cleaned[:1].upper() + cleaned[1:] if cleaned else None
+
+
+def limited_games(period_from: str, period_through: str, db_path=None) -> list[dict]:
+    """Every Limited game in the period, live and archived seasons alike.
+
+    Limited reports often save '{}' as the match deck; the deck saved with the
+    player's league run is used then (archived runs keep no deck, so those
+    games count toward totals only).
+    """
+    path = db_path or webapp_config.MATCH_RECORDS_DB_PATH
+    if not os.path.exists(path):
+        return []
+    games: list[dict] = []
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        run_decks: dict = {}
+        if "limited_arena_runs" in tables:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(limited_arena_runs)")}
+            if {"run_id", "json_deck_data"} <= cols:
+                run_decks = {rid: js for rid, js in conn.execute(
+                    "SELECT run_id, json_deck_data FROM limited_arena_runs") if _has_deck(js)}
+        for table in ("limited_match_records", "limited_match_records_archive"):
+            if table not in tables:
+                continue
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if not {"timestamp", "json_deck_data_winner", "json_deck_data_loser"} <= cols:
+                continue
+
+            def col(name, _cols=cols):
+                return name if name in _cols else "NULL"
+
+            # Archiving empties the live table, so the two never hold the same game.
+            # Live run ids are only looked up for live games: archived ids can repeat.
+            live = table == "limited_match_records"
+            rows = conn.execute(
+                f"""SELECT json_deck_data_winner, json_deck_data_loser, timestamp, {col('match_time')},
+                           {col('winner_went_first')}, {col('loser_went_first')},
+                           {col('winner_id')}, {col('loser_id')},
+                           {col('winner_run_id')}, {col('loser_run_id')}, {col('format')}
+                    FROM {table}
+                    WHERE substr(timestamp, 1, 10) BETWEEN ? AND ?""",
+                (_shift_day(period_from, -1), _shift_day(period_through, 1)),
+            )
+            for (w_json, l_json, stamp, mins, w_first, l_first,
+                 w_id, l_id, w_run, l_run, fmt) in rows:
+                day = _utc_day(stamp)
+                if day is None or not period_from <= day <= period_through:
+                    continue
+                if live and not _has_deck(w_json):
+                    w_json = run_decks.get(w_run)
+                if live and not _has_deck(l_json):
+                    l_json = run_decks.get(l_run)
+                w_av, w_col, w_cards, w_fmt = _limited_deck(w_json)
+                l_av, l_col, l_cards, l_fmt = _limited_deck(l_json)
+                try:
+                    mins = int(mins) if mins is not None and 0 < int(mins) < 240 else None
+                except (TypeError, ValueError):
+                    mins = None
+                games.append({
+                    "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
+                    "format": _clean_format(fmt) or game_format(w_fmt, l_fmt),
+                    # Shaped like ranked_games so the same helpers work: the
+                    # "archetype" here is the colour pair, shown under its own label.
+                    "winner": (_deck_type_label(w_col), w_col) if w_col else None,
+                    "loser": (_deck_type_label(l_col), l_col) if l_col else None,
+                    "winnerAvatar": w_av, "loserAvatar": l_av,
+                    "winnerCards": w_cards, "loserCards": l_cards,
+                    # Counted as distinct players only; never leaves this module.
+                    "winnerId": w_id, "loserId": l_id,
+                })
+    except sqlite3.Error:
+        logger.exception("Limited games read failed")
+    finally:
+        conn.close()
+    return games
+
+
+def _limited_avatars(games: list[dict], previous_games: list[dict]) -> list[dict]:
+    def table(rows):
+        counts: dict[str, list[int]] = {}
+        for g in rows:
+            for side, won in (("winnerAvatar", True), ("loserAvatar", False)):
+                if g.get(side):
+                    c = counts.setdefault(g[side], [0, 0])
+                    c[0] += 1
+                    c[1] += 1 if won else 0
+        return counts
+
+    now, before = table(games), table(previous_games)
+    total = sum(c[0] for c in now.values())
+    before_total = sum(c[0] for c in before.values())
+    out = []
+    for avatar, (n, wins) in now.items():
+        if n < LIMITED_MIN_GAMES:
+            continue
+        share = round(n / total * 100, 1) if total else 0.0
+        prev = before.get(avatar)
+        out.append({"avatar": avatar, "games": n, "wins": wins, "winRate": _rate(wins, n), "share": share,
+                    "shareChange": round(share - prev[0] / before_total * 100, 1) if prev and before_total else None})
+    out.sort(key=lambda r: (-r["games"], r["avatar"]))
+    return out
+
+
+def _limited_cards(games: list[dict]) -> dict:
+    """Most-run cards and the cards whose decks win most. Counts across decks only."""
+    decks = 0
+    counts: dict[str, list[int]] = {}
+    for g in games:
+        for side, won in (("winnerCards", True), ("loserCards", False)):
+            names = g.get(side) or frozenset()
+            if not names:
+                continue
+            decks += 1
+            for name in names:
+                c = counts.setdefault(name, [0, 0])
+                c[0] += 1
+                c[1] += 1 if won else 0
+    rows = [{"name": name, "decks": n, "share": round(n / decks * 100, 1), "winRate": _rate(w, n)}
+            for name, (n, w) in counts.items()] if decks else []
+    most = sorted(rows, key=lambda r: (-r["decks"], r["name"]))[:LIMITED_CARD_ROWS]
+    best = sorted((r for r in rows if r["decks"] >= LIMITED_MIN_CARD_DECKS and r["winRate"] > 50),
+                  key=lambda r: (-r["winRate"], -r["decks"], r["name"]))[:LIMITED_CARD_ROWS]
+    return {"decks": decks, "mostPlayed": most, "bestWinRate": best, "minDecks": LIMITED_MIN_CARD_DECKS}
+
+
+def _limited_summary(games: list[dict]) -> dict:
+    players = {str(p) for g in games for p in (g.get("winnerId"), g.get("loserId")) if p is not None}
+    firsts = [g["winnerFirst"] for g in games if g.get("winnerFirst") is not None]
+    minutes = _avg([g.get("minutes") for g in games])
+    decks = sum(1 for g in games for s in ("winner", "loser") if g.get(s))
+    return {
+        "games": len(games),
+        "players": len(players),
+        "decksRead": decks,
+        "avgMinutes": round(minutes) if minutes is not None else None,
+        "firstGames": len(firsts),
+        "firstWinRate": _rate(sum(firsts), len(firsts)) if firsts else None,
+    }
+
+
+def _by_avatar(games: list[dict]) -> list[dict]:
+    """The same games with each side's Avatar as its "archetype", for Avatar tiers."""
+    return [{**g, "winner": (g["winnerAvatar"], "") if g.get("winnerAvatar") else None,
+             "loser": (g["loserAvatar"], "") if g.get("loserAvatar") else None} for g in games]
+
+
+def limited_avatar_tiers(games: list[dict], previous_games: list[dict] | None) -> dict:
+    """Avatar tiers and Avatar matchups in Limited, like the ranked ones."""
+    cur = _by_avatar(games)
+    out = archetype_stats(cur, LIMITED_MIN_GAMES)
+    if previous_games is not None:
+        _with_moves(out["archetypes"], archetype_stats(_by_avatar(previous_games), LIMITED_MIN_GAMES)["archetypes"])
+    out["matchups"] = matchup_grid(cur, out["archetypes"], LIMITED_MIN_MATCHUP_GAMES)
+    return out
+
+
+def limited_section(games: list[dict], previous_games: list[dict] | None, period: "Period | None") -> dict:
+    """The Limited tab: colour pair and Avatar tiers, map, matchups, cards. Totals only.
+
+    previous_games None = no earlier stretch to compare with (All time): no move
+    arrows. period None = no day-by-day element trend (All time spans too long).
+    """
+    ranked = archetype_stats(games, LIMITED_MIN_GAMES)
+    if previous_games is not None:
+        _with_moves(ranked["archetypes"], archetype_stats(previous_games, LIMITED_MIN_GAMES)["archetypes"])
+    ranked["matchups"] = matchup_grid(games, ranked["archetypes"], LIMITED_MIN_MATCHUP_GAMES)
+    ranked["matchups"]["by"] = "colours"
+    if period is not None:
+        ranked["elementTrend"] = element_trend(games, previous_games or [], period)
+    ranked["elementShare"] = element_shares(games)
+    for row in ranked["archetypes"] + ranked["matchups"]["archetypes"]:
+        row["elements"] = row["avatar"].replace("Mono ", "")  # the colour icons beside each label
+    return {
+        "available": bool(games),
+        "definition": {"minGames": LIMITED_MIN_GAMES, "minMatchupGames": LIMITED_MIN_MATCHUP_GAMES,
+                       "minCardDecks": LIMITED_MIN_CARD_DECKS},
+        "summary": _limited_summary(games),
+        "ranked": ranked,
+        "avatars": _limited_avatars(games, previous_games or []),
+        "avatarRanked": limited_avatar_tiers(games, previous_games),
+        "cards": _limited_cards(games),
+    }
+
+
+def limited_payload(period: "Period", db_path=None) -> dict:
+    prev = period.previous()
+    games = limited_games(period.start.isoformat(), period.end.isoformat(), db_path)
+    previous_games = limited_games(prev.start.isoformat(), prev.end.isoformat(), db_path)
+    return limited_section(games, previous_games, period)
+
+
+def with_limited(report: dict | None, repo: MetaReportRepository | None = None, db_path=None) -> dict | None:
+    """Reports built before the Limited tab get it from our own Limited match
+    records (never PSO) the first time they're opened, and it's saved with the report."""
+    if not report:
+        return report
+    payload = report.get("payload")
+    if not isinstance(payload, dict) or "limited" in payload:
+        return report
+    try:
+        payload["limited"] = limited_payload(Period.from_slug(report["slug"]), db_path)
+        (repo or MetaReportRepository()).update_payload(report["slug"], payload)
+    except Exception:
+        logger.exception("Limited backfill failed for %s", report.get("slug"))
+    return report
+
+
+
+# All time and per-period Limited stats, any format. Our own records only, so
+# they're worked out on request and kept for a while per (range, format).
+# Like the ranked data pages, nothing after the latest data release is shown.
+
+LIMITED_CACHE_SECONDS = 30 * 60
+ALL_TIME_START = "2000-01-01"
+_limited_cache: dict[tuple, tuple[float, dict]] = {}
+_limited_cache_lock = threading.Lock()
+
+
+def limited_released_through(today: date | None = None) -> date:
+    """The last day of Limited data shown: the end of the latest released period."""
+    return latest_due_period(today or report_today()).end
+
+
+def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
+                  today: date | None = None) -> dict:
+    """The Limited tab for All time ("all") or one report period ("2026-12-a"),
+    in one format (None = every format). Raises ValueError for an unknown range."""
+    released = limited_released_through(today)
+    fmt = _clean_format(fmt)
+    if range_key == "all":
+        games = limited_games(ALL_TIME_START, released.isoformat(), db_path)
+        previous, period, label = None, None, "All time"
+        span_from = min((g["day"] for g in games), default=None)
+        span_through = max((g["day"] for g in games), default=None)
+    else:
+        period = Period.from_slug(range_key)
+        if period.end > released:
+            raise ValueError("That period's data isn't out yet")
+        prev = period.previous()
+        games = limited_games(period.start.isoformat(), period.end.isoformat(), db_path)
+        previous = limited_games(prev.start.isoformat(), prev.end.isoformat(), db_path)
+        label = period.label()
+        span_from, span_through = period.start.isoformat(), period.end.isoformat()
+    counts: dict[str, int] = {}
+    for g in games:
+        key = g.get("format") or "Unknown"
+        counts[key] = counts.get(key, 0) + 1
+    formats = [{"format": k, "games": n} for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if fmt:
+        pick = (lambda g: (g.get("format") or "Unknown") == fmt)
+        games = [g for g in games if pick(g)]
+        previous = [g for g in previous if pick(g)] if previous is not None else None
+    out = limited_section(games, previous, period)
+    out.update({"range": range_key, "label": label, "format": fmt, "formats": formats,
+                "from": span_from, "through": span_through, "releasedThrough": released.isoformat()})
+    return out
+
+
+def cached_limited_stats(range_key: str = "all", fmt: str | None = None) -> dict:
+    key = (range_key, _clean_format(fmt), limited_released_through().isoformat())
+    now = time.time()
+    with _limited_cache_lock:
+        hit = _limited_cache.get(key)
+        if hit and now - hit[0] < LIMITED_CACHE_SECONDS:
+            return hit[1]
+    data = limited_stats(range_key, fmt)
+    with _limited_cache_lock:
+        if len(_limited_cache) > 200:
+            _limited_cache.clear()
+        _limited_cache[key] = (now, data)
+    return data
+
+# ---------------------------------------------------------------------- #
 # PSO ranked card data                                                     #
 # ---------------------------------------------------------------------- #
 
@@ -1253,6 +1663,7 @@ def build_payload(period: Period, repo: MetaReportRepository | None = None,
     tournaments["vsLadder"] = tournament_vs_ladder(games, tournaments.pop("top8Avatars", []))
     top = top_ranked_section(games, previous_games, period, db_path)
     even = even_ranked_section(games, previous_games, period)
+    limited = limited_payload(period, db_path)
     return {
         "period": {"slug": period.slug, "from": f, "through": t, "label": period.label(),
                    "publishDay": period.publish_day.isoformat(), "publishLabel": period.publish_label()},
@@ -1262,6 +1673,7 @@ def build_payload(period: Period, repo: MetaReportRepository | None = None,
         "tournaments": tournaments,
         "top": top,
         "even": even,
+        "limited": limited,
     }
 
 

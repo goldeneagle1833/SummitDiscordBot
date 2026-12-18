@@ -12,6 +12,7 @@ from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS
 from utils.auth import is_admin
 from utils.deck_sql import avatar_only
 from services import provisional
+from services.activity_hours import utc_hour_counts
 
 logger = logging.getLogger(__name__)
 
@@ -531,6 +532,22 @@ def _compute_match_time_by_day(rows):
     return out
 
 
+def _compute_activity_hours(rows):
+    """Games per UTC hour, for the Peak Activity Hours heatmap.
+
+    The page turns each hour into the visitor's own time zone. Built from
+    the Fun Stats rows, so it follows the Event and Source filters."""
+    slots = {}
+    for r in rows:
+        ts = r.get("timestamp")
+        if not ts or len(ts) < 13:
+            continue
+        slot = ts[:13].replace("T", " ")
+        slots[slot] = slots.get(slot, 0) + 1
+    hours = utc_hour_counts(slots.items())
+    return {"hours": hours, "total": sum(c for _, c in hours)}
+
+
 def _compute_most_improved(rows):
     """Compute top 5 most improved players in the last 7 days."""
     cutoff = (datetime.utcnow() - timedelta(days=7)).isoformat()
@@ -778,6 +795,7 @@ def get_fun_stats():
             "nemesis_pairs": _compute_nemesis_pairs(rows),
             "match_duration": _compute_match_duration(rows),
             "match_time_by_day": _compute_match_time_by_day(rows),
+            "activity_hours": _compute_activity_hours(rows),
             **_with_viewer(rows, viewer),
         }
 

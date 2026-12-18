@@ -29,6 +29,7 @@ const DATA = {
   product: PACK,
   storefront: { id: 1, slug: 'summit', name: 'Summit Store', accepts_payments: true },
   shipping_rules: { envelope_max_cards: 6, envelope_cents: 199, ground_cents: 599 },
+  ship_area: { label: 'Continental US', detail: 'Lower 48 and DC only.', states: [{ code: 'OH', name: 'Ohio' }] },
 }
 
 function renderAt(route) {
@@ -77,10 +78,12 @@ describe('Private listing page', () => {
     expect(await screen.findByText('Review your order')).toBeInTheDocument()
     expect(screen.getByText('2x')).toBeInTheDocument()
     expect(getProducts).not.toHaveBeenCalled()
+    await userEvent.selectOptions(screen.getByLabelText('State your order ships to'), 'OH')
     await userEvent.click(screen.getByRole('button', { name: /Continue to payment/ }))
     await waitFor(() => expect(createCheckout).toHaveBeenCalledWith({
       items: [{ product_id: 5, quantity: 2, private_token: 'tok123' }],
       email: undefined,
+      ship_state: 'OH',
     }))
     expect(loadCart('summit')).toEqual({ 1: 2 })
   })

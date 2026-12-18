@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
-import { QtyButtons } from './deckEdit'
+import { QtyButtons, useDeckEdit } from './deckEdit'
+import ImageLightbox from '@/components/store/ImageLightbox'
 
 const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
 const GROUP_BY_OPTIONS = [
@@ -446,6 +447,9 @@ export function DeckStatsBar({ cards, spellbookCards, compact = false }) {
  * Each card object should have: name, image (filename), quantity/qty, type (optional).
  */
 export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, showStats = true }) {
+  // Deck builder: 3 across on phones so − count + fits under each card
+  const editing = Boolean(useDeckEdit())
+  const gridCls = `grid ${editing ? 'grid-cols-3' : 'grid-cols-4'} sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2`
   const [groupBy, setGroupBy] = useState('type')
 
   // Merge main deck sources (spellbook + atlas) into one list; keep sideboard separate
@@ -467,6 +471,27 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
 
   const withImages = mainCards.filter((c) => c.image)
   const groups = useMemo(() => buildGroups(mainCards, groupBy), [mainCards, groupBy])
+  // Tap (or click) a card to see it full size. The viewer steps through every
+  // card in the order shown, so a player can swipe through the whole deck.
+  const [zoomAt, setZoomAt] = useState(null)
+  const zoomCards = [
+    ...groups.flatMap((g) => g.cards).map((card) => ({ card, section: 'main' })),
+    ...sideboardCards.map((card) => ({ card, section: 'side' })),
+  ].filter((z) => z.card.image)
+  const openZoom = (card, section) => {
+    const i = zoomCards.findIndex((z) => z.section === section && z.card === card)
+    if (i >= 0) setZoomAt(i)
+  }
+  const zoomProps = (card, section) => ({
+    role: 'button',
+    tabIndex: 0,
+    'aria-label': `Enlarge ${card.name}`,
+    'data-testid': 'zoom-card',
+    onClick: () => openZoom(card, section),
+    onKeyDown: (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openZoom(card, section) }
+    },
+  })
 
   if (!withImages.length) {
     return (
@@ -513,14 +538,14 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
             <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
               {label} ({totalQty})
             </h4>
-            <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2">
+            <div className={gridCls}>
               {groupCards.map((card, i) => {
                 const qty = card.quantity || card.qty || 1
                 const stackCount = Math.min(qty, 4)
 
                 if (!card.image) {
                   return (
-                    <div key={`${card.name}-${i}`}>
+                    <div key={`${card.name}-${i}`} className="flex flex-col">
                       <div
                         className="w-full rounded border border-dashed border-border bg-bg-raised flex items-center justify-center text-center p-2"
                         style={{ aspectRatio: '5 / 7' }}
@@ -531,14 +556,14 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                           {qty > 1 && <span className="block text-text-muted/70">x{qty}</span>}
                         </span>
                       </div>
-                      <QtyButtons card={card} className="w-full justify-center mt-1" />
+                      <QtyButtons card={card} className="w-full justify-center mt-auto pt-1" />
                     </div>
                   )
                 }
 
                 return (
-                  <div key={`${card.name}-${i}`}>
-                    <div className="relative" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }}>
+                  <div key={`${card.name}-${i}`} className="flex flex-col">
+                    <div className="relative cursor-zoom-in" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }} {...zoomProps(card, 'main')}>
                       <img
                         src={`/card-images/${card.image}`}
                         alt=""
@@ -577,7 +602,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                       })}
                     </div>
                     <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
-                    <QtyButtons card={card} className="w-full justify-center mt-1" />
+                    <QtyButtons card={card} className="w-full justify-center mt-auto pt-1" />
                   </div>
                 )
               })}
@@ -592,13 +617,13 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
           <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
             Collection ({sideboardCards.reduce((sum, c) => sum + (c.quantity || c.qty || 1), 0)})
           </h4>
-          <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2">
+          <div className={gridCls}>
             {sideboardCards.map((card, i) => {
               const qty = card.quantity || card.qty || 1
               const stackCount = Math.min(qty, 4)
               return (
-                <div key={`sb-${card.name}-${i}`}>
-                  <div className="relative" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }}>
+                <div key={`sb-${card.name}-${i}`} className="flex flex-col">
+                  <div className="relative cursor-zoom-in" style={{ paddingTop: `${((stackCount - 1) * GAP_WIDTH_PCT).toFixed(2)}%` }} {...zoomProps(card, 'side')}>
                     <img
                       src={`/card-images/${card.image}`}
                       alt=""
@@ -637,12 +662,22 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
                     })}
                   </div>
                   <p className="text-xs text-text-muted text-center mt-1 truncate">{card.name}</p>
-                  <QtyButtons card={card} section="collection" className="w-full justify-center mt-1" />
+                  <QtyButtons card={card} section="collection" className="w-full justify-center mt-auto pt-1" />
                 </div>
               )
             })}
           </div>
         </div>
+      )}
+
+      {zoomAt != null && zoomCards[zoomAt] && (
+        <ImageLightbox
+          images={zoomCards.map((z) => `/card-images/${z.card.image}`)}
+          alts={zoomCards.map((z) => z.card.name)}
+          startIndex={zoomAt}
+          alt="Card"
+          onClose={() => setZoomAt(null)}
+        />
       )}
     </div>
   )

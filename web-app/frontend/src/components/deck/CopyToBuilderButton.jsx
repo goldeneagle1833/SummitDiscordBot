@@ -2,10 +2,13 @@
  * "Copy to deck builder": hands this deck to the deck builder (same browser
  * tab, nothing saved anywhere) and opens it there, ready to edit.
  */
+import { trackBuilder, pageKind } from '@/api/deckBuilder'
+
 export const BUILDER_PATH = '/deck-builder/build'
 export const BUILDER_DECK_KEY = 'summit:builder-deck'
 
 export function sendToBuilder(deck) {
+  trackBuilder('copy_to_builder', pageKind())
   try {
     sessionStorage.setItem(BUILDER_DECK_KEY, JSON.stringify(deck))
   } catch { /* storage full or blocked: builder starts empty */ }

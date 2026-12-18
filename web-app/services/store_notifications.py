@@ -53,7 +53,7 @@ class StoreNotificationService:
         digital = self.repo.order_is_digital(order)
         next_step = _receipt_next_step(order)
         ship_to = (
-            "Discord role, nothing to ship" if digital
+            "Nothing to ship" if digital
             else f"Ship to: {order.get('ship_city', '')}, {order.get('ship_state', '')}"
         )
 
@@ -117,7 +117,7 @@ class StoreNotificationService:
         link = (f"{PUBLIC_SITE_URL.rstrip('/')}/admin/store"
                 f"?storefront={storefront_id}")
         ship_to = (
-            "Discord role, nothing to ship" if self.repo.order_is_digital(order)
+            "Nothing to ship" if self.repo.order_is_digital(order)
             else f"Ship to: {order.get('ship_city') or '?'}, {order.get('ship_state') or '?'}"
         )
         for user_id in self.repo.sale_alert_recipients(storefront_id):
@@ -297,6 +297,9 @@ def _build_receipt_plain(order: dict) -> str:
 
 
 def _receipt_next_step(order: dict) -> str:
+    if StoreRepository.order_is_coaching(order):
+        return ("Your coach has been told, and Summit Bot opens a private Discord "
+                "channel for the two of you within a minute or two.")
     role = ("Your Discord role is added to your account in the Summit server "
             "within a minute or two.")
     if StoreRepository.order_is_digital(order):

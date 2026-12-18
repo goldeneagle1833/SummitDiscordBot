@@ -1040,6 +1040,27 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/avatar/{avatar_name}/guide-cards:
+    get:
+      tags:
+      - avatars
+      summary: Cards most often in this Avatar's ranked decks (last 90 days of released data), with play rate and win rate. Totals only, never a deck list.
+      operationId: avatars_get_avatar_guide_cards
+      parameters:
+      - name: avatar_name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '202':
+          description: Still being worked out; try again shortly
   /api/avatar/{avatar_name}/matchups:
     get:
       tags:
@@ -1814,6 +1835,44 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/deck-builder/{deck_id}/visibility:
+    put:
+      tags:
+      - deck_builder
+      summary: Quick Public / Private switch for a saved deck.
+      operationId: deck_builder_set_deck_visibility
+      description: Session login or API key. Body has is_public (true or false); cards are not changed.
+      parameters:
+      - name: deck_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                is_public:
+                  type: boolean
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Deck not found
   /api/deck-builder/all-cards:
     get:
       tags:
@@ -2731,6 +2790,58 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/me/year-review:
+    get:
+      tags:
+      - year_review
+      summary: The logged-in player's own Year in Review (session login only).
+      operationId: year_review_get_my_year_review
+      parameters:
+      - name: year
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Unknown year
+        '401':
+          description: Not logged in
+        '404':
+          description: Closed (open in December and January only; admins any time)
+  /api/me/year-review/status:
+    get:
+      tags:
+      - year_review
+      summary: Whether the profile "Year in Review is ready" notice should show (live year, dismissed).
+      operationId: year_review_get_my_year_review_status
+      responses:
+        '200':
+          description: Success
+  /api/me/year-review/dismiss:
+    post:
+      tags:
+      - year_review
+      summary: Close the profile Year in Review notice for this year.
+      operationId: year_review_dismiss_my_year_review_notice
+      responses:
+        '200':
+          description: Success
+  /api/me/year-review/track:
+    post:
+      tags:
+      - year_review
+      summary: Count a share image or profile notice tap (counts only).
+      operationId: year_review_track_my_year_review
+      responses:
+        '200':
+          description: Success
   /api/fun-stats:
     get:
       tags:
@@ -2828,6 +2939,35 @@ paths:
           type: integer
           minimum: 1
         description: Cap each avatar's list.
+      - name: rank_by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - elo
+          - avatar_score
+          default: elo
+        description: elo (default) keeps the season leaderboard's order and rank;
+          avatar_score orders by Avatar Score.
+      - name: min_games
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+        description: Entries with fewer games rank after the rest. Default 0 for
+          elo, 10 for avatar_score.
+      - name: scope
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - season
+          - lifetime
+          default: season
+        description: season (default) or lifetime avatar ladders.
       responses:
         '200':
           description: Success

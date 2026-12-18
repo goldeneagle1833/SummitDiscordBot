@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { getPrivateProduct, formatMoney } from '@/api/store'
+import { DEFAULT_SHIP_AREA, SHIP_AREA_HEADLINE } from '@/utils/storeShipArea'
 import { maxQuantity } from '@/hooks/useStoreCart'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -52,6 +53,7 @@ export default function StorePrivateProduct() {
   if (error) return <p className="text-center text-accent-red py-8">{error}</p>
 
   const { product: p, storefront, shipping_rules: rules = DEFAULT_SHIPPING_RULES } = data
+  const shipArea = data.ship_area || DEFAULT_SHIP_AREA
   const max = maxQuantity(p)
   const soldOut = p.stock_quantity === 0
   const limitReached = !soldOut && p.remaining_this_month === 0
@@ -141,7 +143,8 @@ export default function StorePrivateProduct() {
       </div>
 
       <div className="mt-4 rounded-lg border border-secondary/50 bg-secondary/10 px-4 py-3">
-        <p className="text-sm font-semibold text-secondary">US shipping only. We can&apos;t ship outside the United States.</p>
+        <p className="text-sm font-semibold text-secondary">{SHIP_AREA_HEADLINE}</p>
+        <p className="mt-1 text-sm text-text-muted">{shipArea.detail}</p>
         {storefront.shipping_note && (
           <p className="mt-1.5 text-sm text-text-muted whitespace-pre-line">{storefront.shipping_note}</p>
         )}

@@ -9,6 +9,7 @@ import {
   startPreconSeason,
   updatePreconSeason,
   endPreconSeason,
+  reopenPreconSeason,
   reportPreconMatch,
   removePreconMatch,
 } from '@/api/preconAdmin'
@@ -379,7 +380,41 @@ function RecentGamesCard({ games, busy, save }) {
   )
 }
 
-function PastSeasons({ seasons, currentId }) {
+function ReopenForm({ season, seasonDays, queueOn, busy, save, onDone }) {
+  const [endsAt, setEndsAt] = useState(() => toLocalInput(new Date(Date.now() + seasonDays * 86400000).toISOString()))
+  const [openQueue, setOpenQueue] = useState(!queueOn)
+
+  const submit = (e) => {
+    e.preventDefault()
+    save(
+      () => reopenPreconSeason(season.season_id, { ends_at: fromLocalInput(endsAt), open_queue: openQueue }),
+      `${season.name} is running again.`,
+    ).then((ok) => ok && onDone())
+  }
+
+  return (
+    <form onSubmit={submit} className="w-full mt-2 space-y-3 rounded-lg border border-border bg-bg-raised/40 p-3">
+      <p className="text-xs text-text-muted">Ratings and games carry on where the ladder stopped. Final standings post again when it ends.</p>
+      <label className="block text-sm">
+        <span className="text-text-muted">New end (your time)</span>
+        <input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} required className={`${inputClass} mt-1`} />
+      </label>
+      {!queueOn && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={openQueue} onChange={(e) => setOpenQueue(e.target.checked)} />
+          Switch the precon queue on too
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={busy || !endsAt} className={`${buttonClass} bg-primary text-white`}>Reopen ladder</button>
+        <button type="button" onClick={onDone} disabled={busy} className={`${buttonClass} border border-border text-text-muted`}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+function PastSeasons({ seasons, currentId, canReopen, seasonDays, queueOn, busy, save }) {
+  const [reopening, setReopening] = useState(null)
   const past = seasons.filter((s) => s.season_id !== currentId)
   if (!past.length) return null
   return (
@@ -390,6 +425,14 @@ function PastSeasons({ seasons, currentId }) {
             <Link to={`/elo?board=precon:${s.season_id}`} className="font-medium text-white hover:text-primary">{s.name}</Link>
             <span className="text-text-muted">{preconSeasonText(s)}</span>
             <span className="text-text-muted ml-auto">{s.games} games · {s.players} players</span>
+            {canReopen && reopening !== s.season_id && (
+              <button type="button" onClick={() => setReopening(s.season_id)} disabled={busy} className={`${buttonClass} border border-primary/60 text-primary hover:bg-primary/10`}>
+                Reopen
+              </button>
+            )}
+            {canReopen && reopening === s.season_id && (
+              <ReopenForm season={s} seasonDays={seasonDays} queueOn={queueOn} busy={busy} save={save} onDone={() => setReopening(null)} />
+            )}
           </li>
         ))}
       </ul>
@@ -467,7 +510,15 @@ export default function EventsAdmin() {
             </div>
             <ReportCard state={state} busy={busy} save={save} />
             <RecentGamesCard games={state.recent} busy={busy} save={save} />
-            <PastSeasons seasons={state.seasons} currentId={showCurrent ? current.season_id : null} />
+            <PastSeasons
+              seasons={state.seasons}
+              currentId={showCurrent ? current.season_id : null}
+              canReopen={!showCurrent}
+              seasonDays={state.settings.season_days}
+              queueOn={state.settings.queue_enabled}
+              busy={busy}
+              save={save}
+            />
           </>
         )}
       </div>

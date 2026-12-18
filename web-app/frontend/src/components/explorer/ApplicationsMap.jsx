@@ -8,7 +8,7 @@ export { STATUS_COLORS }
  * without coordinates are not plotted — the review board counts them
  * separately so an admin can retry geocoding.
  */
-export default function ApplicationsMap({ applications, onSelect, height, fitToPoints }) {
+export default function ApplicationsMap({ applications, onSelect, height, fitToPoints, fitKey }) {
   const points = applications
     .filter((a) => typeof a.latitude === 'number' && typeof a.longitude === 'number')
     .map((application) => ({
@@ -33,6 +33,7 @@ export default function ApplicationsMap({ applications, onSelect, height, fitToP
       storageKey="explorer-applications-map-style"
       height={height}
       fitToPoints={fitToPoints}
+      fitKey={fitKey}
       onSelect={(point) => onSelect?.(point.application)}
     />
   )

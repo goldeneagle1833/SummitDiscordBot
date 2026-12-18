@@ -16,6 +16,7 @@ from cogs.lfg.queue_definitions import enabled_queue_definitions, queue_definiti
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
     NO_VOICE,
+    VOICE,
     VOICE_HOLD_SECONDS,
     VOICE_PREFERENCES,
     entry_voice_flexible,
@@ -30,7 +31,7 @@ from cogs.lfg.queue_waits import log_user_left
 from repositories.turn_order_repo import normalize_choice, save_choice, winner_went_first_from_choice
 from repositories.limited_repo import get_active_arena_run
 from repositories.pairing_bans_repo import get_pairing_ban, pairing_ban_message
-from repositories.elo_repo import set_pairing_replay
+from repositories.elo_repo import set_pairing_replay, upgrade_pairing_to_voice
 from services.avatar_mode import (
     AVATAR_QUEUE_TYPES,
     DECK_REQUIRED_MESSAGE,
@@ -167,7 +168,7 @@ async def _status(bot, user_id):
                 "waiting_count": len(entries),
                 "joined": queue_type in joined or matching_web_users.get(user_id) == queue_type,
                 "deck_mode": deck_mode,
-                # Every queue but Limited takes a voice / no_voice choice (voice is the default).
+                # Every queue takes a voice / no_voice choice (voice is the default).
                 "voice_options": queue_has_voice_choice(queue_type),
                 # Voice rooms are on Discord: a website-only player can only pick no voice
                 "voice_choices": (
@@ -227,6 +228,35 @@ def _pick(payload, *keys, default=None):
         if value is not None and value != "":
             return value
     return default
+
+
+def _reported_as_voice(payload) -> bool:
+    """Whether Play Sorcery Online reports the game as played with voice.
+
+    Accepts ``voiceType: "voice"`` (the same field Summit sends when it opens
+    the table), ``voice_type``, or ``voice: true``. Anything else is ignored:
+    a report can turn a no-voice game into a voice game, never the reverse.
+    """
+    value = _pick(payload, "voiceType", "voice_type", "voice")
+    if isinstance(value, bool):
+        return value
+    return isinstance(value, str) and value.strip().lower() == VOICE
+
+
+def _apply_reported_voice(payload, pairing_id, queue_type, outcome="decided"):
+    """Upgrade a no-voice pairing to voice when the report says so; never fails the report."""
+    if not _reported_as_voice(payload) or queue_type == "limited" or outcome != "decided":
+        return None
+    try:
+        status = upgrade_pairing_to_voice(int(pairing_id))
+    except Exception as exc:
+        logger.warning("Could not apply reported voice for pairing %s: %r", pairing_id, exc)
+        return "error"
+    logger.info(
+        "Reported voice for pairing %s (source=%s): %s",
+        pairing_id, _pick(payload, "voiceSource", "voice_source", default="-"), status,
+    )
+    return status
 
 
 def _result_fields(payload):
@@ -330,7 +360,7 @@ async def start_matchmaking_api(bot):
             raise web.HTTPBadRequest(text="Invalid queue duration")
         if duration < 5 or duration > 240:
             raise web.HTTPBadRequest(text="Queue duration must be between 5 and 240 minutes")
-        # Limited has no voice choice; whatever the client sends is ignored.
+        # A queue with no voice choice ignores whatever the client sends.
         voice = (
             normalize_voice_preference(payload.get("voice"))
             if queue_has_voice_choice(queue_type) else DEFAULT_VOICE
@@ -350,7 +380,7 @@ async def start_matchmaking_api(bot):
             deck_url = None
         if definition["deck_mode"] == "required" and not deck_url:
             raise web.HTTPBadRequest(text="A deck is required for this queue")
-        if queue_type in ("ranked", "unranked"):
+        if queue_type == "ranked":  # new-player gate is Ranked only
             new_player_message = ranked_block_message(user_id)
             if new_player_message:
                 raise web.HTTPForbidden(text=new_player_message.replace("**", ""))
@@ -481,6 +511,12 @@ async def start_matchmaking_api(bot):
                 {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
                 status=500,
             )
+        # After the result is accepted, so a rejected report never changes the pairing
+        voice_status = _apply_reported_voice(
+            payload, request.match_info["pairing_id"], fields["queue_type"], fields["outcome"]
+        )
+        if voice_status is not None and isinstance(result, dict):
+            result = {**result, "voice_update": voice_status}
         return web.json_response(result)
 
     async def standalone_result(request):
@@ -529,6 +565,51 @@ async def start_matchmaking_api(bot):
             return web.json_response({"error": str(exc), "code": "RECORDING_FAILED"}, status=409)
         except Exception as exc:
             logger.error("Could not record standalone PSO result: %s", exc, exc_info=True)
+            return web.json_response(
+                {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
+                status=500,
+            )
+        return web.json_response(result)
+
+    async def event_result(request):
+        """Record a Play Sorcery Online event game (pairing id "pso-event-...")
+        as a Limited Elo game, like !admin_limited_elo_report. No league run
+        is touched; a repeat of the same pairing id is a duplicate."""
+        from services.pso_event_results import record_event_result
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Request body must be JSON")
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="Request body must be a JSON object")
+        winner_went_first = payload.get("winner_went_first")
+        if winner_went_first is not None and not isinstance(winner_went_first, bool):
+            return web.json_response(
+                {"error": "winner_went_first must be a boolean", "code": "VALIDATION_ERROR"},
+                status=400,
+            )
+        try:
+            result = await record_event_result(
+                bot,
+                pairing_id=payload["pairing_id"],
+                winner_id=payload["winner_id"],
+                loser_id=payload["loser_id"],
+                winner_name=payload.get("winner_name"),
+                loser_name=payload.get("loser_name"),
+                winner_deck_url=payload.get("winner_deck_url"),
+                loser_deck_url=payload.get("loser_deck_url"),
+                winner_went_first=winner_went_first,
+                match_time=payload.get("match_time") or 0,
+                replay_url=payload.get("replay_url"),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            return web.json_response(
+                {"error": str(exc) or "Invalid result", "code": "VALIDATION_ERROR"},
+                status=400,
+            )
+        except Exception as exc:
+            logger.error("Could not record PSO event result: %s", exc, exc_info=True)
             return web.json_response(
                 {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
                 status=500,
@@ -881,6 +962,7 @@ async def start_matchmaking_api(bot):
         report_result,
     )
     app.router.add_post("/standalone-results", standalone_result)
+    app.router.add_post("/event-results", event_result)
     app.router.add_get("/voice", voice)
     app.router.add_post("/pso-match-notify", pso_match_notify)
     app.router.add_post("/match-correction-request", match_correction_request)

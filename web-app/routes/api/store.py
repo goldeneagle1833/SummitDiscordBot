@@ -24,6 +24,7 @@ from repositories.store import (
 )
 from utils.store_auth import is_store_admin, require_store_admin
 from services.store_shipping import shipping_rules
+from services.store_ship_area import order_outside_area, ship_area, state_ships
 
 logger = logging.getLogger(__name__)
 
@@ -123,8 +124,13 @@ def list_products():
         and session.get("auth_provider", "discord") == "discord"
     )
     for p in products:
-        if repo.is_role_product(p):
+        if repo.is_role_product(p) or repo.is_coaching_product(p):
             p["needs_discord_login"] = not signed_in_with_discord
+        if repo.is_coaching_product(p):
+            # "From $X" on the card: the cheapest single option
+            from repositories.coaching import CoachingRepository
+            prices = [o["price_cents"] for o in CoachingRepository(repo).list_options(p["id"])]
+            p["coaching_from_cents"] = p["price_cents"] + (min(prices) if prices else 0)
     roles_held = {str(r) for r in session.get("discord_roles") or []}
     from services.store_roles import resolve_role_id
     for p in products:
@@ -142,8 +148,18 @@ def list_products():
             if cap is not None:
                 p["remaining_this_month"] = max(0, cap - counts.get(p["id"], 0))
 
+    # Coaches get a "My coaching" link on the store page
+    is_coach = False
+    if user_id:
+        from repositories.coaching import CoachingRepository
+        is_coach = CoachingRepository(repo).get_coach_by_user(str(user_id)) is not None
+
     # Card tiers, so checkout can show the shipping before payment
-    return jsonify({"products": products, "shipping_rules": shipping_rules()})
+    return jsonify({
+        "products": products, "shipping_rules": shipping_rules(), "is_coach": is_coach,
+        # Where we ship, for the banner and the checkout state picker
+        "ship_area": ship_area(),
+    })
 
 
 @store_bp.route("/store/private/<token>", methods=["GET"])
@@ -169,6 +185,7 @@ def get_private_product(token: str):
             "accepts_payments": repo.accepts_payments(storefront),
         },
         "shipping_rules": shipping_rules(),
+        "ship_area": ship_area(),
     })
 
 
@@ -216,6 +233,8 @@ def admin_create_product():
         return jsonify({"error": "You can't add products to that storefront"}), 403
     if data.get("product_type") in ROLE_PRODUCT_TYPES and not is_store_admin():
         return jsonify({"error": ROLE_PRODUCT_ADMINS_ONLY}), 403
+    if data.get("product_type") == "coaching" and not is_store_admin():
+        return jsonify({"error": "Only full store admins can set up coaching listings"}), 403
 
     required = ("sku", "name", "price_cents")
     missing = [f for f in required if not data.get(f) and data.get(f) != 0]
@@ -558,6 +577,9 @@ def admin_list_orders():
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     StoreRepository.group_orders_by_buyer(orders)
+    for o in orders:
+        # Paid to an address we don't ship to (changed on Stripe's page)
+        o["outside_ship_area"] = order_outside_area(o)
     return jsonify({"orders": orders, "statuses": ORDER_STATUSES})
 
 
@@ -574,6 +596,7 @@ def admin_get_order(order_id: int):
     order = _scoped_order(_repo(), order_id)
     if not order:
         return _not_found("Order")
+    order["outside_ship_area"] = order_outside_area(order)
     return jsonify({"order": order})
 
 
@@ -700,6 +723,12 @@ def admin_set_order_status(order_id: int):
             queue_role_removals(repo, refunded)
         except Exception:
             logger.exception(f"Discord role removal enqueue failed for order {order_id}")
+        if repo.order_is_coaching(refunded):
+            try:
+                from services.coaching import on_order_refunded
+                on_order_refunded(repo, refunded)
+            except Exception:
+                logger.exception(f"Coaching refund notice failed for order {order_id}")
         try:
             from services.store_notifications import StoreNotificationService
             StoreNotificationService(repo).notify_order_refunded(refunded)
@@ -903,11 +932,13 @@ def create_checkout():
 
     Body: {
       items: [{product_id, quantity}],
-      email?: str
+      email?: str,
+      ship_state?: str   (US state code; required when anything ships)
     }
 
     Shipping address is collected by Stripe Checkout (with autocomplete)
-    and saved via webhook when payment completes.
+    and saved via webhook when payment completes. The state picked here
+    must be inside the shipping area (services/store_ship_area.py).
     """
     data = request.get_json(silent=True) or {}
     items = data.get("items") or []
@@ -937,6 +968,7 @@ def create_checkout():
             email=data.get("email"),
             auth_provider=provider,
             discord_roles=discord_roles,
+            ship_state=data.get("ship_state"),
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 409
@@ -990,10 +1022,23 @@ def my_orders():
         "tracking_number", "tracking_carrier", "created_at", "paid_at", "shipped_at",
         "storefront_slug", "storefront_name", "storefront_contact_email",
     )
+    # Coaching orders: the coach, the delivery link and the buyer's rating
+    coaching = {}
+    try:
+        from repositories.coaching import CoachingRepository
+        for s in CoachingRepository(repo).list_sessions(buyer_user_id=user_id, limit=100):
+            coaching[s["order_id"]] = {
+                k: s.get(k) for k in ("id", "status", "coach_name", "delivery_url",
+                                      "rating", "rating_comment", "done_at")}
+    except Exception:
+        logger.exception("Coaching sessions for my orders failed")
+
     result = []
     for o in orders:
         entry = {k: o.get(k) for k in public_fields}
         entry["items"] = items_by_order.get(o["id"], [])
+        if o["id"] in coaching:
+            entry["coaching"] = coaching[o["id"]]
         result.append(entry)
 
     return jsonify({"orders": result})
@@ -1204,6 +1249,7 @@ def checkout_prefill():
         "auth_provider": provider,
         "email": None,
         "free_shipping": free_shipping,
+        "ship_state": None,
     }
 
     try:
@@ -1214,10 +1260,13 @@ def checkout_prefill():
     except Exception:
         logger.exception("Prefill profile lookup failed")
 
-    if not prefill["email"]:
-        last = _repo().last_shipping_address(user_id)
-        if last:
+    last = _repo().last_shipping_address(user_id)
+    if last:
+        if not prefill["email"]:
             prefill["email"] = last.get("email")
+        # Pick last order's state again when we still ship there
+        if (last.get("country") or "US") == "US" and state_ships(last.get("state")):
+            prefill["ship_state"] = (last.get("state") or "").upper()
 
     return jsonify(prefill)
 
@@ -1396,7 +1445,7 @@ def admin_update_storefront(storefront_id: int):
     if "contact_email" in data:
         fields["contact_email"] = _clean_text(data, "contact_email", 200) or None
     if "shipping_note" in data:
-        # Shown under the US shipping only banner; blank shows nothing extra
+        # Shown under the continental US shipping banner; blank shows nothing extra
         fields["shipping_note"] = _clean_text(data, "shipping_note", 500) or None
     if "is_active" in data:
         fields["is_active"] = 1 if data["is_active"] in (1, True, "1", "true") else 0

@@ -2463,6 +2463,47 @@ def view_counts():
     return jsonify({"success": True, "days": days, "kinds": kinds, "top": overall[:15]})
 
 
+@admin_bp.route("/admin/deck-builder-usage", methods=["GET"])
+@require_admin
+def deck_builder_usage():
+    """Deck builder usage: visits, saved decks and builder actions (admin only).
+
+    ?days=1|7|30|90|0 (0 = all time), ?admins=1 to count admins too.
+    Counts only; no deck lists.
+    """
+    from services import builder_usage
+
+    try:
+        days = int(request.args.get("days", 7))
+    except ValueError:
+        days = 7
+    if days not in (0, 1, 7, 30, 90):
+        days = 7
+    include_admins = request.args.get("admins") in ("1", "true")
+    return jsonify(builder_usage.summary(days or None, include_admins=include_admins))
+
+
+@admin_bp.route("/admin/year-review-stats", methods=["GET"])
+@require_admin
+def year_review_stats_summary():
+    """Year in Review use: players who opened it, shares, notice closes, views per day (admin only).
+
+    ?year=2026 (default: the live year, else the newest), ?admins=1 to count admins too.
+    Counts only; no names and nothing from anyone's review.
+    """
+    from services import year_review_stats
+
+    years = year_review_stats.years_with_data()
+    try:
+        year = int(request.args.get("year") or (years[0] if years else datetime.utcnow().year))
+    except ValueError:
+        return jsonify({"success": False, "error": "Unknown year"}), 400
+    include_admins = request.args.get("admins") in ("1", "true")
+    data = year_review_stats.summary(year, include_admins=include_admins)
+    data["years"] = sorted({*years, year}, reverse=True)
+    return jsonify(data)
+
+
 @admin_bp.route("/admin/view-counts/backfill", methods=["POST"])
 @require_admin
 def view_counts_backfill():

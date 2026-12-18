@@ -87,6 +87,7 @@ describe('StoreCheckout page', () => {
   it('sends only product ids and quantities, and keeps the cart until payment', async () => {
     sessionStorage.setItem(CART_KEY, JSON.stringify({ 1: 2, 2: 1 }))
     createCheckout.mockReturnValue(new Promise(() => {})) // stay on "redirecting"
+    getCheckoutPrefill.mockResolvedValue({ email: null, free_shipping: false, ship_state: 'OH' })
     renderCheckout()
     await userEvent.click(await screen.findByRole('button', { name: /Continue to payment/ }))
 
@@ -96,9 +97,33 @@ describe('StoreCheckout page', () => {
         { product_id: 2, quantity: 1 },
       ],
       email: undefined,
+      ship_state: 'OH',
     })
     expect(screen.getByText('Redirecting to Stripe...')).toBeInTheDocument()
     expect(loadCart()).toEqual({ 1: 2, 2: 1 })
+  })
+
+  it('asks for a continental US state before payment', async () => {
+    sessionStorage.setItem(CART_KEY, JSON.stringify({ 1: 1 }))
+    getProducts.mockResolvedValue({
+      products: [TOKEN],
+      ship_area: {
+        label: 'Continental US',
+        detail: 'We ship to the lower 48 states and DC only.',
+        states: [{ code: 'OH', name: 'Ohio' }, { code: 'TX', name: 'Texas' }],
+      },
+    })
+    renderCheckout()
+    const picker = await screen.findByLabelText('State your order ships to')
+    expect(screen.queryByRole('option', { name: 'Alaska' })).not.toBeInTheDocument()
+    expect(screen.getByText(/lower 48 states and DC only/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Continue to payment/ }))
+    expect(screen.getByText('Pick the state your order ships to.')).toBeInTheDocument()
+    expect(createCheckout).not.toHaveBeenCalled()
+    await userEvent.selectOptions(picker, 'TX')
+    createCheckout.mockReturnValue(new Promise(() => {}))
+    await userEvent.click(screen.getByRole('button', { name: /Continue to payment/ }))
+    expect(createCheckout).toHaveBeenCalledWith(expect.objectContaining({ ship_state: 'TX' }))
   })
 
   it('clamps the saved cart to current stock', async () => {

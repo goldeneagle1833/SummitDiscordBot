@@ -560,7 +560,7 @@ class TestStorefrontPayments:
         _mock_session(mock_stripe)
         with pytest.raises(ValueError, match="isn't taking orders yet"):
             StoreCheckoutService(repo).create_checkout(
-                user_id="u", username="U",
+                user_id="u", username="U", ship_state="OH",
                 items=[{"product_id": shop["explorer_product"], "quantity": 1}],
             )
         assert repo.get_product(shop["explorer_product"])["stock_quantity"] == 9  # only the fixture order
@@ -575,7 +575,7 @@ class TestStorefrontPayments:
         repo.set_storefront_stripe(shop["explorer"], "acct_exp", True)
         repo.update_storefront(shop["explorer"], shipping_cents=350)
         StoreCheckoutService(repo).create_checkout(
-            user_id="u", username="U",
+            user_id="u", username="U", ship_state="OH",
             items=[{"product_id": shop["explorer_product"], "quantity": 1}],
             discord_roles=["patreon"],
         )
@@ -593,7 +593,7 @@ class TestStorefrontPayments:
         repo.set_storefront_stripe(shop["explorer"], "acct_exp", True)
         service = StoreCheckoutService(repo)
         for product in (shop["summit_product"], shop["explorer_product"]):
-            service.create_checkout(user_id="u", username="U",
+            service.create_checkout(user_id="u", username="U", ship_state="OH",
                                     items=[{"product_id": product, "quantity": 1}])
             kwargs = mock_stripe.checkout.Session.create.call_args.kwargs
             assert kwargs["shipping_address_collection"] == {"allowed_countries": ["US"]}
@@ -603,7 +603,7 @@ class TestStorefrontPayments:
     def test_summit_checkout_stays_on_platform(self, mock_stripe, repo, shop):
         _mock_session(mock_stripe)
         StoreCheckoutService(repo).create_checkout(
-            user_id="u", username="U",
+            user_id="u", username="U", ship_state="OH",
             items=[{"product_id": shop["summit_product"], "quantity": 1}],
         )
         assert "stripe_account" not in mock_stripe.checkout.Session.create.call_args.kwargs
@@ -882,7 +882,7 @@ class TestOwnKeyStorefronts:
         _mock_session(mock_stripe)
         repo.update_storefront(shop["explorer"], stripe_key_env=KEY_ENV, shipping_cents=350)
         StoreCheckoutService(repo).create_checkout(
-            user_id="u", username="U",
+            user_id="u", username="U", ship_state="OH",
             items=[{"product_id": shop["explorer_product"], "quantity": 1}],
             discord_roles=["patreon"],
         )

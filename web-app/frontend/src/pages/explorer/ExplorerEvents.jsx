@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
 import useExplorerSeason, { formatEventDate } from './useExplorerSeason'
+import UpcomingEvents from '@/components/explorer/UpcomingEvents'
 
 const EventsMap = lazy(() => import('@/components/explorer/EventsMap'))
 
@@ -11,10 +12,25 @@ function monthKey(value) {
   return new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleString('en-US', { month: 'long', year: 'numeric' })
 }
 
-/** Every event in a series, month by month, with the map when it's switched on. */
+// Tab for this season's events, which approved Navigators link themselves
+// from their application page (no admin-entered results yet).
+const LINKED_TAB = 'linked'
+const LINKED_LABEL = 'Season 3'
+
+/**
+ * One tab per series: past seasons an admin entered (results, month by month,
+ * with the map when it's switched on), then Season 3 from Navigators' links.
+ */
 export default function ExplorerEvents() {
   usePageTitle('Explorer Series events')
-  const { seasons, activeId, setActiveId, events, mapEvents, loading, error } = useExplorerSeason()
+  const { seasons, setActiveId, events, mapEvents, loading, error } = useExplorerSeason()
+  const [tab, setTab] = useState(LINKED_TAB)
+  // The API lists newest first; tabs read Season 1, 2, 3 left to right.
+  const pastSeasons = [...seasons].reverse()
+  const pickSeason = (id) => { setActiveId(id); setTab(id) }
+  const tabClass = (on) => `px-4 py-2 text-sm rounded-t border-b-2 transition-colors ${
+    on ? 'border-[color:var(--es-rust)] font-semibold text-[color:var(--es-ink)]' : 'border-transparent es-muted hover:text-[color:var(--es-ink)]'
+  }`
 
   const groups = []
   for (const e of [...events].sort((a, b) => String(a.event_date || '9').localeCompare(String(b.event_date || '9')))) {
@@ -26,25 +42,42 @@ export default function ExplorerEvents() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="es-kicker">Series events</p>
-          <h1 className="es-heading text-3xl sm:text-4xl font-bold mt-1">Events</h1>
-        </div>
-        {seasons.length > 1 && (
-          <label className="text-sm es-muted flex items-center gap-2">
-            Series
-            <select
-              value={activeId ?? ''}
-              onChange={(e) => setActiveId(Number(e.target.value))}
-              className="border rounded px-3 py-1.5 text-sm"
-            >
-              {seasons.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </label>
-        )}
+      <div>
+        <p className="es-kicker">Series events</p>
+        <h1 className="es-heading text-3xl sm:text-4xl font-bold mt-1">Events</h1>
       </div>
 
+      <div role="tablist" aria-label="Series" className="flex flex-wrap gap-1 border-b es-rule">
+        {pastSeasons.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === s.id}
+            onClick={() => pickSeason(s.id)}
+            className={tabClass(tab === s.id)}
+          >
+            {s.name}
+          </button>
+        ))}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === LINKED_TAB}
+          onClick={() => setTab(LINKED_TAB)}
+          className={tabClass(tab === LINKED_TAB)}
+        >
+          {LINKED_LABEL}
+        </button>
+      </div>
+
+      {tab === LINKED_TAB ? (
+        <UpcomingEvents
+          title={`${LINKED_LABEL} events`}
+          emptyText="Season 3 events will appear here as our Navigators post their event pages."
+        />
+      ) : (
+      <>
       {error && <p className="text-sm text-red-400">{error}</p>}
       {loading ? <Spinner className="py-12" /> : (
         <>
@@ -91,6 +124,8 @@ export default function ExplorerEvents() {
             </div>
           )}
         </>
+      )}
+      </>
       )}
     </div>
   )

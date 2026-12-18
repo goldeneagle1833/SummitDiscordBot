@@ -4,10 +4,13 @@ import logging
 import sqlite3
 
 import webapp_config
+from services.us_states import normalize_us_state
 
 logger = logging.getLogger(__name__)
 
-STATUSES = ("pending", "pre_approved", "approved", "rejected")
+# "flagged" is Council-internal like pending/pre_approved: a red flag to
+# follow up on. Publish never sends it, so it doesn't hold up other decisions.
+STATUSES = ("pending", "pre_approved", "flagged", "approved", "rejected")
 
 # The statuses an applicant can be told about. The rest are Council-internal.
 DECIDED_STATUSES = ("approved", "rejected")
@@ -82,6 +85,8 @@ class ExplorerApplicationRepository:
         created_by: str | None = None,
     ) -> int:
         """Insert an application and return its new id."""
+        if "state" in fields:
+            fields = {**fields, "state": normalize_us_state(fields["state"], fields.get("country"))}
         columns = ["discord_user_id", "source", "created_by"]
         values = [discord_user_id, source, created_by]
         for name in APPLICATION_FIELDS:
@@ -386,6 +391,12 @@ class ExplorerApplicationRepository:
         updates = [name for name in APPLICATION_FIELDS if name in fields]
         if not updates:
             return False
+        if "state" in fields:
+            country = fields.get("country")
+            if "country" not in fields:
+                current = self.get_application(application_id) or {}
+                country = current.get("country")
+            fields = {**fields, "state": normalize_us_state(fields["state"], country)}
 
         assignments = ", ".join(f"{name} = ?" for name in updates)
         values = [fields[name] for name in updates]
@@ -398,6 +409,40 @@ class ExplorerApplicationRepository:
             )
             conn.commit()
             return cur.rowcount > 0
+
+    # ── Event link (approved Navigators) ─────────────────────────────────────
+
+    def set_event_link(
+        self, application_id: int, event_url: str | None, event_date: str | None
+    ) -> bool:
+        """Save (or clear, with None) the sorcerytcg.com event page and date."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                """UPDATE explorer_applications
+                   SET event_url = ?, event_date = ?,
+                       event_link_updated_at = datetime('now'),
+                       updated_at = datetime('now')
+                   WHERE id = ?""",
+                (event_url, event_date, application_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_linked_events(self) -> list[dict]:
+        """Approved, published applications that have an event link.
+
+        Only store and place details: this feeds a public page.
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT id, lgs_name, lgs_url, city, state, country,
+                          latitude, longitude, event_url, event_date
+                   FROM explorer_applications
+                   WHERE status = 'approved' AND published_status = 'approved'
+                     AND COALESCE(event_url, '') != ''
+                   ORDER BY COALESCE(event_date, '9999'), lgs_name""",
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # ── Preferred event dates ────────────────────────────────────────────────
 

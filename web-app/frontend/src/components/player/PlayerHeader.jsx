@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { DecayTag } from '@/components/common/DecayTag'
 import PostseasonName, { useBracketMarks } from '@/components/player/BracketMarks'
 import { AvatarHonourBadge, useAvatarHonours } from '@/components/player/AvatarHonours'
@@ -203,7 +204,7 @@ export function ProfileViews({ views, own = true }) {
  */
 export default function PlayerHeader({
   data, playerId, headline = {}, avatarEntries = [], eventFilter, pastEvents, onEventChange,
-  canSeeLifetime, onReport, settingsItems = [], onPostseason, featured = null, bio = null, hiddenBadges = [], shownBadges = null,
+  canSeeLifetime, onReport, createDeckHref = null, settingsItems = [], onPostseason, featured = null, bio = null, hiddenBadges = [], shownBadges = null,
   onEditPicture, onResetPicture, elements = [], themePrompt = null, views = null, viewsAreOwn = true,
 }) {
   const marks = useBracketMarks(playerId)
@@ -348,10 +349,18 @@ export default function PlayerHeader({
         </label>
         {onReport && (
           <div className="flex gap-2">
+            {createDeckHref && (
+              <Link
+                to={createDeckHref}
+                className="h-11 px-4 inline-flex items-center rounded-lg bg-secondary text-black text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
+              >
+                + Create deck
+              </Link>
+            )}
             <button
               type="button"
               onClick={onReport}
-              className="h-11 px-4 rounded-lg bg-secondary text-black text-sm font-semibold hover:opacity-90 transition-opacity"
+              className="h-11 px-4 rounded-lg border border-secondary/70 text-secondary text-sm font-semibold hover:bg-secondary/10 transition-colors whitespace-nowrap"
             >
               Report a game
             </button>

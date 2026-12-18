@@ -12,6 +12,8 @@ vi.mock('@/api/explorerApplications', () => ({
   addCandidate: vi.fn(),
   deleteApplication: vi.fn(),
   regeocodeApplication: vi.fn(),
+  getApplicationsOpen: vi.fn(() => Promise.resolve({ open: true })),
+  setApplicationsOpen: vi.fn((open) => Promise.resolve({ open })),
   EXPORT_CSV_URL: '/api/explorer/applications/export.csv',
 }))
 
@@ -36,6 +38,7 @@ import {
   publishDecisions,
   addCandidate,
   regeocodeApplication,
+  setApplicationsOpen,
 } from '@/api/explorerApplications'
 import ExplorerApplications from '../ExplorerApplications'
 
@@ -187,6 +190,40 @@ describe('ExplorerApplications admin page', () => {
 
     await user.click(screen.getByRole('button', { name: /Applications received/ }))
     expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
+  })
+
+  it('has a Needs my vote button in the filter bar', async () => {
+    getApplications.mockResolvedValue({
+      applications: [
+        { ...application, my_vote: 1 },
+        { ...unmapped, my_vote: 0 },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithRouter(<ExplorerApplications />)
+    const button = await screen.findByRole('button', { name: 'Needs my vote (1)' })
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('Ruben Sanchez')).not.toBeInTheDocument()
+    expect(screen.getByText('Kevin Rodriguez')).toBeInTheDocument()
+    await user.click(button)
+    expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
+  })
+
+  it('filters by region and tags each card with its region', async () => {
+    getApplications.mockResolvedValue({
+      applications: [
+        { ...application, state: 'VA', country: 'USA' },
+        { ...unmapped, state: 'MI', country: 'USA' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithRouter(<ExplorerApplications />)
+    await screen.findByText('Ruben Sanchez')
+    expect(screen.getAllByText('Midatlantic').length).toBeGreaterThan(0)
+    await user.selectOptions(screen.getByLabelText('Filter by region'), 'great-lakes')
+    expect(screen.queryByText('Ruben Sanchez')).not.toBeInTheDocument()
+    expect(screen.getByText('Kevin Rodriguez')).toBeInTheDocument()
   })
 
   it('no longer shows the Community Series events map controls', async () => {
@@ -389,5 +426,155 @@ describe('ExplorerApplications admin page', () => {
     getApplications.mockRejectedValue(new Error('nope'))
     renderWithRouter(<ExplorerApplications />)
     expect(await screen.findByText('nope')).toBeInTheDocument()
+  })
+
+  describe('board filters and calendar view', () => {
+    const dated = {
+      ...application,
+      dates: [
+        { choice_rank: 1, start_date: '2027-04-10', end_date: '2027-04-10', precision: 'day', confidence: 'high', raw_text: '4/10/27' },
+        { choice_rank: 2, start_date: '2027-06-12', end_date: '2027-06-12', precision: 'day', confidence: 'high', raw_text: '6/12/27' },
+      ],
+    }
+    const nearby = {
+      ...unmapped,
+      id: 3,
+      first_name: 'Jamie',
+      last_name: 'Lee',
+      state: 'Maryland',
+      lgs_name: 'Dice Hall',
+      latitude: 37.7,
+      longitude: -77.5,
+      average_score: 2,
+      dates: [{ choice_rank: 1, start_date: '2027-04-10', end_date: '2027-04-10', precision: 'day', confidence: 'high' }],
+    }
+    const rejected = {
+      ...unmapped,
+      id: 4,
+      first_name: 'Rex',
+      last_name: 'Jected',
+      status: 'rejected',
+      dates: [{ choice_rank: 1, start_date: '2027-04-17', end_date: '2027-04-17', precision: 'day', confidence: 'high' }],
+    }
+
+    beforeEach(() => {
+      localStorage.clear()
+      getApplications.mockResolvedValue({ applications: [dated, nearby, unmapped, rejected] })
+    })
+
+    it('searches and filters cards by state and score', async () => {
+      const user = userEvent.setup()
+      renderWithRouter(<ExplorerApplications />)
+      await screen.findByText('Ruben Sanchez')
+      await user.type(screen.getByLabelText('Search applications'), 'dice')
+      expect(screen.getByText('Jamie Lee')).toBeInTheDocument()
+      expect(screen.queryByText('Ruben Sanchez')).not.toBeInTheDocument()
+      await user.click(screen.getByText('Clear'))
+      await user.selectOptions(screen.getByLabelText('Filter by state'), 'Virginia')
+      expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
+      expect(screen.queryByText('Jamie Lee')).not.toBeInTheDocument()
+      await user.selectOptions(screen.getByLabelText('Filter by state'), '')
+      await user.selectOptions(screen.getByLabelText('Filter by score'), '4')
+      expect(screen.getByText('Ruben Sanchez')).toBeInTheDocument()
+      expect(screen.queryByText('Kevin Rodriguez')).not.toBeInTheDocument()
+    })
+
+    it('shows requested dates on a month calendar and remembers the view', async () => {
+      const user = userEvent.setup()
+      renderWithRouter(<ExplorerApplications />)
+      await screen.findByText('Ruben Sanchez')
+      await user.click(screen.getByRole('button', { name: 'Calendar' }))
+      expect(localStorage.getItem('explorerApplications.view')).toBe('calendar')
+      const cal = screen.getByLabelText('Requested dates calendar')
+      expect(within(cal).getByRole('heading', { name: 'April 2027' })).toBeInTheDocument()
+      // Both April 10 requests are within 100 miles: competing.
+      const day = within(cal).getByRole('button', { name: /April 10: 2 requested, competing/ })
+      await user.click(day)
+      const list = within(cal).getByLabelText('Selected day')
+      expect(within(list).getByText('Waterloo Games')).toBeInTheDocument()
+      expect(within(list).getByText('Dice Hall')).toBeInTheDocument()
+      // Rejected applications stay off the calendar by default.
+      expect(within(cal).queryByText(/Rex/)).not.toBeInTheDocument()
+      expect(screen.getByText(/1 rejected hidden/)).toBeInTheDocument()
+      // Kevin has no dates.
+      expect(within(cal).getByText(/1 shown application has no dates/)).toBeInTheDocument()
+    })
+
+    it('calendar follows the filters and first-choice switch', async () => {
+      const user = userEvent.setup()
+      localStorage.setItem('explorerApplications.view', 'calendar')
+      renderWithRouter(<ExplorerApplications />)
+      const cal = await screen.findByLabelText('Requested dates calendar')
+      await user.selectOptions(screen.getByLabelText('Filter by state'), 'Virginia')
+      expect(within(cal).getByRole('button', { name: /April 10: 1 requested/ })).toBeInTheDocument()
+      await user.click(within(cal).getByRole('button', { name: /Jun/ }))
+      expect(within(cal).getByRole('button', { name: /June 12: 1 requested/ })).toBeInTheDocument()
+      await user.click(within(cal).getByLabelText('First choices only'))
+      expect(within(cal).getByRole('button', { name: /June 12: 0 requested/ })).toBeInTheDocument()
+    })
+
+    it('shows a year view with a month-by-month trend', async () => {
+      const user = userEvent.setup()
+      localStorage.setItem('explorerApplications.view', 'calendar')
+      renderWithRouter(<ExplorerApplications />)
+      const cal = await screen.findByLabelText('Requested dates calendar')
+      await user.click(within(cal).getByRole('button', { name: 'Year' }))
+      expect(localStorage.getItem('explorerApplications.calendarMode')).toBe('year')
+      const trend = within(cal).getByLabelText('Requests by month')
+      // April: Ruben + Jamie (Rex is rejected, so hidden). June: Ruben's 2nd choice.
+      expect(within(trend).getByRole('button', { name: /^April: 2 asking/ })).toBeInTheDocument()
+      expect(within(trend).getByRole('button', { name: /^June: 1 asking/ })).toBeInTheDocument()
+      expect(within(trend).getByRole('button', { name: /^January: 0 asking/ })).toBeInTheDocument()
+      await user.click(within(cal).getByRole('button', { name: /April 10: 2 requested, competing/ }))
+      expect(within(within(cal).getByLabelText('Selected day')).getByText('Dice Hall')).toBeInTheDocument()
+      await user.click(within(trend).getByRole('button', { name: /^June/ }))
+      expect(within(cal).getByRole('heading', { name: 'June 2027' })).toBeInTheDocument()
+    })
+
+    it('opens the application from a name on the calendar', async () => {
+      const user = userEvent.setup()
+      localStorage.setItem('explorerApplications.view', 'calendar')
+      renderWithRouter(<ExplorerApplications />)
+      const cal = await screen.findByLabelText('Requested dates calendar')
+      await user.click(within(cal).getAllByTitle(/Waterloo Games/)[0])
+      await waitFor(() => expect(getApplication).toHaveBeenCalledWith(1))
+    })
+  })
+})
+
+describe('Needs event link filter', () => {
+  it('shows only approved, published applications without an event link', async () => {
+    localStorage.clear()
+    getApplications.mockResolvedValue({
+      applications: [
+        { id: 1, first_name: 'Has', last_name: 'Link', status: 'approved', published_status: 'approved', event_url: 'https://sorcerytcg.com/events/a', event_date: '2027-04-10' },
+        { id: 2, first_name: 'No', last_name: 'Link', status: 'approved', published_status: 'approved' },
+        { id: 3, first_name: 'Still', last_name: 'Pending', status: 'pending' },
+      ],
+    })
+    getPublishPreview.mockResolvedValue({ pending: { approved: 0, rejected: 0, withdrawn: 0, no_account: 0, total: 0 } })
+    renderWithRouter(<ExplorerApplications />)
+    expect(await screen.findByText('Has Link')).toBeInTheDocument()
+    expect(screen.getByText(/Event linked/)).toBeInTheDocument()
+    expect(screen.getByText('No event link yet')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Needs event link (1)' }))
+    expect(screen.queryByText('Has Link')).not.toBeInTheDocument()
+    expect(screen.queryByText('Still Pending')).not.toBeInTheDocument()
+    expect(screen.getByText('No Link')).toBeInTheDocument()
+  })
+})
+
+describe('Accepting new applications switch', () => {
+  it('turns new applications off', async () => {
+    localStorage.clear()
+    getApplications.mockResolvedValue({ applications: [] })
+    getPublishPreview.mockResolvedValue({ pending: { approved: 0, rejected: 0, withdrawn: 0, no_account: 0, total: 0 } })
+    renderWithRouter(<ExplorerApplications />)
+    const toggle = await screen.findByRole('switch', { name: 'Accepting new applications' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(toggle)
+    expect(setApplicationsOpen).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+    expect(screen.getByText('Accepting new applications: Off')).toBeInTheDocument()
   })
 })

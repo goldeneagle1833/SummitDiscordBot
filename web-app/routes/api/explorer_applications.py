@@ -6,6 +6,7 @@ map, score them on three criteria, leave notes and approve or reject.
 """
 
 import csv
+import datetime
 import io
 import logging
 import threading
@@ -20,7 +21,7 @@ from repositories.explorer_applications import (
     ExplorerApplicationRepository,
     dates_need_check,
 )
-from services.explorer import SORCERY_STORE_URL_RE
+from services.explorer import SORCERY_EVENT_URL_RE, SORCERY_STORE_URL_RE
 from services.explorer_dates import (
     admin_rows,
     format_picked_dates,
@@ -31,7 +32,14 @@ from services.geocoding import geocode_location
 from services.explorer_notifications import (
     notify_new_application_in_background,
 )
-from services.explorer_publish import publish_decisions, summarize
+from services.explorer_publish import (
+    DEFAULT_MESSAGES,
+    PLACEHOLDERS,
+    get_messages,
+    publish_decisions,
+    save_messages,
+    summarize,
+)
 from services.lgs_attendance import lookup_attendance_in_background
 from utils.auth import require_auth, require_explorer_admin
 
@@ -162,6 +170,42 @@ def _unfinished_candidate(repo: ExplorerApplicationRepository, user_id: str) -> 
     return None
 
 
+# ── Open / closed for new applications ────────────────────────────────────────
+
+APPLICATIONS_OPEN_SETTING = "applications_open"
+
+
+def _applications_open() -> bool:
+    """Open unless an Explorer admin has switched new applications off."""
+    try:
+        from repositories.explorer import ExplorerRepository
+        return ExplorerRepository().get_setting(APPLICATIONS_OPEN_SETTING, "1") != "0"
+    except Exception:
+        logger.exception("Could not read whether Explorer applications are open")
+        return True
+
+
+@explorer_applications_bp.route("/open", methods=["GET"])
+def applications_open():
+    """Whether the Host page takes new applications. Public."""
+    return jsonify({"success": True, "open": _applications_open()}), 200
+
+
+@explorer_applications_bp.route("/open", methods=["POST"])
+@require_explorer_admin
+def set_applications_open():
+    """Switch new applications on or off. Existing applicants can still edit."""
+    from repositories.explorer import ExplorerRepository
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("open"), bool):
+        return jsonify({"success": False, "error": "open must be true or false"}), 400
+    ExplorerRepository().set_setting(APPLICATIONS_OPEN_SETTING, "1" if data["open"] else "0")
+    _, admin_name = _current_user()
+    logger.info("Explorer applications %s by %s", "opened" if data["open"] else "closed", admin_name)
+    return jsonify({"success": True, "open": _applications_open()}), 200
+
+
 @explorer_applications_bp.route("", methods=["POST"])
 @require_auth
 def submit_application():
@@ -169,6 +213,11 @@ def submit_application():
     user_id, username = _current_user()
     if not user_id:
         return jsonify({"success": False, "error": "You must be logged in to apply"}), 401
+    if not _applications_open():
+        return jsonify({
+            "success": False,
+            "error": "We're not taking new applications right now.",
+        }), 403
 
     data = request.get_json(silent=True) or {}
     fields = _collect_fields(data)
@@ -360,6 +409,88 @@ def update_my_application(application_id=None):
     }), 200
 
 
+# ── Event link: approved Navigators share their sorcerytcg.com event ──────────
+
+EVENT_URL_FORMAT = "https://sorcerytcg.com/events/..."
+
+
+def _clean_event_link(data: dict) -> tuple[str | None, str | None, str | None]:
+    """Returns (event_url, event_date, error). A blank link clears both."""
+    url = _clean(data.get("event_url"))
+    if not url:
+        return None, None, None
+    match = SORCERY_EVENT_URL_RE.match(url)
+    if not match:
+        return None, None, f"Paste the event page link from sorcerytcg.com ({EVENT_URL_FORMAT})."
+    url = f"https://sorcerytcg.com/events/{match.group(1)}"
+    day = _clean(data.get("event_date"))
+    if not day:
+        return None, None, "Add the event date."
+    try:
+        day = datetime.date.fromisoformat(day[:10]).isoformat()
+    except ValueError:
+        return None, None, "The event date must be a date (YYYY-MM-DD)."
+    return url, day, None
+
+
+def _event_view(application: dict) -> dict:
+    return {
+        "event_url": application.get("event_url") or None,
+        "event_date": application.get("event_date") or None,
+    }
+
+
+@explorer_applications_bp.route("/mine/<int:application_id>/event", methods=["PUT"])
+@require_auth
+def set_my_event_link(application_id):
+    """An approved Navigator adds or changes their event page link and date."""
+    user_id, username = _current_user()
+    repo = ExplorerApplicationRepository()
+    application = repo.get_application(application_id)
+    if not application or str(application.get("discord_user_id") or "") != user_id:
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    if application.get("published_status") != "approved" or application.get("status") != "approved":
+        return jsonify({
+            "success": False,
+            "error": "You can add an event link once your application is approved.",
+        }), 409
+
+    url, day, error = _clean_event_link(request.get_json(silent=True) or {})
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    repo.set_event_link(application_id, url, day)
+    logger.info("Explorer application %s event link set by %s: %s", application_id, username, url)
+    return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
+
+
+@explorer_applications_bp.route("/upcoming-events", methods=["GET"])
+def upcoming_events():
+    """Approved Navigators' events with links, for the public map and calendar.
+
+    Store and town only, never the Navigator's name or contact details.
+    """
+    try:
+        rows = ExplorerApplicationRepository().list_linked_events()
+    except Exception:
+        logger.exception("Could not list Explorer upcoming events")
+        rows = []
+    events = [
+        {
+            "id": r["id"],
+            "store": r.get("lgs_name") or "",
+            "city": r.get("city") or "",
+            "state": r.get("state") or "",
+            "country": r.get("country") or "",
+            "latitude": r.get("latitude"),
+            "longitude": r.get("longitude"),
+            "event_url": r["event_url"],
+            "event_date": r.get("event_date"),
+        }
+        for r in rows
+    ]
+    return jsonify({"success": True, "events": events}), 200
+
+
 # ── Explorer admin review ─────────────────────────────────────────────────────
 
 
@@ -514,6 +645,87 @@ def publish():
     _, admin_name = _current_user()
     logger.info("Explorer decisions published by %s: %s", admin_name, result)
     return jsonify({"success": True, "published": result}), 200
+
+
+@explorer_applications_bp.route("/<int:application_id>/event", methods=["PUT"])
+@require_explorer_admin
+def set_event_link(application_id):
+    """An Explorer admin adds or fixes a Navigator's event link and date."""
+    repo = ExplorerApplicationRepository()
+    if not repo.get_application(application_id):
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    url, day, error = _clean_event_link(request.get_json(silent=True) or {})
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    repo.set_event_link(application_id, url, day)
+    _, admin_name = _current_user()
+    logger.info("Explorer application %s event link set by %s: %s", application_id, admin_name, url)
+    return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
+
+
+# ── Message a group of applicants ───────────────────────────────────────────
+
+BROADCAST_CONFIRMATION = "send"
+
+
+@explorer_applications_bp.route("/broadcast", methods=["GET"])
+@require_explorer_admin
+def broadcast_preview():
+    """Groups with how many people each would reach, plus recent messages."""
+    from services import explorer_broadcast as broadcast
+
+    groups = [
+        {"value": key, "label": label, **broadcast.summarize(broadcast.recipients(key))}
+        for key, label in broadcast.AUDIENCES.items()
+    ]
+    return jsonify({"success": True, "groups": groups, "sent": broadcast.sent_log()}), 200
+
+
+@explorer_applications_bp.route("/broadcast", methods=["POST"])
+@require_explorer_admin
+def broadcast_send():
+    """Send one message to a group of applicants (DM, email, site notification)."""
+    from services import explorer_broadcast as broadcast
+
+    data = request.get_json(silent=True) or {}
+    if _clean(data.get("confirm")).lower() != BROADCAST_CONFIRMATION:
+        return jsonify({"success": False, "error": f"Type '{BROADCAST_CONFIRMATION}' to confirm."}), 400
+    audience = _clean(data.get("audience"))
+    if audience not in broadcast.AUDIENCES:
+        return jsonify({"success": False, "error": "Pick who gets the message."}), 400
+    subject = _clean(data.get("subject"))
+    body = str(data.get("body") or "").strip()
+    error = broadcast.validate(subject, body)
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+
+    result = broadcast.send(audience, subject, body, _admin_name())
+    return jsonify({"success": True, "sent": result}), 200
+
+
+@explorer_applications_bp.route("/messages", methods=["GET"])
+@require_explorer_admin
+def get_decision_messages():
+    """The approved/rejected messages Publish sends by Discord DM and email."""
+    return jsonify({
+        "success": True,
+        "messages": get_messages(),
+        "defaults": DEFAULT_MESSAGES,
+        "placeholders": list(PLACEHOLDERS),
+    }), 200
+
+
+@explorer_applications_bp.route("/messages", methods=["PUT"])
+@require_explorer_admin
+def put_decision_messages():
+    """Save the approved/rejected messages."""
+    data = request.get_json(silent=True) or {}
+    messages, error = save_messages(data)
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    _, admin_name = _current_user()
+    logger.info("Explorer decision messages updated by %s", admin_name)
+    return jsonify({"success": True, "messages": messages}), 200
 
 
 @explorer_applications_bp.route("/<int:application_id>/comments", methods=["POST"])

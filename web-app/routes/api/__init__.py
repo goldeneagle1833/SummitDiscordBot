@@ -34,6 +34,7 @@ from routes.api.fun_stats import fun_stats_bp
 from routes.api.events import events_bp
 from routes.api.analytics import analytics_bp
 from routes.api.views import views_bp
+from routes.api.year_review import year_review_bp
 from routes.api.deck_recommendations import deck_rec_bp
 from routes.api.deck_archetypes import deck_archetypes_bp
 from routes.api.meta_reports import meta_reports_bp
@@ -43,6 +44,7 @@ from routes.api.explorer_applications import explorer_applications_bp
 from routes.api.rumble import rumble_bp
 from routes.api.deck_builder import deck_builder_bp
 from routes.api.store import store_bp
+from routes.api.coaching import coaching_bp
 from routes.api.card_points import card_points_bp
 from routes.api.reaction_roles import reaction_roles_bp
 from routes.api.matchmaking import matchmaking_bp
@@ -91,6 +93,7 @@ api_bp.register_blueprint(fun_stats_bp)
 api_bp.register_blueprint(events_bp)
 api_bp.register_blueprint(analytics_bp)
 api_bp.register_blueprint(views_bp)
+api_bp.register_blueprint(year_review_bp)
 api_bp.register_blueprint(deck_rec_bp, url_prefix="/deck-rec")
 api_bp.register_blueprint(deck_archetypes_bp)
 api_bp.register_blueprint(meta_reports_bp)
@@ -102,6 +105,7 @@ api_bp.register_blueprint(
 api_bp.register_blueprint(rumble_bp)
 api_bp.register_blueprint(deck_builder_bp, url_prefix="/deck-builder")
 api_bp.register_blueprint(store_bp)
+api_bp.register_blueprint(coaching_bp)
 api_bp.register_blueprint(card_points_bp, url_prefix="/card-points")
 api_bp.register_blueprint(reaction_roles_bp, url_prefix="/reaction-roles")
 api_bp.register_blueprint(matchmaking_bp, url_prefix="/matchmaking")

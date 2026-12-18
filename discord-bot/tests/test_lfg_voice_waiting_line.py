@@ -85,7 +85,7 @@ async def test_board_shows_voice_line_only_for_voice_players():
 
 
 @pytest.mark.asyncio
-async def test_limited_never_gets_a_voice_line():
+async def test_limited_gets_a_voice_line():
     lfg_queue[1] = {"queues": {"limited": queue_entry(VOICE)}}
     fields = await _board_fields()
-    assert _field(fields, "Limited") == "`1 waiting`"
+    assert _field(fields, "Limited") == "`1 waiting`\n🔊 **1 player waiting for a voice game!**"

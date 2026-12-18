@@ -28,12 +28,13 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.articles.get_article",
     "api.articles.get_article_pdf",
     "api.articles.get_discussion",  # comments on published articles only
+    "api.articles.guide_template",  # deck guide form sections + Avatar names
+    "api.articles.avatar_guides",  # published deck guides for an Avatar
 
     # -- Status / health --
     "api.misc.status",
     "api.misc.recent_event",
-    "api.misc.visitor_region",
-    "api.misc.analytics_config",  # public PostHog browser key only  # country code from Cloudflare header only
+    "api.misc.visitor_region",  # country code from Cloudflare header only
     "api.misc.database_status",
     "api.monitoring.health",  # uptime checks; returns pass/fail only, no details
 
@@ -122,6 +123,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.set_showcase",  # owner/admin, checked in the handler
     "api.players.record_profile_view",  # counts a visit; returns nothing
     "api.players.get_profile_views",  # view count shown on every profile
+    "api.players.get_no_contests",  # public like Match History; reporter shown to owner/mods only
     "api.players.get_rival_options",  # owner/admin, checked in the handler
     "api.misc.deck_link_previews",  # deck-site links only
     "api.players.reset_own_profile",
@@ -146,6 +148,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.unblock_user",
     "api.players.get_queue_settings",  # owner/admin, checked in the handler
     "api.players.set_queue_settings",
+    "api.players.skill_match_wait_estimate",  # owner/admin, checked in the handler
 
     # -- Card / avatar stats (public read-only) --
     "api.cards.get_cards",
@@ -177,6 +180,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.avatars.get_play_draw_stats",
     "api.avatars.get_season_stats",
     "api.avatars.get_avatar_matchups",
+    "api.avatars.get_avatar_guide_cards",  # aggregate card play rates, no lists
     "api.avatars.list_all_avatars",
     "api.avatars.get_elo_bracket_matrix",
 
@@ -233,6 +237,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.meta_reports.list_reports",
     "api.meta_reports.get_report",
     "api.meta_reports.get_map_history",  # saved report totals only
+    "api.meta_reports.get_limited",  # Limited totals only, released data only
     "api.meta_reports.get_data_release",  # release dates only
     "api.meta_reports.subscribe",
     "api.meta_reports.confirm_email",
@@ -300,6 +305,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.explorer.get_leaderboard",
     "api.explorer.get_settings",
     "api.explorer.events_map",
+    "api.explorer_applications.upcoming_events",
+    "api.explorer_applications.applications_open",
     "api.explorer.get_site_content",
 
     # -- Rumble (public read-only) --
@@ -307,11 +314,17 @@ KNOWN_PUBLIC_ENDPOINTS = {
 
     # -- Deck Builder (public tool) --
     "api.deck_builder.all_cards",
+    "api.deck_builder.player_public_decks",  # only decks the owner set to Public
+    "api.deck_builder.public_deck",  # Public decks, or the owner's own
     "api.deck_builder.fetch_deck",
     "api.deck_builder.deck_from_search",
+    "api.deck_builder.track_usage",  # counts a builder action (allow-listed names, no deck data)
 
     # -- Store (public catalog + Stripe webhook verified by signature) --
     "api.store.list_products",
+    "api.coaching.coaching_listing",  # booking modal: options + approved coaches
+    "api.coaching.coach_card",  # profile "Coaching available" marker (public coach info)
+    "api.coaching.partner_setup",  # PSO setup link; checks its own secret key
     "api.store.get_private_product",
     "api.store.list_storefronts",
     "api.store.stripe_webhook",

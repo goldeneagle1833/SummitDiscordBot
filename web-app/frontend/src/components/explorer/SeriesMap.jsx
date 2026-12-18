@@ -61,15 +61,16 @@ function readStoredStyle(storageKey, fallback = DEFAULT_STYLE) {
 }
 
 /** Zooms the map to frame every pin, once, when the pins first arrive. */
-function FitToPoints({ points }) {
+function FitToPoints({ points, fitKey }) {
   const map = useMap()
   const hasPoints = points.length > 0
   useEffect(() => {
     if (!hasPoints) return
     map.fitBounds(points.map((p) => [p.latitude, p.longitude]), { padding: [30, 30], maxZoom: 6 })
-    // Only on first arrival, so a reviewer's own pan and zoom stick.
+    // Only on first arrival (or when the caller's fitKey changes, such as a
+    // new state filter), so a reviewer's own pan and zoom stick otherwise.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, hasPoints])
+  }, [map, hasPoints, fitKey])
   return null
 }
 
@@ -77,7 +78,7 @@ function FitToPoints({ points }) {
  * Shared pin map for the Explorer Series.
  *
  * `points` are already-geocoded items: { id, latitude, longitude, color,
- * title, lines[] }. Anything without coordinates should be filtered out by
+ * title, lines[], url?, linkLabel? }. Anything without coordinates should be filtered out by
  * the caller, which can then say so in its own words.
  */
 export default function SeriesMap({
@@ -88,6 +89,7 @@ export default function SeriesMap({
   center = DEFAULT_CENTER,
   zoom = DEFAULT_ZOOM,
   fitToPoints = false,
+  fitKey,
   defaultStyle = DEFAULT_STYLE,
 }) {
   const [style, setStyle] = useState(() => readStoredStyle(storageKey, MAP_STYLES[defaultStyle] ? defaultStyle : DEFAULT_STYLE))
@@ -126,7 +128,7 @@ export default function SeriesMap({
           {tiles.labels && (
             <TileLayer key={`${style}-labels`} url={tiles.labels} maxZoom={tiles.maxZoom} />
           )}
-          {fitToPoints && <FitToPoints points={points} />}
+          {fitToPoints && <FitToPoints points={points} fitKey={fitKey} />}
           {points.map((point) => (
             <CircleMarker
               key={point.id}
@@ -146,6 +148,16 @@ export default function SeriesMap({
                   {(point.lines || []).filter(Boolean).map((line) => (
                     <div key={line}>{line}</div>
                   ))}
+                  {point.url && (
+                    <a
+                      href={point.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block mt-1 font-semibold underline"
+                    >
+                      {point.linkLabel || 'Open event page'} ↗
+                    </a>
+                  )}
                 </div>
               </Popup>
             </CircleMarker>

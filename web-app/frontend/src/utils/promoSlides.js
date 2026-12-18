@@ -9,12 +9,12 @@ export const NEW_ARTICLE_DAYS = 14
 // its place and on/off setting carry over when the content inside changes
 // (a new Player of the Day, a newer article). Banners each get "promo-<id>".
 export const BUILT_IN_SLOTS = [
-  { slot: 'kudos', label: 'Player of the Day', source: 'Picked daily from player kudos' },
   { slot: 'new-event', label: 'Newest Top 8 event', source: 'Latest event with decklists' },
   { slot: 'new-article', label: 'Newest player article', source: `Shows for ${NEW_ARTICLE_DAYS} days after an article is published` },
   { slot: 'spotlight', label: 'Daily spotlight', source: 'Rotating player or deck spotlight' },
   { slot: 'event-spotlight', label: 'Event spotlight', source: 'Upcoming or recent event' },
   { slot: 'staff-pick', label: 'Staff pick deck', source: 'From Deck Recommendations' },
+  { slot: 'kudos', label: 'Player of the Day', source: 'Picked daily from player kudos. Never the first slide while other slides show' },
 ]
 
 const isYouTubeLink = (url) => url && /youtu\.?be/i.test(url)
@@ -58,22 +58,11 @@ export async function loadPromoSlides() {
   const banners = bannerData?.banners || []
   const slides = []
 
-  // Player of the Day from kudos (positive player reports) leads by default.
-  if (kudosSpotlight) {
-    slides.push({
-      key: 'kudos-spotlight', slot: 'kudos', badge: kudosSpotlight.badge_text, color: kudosSpotlight.color,
-      title: kudosSpotlight.title, subtitle: kudosSpotlight.subtitle, link: kudosSpotlight.link,
-      thumbnail: kudosSpotlight.image_url || null, analyticsType: 'spotlight_kudos_player_of_the_day',
-      extra: `👏 ${kudosSpotlight.kudos?.credit || 'Kudos from an opponent'}`,
-      cta: 'View profile',
-    })
-  }
-
   if (newEvent) {
     slides.push({
       key: 'new-event', slot: 'new-event', badge: 'NEW', color: 'blue',
       title: newEvent.name, subtitle: 'New Top 8 decklists added',
-      link: `/top-8/${newEvent.folder}`, thumbnail: null, analyticsType: 'new_event',
+      link: `/top-8/${newEvent.folder}`, thumbnail: newEvent.image_url || null, analyticsType: 'new_event',
     })
   }
 
@@ -108,6 +97,18 @@ export async function loadPromoSlides() {
     })
   }
 
+  // Player of the Day from kudos (positive player reports) comes last by
+  // default, so Sorcery content (events, articles, videos, decks) leads.
+  if (kudosSpotlight) {
+    slides.push({
+      key: 'kudos-spotlight', slot: 'kudos', badge: kudosSpotlight.badge_text, color: kudosSpotlight.color,
+      title: kudosSpotlight.title, subtitle: kudosSpotlight.subtitle, link: kudosSpotlight.link,
+      thumbnail: kudosSpotlight.image_url || null, analyticsType: 'spotlight_kudos_player_of_the_day',
+      extra: `👏 ${kudosSpotlight.kudos?.credit || 'Kudos from an opponent'}`,
+      cta: 'View profile',
+    })
+  }
+
   return { slides, layout: bannerData?.layout || null }
 }
 
@@ -130,9 +131,24 @@ export function orderBySlots(items, order) {
   return result
 }
 
+// The carousel always opens on Sorcery content. Player of the Day never
+// leads: if a saved order puts it first, it moves behind the first content
+// slide (it stays where it is anywhere else).
+const NEVER_FIRST = new Set(['kudos'])
+
+export function contentFirst(slides) {
+  if (slides.length < 2 || !NEVER_FIRST.has(slides[0].slot)) return slides
+  const i = slides.findIndex(s => !NEVER_FIRST.has(s.slot))
+  if (i < 0) return slides
+  const out = [...slides]
+  const [content] = out.splice(i, 1)
+  out.unshift(content)
+  return out
+}
+
 /** The carousel as visitors see it: hidden slots removed, saved order applied. */
 export function applyPromoLayout(slides, layout) {
-  if (!layout) return slides
+  if (!layout) return contentFirst(slides)
   const hidden = new Set(layout.hidden || [])
-  return orderBySlots(slides.filter(s => !hidden.has(s.slot)), layout.order)
+  return contentFirst(orderBySlots(slides.filter(s => !hidden.has(s.slot)), layout.order))
 }

@@ -396,6 +396,25 @@ class MetricsCollector:
 collector = MetricsCollector()
 
 
+_process = None
+_process_pid = None
+
+
+def _current_process():
+    """One psutil.Process per worker, so cpu_percent() measures since the last sample.
+
+    A fresh Process() has no previous reading and always returns 0.0, which is why
+    per-worker CPU in resource_samples used to read 0 for every row.
+    """
+    global _process, _process_pid
+    pid = os.getpid()
+    if _process is None or _process_pid != pid:  # gunicorn forks workers
+        _process = psutil.Process(pid)
+        _process_pid = pid
+        _process.cpu_percent(interval=None)  # prime: the first call is always 0.0
+    return _process
+
+
 def sample_resources() -> dict:
     """Collect one resource sample for the current process and host."""
     disk = shutil.disk_usage(str(webapp_config.BASE_DIR))
@@ -414,7 +433,7 @@ def sample_resources() -> dict:
         "disk_free_gb": round(disk.free / 1024 ** 3, 2),
     }
     if psutil is not None:
-        proc = psutil.Process()
+        proc = _current_process()
         with proc.oneshot():
             sample["rss_mb"] = round(proc.memory_info().rss / 1024 ** 2, 1)
             sample["cpu_percent"] = proc.cpu_percent(interval=None)
@@ -466,7 +485,7 @@ _background_lock = threading.Lock()
 def _background_loop() -> None:
     if psutil is not None:
         # Prime CPU counters; the first call always returns 0.0
-        psutil.Process().cpu_percent(interval=None)
+        _current_process()
         psutil.cpu_percent(interval=None)
     last_sample = 0.0
     last_prune = 0.0

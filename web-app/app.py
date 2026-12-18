@@ -7,6 +7,7 @@ This is the application factory that ties together:
 - Repositories (Data access layer)
 """
 
+import os
 import sys
 import logging
 from datetime import timedelta
@@ -134,6 +135,18 @@ def create_app() -> Flask:
         create_explorer_map_support()
     except Exception as e:
         logger.error(f"Failed to ensure explorer map support: {e}")
+
+    try:
+        # Applicants type states every which way; store US ones as two-letter
+        # codes, and re-place pins once with the state-checked lookup.
+        from services.explorer_location_cleanup import normalize_states, recheck_pins_once
+        changed = normalize_states()
+        if changed:
+            logger.info(f"Tidied the state on {len(changed)} Explorer application(s)")
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            recheck_pins_once()
+    except Exception as e:
+        logger.error(f"Failed to tidy Explorer application locations: {e}")
 
     try:
         create_rumble_tables()

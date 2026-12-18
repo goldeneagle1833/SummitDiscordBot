@@ -120,7 +120,7 @@ class TestRoleProductCheckout:
         repo = _repo(tmp_path)
         pid = _ticket(repo)
         result = self._service(repo).create_checkout(
-            user_id="111111111111111111", username="Buyer",
+            user_id="111111111111111111", username="Buyer", ship_state="OH",
             items=[{"product_id": pid, "quantity": 1}],
         )
         params = mock_stripe.checkout.Session.create.call_args.kwargs
@@ -139,7 +139,7 @@ class TestRoleProductCheckout:
         token = repo.create_product(sku="TOK", name="Token", price_cents=100,
                                     stock_quantity=5)
         self._service(repo).create_checkout(
-            user_id="111111111111111111", username="Buyer",
+            user_id="111111111111111111", username="Buyer", ship_state="OH",
             items=[{"product_id": ticket, "quantity": 1},
                    {"product_id": token, "quantity": 1}],
         )
@@ -294,7 +294,7 @@ class TestBundleProducts:
         repo = _repo(tmp_path)
         pid = _ticket(repo, product_type="bundle")
         self._service(repo).create_checkout(
-            user_id="111111111111111111", username="Buyer",
+            user_id="111111111111111111", username="Buyer", ship_state="OH",
             items=[{"product_id": pid, "quantity": 1}],
         )
         params = mock_stripe.checkout.Session.create.call_args.kwargs

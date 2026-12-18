@@ -132,13 +132,15 @@ export default function ProfileDecks({ playerId, data, onChanged }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-lg font-display text-text-primary">Decks</h2>
-        {owner && (
-          <span className="text-xs text-text-muted">
-            From Four Cores{data.username ? ` (${data.username})` : ''}. Only decks you turn on show to visitors.
-          </span>
-        )}
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-display text-text-primary">Synced decks</h2>
+          <p className="text-xs text-text-muted" data-testid="synced-decks-source">
+            Synced from <a href="https://fourcores.gg" target="_blank" rel="noopener noreferrer" className="text-secondary hover:underline">Four Cores</a>
+            {data.username ? ` (${data.username})` : ''}
+          </p>
+        </div>
+        {owner && <span className="text-xs text-text-muted">Only decks you turn on show to visitors.</span>}
       </div>
       {error && <p className="text-sm text-accent-red">{error}</p>}
       {decks.length === 0 && (

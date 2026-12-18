@@ -12,6 +12,7 @@ served only through ``/api/articles/<id>/pdf``.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -25,6 +26,7 @@ import webapp_config
 from repositories.articles import ArticleRepository
 from repositories.item_views import ItemViewsRepository
 from services import article_content as content
+from services import deck_guides
 from services import link_previews
 from utils.auth import is_admin, require_admin
 from utils.view_counting import current_visitor_key
@@ -194,10 +196,70 @@ def _read_form():
         if error:
             return None, None, (error, 400)
 
+    event, error = _resolve_event(form.get("event_folder"), category)
+    if error:
+        return None, None, (error, 400)
+
+    # Deck guide written with the guide template: the template answers
+    # become the article body, so whatever came in as "body" is replaced.
+    guide = None
+    if category == deck_guides.GUIDE_CATEGORY and form.get("guide") and not external_url:
+        guide, error = deck_guides.parse_guide(form.get("guide"), _guide_card)
+        if error:
+            return None, None, (error, 400)
+        body, body_format = deck_guides.guide_markdown(guide), "md"
+        if not header_card:
+            header_card = _guide_card(guide["avatar"])  # Avatar art as the header
+        if len(content.html_to_text(content.render_markdown(body))) < 200:
+            return None, None, ("Add a bit more to the guide (200+ characters across the sections).", 400)
+
     fields = dict(title=title, summary=summary, category=category, body=body,
                   body_format=body_format, tags=tags, remove_pdf=remove_pdf, pdf_name=pdf_name,
-                  external_url=external_url, header_card=header_card)
+                  external_url=external_url, header_card=header_card, event=event,
+                  guide=guide)
     return fields, pdf_bytes, None
+
+
+def _guide_card(name: str) -> tuple[str, str] | None:
+    """(catalog name, image file) for a card picked in a guide, or None."""
+    found, error = _resolve_header_card(name)
+    return None if error else found
+
+
+def _save_guide(repo, article_id: int, guide: dict | None):
+    if guide:
+        repo.set_guide(article_id, guide["avatar"], json.dumps(guide))
+    else:
+        repo.set_guide(article_id, None, None)
+
+
+TOURNAMENT_REPORT = "Tournament Report"
+
+
+def _resolve_event(raw, category: str) -> tuple[tuple[str, str] | None, str | None]:
+    """The Top 8 page event a tournament report is about -> ((folder, name), error).
+    Optional: blank means the event isn't on the Top 8 page.  Other
+    categories never keep an event."""
+    folder = content.clean_text(raw)[:200]
+    if not folder or category != TOURNAMENT_REPORT:
+        return None, None
+    try:
+        from repositories.events import EventRepository
+        events = EventRepository().get_all_events()
+    except Exception:
+        logger.exception("Could not load Top 8 events for an article")
+        return None, "Couldn't check the event list right now. Try again in a minute."
+    match = next((e for e in events if e.get("folder") == folder), None)
+    if not match:
+        return None, "That event isn't on the Top 8 page. Pick another one or leave it blank."
+    return (folder, match.get("name") or folder), None
+
+
+def _save_event(repo, article_id: int, event):
+    if event:
+        repo.set_event(article_id, event[0], event[1])
+    else:
+        repo.set_event(article_id, None)
 
 
 _card_names: list[str] | None = None
@@ -362,6 +424,7 @@ def get_article(article_id):
     out = repo.public_view(article)
     out["body_html"] = article["body_html"]
     out["category"] = article["category"]
+    out["guide"] = deck_guides.load_guide(article.get("guide_data"))
     if is_author or reviewer:
         out.update(
             status=article["status"], body_md=article["body_md"],
@@ -382,6 +445,50 @@ def get_article(article_id):
         if key:
             ItemViewsRepository().record("article", article_id, key)
     return jsonify(out)
+
+
+# ---------------------------------------------------------------------------
+# Avatar deck guides
+
+@articles_bp.route("/guide-template", methods=["GET"])
+def guide_template():
+    """Sections, styles and Avatar names for the guide form."""
+    return jsonify({**deck_guides.template(), "avatars": deck_guides.avatar_names()})
+
+
+@articles_bp.route("/guides", methods=["GET"])
+def avatar_guides():
+    """Published guides for ?avatar=, featured (or most read) first."""
+    avatar = deck_guides.resolve_avatar(request.args.get("avatar"))
+    if not avatar:
+        return jsonify({"avatar": None, "featured": None, "guides": []})
+    rows = _repo().list_guides(avatar)
+    guides = []
+    for r in rows:
+        data = deck_guides.load_guide(r.pop("guide_data", None))
+        guides.append({**r, "guide": data})
+    featured = guides[0] if guides else None
+    return jsonify({
+        "avatar": avatar,
+        "featured": featured,
+        "guides": guides[1:],
+        "can_feature": is_article_reviewer(),
+    })
+
+
+@articles_bp.route("/<int:article_id>/feature-guide", methods=["POST"])
+@require_article_reviewer
+def feature_guide(article_id):
+    """Make a published guide the featured one on its Avatar page."""
+    repo = _repo()
+    article = repo.get(article_id)
+    if not article or not article.get("guide_avatar"):
+        return jsonify({"error": "Guide not found"}), 404
+    if article["status"] != "approved":
+        return jsonify({"error": "Only published guides can be featured."}), 400
+    featured = bool((request.get_json(silent=True) or {}).get("featured", True))
+    repo.set_guide_featured(article_id, featured)
+    return jsonify({"success": True, "featured": featured, "avatar": article["guide_avatar"]})
 
 
 @articles_bp.route("/<int:article_id>/pdf", methods=["GET"])
@@ -514,12 +621,16 @@ def submit_article():
     if fields["external_url"]:
         _save_external(repo, repo.get(article_id), fields["external_url"])
     _save_header_card(repo, article_id, fields["header_card"])
+    _save_event(repo, article_id, fields["event"])
+    _save_guide(repo, article_id, fields["guide"])
 
     article = repo.get(article_id)
     repo.add_comment(article_id, uid, article["author_name"], "author", "", kind="submitted")
     pdf_note = " A PDF is attached." if pdf_bytes is not None else ""
     if article.get("external_url"):
         pdf_note += f" Links to an article on {article['external_site']}: {article['external_url']}"
+    if article.get("event_name"):
+        pdf_note += f" Report on the Top 8 event: {article['event_name']}."
     _notify_reviewers(
         repo, article, "New player article to review",
         f"**{article['title']}** by {article['author_name']}\n"
@@ -561,6 +672,8 @@ def edit_article(article_id):
             repo.set_pdf(article_id, None, None, None)
     _save_external(repo, article, fields["external_url"])
     _save_header_card(repo, article_id, fields["header_card"])
+    _save_event(repo, article_id, fields["event"])
+    _save_guide(repo, article_id, fields["guide"])
 
     article = repo.get(article_id)
     repo.add_comment(article_id, article["author_id"], article["author_name"], "author", "", kind="submitted")

@@ -63,6 +63,100 @@ def calculate_avatar_score(wins, losses):
     return int((raw_score * 10) + 0.5)
 
 
+# The public Avatars page only shows released batches (new data on the 1st
+# and 15th), but its stats were worked out again on every visit (4-6 s each).
+# Finished responses are saved per release and filter, shared by all workers,
+# and refreshed every 30 minutes so fixes to old games (disputes, removed
+# matches) still show up the same day.
+_page_cache = SharedStatsCache("avatars-page", version=1, ttl=30 * 60)
+# Same idea for each Avatar's own page (/avatar/<name>): stats, matchups and
+# the rating matrix took 8-25 s a visit. One entry per Avatar and filter.
+_avatar_cache = SharedStatsCache("avatar-detail", version=1, ttl=30 * 60, max_keys=256)
+_CACHE_ARGS = {
+    "event": re.compile(r"^(all|current|season_\d{1,6}|\d{1,12})$"),
+    "source": re.compile(r"^[\w-]{1,40}$"),
+    "include_active": re.compile(r"^[01]$"),
+}
+
+_known_avatars: tuple[float, set[str]] = (0.0, set())
+
+
+def _is_known_avatar(name: str) -> bool:
+    """Only real Avatar names get saved copies, so made-up URLs can't fill
+    the cache. Names come from the card catalog (re-read hourly)."""
+    import time
+    global _known_avatars
+    loaded_at, names = _known_avatars
+    if time.time() - loaded_at > 3600:
+        try:
+            from services.deck_guides import avatar_names
+            names = {n.lower() for n in avatar_names()}
+        except Exception:
+            names = set()
+        _known_avatars = (time.time(), names)
+    return unquote(name).lower() in names
+
+
+def _released_cache(cache):
+    return lambda view: _released_page_cache(view, cache)
+
+
+def _released_page_cache(view, cache=None):
+    """Serve a saved copy of a released-data endpoint's JSON response.
+
+    Only requests whose query args are all known and well formed are saved
+    (so junk URLs can't fill the cache); anything else runs the view as before.
+    For per-Avatar endpoints the Avatar must be a real one.
+    Empty or failed responses are never saved.
+    """
+    cache = cache or _page_cache
+
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        entry = _cache_entry(view, args, kwargs)
+        if entry is None:
+            return view(*args, **kwargs)
+        key, build, built = entry
+        try:
+            data = cache.get(key, build)
+        except StatsBuilding:
+            return view(*args, **kwargs)
+        if data is None:
+            if "data" in built:
+                return jsonify(built["data"])
+            return view(*args, **kwargs)
+        return jsonify(data)
+
+    wrapper.cache_target = (view, cache)
+    return wrapper
+
+
+def _cache_entry(view, args, kwargs):
+    """(key, build, built) for the current request, or None when this
+    request must not be saved. Needs a request context."""
+    params = request.args.to_dict()
+    if any(k not in _CACHE_ARGS or not _CACHE_ARGS[k].match(v) for k, v in params.items()):
+        return None
+    if "avatar_name" in kwargs and not _is_known_avatar(kwargs["avatar_name"]):
+        return None
+    app = current_app._get_current_object()
+    url = request.full_path
+    built = {}
+
+    def build():
+        with app.test_request_context(url):
+            resp = view(*args, **kwargs)
+        if getattr(resp, "status_code", 200) != 200:
+            return None
+        data = resp.get_json(silent=True)
+        built["data"] = data
+        return data if data else None  # keep [] / {} uncached
+
+    path = tuple(sorted((k, unquote(str(v)).lower()) for k, v in kwargs.items()))
+    key = (view.__name__, path, tuple(sorted(params.items())), cutoff_timestamp())
+    return key, build, built
+
+
 @avatars_bp.route("/avatars/image-files")
 def get_avatar_image_files():
     """List available avatar image filenames."""
@@ -76,6 +170,7 @@ def get_avatar_image_files():
 
 
 @avatars_bp.route("/avatars/filters")
+@_released_page_cache
 def get_avatar_filters():
     """Return available events and sources for avatar page filtering.
 
@@ -781,57 +876,6 @@ def _pick_top_player(players, min_games=TOP_PLAYER_MIN_GAMES, strict=False):
     )
 
 
-# The public Avatars page only shows released batches (new data on the 1st
-# and 15th), but its stats were worked out again on every visit (4-6 s each).
-# Finished responses are saved per release and filter, shared by all workers,
-# and refreshed every 30 minutes so fixes to old games (disputes, removed
-# matches) still show up the same day.
-_page_cache = SharedStatsCache("avatars-page", version=1, ttl=30 * 60)
-_CACHE_ARGS = {
-    "event": re.compile(r"^(all|current|season_\d{1,6}|\d{1,12})$"),
-    "source": re.compile(r"^[\w-]{1,40}$"),
-}
-
-
-def _released_page_cache(view):
-    """Serve a saved copy of a released-data endpoint's JSON response.
-
-    Only requests whose query args are all known and well formed are saved
-    (so junk URLs can't fill the cache); anything else runs the view as before.
-    Empty or failed responses are never saved.
-    """
-    @functools.wraps(view)
-    def wrapper(*args, **kwargs):
-        params = request.args.to_dict()
-        if any(k not in _CACHE_ARGS or not _CACHE_ARGS[k].match(v) for k, v in params.items()):
-            return view(*args, **kwargs)
-        app = current_app._get_current_object()
-        url = request.full_path
-        built = {}
-
-        def build():
-            with app.test_request_context(url):
-                resp = view(*args, **kwargs)
-            if getattr(resp, "status_code", 200) != 200:
-                return None
-            data = resp.get_json(silent=True)
-            built["data"] = data
-            return data if data else None  # keep [] / {} uncached
-
-        key = (view.__name__, tuple(sorted(params.items())), cutoff_timestamp())
-        try:
-            data = _page_cache.get(key, build)
-        except StatsBuilding:
-            return view(*args, **kwargs)
-        if data is None:
-            if "data" in built:
-                return jsonify(built["data"])
-            return view(*args, **kwargs)
-        return jsonify(data)
-
-    return wrapper
-
-
 @avatars_bp.route("/avatars")
 @_released_page_cache
 def get_all_avatars():
@@ -1078,6 +1122,7 @@ def get_avatar_top_players():
 
 
 @avatars_bp.route("/avatar/<avatar_name>")
+@_released_cache(_avatar_cache)
 def get_avatar(avatar_name):
     """API endpoint for a specific avatar's stats and match history.
 
@@ -1862,6 +1907,7 @@ def get_all_avatars_popularity():
 
 
 @avatars_bp.route("/avatar/<avatar_name>/elo-matrix")
+@_released_cache(_avatar_cache)
 def get_avatar_elo_matrix(avatar_name):
     """Win rate matrix by ELO bracket for a specific avatar.
 
@@ -2677,6 +2723,7 @@ def get_play_draw_stats():
 
 
 @avatars_bp.route("/avatar/<avatar_name>/matchups")
+@_released_cache(_avatar_cache)
 def get_avatar_matchups(avatar_name):
     """API endpoint for avatar vs avatar matchup statistics.
 
@@ -2775,6 +2822,22 @@ def get_avatar_matchups(avatar_name):
         "matchups": matchups,
         "total_matchups": len(matchups)
     })
+
+
+@avatars_bp.route("/avatar/<avatar_name>/guide-cards")
+def get_avatar_guide_cards(avatar_name):
+    """Cards most often in this Avatar's ranked decks over the last 90 days of
+    released data, with the win rate of those games (Guide tab).
+
+    Totals only: never a deck list.  Built once per release for every Avatar
+    and cached (services/deck_guides.py).
+    """
+    from services import deck_guides
+    avatar_name = unquote(avatar_name)[:60]
+    try:
+        return jsonify(deck_guides.key_cards(avatar_name))
+    except StatsBuilding:
+        return jsonify({"avatar": avatar_name, "building": True, "spells": [], "sites": []}), 202
 
 
 @avatars_bp.route("/list-all-avatars")
@@ -3003,3 +3066,113 @@ def get_elo_bracket_matrix():
         "games": counted_games,
         "pre_match_games": pre_match_games,
     })
+
+
+# ---------------------------------------------------------------------------
+# Pre-building every Avatar page
+# ---------------------------------------------------------------------------
+#
+# Saved copies only exist once someone has opened an Avatar, so the first
+# visit to each Avatar after a new data release (or to one nobody had opened
+# yet) still waited 6-25 s. A background thread on one worker builds the
+# default view (all events, online games) of every Avatar's stats, matchups
+# and rating matrix ahead of time: after the worker starts, and again whenever
+# a new batch is released on the 1st/15th. It pauses between builds so the
+# worker keeps serving visitors.
+
+_PREWARM_LOCK_NAME = "avatar-prewarm.lock"
+_PREWARM_VIEWS = (
+    (lambda: get_avatar, ""),
+    (lambda: get_avatar_matchups, "/matchups"),
+    (lambda: get_avatar_elo_matrix, "/elo-matrix"),
+)
+_prewarm_tried: set = set()
+_prewarm_started = False
+
+
+def _avatars_by_play():
+    """Catalog Avatar names, most played first (so busy pages are ready soonest)."""
+    from services.deck_guides import avatar_names
+    names = avatar_names()
+    counts = {}
+    try:
+        conn = released_connection(MATCH_RECORDS_DB_PATH)
+        try:
+            table = live_matches()
+            rows = conn.execute(
+                f"SELECT a, COUNT(*) FROM ("
+                f" SELECT {_avatar_name_sql('json_deck_data_winner')} AS a FROM {table}"
+                f" UNION ALL SELECT {_avatar_name_sql('json_deck_data_loser')} FROM {table})"
+                f" WHERE a IS NOT NULL GROUP BY a"
+            ).fetchall()
+        finally:
+            conn.close()
+        counts = {str(a).lower(): n for a, n in rows}
+    except Exception as e:
+        logger.info(f"Avatar prewarm: play counts unavailable ({e}); using name order")
+    return sorted(names, key=lambda n: -counts.get(n.lower(), 0))
+
+
+def prewarm_avatar_pages(app, pause=1.0, stop=None):
+    """Build any missing saved copies of the Avatar pages. Returns builds run."""
+    from urllib.parse import quote
+    import time
+    builds = 0
+    for name in _avatars_by_play():
+        for get_view, suffix in _PREWARM_VIEWS:
+            if stop is not None and stop.is_set():
+                return builds
+            view, cache = get_view().cache_target
+            url = f"/api/avatar/{quote(name, safe='')}{suffix}?source=discord"
+            try:
+                with app.test_request_context(url):
+                    entry = _cache_entry(view, (), {"avatar_name": name})
+                    if entry is None:
+                        continue
+                    key, build, _ = entry
+                    if key in _prewarm_tried:
+                        continue
+                    _prewarm_tried.add(key)
+                    started = time.monotonic()
+                    if cache.prime(key, build):
+                        builds += 1
+                        # Rest as long as the build took (at least `pause`) so
+                        # this worker spends at most half its time on it.
+                        time.sleep(max(pause, time.monotonic() - started))
+            except Exception as e:
+                logger.warning(f"Avatar prewarm failed for {name}{suffix}: {e}")
+    return builds
+
+
+def _prewarm_loop(app, delay, interval):
+    import fcntl
+    import time
+    from services import shared_stats_cache
+    time.sleep(delay)  # let the worker's start-up caches go first
+    while True:
+        try:
+            shared_stats_cache.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            with open(shared_stats_cache.CACHE_DIR / _PREWARM_LOCK_NAME, "w") as lock:
+                try:
+                    # One worker at a time; the other finds the files saved.
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    pass
+                else:
+                    started = time.monotonic()
+                    n = prewarm_avatar_pages(app)
+                    if n:
+                        logger.info(f"Avatar prewarm: built {n} pages in {time.monotonic() - started:.0f}s")
+        except Exception as e:
+            logger.warning(f"Avatar prewarm pass failed: {e}")
+        time.sleep(interval)
+
+
+def start_avatar_prewarm(app, delay=120, interval=600):
+    """Start the background pre-build (once per worker)."""
+    global _prewarm_started
+    if _prewarm_started:
+        return
+    _prewarm_started = True
+    threading.Thread(target=_prewarm_loop, args=(app, delay, interval),
+                     name="avatar-prewarm", daemon=True).start()

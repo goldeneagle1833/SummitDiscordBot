@@ -3,7 +3,6 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import './index.css'
 import { ensureSiteSession } from './api/siteSession'
-import { startAnalytics } from './lib/analytics'
 
 function render() {
   ReactDOM.createRoot(document.getElementById('root')).render(
@@ -19,5 +18,4 @@ function render() {
 const bootstrapTimeout = new Promise((resolve) => setTimeout(resolve, 3000))
 Promise.race([ensureSiteSession().catch(() => {}), bootstrapTimeout]).then(() => {
   render()
-  startAnalytics()
 })

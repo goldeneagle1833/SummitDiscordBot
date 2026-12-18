@@ -50,12 +50,14 @@ export default function StoreSuccess() {
   const storefront = params.get('storefront')
   // Bought from a private listing's own page, not from the cart
   const privateListing = params.get('p')
+  // Booked in the coaching window, not from the cart
+  const coaching = params.get('coaching') === '1'
 
   // Stripe only redirects here after payment, so this storefront's cart
   // has been bought. Other storefronts' carts stay.
   useEffect(() => {
-    if (!privateListing) clearCart(storefront)
-  }, [storefront, privateListing])
+    if (!privateListing && !coaching) clearCart(storefront)
+  }, [storefront, privateListing, coaching])
 
   return (
     <div className="max-w-lg mx-auto text-center py-12">
@@ -77,7 +79,9 @@ export default function StoreSuccess() {
       )}
 
       <p className="text-text-muted mb-8 max-w-sm mx-auto">
-        A confirmation is on its way. We'll send tracking as soon as it ships.
+        {coaching
+          ? 'Your coach has been told. Summit Bot will open a private Discord channel for the two of you in a minute or two.'
+          : "A confirmation is on its way. We'll send tracking as soon as it ships."}
       </p>
 
       <div className="flex justify-center gap-3">

@@ -156,16 +156,34 @@ def latest_explorer_event() -> dict | None:
 def latest_store_product() -> dict | None:
     from repositories.store import STORE_DB_PATH
 
-    row = _row(
-        STORE_DB_PATH,
-        # Private (link only) listings don't announce themselves
-        "SELECT p.created_at, p.name FROM products p WHERE p.is_active = 1 AND "
-        "p.is_private = 0 AND p.storefront_id IN (SELECT id FROM storefronts WHERE is_active = 1) "
-        "ORDER BY p.created_at DESC LIMIT 1",
-    )
-    if not row:
-        return None
-    return _item(parse_time(row[0], naive_is_utc=True), f"New in the store: {row[1]}", "/store")
+    # Private (link only) listings don't announce themselves, and coaching
+    # announces itself only when an admin presses Go live (coaching_settings
+    # live_at), not when its listing is set up.
+    public = ("p.is_active = 1 AND p.is_private = 0 AND p.storefront_id IN "
+              "(SELECT id FROM storefronts WHERE is_active = 1)")
+    try:
+        row = _row(STORE_DB_PATH,
+                   f"SELECT p.created_at, p.name FROM products p WHERE {public} AND "
+                   "COALESCE(p.product_type, '') != 'coaching' ORDER BY p.created_at DESC LIMIT 1")
+    except sqlite3.OperationalError:  # older store.db with no product_type yet
+        row = _row(STORE_DB_PATH,
+                   f"SELECT p.created_at, p.name FROM products p WHERE {public} "
+                   "ORDER BY p.created_at DESC LIMIT 1")
+    items = []
+    if row:
+        items.append(_item(parse_time(row[0], naive_is_utc=True),
+                           f"New in the store: {row[1]}", "/store"))
+    try:
+        live = _row(STORE_DB_PATH,
+                    "SELECT value FROM coaching_settings WHERE key = 'live_at' AND EXISTS ("
+                    f"SELECT 1 FROM products p WHERE p.product_type = 'coaching' AND {public})")
+    except sqlite3.OperationalError:  # no coaching tables yet
+        live = None
+    if live:
+        items.append(_item(parse_time(live[0], naive_is_utc=True),
+                           "Coaching is open in the Summit Store", "/store?storefront=coaching"))
+    items = [i for i in items if i]
+    return max(items, key=lambda i: i["at"]) if items else None
 
 
 SOURCES = {

@@ -1262,6 +1262,48 @@ def get_pairing_voice(pairing_id: int) -> bool:
     return bool(row and row[0])
 
 
+def upgrade_pairing_to_voice(pairing_id: int) -> str:
+    """Mark a no-voice queue pairing as a voice game, as reported by Play Sorcery Online.
+
+    Only ever goes no-voice -> voice. Play Sorcery Online reports it when the
+    players agreed to voice or talked in its built-in voice chat, so Summit
+    takes its word (no check of what the players ticked when queueing). Also
+    updates the match record when the result was recorded first, so counts
+    (top-cut voice games, admin voice stats) follow. Re-sending the report for
+    an already-recorded game applies it too.
+
+    Returns one of: "updated", "already_voice", "not_found", "limited".
+    """
+    if not pairing_id:
+        return "not_found"
+    create_active_pairings_table()
+    create_db()
+    conn = sqlite3.connect("match_records.db")
+    try:
+        row = conn.execute(
+            "SELECT match_type, voice FROM active_pairings WHERE pairing_id = ?",
+            (pairing_id,),
+        ).fetchone()
+        if not row:
+            return "not_found"
+        match_type, voice = row
+        if (match_type or "ranked") == "limited":
+            return "limited"
+        if voice:
+            return "already_voice"
+        conn.execute("UPDATE active_pairings SET voice = 1 WHERE pairing_id = ?", (pairing_id,))
+        conn.execute(
+            f"UPDATE {live_matches()} SET voice = 1 "
+            "WHERE pairing_id = ? AND COALESCE(match_type, 'ranked') != 'limited'",
+            (pairing_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    logger.info("Pairing %s changed from no-voice to voice by Play Sorcery Online report", pairing_id)
+    return "updated"
+
+
 REPLAY_HOSTS = ("playsorceryonline.com",)
 
 

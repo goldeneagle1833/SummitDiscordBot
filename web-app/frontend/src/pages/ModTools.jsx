@@ -7,6 +7,7 @@ import Spinner from '@/components/ui/Spinner'
 import ModerationActions, { moderationSummary } from '@/components/admin/ModerationActions'
 import { REASON_LABELS } from '@/components/admin/PlayerReportsSection'
 import PlayerPicker from '@/components/admin/PlayerPicker'
+import NoContestsSection from '@/components/admin/NoContestsSection'
 
 // Mod Tools: player reports, player lookup and timeouts / bans for
 // moderators. Shows report and moderation data only (no profile links);
@@ -279,6 +280,154 @@ function PlayersTab({ onShowReports }) {
   )
 }
 
+const COUNT_COLS = [
+  { key: 'blocks_made', label: 'Blocks made', short: 'Blocked others' },
+  { key: 'reports_made', label: 'Reports made', short: 'Reported others' },
+  { key: 'blocked_by', label: 'Blocked by', short: 'Blocked by' },
+  { key: 'reported', label: 'Times reported', short: 'Reported' },
+]
+
+function CountsTab({ onShowReports }) {
+  const [sort, setSort] = useState('blocks_made')
+  const [q, setQ] = useState('')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [data, setData] = useState({ players: [], total: 0, totals: null })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    setLoading(true)
+    setError(null)
+    const params = new URLSearchParams({ sort, limit: PER_PAGE, offset: (page - 1) * PER_PAGE })
+    if (search) params.set('q', search)
+    get(`/api/mod/player-counts?${params}`)
+      .then(d => setData({ players: d.players ?? [], total: d.total ?? 0, totals: d.totals ?? null }))
+      .catch(e => setError(e.message))
+      .finally(() => setLoading(false))
+  }, [sort, search, page])
+
+  const pickSort = (key) => { setSort(key); setPage(1) }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-text-muted">
+        Everyone who has blocked or reported someone, or been blocked or reported.<span className="hidden md:inline"> Click a heading to sort.</span>
+      </p>
+      {data.totals && (
+        <div className="grid grid-cols-2 gap-2">
+          <div className="bg-bg-raised border border-border rounded-lg px-3 py-2">
+            <div className="text-lg font-semibold text-text-primary">{data.totals.blocks}</div>
+            <div className="text-xs text-text-muted">blocks by {data.totals.blockers} player{data.totals.blockers === 1 ? '' : 's'}</div>
+          </div>
+          <div className="bg-bg-raised border border-border rounded-lg px-3 py-2">
+            <div className="text-lg font-semibold text-text-primary">{data.totals.reports}</div>
+            <div className="text-xs text-text-muted">reports by {data.totals.reporters} player{data.totals.reporters === 1 ? '' : 's'}</div>
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <form onSubmit={(e) => { e.preventDefault(); setSearch(q.trim()); setPage(1) }} className="flex gap-2 flex-1 min-w-[14rem]">
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Name or Discord ID"
+            aria-label="Search players" className={`${inputCls} flex-1`} />
+          <button type="submit" className="px-4 py-1.5 text-sm rounded bg-brand-blue text-white hover:bg-brand-blue-light">Search</button>
+        </form>
+        <select value={sort} onChange={e => pickSort(e.target.value)} aria-label="Sort" className={`${inputCls} md:hidden`}>
+          {COUNT_COLS.map(c => <option key={c.key} value={c.key}>Most {c.label.toLowerCase()}</option>)}
+          <option value="name">Player name (A-Z)</option>
+        </select>
+      </div>
+      {search && (
+        <div className="flex items-center justify-between gap-2 bg-brand-blue/10 border border-brand-blue/40 rounded px-3 py-2 text-sm">
+          <span>Showing players matching "{search}"</span>
+          <button onClick={() => { setSearch(''); setQ(''); setPage(1) }} className="text-xs underline text-text-muted hover:text-text-primary">Show everyone</button>
+        </div>
+      )}
+      <div className="text-xs text-text-muted">{loading ? 'Loading...' : `${data.total} player${data.total === 1 ? '' : 's'}`}</div>
+
+      {loading ? <div className="flex justify-center py-8"><Spinner /></div>
+        : error ? <div className="text-sm text-accent-red">{error}</div>
+        : data.players.length === 0 ? (
+          <div className="text-sm text-text-muted bg-bg-raised border border-border rounded-lg px-4 py-6">Nobody found.</div>
+        ) : (
+          <>
+            {/* Desktop: sortable table */}
+            <div className="hidden md:block bg-bg-raised border border-border rounded-lg overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-bg-surface text-xs text-text-muted">
+                  <tr>
+                    <th className="text-left px-4 py-2">
+                      <button onClick={() => pickSort('name')} className={`hover:text-text-primary ${sort === 'name' ? 'text-secondary font-semibold' : ''}`}>
+                        Player{sort === 'name' ? ' ▲' : ''}
+                      </button>
+                    </th>
+                    {COUNT_COLS.map(c => (
+                      <th key={c.key} className="text-right px-3 py-2 whitespace-nowrap">
+                        <button onClick={() => pickSort(c.key)} className={`hover:text-text-primary ${sort === c.key ? 'text-secondary font-semibold' : ''}`}>
+                          {c.label}{sort === c.key ? ' ▼' : ''}
+                        </button>
+                      </th>
+                    ))}
+                    <th className="px-3 py-2" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {data.players.map(p => (
+                    <tr key={p.user_id} className="align-top">
+                      <td className="px-4 py-2 min-w-0">
+                        <Link to={`/mod-tools/player/${encodeURIComponent(p.user_id)}`}
+                          className="font-medium text-text-primary break-all hover:underline">{p.name}</Link>
+                        <div className="mt-1"><StatusChips status={p.status} /></div>
+                      </td>
+                      {COUNT_COLS.map(c => (
+                        <td key={c.key} className={`text-right px-3 py-2 tabular-nums ${
+                          p[c.key] === 0 ? 'text-text-muted opacity-50' : sort === c.key ? 'text-secondary font-semibold' : 'text-text-primary'}`}>
+                          {p[c.key]}
+                        </td>
+                      ))}
+                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                        {p.reported > 0 && (
+                          <button onClick={() => onShowReports({ user_id: p.user_id, name: p.name })}
+                            className="text-xs underline text-text-muted hover:text-text-primary">View reports</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Phone: one card per player */}
+            <ul className="md:hidden space-y-2">
+              {data.players.map(p => (
+                <li key={p.user_id} className="bg-bg-raised border border-border rounded-lg p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <Link to={`/mod-tools/player/${encodeURIComponent(p.user_id)}`}
+                      className="font-semibold text-text-primary break-all hover:underline">{p.name}</Link>
+                    {p.reported > 0 && (
+                      <button onClick={() => onShowReports({ user_id: p.user_id, name: p.name })}
+                        className="text-xs underline text-text-muted hover:text-text-primary whitespace-nowrap">View reports</button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 text-center">
+                    {COUNT_COLS.map(c => (
+                      <div key={c.key} className={`rounded px-1 py-1 ${sort === c.key ? 'bg-bg-elevated' : ''}`}>
+                        <div className={`text-base tabular-nums ${p[c.key] === 0 ? 'text-text-muted opacity-50' : sort === c.key ? 'text-secondary font-semibold' : 'text-text-primary'}`}>{p[c.key]}</div>
+                        <div className="text-[10px] leading-tight text-text-muted">{c.short}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <StatusChips status={p.status} />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      <Pager page={page} total={data.total} onPage={setPage} loading={loading} />
+    </div>
+  )
+}
+
 function ActionsTab() {
   const [page, setPage] = useState(1)
   const [data, setData] = useState({ entries: [], total: 0 })
@@ -406,7 +555,9 @@ export default function ModTools() {
   const tabs = [
     { key: 'reports', label: 'Reports' },
     { key: 'players', label: 'Find a player' },
+    { key: 'counts', label: 'Block & report counts' },
     { key: 'actions', label: 'Recent actions' },
+    { key: 'no_contests', label: 'No contests' },
     ...(user?.is_admin ? [{ key: 'moderators', label: 'Moderators' }] : []),
   ]
 
@@ -429,7 +580,9 @@ export default function ModTools() {
       </div>
       {tab === 'reports' && <ReportsTab focus={focus} onClearFocus={(p) => setFocus(p ?? null)} />}
       {tab === 'players' && <PlayersTab onShowReports={showReports} />}
+      {tab === 'counts' && <CountsTab onShowReports={showReports} />}
       {tab === 'actions' && <ActionsTab />}
+      {tab === 'no_contests' && <NoContestsSection />}
       {tab === 'moderators' && user?.is_admin && <ModeratorsTab />}
     </div>
   )

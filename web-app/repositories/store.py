@@ -41,9 +41,15 @@ APPLICATION_STATUSES = ("pending", "approved", "declined")
 # physical: shipped to the buyer. discord_role: the Summit bot gives the
 # buyer a Discord role when the order is paid (Summit Store only), e.g. a
 # season ticket. Nothing to ship. bundle: shipped like a physical item and
-# also gives a role, e.g. a token pack plus a season ticket.
-PRODUCT_TYPES = ("physical", "discord_role", "bundle")
+# also gives a role, e.g. a token pack plus a season ticket. coaching: the
+# buyer picks options and a coach in a modal (repositories/coaching.py);
+# the bot opens a private channel for them, nothing ships.
+PRODUCT_TYPES = ("physical", "discord_role", "bundle", "coaching")
 ROLE_PRODUCT_TYPES = ("discord_role", "bundle")
+# Nothing to ship and no address to collect
+DIGITAL_PRODUCT_TYPES = ("discord_role", "coaching")
+# Bought by a Discord account: the bot has to reach the buyer
+DISCORD_ONLY_PRODUCT_TYPES = ("discord_role", "bundle", "coaching")
 DISCORD_ID_PATTERN = re.compile(r"^\d{17,20}$")
 # Stored instead of a role ID: give whichever season ticket is on sale
 # (services/ticket_roles.py), so one listing works every season
@@ -238,6 +244,8 @@ class StoreRepository:
                     ON web_notifications(user_id, dismissed);
                 """
             )
+            from repositories.coaching import ensure_schema as ensure_coaching_schema
+            ensure_coaching_schema(conn)
             # Migrations for columns added after initial schema
             try:
                 conn.execute("ALTER TABLE products ADD COLUMN max_per_user_monthly INTEGER")
@@ -499,9 +507,14 @@ class StoreRepository:
         """
         product_type = product_type or "physical"
         if product_type not in PRODUCT_TYPES:
-            raise ValueError("product_type must be physical, discord_role or bundle")
+            raise ValueError(
+                "product_type must be physical, discord_role, bundle or coaching")
         if product_type == "physical":
             return "physical", None
+        if product_type == "coaching":
+            if storefront_id != self.default_storefront_id():
+                raise ValueError("Coaching listings are only for the Summit Store")
+            return "coaching", None
         if storefront_id != self.default_storefront_id():
             raise ValueError("Discord role products are only for the Summit Store")
         role_id = str(discord_role_id or "").strip()
@@ -523,11 +536,21 @@ class StoreRepository:
 
     @staticmethod
     def order_is_digital(order: dict) -> bool:
-        """True when every item is a Discord role, so there's nothing to ship."""
+        """True when every item is a Discord role or coaching: nothing to ship."""
         items = order.get("items") or []
         return bool(items) and all(
-            (i.get("product_type") or "physical") == "discord_role" for i in items
+            (i.get("product_type") or "physical") in DIGITAL_PRODUCT_TYPES
+            for i in items
         )
+
+    @staticmethod
+    def is_coaching_product(product: dict) -> bool:
+        return (product.get("product_type") or "physical") == "coaching"
+
+    @staticmethod
+    def order_is_coaching(order: dict) -> bool:
+        return any((i.get("product_type") or "") == "coaching"
+                   for i in order.get("items") or [])
 
     def list_products(self, include_inactive: bool = False,
                       storefront_ids: list[int] | None = None) -> list[dict]:
@@ -789,6 +812,7 @@ class StoreRepository:
                 subtotal = 0
                 snapshots = []
                 storefront_id = None
+                coaching = None  # (product id, priced) for a coaching order
                 for item in items:
                     row = conn.execute(
                         # Hidden storefronts don't sell, even by direct API call
@@ -817,14 +841,25 @@ class StoreRepository:
                     qty = int(item["quantity"])
                     if qty <= 0:
                         raise ValueError("Quantity must be positive")
-                    if row["product_type"] in ROLE_PRODUCT_TYPES:
-                        # The bot gives the role to the buyer's Discord account
+                    if row["product_type"] in DISCORD_ONLY_PRODUCT_TYPES:
+                        # The bot gives the role to the buyer's Discord account,
+                        # or opens a coaching channel with it
                         if auth_provider != "discord" or str(user_id).startswith("google_"):
                             raise ValueError(
                                 f"Sign in with Discord to buy {row['name']}"
                             )
                         if qty > 1:
                             raise ValueError(f"You can only buy one {row['name']}")
+                    unit_price, item_name = row["price_cents"], row["name"]
+                    if row["product_type"] == "coaching":
+                        # Priced from the options picked; booked on its own
+                        if len(items) != 1:
+                            raise ValueError(
+                                "Coaching is booked on its own, not with other items")
+                        from repositories.coaching import price_coaching_item
+                        priced = price_coaching_item(conn, dict(row), item)
+                        unit_price, item_name = priced["unit_price_cents"], priced["name"]
+                        coaching = (row["id"], priced)
                     # Enforce per-user monthly limit
                     cap = row["max_per_user_monthly"]
                     if cap is not None:
@@ -843,8 +878,8 @@ class StoreRepository:
                     )
                     if updated.rowcount == 0:
                         raise ValueError(f"Insufficient stock for {row['name']}")
-                    subtotal += row["price_cents"] * qty
-                    snapshots.append((row["id"], row["name"], row["price_cents"], qty))
+                    subtotal += unit_price * qty
+                    snapshots.append((row["id"], item_name, unit_price, qty))
 
                 total = subtotal + shipping_cents + tax_cents
                 cur = conn.execute(
@@ -881,6 +916,10 @@ class StoreRepository:
                            VALUES (?, ?, ?, ?, ?)""",
                         (order_id, product_id, name, price, qty),
                     )
+                if coaching:
+                    from repositories.coaching import insert_session
+                    insert_session(conn, order_id, coaching[0], user_id, username,
+                                   coaching[1], now)
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -1121,6 +1160,8 @@ class StoreRepository:
                 if cur.rowcount == 0:
                     conn.rollback()
                     return False
+                from repositories.coaching import session_cancelled
+                session_cancelled(conn, order_id, now)
                 items = conn.execute(
                     "SELECT product_id, quantity FROM order_items WHERE order_id = ?",
                     (order_id,),
@@ -1163,6 +1204,8 @@ class StoreRepository:
                     "UPDATE orders SET status = 'refunded', updated_at = ? WHERE id = ?",
                     (now, order_id),
                 )
+                from repositories.coaching import session_refunded
+                session_refunded(conn, order_id, now)
                 if row["status"] == "paid":
                     items = conn.execute(
                         "SELECT product_id, quantity FROM order_items WHERE order_id = ?",

@@ -12,7 +12,6 @@ import ExplorerAdminGuard from '@/components/layout/ExplorerAdminGuard'
 import ArticleReviewerGuard from '@/components/layout/ArticleReviewerGuard'
 import Spinner from '@/components/ui/Spinner'
 import { ES_BASE, ES_PATHS, ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
-import { updateReplay } from '@/lib/analytics'
 
 /**
  * A page loaded on demand. After a deploy, a tab opened earlier still asks for
@@ -44,6 +43,9 @@ const PlayerAvatar = lazyPage(() => import('@/pages/PlayerAvatar'))
 const Matches = lazyPage(() => import('@/pages/Matches'))
 const DeckSnapshot = lazyPage(() => import('@/pages/DeckSnapshot'))
 const DeckBuilderBuild = lazyPage(() => import('@/pages/DeckBuilderBuild'))
+const DeckBuilderNew = lazyPage(() => import('@/pages/DeckBuilderNew'))
+const SavedDeckView = lazyPage(() => import('@/pages/SavedDeckView'))
+const TokenCreator = lazyPage(() => import('@/pages/TokenCreator'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
@@ -85,6 +87,7 @@ const MyArticles = lazyPage(() => import('@/pages/MyArticles'))
 const ArticlesReview = lazyPage(() => import('@/pages/admin/ArticlesReview'))
 const LifeCounter = lazyPage(() => import('@/pages/LifeCounter'))
 const FunStats = lazyPage(() => import('@/pages/FunStats'))
+const YearInReview = lazyPage(() => import('@/pages/YearInReview'))
 const FartLeaderboard = lazyPage(() => import('@/pages/FartLeaderboard'))
 const Rumble = lazyPage(() => import('@/pages/Rumble'))
 const CardPoints = lazyPage(() => import('@/pages/CardPoints'))
@@ -96,6 +99,8 @@ const StorePrivateProduct = lazyPage(() => import('@/pages/StorePrivateProduct')
 const FindPlayer = lazyPage(() => import('@/pages/FindPlayer'))
 const FindPerson = lazyPage(() => import('@/pages/FindPerson'))
 const StoreSuccess = lazyPage(() => import('@/pages/StoreSuccess'))
+const MyCoaching = lazyPage(() => import('@/pages/MyCoaching'))
+const CoachingPartnerSetup = lazyPage(() => import('@/pages/CoachingPartnerSetup'))
 const StoreCancelled = lazyPage(() => import('@/pages/StoreCancelled'))
 const MyOrders = lazyPage(() => import('@/pages/MyOrders'))
 const Feedback = lazyPage(() => import('@/pages/Feedback'))
@@ -120,6 +125,8 @@ const ChartDetail = lazyPage(() => import('@/pages/admin/ChartDetail'))
 const Monitoring = lazyPage(() => import('@/pages/admin/Monitoring'))
 const BotTraffic = lazyPage(() => import('@/pages/admin/BotTraffic'))
 const ViewCounts = lazyPage(() => import('@/pages/admin/ViewCounts'))
+const DeckBuilderUsage = lazyPage(() => import('@/pages/admin/DeckBuilderUsage'))
+const YearReviewStats = lazyPage(() => import('@/pages/admin/YearReviewStats'))
 const NewFeaturesAdmin = lazyPage(() => import('@/pages/admin/NewFeaturesAdmin'))
 const NewFeatures = lazyPage(() => import('@/pages/NewFeatures'))
 const SavedSearches = lazyPage(() => import('@/pages/admin/SavedSearches'))
@@ -203,13 +210,9 @@ function usePageTracking(user) {
 }
 
 function TrackingProvider({ children }) {
-  const { user, loading } = useAuth()
-  const { pathname } = useLocation()
+  const { user } = useAuth()
   usePageTracking(user || null)
   useHeartbeat(user || null)
-  useEffect(() => {
-    updateReplay(pathname, loading ? undefined : (user || null))
-  }, [pathname, user, loading])
   return children
 }
 
@@ -330,10 +333,15 @@ const router = createBrowserRouter([
       { path: '/explorer', element: <RedirectKeepQuery to={ES_PATHS.standings} /> },
       { path: '/explorer/apply', element: <RedirectKeepQuery to={ES_PATHS.host} /> },
       { path: '/fun-stats', element: <FunStats /> },
+      { path: '/year-in-review', element: <LoginGuard><YearInReview /></LoginGuard> },
       { path: '/rumble', element: <Rumble /> },
       { path: '/card-points', element: <CardPoints /> },
       { path: '/deck-builder', element: <DeckBuilder /> },
       { path: '/deck-builder/build', element: <DeckBuilderBuild /> },
+      { path: '/deck-builder/new', element: <DeckBuilderNew /> },
+      { path: '/decks/:deckId', element: <SavedDeckView /> },
+      // Summit Token Creator, behind the token_creator pilot
+      { path: '/token-creator', element: <TokenCreator /> },
       { path: '/secret-fart-leaderboard', element: <FartLeaderboard /> },
       { path: '/feedback', element: <Feedback /> },
       // Post-season survey: unlisted, the link goes out in the announcement
@@ -353,6 +361,8 @@ const router = createBrowserRouter([
       { path: '/store/success', element: <StoreSuccess /> },
       { path: '/store/cancelled', element: <StoreCancelled /> },
       { path: '/store/orders', element: <LoginGuard><MyOrders /></LoginGuard> },
+      { path: '/coaching', element: <MyCoaching /> },
+      { path: '/coaching/partner-setup', element: <CoachingPartnerSetup /> },
       // Storefront applications are closed; old links land on the store
       { path: '/store/apply', element: <Navigate to="/store" replace /> },
       { path: '/admin/store', element: <StoreAdminGuard><StoreAdmin /></StoreAdminGuard> },
@@ -370,6 +380,8 @@ const router = createBrowserRouter([
       { path: '/admin/monitoring', element: <AdminGuard><Monitoring /></AdminGuard> },
       { path: '/admin/bots', element: <AdminGuard><BotTraffic /></AdminGuard> },
       { path: '/admin/views', element: <AdminGuard><ViewCounts /></AdminGuard> },
+      { path: '/admin/deck-builder-usage', element: <AdminGuard><DeckBuilderUsage /></AdminGuard> },
+      { path: '/admin/year-review-stats', element: <AdminGuard><YearReviewStats /></AdminGuard> },
       { path: '/admin/new-features', element: <AdminGuard><NewFeaturesAdmin /></AdminGuard> },
       { path: '/admin/searches', element: <AdminGuard><SavedSearches /></AdminGuard> },
       { path: '/admin/search-styles', element: <AdminGuard><SearchStyles /></AdminGuard> },

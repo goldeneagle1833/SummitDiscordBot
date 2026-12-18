@@ -29,14 +29,14 @@ def _bot_table(path, rows):
 def test_public_pilots_off_without_table(client, elo_db):
     r = client.get("/api/pilots")
     assert r.status_code == 200
-    assert r.get_json()["pilots"] == {"deck_builder_layout": False}
+    assert r.get_json()["pilots"] == {"deck_builder_layout": False, "token_creator": False}
 
 
 def test_public_pilots_reads_bot_table(client, elo_db):
     _bot_table(elo_db, [("deck_page_layout", 1), ("RankedQueue", 1)])
     pilots = client.get("/api/pilots").get_json()["pilots"]
     # queue pilots are not exposed; deck_page_layout is retired
-    assert pilots == {"deck_builder_layout": False}
+    assert pilots == {"deck_builder_layout": False, "token_creator": False}
 
 
 def test_admin_list_includes_known_and_saved(admin_session, elo_db):
@@ -121,3 +121,19 @@ def test_pilot_user_routes_need_admin(client, user_session, elo_db):
 def test_add_user_rejects_bad_input(admin_session, elo_db):
     assert admin_session.post("/api/admin/pilots/bad name!/users", json={"user_id": "1"}).status_code in (400, 404)
     assert admin_session.post("/api/admin/pilots/ok_name/users", json={}).status_code == 400
+
+
+def test_token_creator_pilot_listed_and_per_player(client, admin_session, elo_db):
+    """Summit Token Creator: on Admin > Pilots, off by default, on for an added player."""
+    by_name = {p["name"]: p for p in admin_session.get("/api/admin/pilots").get_json()["pilots"]}
+    assert by_name["token_creator"]["where"] == "website"
+    assert by_name["token_creator"]["enabled"] is False
+
+    r = admin_session.post("/api/admin/pilots/token_creator/users", json={"user_id": "888", "display_name": "Maker"})
+    assert r.status_code == 200
+    with client.session_transaction() as s:
+        s["user_id"] = "888"
+    assert client.get("/api/pilots").get_json()["pilots"]["token_creator"] is True
+    with client.session_transaction() as s:
+        s["user_id"] = "889"
+    assert client.get("/api/pilots").get_json()["pilots"]["token_creator"] is False

@@ -6,8 +6,18 @@ const slots = (items) => items.map(i => i.slot)
 
 describe('promo carousel layout', () => {
   it('keeps the default order with no saved layout', () => {
-    expect(slots(applyPromoLayout(s('kudos', 'promo-1', 'staff-pick'), null))).toEqual(['kudos', 'promo-1', 'staff-pick'])
-    expect(slots(applyPromoLayout(s('kudos', 'promo-1'), { order: [], hidden: [] }))).toEqual(['kudos', 'promo-1'])
+    expect(slots(applyPromoLayout(s('promo-1', 'staff-pick', 'kudos'), null))).toEqual(['promo-1', 'staff-pick', 'kudos'])
+    expect(slots(applyPromoLayout(s('promo-1', 'kudos'), { order: [], hidden: [] }))).toEqual(['promo-1', 'kudos'])
+  })
+
+  it('never opens on Player of the Day when there is Sorcery content', () => {
+    expect(slots(applyPromoLayout(s('kudos', 'promo-1', 'staff-pick'), null))).toEqual(['promo-1', 'kudos', 'staff-pick'])
+    const saved = applyPromoLayout(s('new-event', 'promo-1', 'kudos'), {
+      order: ['kudos', 'promo-1', 'new-event'], hidden: [],
+    })
+    expect(slots(saved)).toEqual(['promo-1', 'kudos', 'new-event'])
+    // Player of the Day alone still shows
+    expect(slots(applyPromoLayout(s('kudos'), null))).toEqual(['kudos'])
   })
 
   it('follows the saved order and drops hidden slots', () => {

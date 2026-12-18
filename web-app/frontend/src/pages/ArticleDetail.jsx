@@ -5,6 +5,7 @@ import {
   ArticleBody, ArticleCard, ArticleImage, AuthorChip, CategoryBadge, ExternalBadge, LinkedArticleTile, StatusBadge, TagList,
 } from '@/components/articles/ArticleBits'
 import Discussion from '@/components/articles/Discussion'
+import GuideView from '@/components/guides/GuideView'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -78,6 +79,14 @@ export default function ArticleDetail() {
           </div>
           <h1 className="mt-3 text-3xl sm:text-4xl font-display text-text-primary leading-tight break-words">{article.title}</h1>
           <p className="mt-3 text-lg text-text-muted break-words">{article.summary}</p>
+          {article.event_folder && (
+            <p className="mt-2 text-sm text-text-muted">
+              Tournament:{' '}
+              <Link to={`/top-8/${encodeURIComponent(article.event_folder)}`} className="text-secondary hover:underline">
+                {article.event_name || 'See the Top 8 page'}
+              </Link>
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <AuthorChip article={article} size="md" />
             <span className="text-text-muted">
@@ -127,7 +136,17 @@ export default function ArticleDetail() {
           </a>
         )}
 
-        {article.body_html && (
+        {article.guide && !article.external_url ? (
+          <div className="mt-6">
+            <GuideView guide={article.guide} />
+            <p className="mt-4 text-sm text-text-muted">
+              More {article.guide.avatar} guides and stats on the{' '}
+              <Link to={`/avatar/${encodeURIComponent(article.guide.avatar)}?tab=guide`} className="text-secondary hover:underline">
+                {article.guide.avatar} page
+              </Link>.
+            </p>
+          </div>
+        ) : article.body_html && (
           <div className="mt-6">
             {article.external_url && (
               <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2">Note from {article.author_name}</h2>

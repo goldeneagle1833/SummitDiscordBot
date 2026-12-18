@@ -301,3 +301,47 @@ def test_old_spot_resets_still_replay(app, elo_db, match_db):
     conn.close()
     _rebuild(elo_db, match_db)
     assert _event_elos(elo_db)["3"] == 1800
+
+
+def _seed_avatar_match(match_db, winner, w_avatar, loser, l_avatar, ts):
+    conn = sqlite3.connect(str(match_db))
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(match_records)")}
+    for col in ("winner_lifetime_elo_change", "loser_lifetime_elo_change"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE match_records ADD COLUMN {col} INTEGER")
+    conn.execute(
+        """INSERT INTO match_records
+           (winner_id, winner_display_name, winner_elo_change, losser_id, losser_display_name,
+            loser_elo_change, timestamp, source, match_type,
+            winner_lifetime_elo_change, loser_lifetime_elo_change, event_id, rating_system,
+            winner_avatar, loser_avatar)
+           VALUES (?, ?, 0, ?, ?, 0, ?, 'Discord', 'ranked', 16, -16, ?, 'glicko2', ?, ?)""",
+        (winner, f"P{winner}", loser, f"P{loser}", ts, EVENT_ID, w_avatar, l_avatar),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_avatar_top_players_match_the_glicko2_leaderboard(client, elo_db, match_db):
+    """PSO's per-avatar top player (default call) = the season leaderboard's order and rank."""
+    _start_glicko_event(elo_db, mode="avatar")
+    seed_elo_data(elo_db, [{"user_id": u, "name": f"P{u}"} for u in ("1", "2", "3", "4", "5")])
+    # 1 (Imposter) settles high, 3 (Imposter) settles a bit lower, 5 (Imposter) is provisional
+    for i in range(9):
+        _seed_avatar_match(match_db, "1", "Imposter", "2", "Witch", f"2027-01-02T10:{i:02d}:00")
+    for i in range(5):
+        _seed_avatar_match(match_db, "3", "Imposter", "4", "Witch", f"2027-01-03T10:{i:02d}:00")
+        _seed_avatar_match(match_db, "4", "Witch", "3", "Imposter", f"2027-01-03T11:{i:02d}:00")
+    _seed_avatar_match(match_db, "5", "Imposter", "2", "Witch", "2027-01-04T10:00:00")
+    _rebuild(elo_db, match_db)
+
+    board = client.get("/api/leaderboard/event").get_json()["leaderboard"]
+    imposter_board = [(r["id"], r["rank"]) for r in board if r["avatar"] == "Imposter"]
+
+    data = client.get("/api/leaderboard/avatars?avatar=imposter").get_json()
+    assert data["rank_by"] == "elo"
+    entries = data["avatars"][0]["entries"]
+    assert [(e["user_id"], e["overall_rank"]) for e in entries] == imposter_board
+    assert [e["user_id"] for e in entries] == ["1", "3", "5"]
+    assert [e["rank"] for e in entries] == [1, 2, None]
+    assert entries[2]["provisional"] is True

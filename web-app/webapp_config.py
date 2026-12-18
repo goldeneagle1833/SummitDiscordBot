@@ -29,6 +29,8 @@ COMMUNITY_DB_PATH = Path(os.environ.get("COMMUNITY_DB_PATH", BOT_DIR / "communit
 ANALYTICS_DB_PATH = Path(os.environ.get("ANALYTICS_DB_PATH", BASE_DIR / "analytics.db"))
 EXPLORER_DB_PATH = Path(os.environ.get("EXPLORER_DB_PATH", BASE_DIR / "explorer.db"))
 RUMBLE_DB_PATH = Path(os.environ.get("RUMBLE_DB_PATH", BASE_DIR / "rumble.db"))
+# Precomputed Skill matching wait estimates (services/skill_match_estimate.py)
+SKILL_WAIT_DB_PATH = Path(os.environ.get("SKILL_WAIT_DB_PATH", BASE_DIR / "skill_wait_estimates.db"))
 DECK_BUILDER_DB_PATH = Path(os.environ.get("DECK_BUILDER_DB_PATH", BASE_DIR / "deck_builder.db"))
 FEEDBACK_DB_PATH = Path(os.environ.get("FEEDBACK_DB_PATH", BASE_DIR / "feedback.db"))
 # Shared secret the "Feedback auto PR" GitHub Action sends to claim new feedback
@@ -47,6 +49,8 @@ CARD_SNAPSHOTS_DB_PATH = Path(os.environ.get("CARD_SNAPSHOTS_DB_PATH", BASE_DIR 
 ARTICLES_DB_PATH = Path(os.environ.get("ARTICLES_DB_PATH", BASE_DIR / "articles.db"))
 # Sign-in for AI apps (OAuth clients, codes and token hashes for the MCP server)
 MCP_AUTH_DB_PATH = Path(os.environ.get("MCP_AUTH_DB_PATH", BASE_DIR / "mcp_auth.db"))
+# Saved Year in Review results (services/year_review.py), own file so builds never lock match_records.db
+YEAR_REVIEW_DB_PATH = Path(os.environ.get("YEAR_REVIEW_DB_PATH", BASE_DIR / "year_review.db"))
 
 # Upload directories
 STATIC_DIR = BASE_DIR / "static"
@@ -370,8 +374,3 @@ SEASON_FILTERS = [
     },
 ]
 
-
-# PostHog (shared with the MCP server). The project token is a public,
-# write-only browser key; the React app reads it from /api/analytics-config.
-POSTHOG_PROJECT_TOKEN = os.getenv("POSTHOG_PROJECT_TOKEN", "").strip()
-POSTHOG_HOST = (os.getenv("POSTHOG_HOST", "").strip() or "https://us.i.posthog.com").rstrip("/")

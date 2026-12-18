@@ -98,17 +98,42 @@ def post_worker_init(worker):
     except Exception as e:
         worker.log.warning("Could not warm card stats caches: %s", e)
     try:
+        from services.deck_guides import warm_key_cards
+
+        warm_key_cards()
+    except Exception as e:
+        worker.log.warning("Could not warm Avatar guide card cache: %s", e)
+    try:
+        from app import app
+        from routes.api.avatars import start_avatar_prewarm
+
+        start_avatar_prewarm(app)
+    except Exception as e:
+        worker.log.warning("Could not start Avatar page pre-build: %s", e)
+    try:
         from services.archetype_trends import warm_ranked_trends
 
         warm_ranked_trends()
     except Exception as e:
         worker.log.warning("Could not warm metagame chart cache: %s", e)
     try:
+        from services.skill_match_estimate import start_refresher
+
+        start_refresher()
+    except Exception as e:
+        worker.log.warning("Could not start the Skill matching wait estimate refresh: %s", e)
+    try:
         from services.meta_report import start_scheduler
 
         start_scheduler()
     except Exception as e:
         worker.log.warning("Could not start the Meta Report scheduler: %s", e)
+    try:
+        from services.coaching_payouts import start_scheduler as start_coaching_payouts
+
+        start_coaching_payouts()
+    except Exception as e:
+        worker.log.warning("Could not start the coaching payout scheduler: %s", e)
 
 
 def worker_exit(server, worker):

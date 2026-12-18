@@ -14,6 +14,7 @@ import McpUsageSection from '@/components/admin/McpUsageSection'
 import QueueSettingsSection from '@/components/admin/QueueSettingsSection'
 import QueueVoiceChoicesSection from '@/components/admin/QueueVoiceChoicesSection'
 import QueueWaitTimesSection from '@/components/admin/QueueWaitTimesSection'
+import NoContestsSection from '@/components/admin/NoContestsSection'
 import NavPicksSection from '@/components/admin/NavPicksSection'
 import FavoriteCardPicksSection from '@/components/admin/FavoriteCardPicksSection'
 import CardPointsSection from '@/components/admin/CardPointsSection'
@@ -88,6 +89,9 @@ export default function AuditLog() {
       </AdminCollapsible>
       <AdminCollapsible title="Queue Wait Times" subtitle="How long players wait in each queue before they get a game, by queue, hour of day and day">
         <QueueWaitTimesSection />
+      </AdminCollapsible>
+      <AdminCollapsible title="No Contest Games" subtitle="Play Sorcery Online no contests, who reported them and who queued again right away">
+        <NoContestsSection />
       </AdminCollapsible>
       <AdminCollapsible title="Queue Voice Choices" subtitle="Which voice boxes players tick when they join a queue (both boxes count for both)">
         <QueueVoiceChoicesSection />

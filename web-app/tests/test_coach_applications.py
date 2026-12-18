@@ -20,6 +20,9 @@ GOOD = {
     "feedback_focus": "Mulligans, threshold sequencing and when to race versus defend.",
     "feedback_method": "Timestamped written notes on the replay, then a short voice call.",
     "scenario": "Watch the whole game first, find the turn it was lost, then explain the line.",
+    "communication": "Ask them to walk me through it turn by turn, then rewatch it together.",
+    "hard_truth": "Start with what works, then show the problem with games where it cost them.",
+    "disagreement": "Listen first, explain my reasoning, and offer a follow-up or a refund.",
 }
 
 
@@ -48,7 +51,7 @@ class TestCleaning:
     @pytest.mark.parametrize("change", [
         {"display_name": ""}, {"about": "me"}, {"finishes": ""},
         {"formats": []}, {"formats": ["Vintage"]}, {"delivery": []},
-        {"scenario": "x" * 2001},
+        {"scenario": "x" * 2001}, {"hard_truth": ""},
     ])
     def test_missing_or_bad_refused(self, change):
         with pytest.raises(ValueError):

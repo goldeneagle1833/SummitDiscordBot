@@ -27,6 +27,13 @@ TEXT_FIELDS = {
     "feedback_focus": ("What feedback would you give players?", 2000, True),
     "feedback_method": ("How would you give that feedback?", 2000, True),
     "scenario": ("A player sends you a replay of a game they lost. What do you do?", 2000, True),
+    # Interview: hard conversations
+    "communication": ("A player is upset after a loss and can't explain what went wrong. "
+                      "How do you work out what happened and talk it through with them?", 2000, True),
+    "hard_truth": ("Their deck or play has a big problem they don't want to hear. "
+                   "How do you tell them?", 2000, True),
+    "disagreement": ("A player disagrees with your advice or says the session wasn't worth "
+                     "the money. What do you do?", 2000, True),
     "why": ("Why do you want to coach?", 1000, False),
     "availability": ("When could you coach?", 300, False),
 }
@@ -45,6 +52,9 @@ CREATE TABLE IF NOT EXISTS coach_applications (
     feedback_focus TEXT NOT NULL DEFAULT '',
     feedback_method TEXT NOT NULL DEFAULT '',
     scenario TEXT NOT NULL DEFAULT '',
+    communication TEXT NOT NULL DEFAULT '',
+    hard_truth TEXT NOT NULL DEFAULT '',
+    disagreement TEXT NOT NULL DEFAULT '',
     why TEXT NOT NULL DEFAULT '',
     availability TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
@@ -106,6 +116,11 @@ class CoachApplicationRepository:
         if key not in self._ready:
             with self.store._connect() as conn:
                 conn.executescript(SCHEMA)
+                have = {r[1] for r in conn.execute("PRAGMA table_info(coach_applications)")}
+                for key in TEXT_FIELDS:  # questions added later
+                    if key not in have:
+                        conn.execute(f"ALTER TABLE coach_applications ADD COLUMN {key} "
+                                     f"TEXT NOT NULL DEFAULT ''")
             self._ready.add(key)
 
     def _connect(self):

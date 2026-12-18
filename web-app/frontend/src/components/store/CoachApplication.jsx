@@ -46,9 +46,24 @@ const HINTS = {
     rows: 4,
   },
   scenario: {
-    hint: 'Think of this as the interview question. Walk us through what you would do and what you would send back.',
+    hint: 'Walk us through what you would do and what you would send back.',
     placeholder: 'I would watch the whole game first, then find the turn the game was lost...',
-    rows: 5,
+    rows: 4,
+  },
+  communication: {
+    hint: 'They are frustrated and can only say "I just lost." What questions do you ask, and how do you keep it positive?',
+    placeholder: 'I would ask them to walk me through the game turn by turn...',
+    rows: 4,
+  },
+  hard_truth: {
+    hint: 'Maybe their favourite card is the problem, or they keep making the same mistake. What do you actually say?',
+    placeholder: 'I would start with what is working, then show them the games where...',
+    rows: 4,
+  },
+  disagreement: {
+    hint: 'How do you handle it, and when would you offer a follow-up or ask Summit for a refund?',
+    placeholder: 'First I would listen to why...',
+    rows: 4,
   },
   why: { hint: 'Optional.', rows: 3 },
   availability: { hint: 'Optional. Days, times and your time zone.', placeholder: 'Weeknights after 7 PM Eastern', rows: 1 },
@@ -143,8 +158,18 @@ function ApplicationForm({ meta, initial, userId, defaultName, onSaved, onCancel
     )
   }
 
-  const before = meta.questions.filter((q) => q.key === 'about' || q.key === 'finishes')
-  const interview = meta.questions.filter((q) => q.key !== 'about' && q.key !== 'finishes')
+  // Which section each question goes in; anything new from the server goes in the interview
+  const GROUPS = {
+    about: ['about', 'finishes'],
+    coaching: ['feedback_focus', 'feedback_method'],
+    extra: ['why', 'availability'],
+  }
+  const inGroup = (g) => meta.questions.filter((q) => GROUPS[g].includes(q.key))
+  const before = inGroup('about')
+  const coaching = inGroup('coaching')
+  const extra = inGroup('extra')
+  const grouped = Object.values(GROUPS).flat()
+  const interview = meta.questions.filter((q) => !grouped.includes(q.key))
 
   return (
     <form onSubmit={save} className="space-y-6">
@@ -175,15 +200,26 @@ function ApplicationForm({ meta, initial, userId, defaultName, onSaved, onCancel
           <span className="block text-sm font-semibold text-text-primary mb-1">How you'd coach <span className="text-accent-red">*</span></span>
           <Chips options={meta.delivery} names={DELIVERY_NAMES} value={form.delivery} onChange={set('delivery')} label="How you'd coach" />
         </div>
+        {coaching.map(question)}
       </section>
 
       <section className={`${card} p-4 sm:p-5 space-y-4`}>
         <div>
-          <h2 className="text-lg font-display text-secondary">Your coaching, in your words</h2>
-          <p className="text-xs text-text-muted">A short interview: tell us what you'd do if you were coaching a player.</p>
+          <h2 className="text-lg font-display text-secondary">Interview</h2>
+          <p className="text-xs text-text-muted">
+            Like a job interview: real situations coaches run into. Tell us what you would actually do and say.
+            There are no perfect answers; we want to see how you communicate.
+          </p>
         </div>
         {interview.map(question)}
       </section>
+
+      {extra.length > 0 && (
+        <section className={`${card} p-4 sm:p-5 space-y-4`}>
+          <h2 className="text-lg font-display text-secondary">Last bits</h2>
+          {extra.map(question)}
+        </section>
+      )}
 
       {error && <p className="text-sm text-accent-red" role="alert">{error}</p>}
       <div className="flex flex-wrap gap-2 justify-end">

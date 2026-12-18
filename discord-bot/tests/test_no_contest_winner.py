@@ -13,6 +13,7 @@ from repositories import no_contest_repo
 from repositories.elo_repo import save_pairing
 from services.summit_result_reporting import record_no_contest_winner, record_sorcery_online_result
 from utils.match_tables import live_matches
+from cogs.lfg.persistent_confirm import wait_for_followups
 
 
 async def _no_contest_game(bot, queue_type="ranked"):
@@ -63,6 +64,7 @@ async def test_pending_pick_records_a_real_rated_match(mock_bot):
         new=AsyncMock(side_effect=lambda _bot, uid: names[uid]),
     ):
         result = await record_no_contest_winner(mock_bot, pending[0])
+        await wait_for_followups()  # the players' DMs follow the reply
 
     match_id = result["match_id"]
     assert match_id

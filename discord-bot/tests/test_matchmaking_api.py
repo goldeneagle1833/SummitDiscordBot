@@ -41,6 +41,7 @@ from services.summit_result_reporting import (
     _notify_sorcery_online_match_recorded,
     record_sorcery_online_result,
 )
+from cogs.lfg.persistent_confirm import wait_for_followups
 
 
 def test_missing_links_add_nothing_to_legacy_match_messages():
@@ -377,6 +378,7 @@ async def test_sorcery_online_decided_result_records_and_closes_each_queue_type(
                 {"player_id": "20", "played_cards": []},
             ],
         )
+        await wait_for_followups()  # the players' DMs follow the reply
 
     assert result == {"recorded": True, "duplicate": False, "match_id": 88}
     assert len(recorded) == 1

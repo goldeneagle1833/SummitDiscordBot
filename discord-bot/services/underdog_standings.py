@@ -43,12 +43,13 @@ async def fetch_standings(event_id, exclude) -> dict | None:
     params = {"event": str(event_id)}
     if exclude:
         params["exclude"] = ",".join(exclude)
+    from services.local_web import local_web_session, web_api_key
+
     headers = {}
-    api_key = getattr(config, "WEB_APP_API_KEY", "")
+    api_key = web_api_key()
     if api_key:
         headers["X-API-Key"] = api_key
     try:
-        from services.local_web import local_web_session
         session, base_url = local_web_session()
         async with session:
             async with session.get(

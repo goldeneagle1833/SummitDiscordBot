@@ -21,6 +21,7 @@ from services.summit_result_reporting import (
     record_standalone_result,
 )
 from utils.player_ids import is_summit_player_number, player_mention
+from cogs.lfg.persistent_confirm import wait_for_followups
 
 NUMBER = 1_000_000_000_000_001
 DISCORD = 123456789012345678
@@ -60,6 +61,7 @@ async def test_standalone_result_is_recorded_once_per_report(mock_bot):
             mock_bot, report_key=44, winner_id=str(NUMBER), loser_id=str(DISCORD),
             winner_name="Gee", loser_name="Dee",
         )
+        await wait_for_followups()  # the players' DMs follow the reply
 
     assert first == {"recorded": True, "duplicate": False, "match_id": 901}
     assert retry == {"recorded": False, "duplicate": True, "match_id": 901}

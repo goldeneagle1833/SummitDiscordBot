@@ -6,6 +6,7 @@ even after a deploy or crash.  Confirmation data is stored in SQLite
 button's custom_id.
 """
 
+import asyncio
 import discord
 import datetime
 import json
@@ -226,11 +227,53 @@ def update_confirmation_confirmer_comment(confirmation_id: int, comment: str):
 #  Shared confirmation / dispute logic
 # ──────────────────────────────────────────────
 
-async def _execute_match_confirmation(interaction: discord.Interaction, confirmation_id: int, data: dict, *, interaction_valid: bool = True):
+# Discord work that follows a saved game (leaderboard refresh, DMs, prize
+# drops) takes 3-7 s. Play Sorcery Online and the website don't need to wait
+# for it, so their reports run it in the background: one game at a time, in
+# the order the games were saved, so leaderboard edits never overlap.
+_followup_lock = asyncio.Lock()
+_followup_tasks: set = set()
+
+
+def run_followups_in_background(make_coro, label: str):
+    """Run ``make_coro()`` after earlier follow-ups finish; errors are logged."""
+    async def runner():
+        async with _followup_lock:
+            try:
+                await make_coro()
+            except Exception:
+                logger.error("Follow-up Discord work for %s failed", label, exc_info=True)
+
+    task = asyncio.create_task(runner())
+    _followup_tasks.add(task)  # keep a reference so the task isn't dropped
+    task.add_done_callback(_followup_tasks.discard)
+    return task
+
+
+async def wait_for_followups():
+    """Wait until every background follow-up has finished (tests use this)."""
+    while _followup_tasks:
+        await asyncio.gather(*list(_followup_tasks), return_exceptions=True)
+
+
+async def _execute_match_confirmation(
+    interaction: discord.Interaction,
+    confirmation_id: int,
+    data: dict,
+    *,
+    interaction_valid: bool = True,
+    background_followups: bool = False,
+):
     """Run the full confirm-and-record flow (called after defer).
 
     If interaction_valid is False, skips all interaction.followup/message.edit
     calls since the webhook is dead (expired interaction).
+
+    The game is saved and its pairing closed before this returns. With
+    background_followups the Discord-only work after that (match cards,
+    leaderboard, DMs, prize drops) runs as a background task, so callers
+    that reply to another system (Play Sorcery Online, the website) answer
+    as soon as the game is saved.
     """
     # Lazy import to avoid circular dependency
     from cogs.lfg.match_reporting import _apply_ladder_elo
@@ -451,77 +494,6 @@ async def _execute_match_confirmation(interaction: discord.Interaction, confirma
         f"Match #{match_id} successfully saved: {data['winner_global']} defeated {data['loser_global']}"
     )
 
-    # ── add the match id to the LFG channel announcement ──
-    if pairing_id:
-        # Lazy import: pairing_messages imports this module.
-        from cogs.lfg.pairing_messages import announce_match_id
-
-        try:
-            await announce_match_id(bot, pairing_id, data.get("match_type", "ranked"), match_id)
-        except Exception as e:
-            logger.warning(f"Could not add match id to announcement for pairing {pairing_id}: {e}")
-
-    # ── update confirmation message ──
-    if interaction_valid:
-        try:
-            await interaction.message.edit(
-                content=(
-                    f"Match confirmed! **Match ID: #{match_id}** - "
-                    f"{data['winner_global']} won against {data['loser_global']}.{elo_msg}{stakes_msg}"
-                ),
-                view=None,
-            )
-        except Exception as e:
-            logger.warning(f"Could not edit confirmation message: {e}")
-
-        # ── feedback to confirmer ──
-        try:
-            if interaction.response.is_done():
-                await interaction.followup.send(
-                    f"Match report confirmed and submitted! **Match ID: #{match_id}**\n"
-                    f"**Winner:** {data['winner_global']}\n**Loser:** {data['loser_global']}{elo_msg}{stakes_msg}",
-                    ephemeral=True,
-                )
-        except discord.errors.NotFound as e:
-            logger.warning(f"Could not send confirmation followup (interaction expired): {e}")
-        except Exception as e:
-            logger.warning(f"Could not send confirmation followup: {e}")
-    else:
-        logger.info(f"Interaction expired for confirmation {confirmation_id} — match #{match_id} saved successfully, skipping UI updates")
-        # Edit the original match card DM(s) to show the result
-        if pairing_id:
-            result_text = (
-                f"✅ **Match Recorded** — **Match ID: #{match_id}**\n"
-                f"{data['winner_global']} defeated {data['loser_global']}.{elo_msg}{stakes_msg}"
-            )
-            if data.get("match_comment", "").startswith("Automatically reported by"):
-                result_text += "\n*(Reported via Play Sorcery Online)*"
-            try:
-                await edit_match_card_messages(bot, pairing_id, data.get("match_type", "ranked"), result_text)
-            except Exception as e:
-                logger.warning(f"Could not edit match card messages for pairing {pairing_id}: {e}")
-
-    # ── notify reporter ──
-    correct_match_tip = f"\n\n{correction_tip(match_id, data.get('match_type'))}"
-    if data.get("notify_reporter", True):
-        try:
-            reporter = await bot.fetch_user(data["reporter_id"])
-            await reporter.send(
-                f"{data['opponent_global']} has confirmed your match report! Match has been recorded.{stakes_msg}{correct_match_tip}"
-            )
-        except discord.Forbidden:
-            match_report_channel = bot.get_channel(config.DM_DISABLED_CHANNEL_ID)
-            if match_report_channel:
-                await send_with_tag_me(
-                    match_report_channel,
-                    scrub_urls(
-                        f"<@{data['reporter_id']}> {data['opponent_global']} has confirmed your match report! "
-                        f"Match has been recorded.{stakes_msg}{correct_match_tip}"
-                    )
-                )
-        except Exception:
-            pass
-
     # ── cleanup in-memory + DB ──
     guild_id = data.get("guild_id")
     pending_match_reports.pop((data["reporter_id"], data["opponent_id"]), None)
@@ -538,191 +510,273 @@ async def _execute_match_confirmation(interaction: discord.Interaction, confirma
             )
     elif guild_id:
         mark_pairing_reported(guild_id, data["winner_id"], data["loser_id"], pairing_id=data.get("pairing_id"))
-    if pairing_id:
-        delete_match_cards_for_pairing(pairing_id, data.get("match_type", "ranked"))
 
-    # ── limited run status DMs ──
-    if data["match_type"] == "limited":
-        for player_id, run_id, run_complete, match_elo_change in [
-            (data["winner_id"], data.get("winner_run_id"), winner_run_complete, winner_elo_change),
-            (data["loser_id"], data.get("loser_run_id"), loser_run_complete, loser_elo_change),
-        ]:
-            if not run_id:
-                continue
+    async def _followups():
+        """Discord-only work after the save: announcements, DMs, leaderboard, prizes."""
+        # ── add the match id to the LFG channel announcement ──
+        if pairing_id:
+            # Lazy import: pairing_messages imports this module.
+            from cogs.lfg.pairing_messages import announce_match_id
+
             try:
-                user = await bot.fetch_user(player_id)
-                summary = get_run_summary(run_id, last_match_elo_change=match_elo_change)
-                if run_complete:
-                    await user.send(f"🏁 **Arena Run Complete!**\n\n{summary}")
-                else:
-                    await user.send(
-                        f"🎲 **Limited Match Recorded**\n\n{summary}\n\n"
-                        f"If you would like to forfeit the run, use `!forfeit`."
-                    )
-            except discord.Forbidden:
-                logger.warning("Could not DM limited run status to user %s", player_id)
+                await announce_match_id(bot, pairing_id, data.get("match_type", "ranked"), match_id)
             except Exception as e:
-                logger.error("Error sending limited run status to %s: %s", player_id, e)
+                logger.warning(f"Could not add match id to announcement for pairing {pairing_id}: {e}")
 
-    # ── leaderboard ──
-    lfg_cog = bot.get_cog("LFGCog")
-    if lfg_cog:
-        try:
-            await lfg_cog.update_leaderboard()
-        except Exception as e:
-            logger.error(f"Failed to update leaderboard: {e}")
+        # ── update confirmation message ──
+        if interaction_valid:
+            try:
+                await interaction.message.edit(
+                    content=(
+                        f"Match confirmed! **Match ID: #{match_id}** - "
+                        f"{data['winner_global']} won against {data['loser_global']}.{elo_msg}{stakes_msg}"
+                    ),
+                    view=None,
+                )
+            except Exception as e:
+                logger.warning(f"Could not edit confirmation message: {e}")
 
+            # ── feedback to confirmer ──
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send(
+                        f"Match report confirmed and submitted! **Match ID: #{match_id}**\n"
+                        f"**Winner:** {data['winner_global']}\n**Loser:** {data['loser_global']}{elo_msg}{stakes_msg}",
+                        ephemeral=True,
+                    )
+            except discord.errors.NotFound as e:
+                logger.warning(f"Could not send confirmation followup (interaction expired): {e}")
+            except Exception as e:
+                logger.warning(f"Could not send confirmation followup: {e}")
+        else:
+            logger.info(f"Interaction expired for confirmation {confirmation_id} — match #{match_id} saved successfully, skipping UI updates")
+            # Edit the original match card DM(s) to show the result
+            if pairing_id:
+                result_text = (
+                    f"✅ **Match Recorded** — **Match ID: #{match_id}**\n"
+                    f"{data['winner_global']} defeated {data['loser_global']}.{elo_msg}{stakes_msg}"
+                )
+                if data.get("match_comment", "").startswith("Automatically reported by"):
+                    result_text += "\n*(Reported via Play Sorcery Online)*"
+                try:
+                    await edit_match_card_messages(bot, pairing_id, data.get("match_type", "ranked"), result_text)
+                except Exception as e:
+                    logger.warning(f"Could not edit match card messages for pairing {pairing_id}: {e}")
+
+        # ── notify reporter ──
+        correct_match_tip = f"\n\n{correction_tip(match_id, data.get('match_type'))}"
+        if data.get("notify_reporter", True):
+            try:
+                reporter = await bot.fetch_user(data["reporter_id"])
+                await reporter.send(
+                    f"{data['opponent_global']} has confirmed your match report! Match has been recorded.{stakes_msg}{correct_match_tip}"
+                )
+            except discord.Forbidden:
+                match_report_channel = bot.get_channel(config.DM_DISABLED_CHANNEL_ID)
+                if match_report_channel:
+                    await send_with_tag_me(
+                        match_report_channel,
+                        scrub_urls(
+                            f"<@{data['reporter_id']}> {data['opponent_global']} has confirmed your match report! "
+                            f"Match has been recorded.{stakes_msg}{correct_match_tip}"
+                        )
+                    )
+            except Exception:
+                pass
+
+        # ── match cards are done with once edited ──
+        if pairing_id:
+            delete_match_cards_for_pairing(pairing_id, data.get("match_type", "ranked"))
+
+        # ── limited run status DMs ──
         if data["match_type"] == "limited":
-            try:
-                await lfg_cog.update_limited_leaderboard()
-            except Exception as e:
-                logger.error(f"Failed to update limited leaderboard: {e}")
+            for player_id, run_id, run_complete, match_elo_change in [
+                (data["winner_id"], data.get("winner_run_id"), winner_run_complete, winner_elo_change),
+                (data["loser_id"], data.get("loser_run_id"), loser_run_complete, loser_elo_change),
+            ]:
+                if not run_id:
+                    continue
+                try:
+                    user = await bot.fetch_user(player_id)
+                    summary = get_run_summary(run_id, last_match_elo_change=match_elo_change)
+                    if run_complete:
+                        await user.send(f"🏁 **Arena Run Complete!**\n\n{summary}")
+                    else:
+                        await user.send(
+                            f"🎲 **Limited Match Recorded**\n\n{summary}\n\n"
+                            f"If you would like to forfeit the run, use `!forfeit`."
+                        )
+                except discord.Forbidden:
+                    logger.warning("Could not DM limited run status to user %s", player_id)
+                except Exception as e:
+                    logger.error("Error sending limited run status to %s: %s", player_id, e)
 
-    # ── ladder announcement ──
-    if data.get("ladder_info") and lfg_cog:
+        # ── leaderboard ──
+        lfg_cog = bot.get_cog("LFGCog")
+        if lfg_cog:
+            try:
+                await lfg_cog.update_leaderboard()
+            except Exception as e:
+                logger.error(f"Failed to update leaderboard: {e}")
+
+            if data["match_type"] == "limited":
+                try:
+                    await lfg_cog.update_limited_leaderboard()
+                except Exception as e:
+                    logger.error(f"Failed to update limited leaderboard: {e}")
+
+        # ── ladder announcement ──
+        if data.get("ladder_info") and lfg_cog:
+            try:
+                lfg_channel = bot.get_channel(lfg_cog.lfg_channel_id)
+                if lfg_channel:
+                    challenger_id = data["ladder_info"].get("challenger_id")
+                    underdog_won = data["winner_id"] != challenger_id
+                    winner_mult = data["ladder_info"].get("elo_multiplier_winner", 1.0)
+                    loser_mult = data["ladder_info"].get("elo_multiplier_loser", 1.0)
+                    stakes_text = (
+                        f"{winner_mult}x/{loser_mult}x"
+                        if winner_mult != 1.0 or loser_mult != 1.0
+                        else "Normal"
+                    )
+                    announcement = generate_ladder_challenge_announcement(
+                        underdog_won=underdog_won,
+                        winner_name=data["winner_global"],
+                        loser_name=data["loser_global"],
+                        stakes_multiplier=stakes_text,
+                    )
+                    announcement = announcement.replace("WINNER", f"<@{data['winner_id']}>")
+                    announcement = announcement.replace("LOSER", f"<@{data['loser_id']}>")
+                    embed = discord.Embed(
+                        title="Ladder Challenge Result",
+                        description=announcement,
+                        color=discord.Color.orange(),
+                    )
+                    embed.add_field(
+                        name="ELO Stakes", value=stakes_text, inline=True,
+                    )
+                    embed.set_footer(text="Top 16: use !issue_challenge for special stakes!")
+                    await lfg_channel.send(embed=embed)
+            except Exception as e:
+                logger.error(f"Failed to send ladder challenge announcement: {e}", exc_info=True)
+
+        # ── milestone ──
         try:
-            lfg_channel = bot.get_channel(lfg_cog.lfg_channel_id)
-            if lfg_channel:
-                challenger_id = data["ladder_info"].get("challenger_id")
-                underdog_won = data["winner_id"] != challenger_id
-                winner_mult = data["ladder_info"].get("elo_multiplier_winner", 1.0)
-                loser_mult = data["ladder_info"].get("elo_multiplier_loser", 1.0)
-                stakes_text = (
-                    f"{winner_mult}x/{loser_mult}x"
-                    if winner_mult != 1.0 or loser_mult != 1.0
-                    else "Normal"
-                )
-                announcement = generate_ladder_challenge_announcement(
-                    underdog_won=underdog_won,
-                    winner_name=data["winner_global"],
-                    loser_name=data["loser_global"],
-                    stakes_multiplier=stakes_text,
-                )
-                announcement = announcement.replace("WINNER", f"<@{data['winner_id']}>")
-                announcement = announcement.replace("LOSER", f"<@{data['loser_id']}>")
-                embed = discord.Embed(
-                    title="Ladder Challenge Result",
-                    description=announcement,
-                    color=discord.Color.orange(),
-                )
-                embed.add_field(
-                    name="ELO Stakes", value=stakes_text, inline=True,
-                )
-                embed.set_footer(text="Top 16: use !issue_challenge for special stakes!")
-                await lfg_channel.send(embed=embed)
+            await send_milestone_announcement(bot, data["winner_id"], data["loser_id"], match_id)
         except Exception as e:
-            logger.error(f"Failed to send ladder challenge announcement: {e}", exc_info=True)
+            logger.error(f"Failed to send milestone announcement: {e}", exc_info=True)
 
-    # ── milestone ──
-    try:
-        await send_milestone_announcement(bot, data["winner_id"], data["loser_id"], match_id)
-    except Exception as e:
-        logger.error(f"Failed to send milestone announcement: {e}", exc_info=True)
-
-    # Website-only players (Google logins) have no Discord account, so the
-    # Discord prize drops below can't reach them: skip those for their games.
-    website_only_player = any(
-        is_summit_player_number(pid) for pid in (data["winner_id"], data["loser_id"])
-    )
-
-    # ── dust code drop ──
-    try:
-        event = get_active_event()
-        season_name = event["event_name"] if event else "no_season"
-        result = None if website_only_player else try_dust_drop(
-            data["winner_id"], data["winner_global"],
-            data["loser_id"], data["loser_global"],
-            season_name,
+        # Website-only players (Google logins) have no Discord account, so the
+        # Discord prize drops below can't reach them: skip those for their games.
+        website_only_player = any(
+            is_summit_player_number(pid) for pid in (data["winner_id"], data["loser_id"])
         )
-        if result:
-            winner_id, winner_name, code = result
-            # DM the winner
-            dm_sent = False
-            try:
-                winner_user = await bot.fetch_user(winner_id)
-                await winner_user.send(
-                    f"**You won a Dust Code!**\n\n"
-                    f"Here is your code: `{code}`\n\n"
-                    f"Redeem it for 100 Dust reward points. Enjoy!"
-                )
-                dm_sent = True
-            except discord.Forbidden:
-                logger.warning(f"Could not DM dust code to {winner_name} ({winner_id})")
-            except Exception as e:
-                logger.error(f"Error DMing dust code to {winner_name}: {e}")
 
-            # Announce in LFG channel
-            lfg_channel = bot.get_channel(config.LFG_CHANNEL_ID)
-            if lfg_channel:
-                embed = discord.Embed(
-                    title="Dust Code Drop!",
-                    color=discord.Color.green(),
-                )
-                if dm_sent:
-                    embed.description = (
-                        f"<@{winner_id}> just won a **Dust Code**!\n\n"
-                        f"DM the bot with `!donatedust 11111 22222 33333 44444` "
-                        f"if you'd like to donate a code."
+        # ── dust code drop ──
+        try:
+            event = get_active_event()
+            season_name = event["event_name"] if event else "no_season"
+            result = None if website_only_player else try_dust_drop(
+                data["winner_id"], data["winner_global"],
+                data["loser_id"], data["loser_global"],
+                season_name,
+            )
+            if result:
+                winner_id, winner_name, code = result
+                # DM the winner
+                dm_sent = False
+                try:
+                    winner_user = await bot.fetch_user(winner_id)
+                    await winner_user.send(
+                        f"**You won a Dust Code!**\n\n"
+                        f"Here is your code: `{code}`\n\n"
+                        f"Redeem it for 100 Dust reward points. Enjoy!"
                     )
-                else:
-                    embed.description = (
-                        f"<@{winner_id}> just won a **Dust Code**!\n"
-                        f"Please contact an admin to receive your code.\n\n"
-                        f"DM the bot with `!donatedust 11111 22222 33333 44444` "
-                        f"if you'd like to donate a code."
-                    )
-                embed.set_footer(text="Sorcery: Contested Realm")
-                await lfg_channel.send(embed=embed)
+                    dm_sent = True
+                except discord.Forbidden:
+                    logger.warning(f"Could not DM dust code to {winner_name} ({winner_id})")
+                except Exception as e:
+                    logger.error(f"Error DMing dust code to {winner_name}: {e}")
 
-            # Check if codes ran out
-            if get_available_code_count() == 0:
+                # Announce in LFG channel
+                lfg_channel = bot.get_channel(config.LFG_CHANNEL_ID)
+                if lfg_channel:
+                    embed = discord.Embed(
+                        title="Dust Code Drop!",
+                        color=discord.Color.green(),
+                    )
+                    if dm_sent:
+                        embed.description = (
+                            f"<@{winner_id}> just won a **Dust Code**!\n\n"
+                            f"DM the bot with `!donatedust 11111 22222 33333 44444` "
+                            f"if you'd like to donate a code."
+                        )
+                    else:
+                        embed.description = (
+                            f"<@{winner_id}> just won a **Dust Code**!\n"
+                            f"Please contact an admin to receive your code.\n\n"
+                            f"DM the bot with `!donatedust 11111 22222 33333 44444` "
+                            f"if you'd like to donate a code."
+                        )
+                    embed.set_footer(text="Sorcery: Contested Realm")
+                    await lfg_channel.send(embed=embed)
+
+                # Check if codes ran out
+                if get_available_code_count() == 0:
+                    try:
+                        owner = await bot.fetch_user(config.OWNER_ID)
+                        await owner.send(
+                            "**Dust Code Alert:** All dust codes have been claimed or given out. "
+                            "No more codes are available for drops."
+                        )
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.error(f"Error in dust code drop: {e}", exc_info=True)
+
+        # ── alter card drop ──
+        try:
+            alter_result = None if website_only_player else try_alter_card_drop(
+                data["winner_id"], data["winner_global"],
+                data["loser_id"], data["loser_global"],
+            )
+            if alter_result:
+                alter_winner_id, alter_winner_name, alter_description = alter_result
+
+                # DM the owner
                 try:
                     owner = await bot.fetch_user(config.OWNER_ID)
                     await owner.send(
-                        "**Dust Code Alert:** All dust codes have been claimed or given out. "
-                        "No more codes are available for drops."
+                        f"**Alter Card Won!**\n\n"
+                        f"**Winner:** {alter_winner_name} (<@{alter_winner_id}>)\n"
+                        f"**Prize:** {alter_description}"
                     )
-                except Exception:
-                    pass
-    except Exception as e:
-        logger.error(f"Error in dust code drop: {e}", exc_info=True)
+                except Exception as e:
+                    logger.error(f"Could not DM owner about alter card win: {e}")
 
-    # ── alter card drop ──
-    try:
-        alter_result = None if website_only_player else try_alter_card_drop(
-            data["winner_id"], data["winner_global"],
-            data["loser_id"], data["loser_global"],
-        )
-        if alter_result:
-            alter_winner_id, alter_winner_name, alter_description = alter_result
+                # Announce in LFG channel
+                lfg_channel = bot.get_channel(config.LFG_CHANNEL_ID)
+                if lfg_channel:
+                    embed = discord.Embed(
+                        title="Alter Card Won!",
+                        description=(
+                            f"<@{alter_winner_id}> just won an **Alter Card**!\n\n"
+                            f"Congratulations! Contact an admin to claim your prize."
+                        ),
+                        color=discord.Color.purple(),
+                    )
+                    embed.set_footer(text="Sorcery: Contested Realm")
+                    await lfg_channel.send(embed=embed)
+        except Exception as e:
+            logger.error(f"Error in alter card drop: {e}", exc_info=True)
 
-            # DM the owner
-            try:
-                owner = await bot.fetch_user(config.OWNER_ID)
-                await owner.send(
-                    f"**Alter Card Won!**\n\n"
-                    f"**Winner:** {alter_winner_name} (<@{alter_winner_id}>)\n"
-                    f"**Prize:** {alter_description}"
-                )
-            except Exception as e:
-                logger.error(f"Could not DM owner about alter card win: {e}")
 
-            # Announce in LFG channel
-            lfg_channel = bot.get_channel(config.LFG_CHANNEL_ID)
-            if lfg_channel:
-                embed = discord.Embed(
-                    title="Alter Card Won!",
-                    description=(
-                        f"<@{alter_winner_id}> just won an **Alter Card**!\n\n"
-                        f"Congratulations! Contact an admin to claim your prize."
-                    ),
-                    color=discord.Color.purple(),
-                )
-                embed.set_footer(text="Sorcery: Contested Realm")
-                await lfg_channel.send(embed=embed)
-    except Exception as e:
-        logger.error(f"Error in alter card drop: {e}", exc_info=True)
-
+    if background_followups:
+        # Play Sorcery Online and the website wait on this reply; the game is
+        # saved and the pairing closed, so the Discord work can follow.
+        run_followups_in_background(_followups, f"match #{match_id}")
+    else:
+        await _followups()
     return match_id
 
 

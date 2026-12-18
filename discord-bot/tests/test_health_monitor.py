@@ -320,3 +320,32 @@ async def test_no_recovery_dm_when_never_alerted(cog):
     cog._run_checks = AsyncMock(return_value=[{**base, "status": 200, "error": None}])
     await cog.health_check_loop.coro(cog)
     cog._dm_owner.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_no_alert_during_deploy_grace(cog, tmp_path):
+    """Failures right after a deploy are not counted or DMed; they alert again once grace ends."""
+    import cogs.health_monitor as hm
+    marker = tmp_path / ".last-deploy"
+    marker.touch()
+    cog._dm_owner = AsyncMock()
+    down = {"name": "Web App", "method": "GET", "url": "http://test/api/health",
+            "status": None, "response_ms": None, "error": "timeout", "accept_statuses": {200}}
+    cog._run_checks = AsyncMock(return_value=[down])
+    with patch.object(hm, "DEPLOY_MARKER", marker):
+        for _ in range(3):
+            await cog.health_check_loop.coro(cog)
+        cog._dm_owner.assert_not_called()
+        assert cog._consecutive_failures.get("Web App", 0) == 0
+
+        old = time.time() - hm.DEPLOY_GRACE_SECONDS - 5
+        os.utime(marker, (old, old))
+        await cog.health_check_loop.coro(cog)
+        await cog.health_check_loop.coro(cog)
+        cog._dm_owner.assert_called_once()
+
+
+def test_deploy_grace_left_without_marker(cog, tmp_path):
+    import cogs.health_monitor as hm
+    with patch.object(hm, "DEPLOY_MARKER", tmp_path / "missing"):
+        assert cog._deploy_grace_left() == 0

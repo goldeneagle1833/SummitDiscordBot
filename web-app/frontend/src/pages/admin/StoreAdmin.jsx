@@ -2235,7 +2235,8 @@ export default function StoreAdmin() {
     params.get('storefront') ? Number(params.get('storefront')) : undefined,
   ) // null = all
   const backFromStripe = params.get('stripe') === 'return'
-  const [tab, setTab] = useState('orders')
+  // ?tab=coaching opens a tab directly (the bot's coach application alert links here)
+  const [tab, setTab] = useState(params.get('tab') || 'orders')
 
   const loadMe = useCallback(() => {
     adminGetMe()

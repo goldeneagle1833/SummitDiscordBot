@@ -8,6 +8,7 @@ import {
 } from '@/api/coaching'
 import { formatMoney } from '@/api/store'
 import Avatar from '@/components/ui/Avatar'
+import CoachApplicationsAdmin from '@/components/store/CoachApplicationsAdmin'
 import Spinner from '@/components/ui/Spinner'
 import PlayerPicker from '@/components/admin/PlayerPicker'
 
@@ -695,6 +696,7 @@ export default function CoachingAdmin() {
 
   return (
     <div>
+      <CoachApplicationsAdmin onChanged={load} />
       <SplitCard split={data.split} partner={data.partner} coaches={data.coaches} />
       <SettingsCard settings={data.settings} stripeConfigured={data.stripe_configured} onSaved={load} />
       <PartnerCard key={data.partner.percent} partner={data.partner} stripeConfigured={data.stripe_configured} onChanged={load} />

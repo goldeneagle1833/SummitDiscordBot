@@ -1,4 +1,4 @@
-import { get, post, put, patch } from './client'
+import { get, post, put, patch, del } from './client'
 
 // Booking modal: a coaching listing's options and the approved coaches
 export const getCoachingListing = (productId) => get(`/api/store/coaching/${productId}`)
@@ -49,3 +49,11 @@ export const coachPayoutsCsvUrl = (year) =>
 // Coaches' own services (shown only under that coach in the booking window)
 export const addMyCoachService = (data) => post('/api/coaching/me/services', data)
 export const updateMyCoachService = (id, data) => patch(`/api/coaching/me/services/${id}`, data)
+// Applying to coach (/coaching for players who aren't coaches)
+export const getMyCoachApplication = () => get('/api/coaching/application')
+export const submitCoachApplication = (data) => post('/api/coaching/application', data)
+export const withdrawCoachApplication = () => del('/api/coaching/application')
+// Store Admin > Coaching > Coach applications
+export const adminGetCoachApplications = () => get('/api/store/admin/coaching/applications')
+export const adminReviewCoachApplication = (id, action, data = {}) =>
+  post(`/api/store/admin/coaching/applications/${id}/${action}`, data)

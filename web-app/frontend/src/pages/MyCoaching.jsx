@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import {
   getMyCoaching, startCoachPayoutSetup, refreshCoachPayouts, openCoachStripeDashboard,
   markCoachingSessionDone, addMyCoachService, updateMyCoachService, updateMyCoachProfile,
@@ -8,6 +8,7 @@ import { DELIVERY_LABELS, ratingLabel, serviceSummary } from '@/components/store
 import { formatMoney } from '@/api/store'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
+import CoachApplication from '@/components/store/CoachApplication'
 import usePageTitle from '@/hooks/usePageTitle'
 
 const card = 'bg-bg-surface border border-border rounded-lg'
@@ -483,27 +484,12 @@ export default function MyCoaching() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, load])
 
-  if (!user) {
-    return (
-      <p className="text-center text-text-muted py-12">
-        <a href={`/auth/discord?next=${encodeURIComponent('/coaching')}`} className="text-primary hover:underline">Log in with Discord</a> to see your coaching.
-      </p>
-    )
-  }
+  // Not logged in, or not a coach: the application to become one
+  if (!user) return <CoachApplication user={null} />
   if (error) return <p className="text-center text-accent-red py-8">{error}</p>
   if (!data) return <Spinner className="py-20" />
 
-  if (!data.coach) {
-    return (
-      <div className="max-w-lg mx-auto text-center py-12">
-        <h1 className="text-2xl font-display text-secondary mb-2">Coaching</h1>
-        <p className="text-text-muted">
-          This page is for Summit coaches. To book a session with one, head to the{' '}
-          <Link to="/store" className="text-primary hover:underline">Summit Store</Link>.
-        </p>
-      </div>
-    )
-  }
+  if (!data.coach) return <CoachApplication user={user} />
 
   const { coach, totals } = data
   const open = data.sessions.filter((s) => s.status === 'paid')

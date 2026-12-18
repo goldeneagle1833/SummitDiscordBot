@@ -715,7 +715,26 @@ class EventRepository:
         return {
             "folder": folder,
             "name": format_event_name(folder),
+            "winner_avatar": self._top8_winner_avatar(folder),
         }
+
+    def _top8_winner_avatar(self, folder: str) -> str | None:
+        """Avatar name of the event winner (first deck of its Top 8 file)."""
+        event_dir = self._events_dir / folder
+        if not folder or not event_dir.is_dir():
+            return None
+        for json_file in event_dir.glob("*.json"):
+            name = json_file.name.lower()
+            if "top8" not in name and "top 8" not in name:
+                continue
+            try:
+                with open(json_file, "r", encoding="utf-8") as f:
+                    decks = json.load(f)
+                avatars = decks[0].get("avatar") or []
+                return avatars[0].get("name") if avatars else None
+            except (OSError, json.JSONDecodeError, IndexError, KeyError, TypeError, AttributeError):
+                return None
+        return None
 
     def get_events_with_stats(self) -> list[dict]:
         """Get events that have CSV statistics files."""

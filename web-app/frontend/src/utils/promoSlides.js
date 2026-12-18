@@ -62,7 +62,7 @@ export async function loadPromoSlides() {
     slides.push({
       key: 'new-event', slot: 'new-event', badge: 'NEW', color: 'blue',
       title: newEvent.name, subtitle: 'New Top 8 decklists added',
-      link: `/top-8/${newEvent.folder}`, thumbnail: null, analyticsType: 'new_event',
+      link: `/top-8/${newEvent.folder}`, thumbnail: newEvent.image_url || null, analyticsType: 'new_event',
     })
   }
 

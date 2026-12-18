@@ -216,8 +216,11 @@ export default function NoContestsSection() {
             <Tile label="Players involved" value={data.players.length} color="text-text-primary" />
           </div>
 
-          <div className="space-y-2">
-            <h3 className="text-sm font-semibold text-text-primary">By player</h3>
+          <details className="group space-y-2" data-testid="by-player">
+            <summary className="cursor-pointer select-none list-none flex items-center gap-2 text-sm font-semibold text-text-primary hover:text-secondary">
+              <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">&#9656;</span>
+              By player <span className="font-normal text-text-muted">({data.players.length})</span>
+            </summary>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -242,7 +245,7 @@ export default function NoContestsSection() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </details>
 
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-text-primary">Games</h3>
@@ -251,6 +254,11 @@ export default function NoContestsSection() {
                 <li key={g.id} className="py-2.5 text-sm space-y-1">
                   <div className="flex flex-wrap items-center gap-x-3 text-xs text-text-muted">
                     <span className="font-semibold text-text-primary">{when(g.reported_at)}</span>
+                    {g.pairing_id != null && (
+                      <span className="font-mono text-text-primary" title="Summit pairing ID (the Play Sorcery Online table)">
+                        Pairing #{g.pairing_id}
+                      </span>
+                    )}
                     <span>{g.queue_label}</span>
                     {g.minutes_at_table != null && <span>{Math.round(g.minutes_at_table)} min after pairing</span>}
                     {!g.reporter_known && <span>reporter not sent</span>}

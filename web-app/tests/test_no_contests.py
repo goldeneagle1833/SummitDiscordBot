@@ -218,3 +218,25 @@ def test_moderators_and_players_cannot_pick(client, user_session, db):
     assert client.get("/api/mod-tools/no-contests").get_json()["can_pick_winner"] is False
     assert client.post("/api/mod-tools/no-contests/1/winner",
                        json={"winner_id": "10", "confirm": True}).status_code == 403
+
+
+def test_players_without_a_ladder_name_get_their_match_card_name(admin_session, db):
+    """Casual/Unranked-only players have no standing; their Discord name comes from the match card."""
+    _no_contest(1, 10, 40, datetime.now() - timedelta(minutes=5), queue="unranked")
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS active_match_cards (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " pairing_id INTEGER NOT NULL, player1_id INTEGER NOT NULL, player1_global TEXT NOT NULL,"
+            " player2_id INTEGER NOT NULL, player2_global TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO active_match_cards (pairing_id, player1_id, player1_global, player2_id, player2_global)"
+            " VALUES (1, 10, 'Dodger', 40, 'Newcomer')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    game = admin_session.get("/api/mod-tools/no-contests").get_json()["games"][0]
+    assert [p["name"] for p in game["players"]] == ["Dodger", "Newcomer"]
+    assert game["pairing_id"] == 1

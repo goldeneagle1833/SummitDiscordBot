@@ -232,3 +232,132 @@ def test_after_24_hours_the_bot_records_it_as_a_four_cores_game(client, match_db
     assert sent["match_comment"] == "Reported by Four Cores"
     assert sent["winner_id"] == WINNER
     assert sent["winner_went_first"] is True
+
+
+# ── account lookup by email ──────────────────────────────────────────────
+
+
+def test_four_cores_can_look_up_a_player_by_email(client, match_db):
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        """INSERT INTO user_profiles (user_id, provider, display_name, email, email_verified,
+                                      first_login_at, last_login_at)
+           VALUES (?, 'discord', 'Alice', 'alice@example.com', 1, '2026-11-01', '2026-11-01')""",
+        (WINNER,),
+    )
+    conn.commit()
+    conn.close()
+    resp = client.post("/api/partner/summit-account", json={"email": "alice@example.com"}, headers=FC_HEADERS)
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert body["found"] is True and body["summit_user_id"] == WINNER
+    missing = client.post("/api/partner/summit-account", json={"email": "nobody@example.com"}, headers=FC_HEADERS)
+    assert missing.get_json() == {"success": True, "found": False}
+
+
+def test_account_lookup_wrong_key_is_refused(client):
+    resp = client.post("/api/partner/summit-account", json={"email": "a@b.co"}, headers={"X-API-Key": "nope"})
+    assert resp.status_code == 401
+
+
+def test_site_gate_lets_four_cores_key_reach_account_lookup(app, match_db):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        resp = client.post("/api/partner/summit-account", json={"email": "x@example.com"}, headers=FC_HEADERS)
+        assert resp.status_code == 200, resp.get_json()
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+
+
+# ── player badges (what PSO shows on its profiles) ───────────────────────
+
+
+def test_four_cores_can_read_season_badges(app, match_db):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        resp = client.get(f"/api/partner/season-badges?user_id={WINNER}", headers=FC_HEADERS)
+        assert resp.status_code == 200, resp.get_json()
+        pso = client.get(f"/api/partner/season-badges?user_id={WINNER}", headers=PSO_HEADERS)
+        assert pso.get_json() == resp.get_json()
+        # Still nothing else
+        assert client.get("/api/partner/season-top-avatars", headers=FC_HEADERS).status_code == 401
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+
+
+def test_season_badges_wrong_key_is_refused(client):
+    assert client.get("/api/partner/season-badges", headers={"X-API-Key": "nope"}).status_code == 401
+
+
+# ── one player's rating (PSO and Four Cores) ─────────────────────────────
+
+SEASON = {
+    "event": {"event_id": 9, "event_name": "Gothic Season 9", "elo_mode": "avatar"},
+    "leaderboard": [
+        {"id": WINNER, "name": "Alice", "avatar": "Imposter", "event_elo": 1712, "rank": 1,
+         "provisional": False, "provisional_games": 31, "wins": 20, "losses": 11},
+        {"id": LOSER, "name": "Bob", "avatar": "Sparkmage", "event_elo": 1650, "rank": 2,
+         "provisional": False, "provisional_games": 12, "wins": 8, "losses": 4},
+        {"id": WINNER, "name": "Alice", "avatar": "Pathfinder", "event_elo": None, "rank": None,
+         "provisional": True, "provisional_games": 3, "wins": 2, "losses": 1},
+    ],
+}
+LIFETIME = [
+    {"id": WINNER, "name": "Alice", "elo": 1690, "rank": 1, "provisional": False,
+     "provisional_games": 80, "wins": 50, "losses": 30},
+]
+
+
+@pytest.fixture()
+def ladders():
+    from services import partner_ratings
+    partner_ratings.clear_cache()
+    with patch("services.partner_ratings.LeaderboardService") as service:
+        service.return_value.get_event_leaderboard.return_value = SEASON
+        service.return_value.get_leaderboard.return_value = LIFETIME
+        yield service
+    partner_ratings.clear_cache()
+
+
+@pytest.mark.parametrize("headers", [FC_HEADERS, PSO_HEADERS], ids=["four_cores", "pso"])
+def test_player_rating_returns_season_and_lifetime(client, ladders, headers):
+    resp = client.get(f"/api/partner/player-rating?user_id={WINNER},{LOSER},999999999999999999",
+                      headers=headers)
+    assert resp.status_code == 200, resp.get_json()
+    alice, bob, nobody = resp.get_json()["players"]
+    assert alice["found"] and alice["display_name"] == "Alice"
+    assert alice["season"]["name"] == "Gothic Season 9"
+    assert alice["season"]["rating"] == 1712 and alice["season"]["rank"] == 1
+    assert alice["season"]["avatar"] == "Imposter"
+    assert [a["avatar"] for a in alice["season"]["avatars"]] == ["Imposter", "Pathfinder"]
+    assert alice["season"]["avatars"][1]["rating"] is None
+    assert alice["season"]["avatars"][1]["provisional"] is True
+    assert alice["lifetime"]["rating"] == 1690
+    assert bob["season"]["rating"] == 1650 and bob["lifetime"] is None
+    assert nobody["found"] is False and nobody["season"]["rating"] is None
+    assert "deck" not in str(resp.get_json()).lower()
+
+
+def test_player_rating_needs_ids_and_a_key(client, ladders):
+    assert client.get("/api/partner/player-rating", headers=FC_HEADERS).status_code == 400
+    assert client.get(f"/api/partner/player-rating?user_id={WINNER}",
+                      headers={"X-API-Key": "nope"}).status_code == 401
+
+
+def test_player_rating_through_site_gate_on_real_tables(app, match_db):
+    from services import partner_ratings
+    partner_ratings.clear_cache()
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        resp = client.get(f"/api/partner/player-rating?user_id={WINNER}", headers=FC_HEADERS)
+        assert resp.status_code == 200, resp.get_json()
+        assert resp.get_json()["players"][0]["user_id"] == WINNER
+        # The leaderboards themselves stay closed to Four Cores
+        assert client.get("/api/leaderboard/ticket-holders", headers=FC_HEADERS).status_code == 401
+        assert client.get("/api/leaderboard/event", headers=FC_HEADERS).status_code == 401
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+        partner_ratings.clear_cache()

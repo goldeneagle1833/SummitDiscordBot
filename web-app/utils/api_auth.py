@@ -77,10 +77,11 @@ def partner_for_key(api_key: str | None) -> str | None:
 
 
 def require_reporting_api_key(f):
-    """The game-reporting endpoint: PSO's key, the general keys, or Four Cores' key.
+    """Partner endpoints Four Cores shares with PSO: PSO's keys, the general keys, or Four Cores' key.
 
     Sets ``g.api_partner`` to the partner that called, so a report is filed
-    under the right platform. Four Cores' key is accepted nowhere else.
+    under the right platform. Four Cores' key is accepted nowhere else
+    (see utils/site_gate.FOUR_CORES_ENDPOINTS).
     """
 
     @wraps(f)

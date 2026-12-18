@@ -92,7 +92,12 @@ def _accepted_api_keys() -> list[str]:
 
 
 # Endpoints Four Cores' own key may reach; everywhere else it is refused.
-FOUR_CORES_ENDPOINTS = frozenset({"api.external_matches.report_external_match"})
+FOUR_CORES_ENDPOINTS = frozenset({
+    "api.external_matches.report_external_match",
+    "api.partner_accounts.find_summit_account",
+    "api.season_badges.get_partner_season_badges",
+    "api.partner_ratings.get_player_rating",
+})
 
 
 def _is_four_cores_key(provided: str) -> bool:

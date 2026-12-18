@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import { renderWithRouter } from '@/test/test-utils'
 import NoContestsSection from '../NoContestsSection'
-import { get } from '@/api/client'
+import { get, post } from '@/api/client'
 
 vi.mock('@/api/client', () => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() }))
 
@@ -40,5 +40,38 @@ describe('NoContestsSection', () => {
     fireEvent.click(screen.getByText('All time'))
     await waitFor(() => expect(get).toHaveBeenCalledWith('/api/mod-tools/no-contests?days=0'))
     expect(await screen.findByText('No no contest games in this range.')).toBeInTheDocument()
+  })
+
+  it('hides Pick winner from moderators', async () => {
+    get.mockResolvedValue({ ...body, can_pick_winner: false })
+    renderWithRouter(<NoContestsSection />)
+    await screen.findByText('Reported it')
+    expect(screen.queryByText('Pick winner')).not.toBeInTheDocument()
+  })
+
+  it('lets an admin pick the winner', async () => {
+    get.mockResolvedValue({ ...body, can_pick_winner: true })
+    post.mockResolvedValue({
+      success: true,
+      winner_pick: { status: 'pending', winner_id: '20', winner_name: 'Strong Player', match_id: null },
+    })
+    renderWithRouter(<NoContestsSection />)
+    fireEvent.click(await screen.findByText('Pick winner'))
+    expect(screen.getByText('Record result')).toBeDisabled()
+    fireEvent.click(screen.getAllByText('Strong Player').at(-1))
+    expect(screen.getByText(/counts and is rated like any other/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Record result'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(
+      '/api/mod-tools/no-contests/1/winner', { winner_id: '20', confirm: true },
+    ))
+    expect(await screen.findByTestId('winner-pending')).toHaveTextContent('Recording Strong Player as the winner')
+  })
+
+  it('shows a recorded pick', async () => {
+    const game = { ...body.games[0], winner_pick: { status: 'done', winner_id: '20', winner_name: 'Strong Player', match_id: 77, picked_by: 'Bruce' } }
+    get.mockResolvedValue({ ...body, can_pick_winner: true, games: [game] })
+    renderWithRouter(<NoContestsSection />)
+    expect(await screen.findByTestId('winner-picked')).toHaveTextContent('Winner: Strong Player · Match #77')
+    expect(screen.queryByText('Pick winner')).not.toBeInTheDocument()
   })
 })

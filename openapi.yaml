@@ -3881,6 +3881,47 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/mod-tools/no-contests/{no_contest_id}/winner:
+    post:
+      tags:
+      - mod_tools
+      summary: Pick the winner of a no contest game; the bot records it as a normal rated result within about 30 seconds.
+      operationId: mod_tools_no_contest_pick_winner
+      description: Admin access required. One pick per game; a pick that failed can be tried again.
+      parameters:
+      - name: no_contest_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [winner_id, confirm]
+              properties:
+                winner_id:
+                  type: string
+                confirm:
+                  type: boolean
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '201':
+          description: Pick queued
+        '400':
+          description: Missing confirmation or winner not in the game
+        '404':
+          description: No contest game not found
+        '409':
+          description: A winner was already picked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/player/{player_id}/blocked-users:
     get:
       tags:

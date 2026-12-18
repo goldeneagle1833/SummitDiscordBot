@@ -68,6 +68,7 @@ def player_games(player_id, *, show_reporter=False, page=1, per_page=10):
     rows, total = repo.for_player(pid, limit=per_page, offset=(page - 1) * per_page)
     opponents = [r["player2_id"] if r["player1_id"] == pid else r["player1_id"] for r in rows]
     names = _names(opponents)
+    awards = repo.awards_for([r["id"] for r in rows])
     games = []
     for row, opp in zip(rows, opponents):
         me_first = row["player1_id"] == pid
@@ -80,6 +81,10 @@ def player_games(player_id, *, show_reporter=False, page=1, per_page=10):
             "opponent_id": opp,
             "opponent_name": names.get(opp) or "Unknown player",
         }
+        award = awards.get(row["id"])
+        if award and award["status"] == "done":
+            # A moderator picked the winner: the game is now a normal match
+            game["winner_picked"] = {"won": award["winner_id"] == pid, "match_id": award["match_id"]}
         if show_reporter:
             # Like Match History, avatars are shown only to the player (and staff)
             game["avatar"] = row["player1_avatar"] if me_first else row["player2_avatar"]
@@ -124,6 +129,7 @@ def admin_summary(days=30):
     names = _names(player_ids)
     earliest = min((r["reported_at"] for r in rows), default="")
     joins = repo.queue_joins_after(player_ids, earliest) if rows else {}
+    awards = repo.awards_for([r["id"] for r in rows]) if rows else {}
 
     games = []
     totals = {}
@@ -165,6 +171,7 @@ def admin_summary(days=30):
             ),
             "reporter_known": bool(row["reporter_id"]),
             "players": players,
+            "winner_pick": _award_view(awards.get(row["id"]), names),
         })
 
     players = []
@@ -181,3 +188,39 @@ def admin_summary(days=30):
         "games": games,
         "players": players,
     }
+
+
+def _award_view(award, names):
+    if not award:
+        return None
+    return {
+        "status": award["status"],  # pending, done or error
+        "winner_id": award["winner_id"],
+        "winner_name": names.get(award["winner_id"]) or "Unknown player",
+        "match_id": award["match_id"],
+        "result": award["result"],
+        "picked_by": award["requested_by_name"],
+        "picked_at": award["created_at"],
+    }
+
+
+class PickWinnerError(ValueError):
+    pass
+
+
+def pick_winner(no_contest_id, winner_id, by_id, by_name):
+    """Queue an admin's winner pick for a no contest game. Returns (pick, created).
+
+    The bot records it like a normal result of that queue (rated, counted)
+    within about 30 seconds.
+    """
+    game = repo.get_game(no_contest_id)
+    if not game:
+        raise PickWinnerError("No contest game not found")
+    winner_id = str(winner_id or "")
+    players = (game["player1_id"], game["player2_id"])
+    if winner_id not in players:
+        raise PickWinnerError("The winner must be one of the two players")
+    loser_id = players[1] if winner_id == players[0] else players[0]
+    award, created = repo.request_award(game["id"], winner_id, loser_id, by_id, by_name)
+    return _award_view(award, _names(players)), created

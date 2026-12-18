@@ -141,3 +141,80 @@ def test_no_contests_never_count_as_matches(client, db):
         conn.close()
     data = client.get("/api/player/10").get_json()
     assert data.get("wins", 0) == 0 and data.get("losses", 0) == 0
+
+
+# ── admins pick the winner of a no contest game ──────────────────────
+
+def _game_id(admin_session):
+    return admin_session.get("/api/mod-tools/no-contests").get_json()["games"][0]["id"]
+
+
+def test_admin_can_pick_a_winner_and_bot_finishes_it(admin_session, db):
+    _no_contest(1, 10, 20, datetime.now() - timedelta(minutes=5), reporter=10)
+    data = admin_session.get("/api/mod-tools/no-contests").get_json()
+    assert data["can_pick_winner"] is True
+    gid = data["games"][0]["id"]
+    assert data["games"][0]["winner_pick"] is None
+
+    res = admin_session.post(f"/api/mod-tools/no-contests/{gid}/winner", json={"winner_id": "20", "confirm": True})
+    assert res.status_code == 201
+    pick = res.get_json()["winner_pick"]
+    assert pick["status"] == "pending" and pick["winner_id"] == "20" and pick["winner_name"] == "Strong Player"
+
+    # The bot's side sees it with the game details, and loser filled in
+    pending = bot_no_contest.get_pending_awards()
+    assert len(pending) == 1
+    assert (pending[0]["winner_id"], pending[0]["loser_id"]) == ("20", "10")
+    assert pending[0]["pairing_id"] == 1 and pending[0]["queue_type"] == "ranked"
+
+    # A second pick is refused while the first waits
+    again = admin_session.post(f"/api/mod-tools/no-contests/{gid}/winner", json={"winner_id": "10", "confirm": True})
+    assert again.status_code == 409
+
+    bot_no_contest.finish_award(pending[0]["id"], "done", "Strong Player beat Dodger, match #77", match_id=77)
+    game = admin_session.get("/api/mod-tools/no-contests").get_json()["games"][0]
+    assert game["winner_pick"]["status"] == "done" and game["winner_pick"]["match_id"] == 77
+    assert bot_no_contest.award_already_done(gid) == 77
+
+    # Both players' lists say a moderator picked it
+    with admin_session.session_transaction() as sess:
+        sess["user_id"] = "10"
+    mine = admin_session.get("/api/player/10/no-contests").get_json()["games"][0]
+    assert mine["winner_picked"] == {"won": False, "match_id": 77}
+
+
+def test_failed_pick_can_be_tried_again(admin_session, db):
+    _no_contest(1, 10, 20, datetime.now() - timedelta(minutes=5))
+    gid = _game_id(admin_session)
+    admin_session.post(f"/api/mod-tools/no-contests/{gid}/winner", json={"winner_id": "10", "confirm": True})
+    award = bot_no_contest.get_pending_awards()[0]
+    bot_no_contest.finish_award(award["id"], "error", "Something went wrong")
+    game = admin_session.get("/api/mod-tools/no-contests").get_json()["games"][0]
+    assert game["winner_pick"]["status"] == "error"
+    res = admin_session.post(f"/api/mod-tools/no-contests/{gid}/winner", json={"winner_id": "20", "confirm": True})
+    assert res.status_code == 201
+
+
+def test_pick_checks_winner_and_confirmation(admin_session, db):
+    _no_contest(1, 10, 20, datetime.now() - timedelta(minutes=5))
+    gid = _game_id(admin_session)
+    url = f"/api/mod-tools/no-contests/{gid}/winner"
+    assert admin_session.post(url, json={"winner_id": "10"}).status_code == 400
+    assert admin_session.post(url, json={"winner_id": "30", "confirm": True}).status_code == 400
+    assert admin_session.post(f"/api/mod-tools/no-contests/{gid + 99}/winner",
+                              json={"winner_id": "10", "confirm": True}).status_code == 404
+    assert bot_no_contest.get_pending_awards() == []
+
+
+def test_moderators_and_players_cannot_pick(client, user_session, db):
+    from repositories.moderation_repo import ModeratorsRepository
+    _no_contest(1, 10, 20, datetime.now() - timedelta(minutes=5))
+    assert user_session.post("/api/mod-tools/no-contests/1/winner",
+                             json={"winner_id": "10", "confirm": True}).status_code in (401, 403)
+    ModeratorsRepository().add("444444444444444444", "Mod")
+    with client.session_transaction() as sess:
+        sess["user_id"] = "444444444444444444"
+        sess["username"] = "Mod"
+    assert client.get("/api/mod-tools/no-contests").get_json()["can_pick_winner"] is False
+    assert client.post("/api/mod-tools/no-contests/1/winner",
+                       json={"winner_id": "10", "confirm": True}).status_code == 403

@@ -98,3 +98,98 @@ def queue_joins_after(user_ids, since_iso):
     for times in out.values():
         times.sort()
     return out
+
+
+# ── winner picked by an admin ─────────────────────────────────────────
+# Same table the bot reads (discord-bot/repositories/no_contest_repo.py):
+# the website queues a pick, the bot records the game within ~30 seconds
+# and writes back the match id or the reason it could not.
+
+_AWARDS_TABLE = """
+    CREATE TABLE IF NOT EXISTS no_contest_awards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        no_contest_id INTEGER NOT NULL,
+        winner_id TEXT NOT NULL,
+        loser_id TEXT NOT NULL,
+        requested_by_id TEXT,
+        requested_by_name TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        match_id INTEGER,
+        result TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        done_at TEXT
+    )
+"""
+
+
+def get_game(no_contest_id):
+    conn = _connect()
+    try:
+        row = conn.execute(
+            f"SELECT {_COLUMNS} FROM no_contest_games WHERE id = ?", (int(no_contest_id),)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+    return dict(row) if row else None
+
+
+def request_award(no_contest_id, winner_id, loser_id, by_id, by_name):
+    """Queue a winner pick. Returns (award, created).
+
+    A game that already has a pick waiting or recorded keeps it (created is
+    False). A pick that failed can be tried again.
+    """
+    conn = _connect()
+    try:
+        conn.execute(_AWARDS_TABLE)
+        row = conn.execute(
+            "SELECT * FROM no_contest_awards WHERE no_contest_id = ? AND status IN ('pending', 'done')"
+            " ORDER BY id LIMIT 1",
+            (int(no_contest_id),),
+        ).fetchone()
+        if row:
+            return dict(row), False
+        cur = conn.execute(
+            "INSERT INTO no_contest_awards"
+            " (no_contest_id, winner_id, loser_id, requested_by_id, requested_by_name)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (int(no_contest_id), str(winner_id), str(loser_id), str(by_id), by_name),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM no_contest_awards WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return dict(row), True
+    finally:
+        conn.close()
+
+
+def awards_for(no_contest_ids):
+    """{no_contest_id: latest pick} for these games (done or pending wins over an older error)."""
+    ids = sorted({int(i) for i in no_contest_ids})
+    out = {}
+    if not ids:
+        return out
+    conn = _connect()
+    try:
+        for start in range(0, len(ids), 400):
+            chunk = ids[start:start + 400]
+            marks = ",".join("?" * len(chunk))
+            try:
+                rows = conn.execute(
+                    "SELECT id, no_contest_id, winner_id, loser_id, requested_by_name, status,"
+                    f" match_id, result, created_at, done_at FROM no_contest_awards"
+                    f" WHERE no_contest_id IN ({marks}) ORDER BY id",
+                    chunk,
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return {}  # nobody has picked a winner yet
+            for r in rows:
+                r = dict(r)
+                prev = out.get(r["no_contest_id"])
+                if prev and prev["status"] in ("done", "pending") and r["status"] == "error":
+                    continue
+                out[r["no_contest_id"]] = r
+    finally:
+        conn.close()
+    return out

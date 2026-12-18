@@ -25,6 +25,7 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
   const [note, setNote] = useState('')
   const [answers, setAnswers] = useState({}) // question text (lower case) -> answer
   const [tag, setTag] = useState(null)
+  const [avatar, setAvatar] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
@@ -67,7 +68,14 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
     if (seen) seen.options.push(q.option)
     else asked.push({ id: q.id, question: q.question, options: [q.option] })
   }
-  const unanswered = asked.filter((q) => !(answers[q.id] || '').trim()).length
+  // Services limited to some Avatars: the buyer's Avatar must fit every one
+  const limitedPicks = coachOptions.filter((o) => picked.includes(o.id) && o.avatars?.length)
+  const allowedAvatars = limitedPicks.reduce(
+    (acc, o) => (acc === null ? [...o.avatars] : acc.filter((a) => o.avatars.some((b) => b.toLowerCase() === a.toLowerCase()))),
+    null,
+  )
+  const avatarOk = allowedAvatars === null || allowedAvatars.some((a) => a === avatar)
+  const unanswered = asked.filter((q) => !(answers[q.id] || '').trim()).length + (avatarOk ? 0 : 1)
   const total = (listing?.product.base_price_cents || 0) +
     coachOptions.filter((o) => picked.includes(o.id)).reduce((n, o) => n + o.price_cents, 0)
 
@@ -89,7 +97,10 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
       const { checkout_url } = await createCheckout({
         items: [{
           product_id: product.id, quantity: 1, option_ids: picked, coach_id: coachId, note: note.trim(),
-          answers: Object.fromEntries(questions.map((q) => [q.key, (answers[q.id] || '').trim()])),
+          answers: {
+            ...Object.fromEntries(questions.map((q) => [q.key, (answers[q.id] || '').trim()])),
+            ...(allowedAvatars !== null ? { avatar } : {}),
+          },
         }],
       })
       window.location.assign(checkout_url)
@@ -211,6 +222,9 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
                             </span>
                             {serviceSummary(o) && <span className="block text-xs text-secondary/80 mt-0.5">{serviceSummary(o)}</span>}
                             {o.description && <span className="block text-xs text-text-muted mt-0.5">{o.description}</span>}
+                            {o.avatars?.length > 0 && (
+                              <span className="block text-xs text-text-muted mt-0.5">Only for: {o.avatars.join(', ')}</span>
+                            )}
                           </span>
                         </label>
                       )
@@ -221,6 +235,27 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
 
               <section>
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-text-muted mb-2">3. What do you want help with?</h3>
+                {allowedAvatars !== null && (
+                  allowedAvatars.length === 0 ? (
+                    <p className="text-sm text-accent-red mb-3">
+                      {limitedPicks.map((o) => o.name).join(' and ')} take different Avatars. Book them separately.
+                    </p>
+                  ) : (
+                    <label className="block text-sm mb-3">
+                      <span className="text-text-primary">Your Avatar</span>
+                      <span className="text-xs text-text-muted"> ({limitedPicks.map((o) => o.name).join(', ')} only takes these)</span>
+                      <select
+                        className="mt-1 w-full rounded border border-border bg-bg-surface px-3 py-2 text-sm focus:outline-none focus:border-primary"
+                        value={allowedAvatars.includes(avatar) ? avatar : ''}
+                        onChange={(e) => setAvatar(e.target.value)}
+                        aria-label="Your Avatar"
+                      >
+                        <option value="">Pick your Avatar</option>
+                        {allowedAvatars.map((a) => <option key={a} value={a}>{a}</option>)}
+                      </select>
+                    </label>
+                  )
+                )}
                 {asked.length > 0 && (
                   <div className="space-y-3 mb-3">
                     {asked.map((q) => (
@@ -267,7 +302,7 @@ export default function CoachingBookModal({ product, initialCoachId = null, onCl
             disabled={!ready || submitting}
             className="bg-primary hover:bg-primary-dark text-white font-medium px-5 py-2.5 rounded-lg transition-colors disabled:opacity-50"
           >
-            {submitting ? 'Opening payment...' : !coach ? 'Pick a coach' : !picked.length ? 'Pick a service' : unanswered ? 'Answer the questions' : 'Continue to payment'}
+            {submitting ? 'Opening payment...' : !coach ? 'Pick a coach' : !picked.length ? 'Pick a service' : !avatarOk ? 'Pick your Avatar' : unanswered ? 'Answer the questions' : 'Continue to payment'}
           </button>
     </>
   )

@@ -20,6 +20,7 @@ from services.precon_ladder import (
     normalize_precon,
     play,
 )
+from cogs.lfg.persistent_confirm import wait_for_followups
 
 T0 = datetime.datetime(2026, 11, 12, 18, 0, 0)
 
@@ -298,6 +299,7 @@ async def test_pso_precon_result_lands_on_the_ladder_not_match_records(mock_bot)
             mock_bot, guild_id=1, pairing_id=pairing_id, queue_type="precon",
             reporter_id=20, winner_id=20, loser_id=10,
         )
+        await wait_for_followups()  # the players' DMs follow the reply
     assert result["recorded"] is True
     game = precon_service.match_for_pairing(pairing_id)
     assert game["match_id"] == result["match_id"]

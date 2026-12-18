@@ -35,3 +35,17 @@ def local_web_session(**kwargs) -> tuple[aiohttp.ClientSession, str]:
             SOCKET_BASE_URL,
         )
     return aiohttp.ClientSession(**kwargs), PUBLIC_WEB_APP_URL
+
+
+def web_api_key() -> str:
+    """The key the bot sends to the web app's ``@require_api_key`` routes.
+
+    config.WEB_APP_API_KEY, else the WEB_APP_API_KEY environment variable, else
+    the first of the web app's API_KEYS (the bot and the site share
+    discord-bot/.env). Without a key those routes answer 401.
+    """
+    key = (getattr(config, "WEB_APP_API_KEY", "") or "") if config else ""
+    key = key or os.getenv("WEB_APP_API_KEY", "")
+    if not key:
+        key = os.getenv("API_KEYS", "").split(",")[0].strip()
+    return key

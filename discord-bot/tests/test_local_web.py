@@ -45,3 +45,21 @@ def test_no_hardcoded_port_5000_left():
     for rel in ("cogs/match_confirmation_jobs.py", "cogs/lfg/persistent_confirm.py",
                 "services/underdog_standings.py"):
         assert "127.0.0.1:5000" not in (root / rel).read_text(encoding="utf-8"), rel
+
+
+def test_web_api_key_prefers_config_then_env_then_site_keys(monkeypatch):
+    cfg = type("Cfg", (), {"WEB_APP_API_KEY": "from-config"})()
+    monkeypatch.setattr(local_web, "config", cfg)
+    monkeypatch.setenv("WEB_APP_API_KEY", "from-env")
+    monkeypatch.setenv("API_KEYS", "site-one, site-two")
+    assert local_web.web_api_key() == "from-config"
+
+    cfg.WEB_APP_API_KEY = ""
+    assert local_web.web_api_key() == "from-env"
+
+    # The underdog card got 401s with no key set: fall back to the site's own keys
+    monkeypatch.delenv("WEB_APP_API_KEY")
+    assert local_web.web_api_key() == "site-one"
+
+    monkeypatch.delenv("API_KEYS")
+    assert local_web.web_api_key() == ""

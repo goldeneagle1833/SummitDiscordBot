@@ -105,7 +105,7 @@ export default function QueueSettingsModal({ playerId, onClose }) {
               checked={skillMatch}
               onToggle={() => setSkillMatch((v) => !v)}
               title="🎯 Skill matching (test)"
-              detail={`In Ranked, Unranked and Casual, only pair me with players near my season rating: within ${startGap} points at first, widening by 10 every 10 seconds I wait (60 a minute), up to ${Math.max(startGap, maxGap)}. Waits may be a little longer, mostly near the top or bottom of the ladder.`}
+              detail={`In Ranked, Unranked and Casual, only pair me with players near my lifetime rating (how good I am overall, whichever Avatar I queue with): within ${startGap} points at first, widening by 10 every 10 seconds I wait (60 a minute), up to ${Math.max(startGap, maxGap)}. Waits may be a little longer, mostly near the top or bottom of the ladder.`}
             />
             {skillMatch && (
               <SkillRangePanel
@@ -294,7 +294,7 @@ function SkillRangePanel({ playerId, startGap, maxGap, limits, onStart, onMax })
             )}
             <p className="text-[11px] text-text-muted mt-1">
               Rough guide from {estimate.days} days of real {QUEUE_CHOICES.find((q) => q.value === estimate.queue)?.label || ''} queue
-              joins at your rating {estimate.rating}{estimate.avatar ? ` (${estimate.avatar})` : ''}
+              joins at your lifetime rating {estimate.rating}
               {estimate.built_at ? `, updated ${new Date(estimate.built_at).toLocaleDateString()}` : ''}. Waits are longer late at night.
             </p>
           </div>

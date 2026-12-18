@@ -77,6 +77,15 @@ DECAY_GRACE_DAYS = 10
 DECAY_PER_DAY = 10.0
 DECAY_FLOOR = START_RATING
 DECAY_MIN_GAMES = 10
+# A player's new Avatar entry starts at their lifetime rating instead of 1500
+# (Bruce, 2026-12-18): a strong player on a new Avatar is rated as strong from
+# the first game, so opponents don't lose big to a "1400" that is really a
+# 1700. The entry still starts with the full START_RD (it moves fast) and is
+# provisional for its first PROVISIONAL_GAMES games. The start value is saved
+# per entry (event_avatar_seeds) when it plays its first game, so a season
+# rebuild starts it at the same number. Lifetime ratings with fewer than
+# SEED_MIN_LIFETIME_GAMES games are too unsettled to trust: those start at 1500.
+SEED_MIN_LIFETIME_GAMES = 8
 
 
 def decays(games) -> bool:
@@ -377,6 +386,21 @@ def ensure_elo_schema(conn: sqlite3.Connection) -> None:
            )"""
     )
     _add_columns(conn, "event_rating_adjustments", ADJUSTMENT_EXTRA_COLUMNS)
+    _ensure_seed_table(conn)
+
+
+def _ensure_seed_table(conn) -> None:
+    """Start ratings of new Avatar entries (see SEED_MIN_LIFETIME_GAMES)."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS event_avatar_seeds (
+               event_id    INTEGER NOT NULL,
+               user_id     INTEGER NOT NULL,
+               avatar      TEXT    NOT NULL,
+               rating      REAL    NOT NULL,
+               created_at  TEXT,
+               PRIMARY KEY (event_id, user_id, avatar)
+           )"""
+    )
 
 
 # Seasons 1-8 live in match_records / match_records_archive and never change.
@@ -578,6 +602,74 @@ def _decay_col(elo_conn) -> str:
     return "decay_points" if "decay_points" in _columns(elo_conn, "event_avatar_standings") else "0"
 
 
+def starting_rating(elo_conn, user_id) -> float:
+    """Where a new Avatar entry of this player starts: their lifetime rating.
+
+    START_RATING while the lifetime ladder isn't on Glicko-2 yet or the
+    player has fewer than SEED_MIN_LIFETIME_GAMES lifetime games.
+    """
+    try:
+        if not lifetime_is_glicko2(elo_conn):
+            return START_RATING
+        row = elo_conn.execute(
+            "SELECT online_rating, online_games FROM overall_standings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return START_RATING
+    if not row or row[0] is None or (row[1] or 0) < SEED_MIN_LIFETIME_GAMES:
+        return START_RATING
+    return float(row[0])
+
+
+def _saved_seed(elo_conn, event_id, user_id, avatar):
+    if not _table_exists(elo_conn, "event_avatar_seeds"):
+        return None
+    row = elo_conn.execute(
+        "SELECT rating FROM event_avatar_seeds WHERE event_id = ? AND user_id = ? AND avatar = ?",
+        (event_id, user_id, avatar),
+    ).fetchone()
+    return None if row is None else float(row[0])
+
+
+def load_seeds(elo_conn, event_id) -> dict:
+    """{(user_id, avatar): start rating} saved for this season's Avatar entries."""
+    if not _table_exists(elo_conn, "event_avatar_seeds"):
+        return {}
+    return {
+        (uid, avatar): float(rating) for uid, avatar, rating in elo_conn.execute(
+            "SELECT user_id, avatar, rating FROM event_avatar_seeds WHERE event_id = ?",
+            (event_id,),
+        ).fetchall()
+    }
+
+
+def avatar_start(elo_conn, event_id, user_id, avatar) -> Rating:
+    """The entry an Avatar has before its first game: saved start, else lifetime now."""
+    seed = _saved_seed(elo_conn, event_id, user_id, avatar)
+    return Rating(seed if seed is not None else starting_rating(elo_conn, user_id))
+
+
+def _has_avatar_row(elo_conn, event_id, user_id, avatar) -> bool:
+    return elo_conn.execute(
+        "SELECT 1 FROM event_avatar_standings WHERE event_id = ? AND user_id = ? AND avatar = ? "
+        "AND rating IS NOT NULL",
+        (event_id, user_id, avatar),
+    ).fetchone() is not None
+
+
+def save_avatar_seed(elo_conn, event_id, user_id, avatar, at=None) -> None:
+    """Fix a brand-new Avatar entry's start rating (once; later calls keep the first)."""
+    if _has_avatar_row(elo_conn, event_id, user_id, avatar):
+        return
+    _ensure_seed_table(elo_conn)
+    elo_conn.execute(
+        "INSERT OR IGNORE INTO event_avatar_seeds (event_id, user_id, avatar, rating, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (event_id, user_id, avatar, avatar_start(elo_conn, event_id, user_id, avatar).rating, at),
+    )
+
+
 def load_avatar(elo_conn, event_id, user_id, avatar) -> Rating:
     row = elo_conn.execute(
         f"SELECT rating, rd, vol, last_played_at, {_decay_col(elo_conn)} FROM event_avatar_standings "
@@ -585,7 +677,7 @@ def load_avatar(elo_conn, event_id, user_id, avatar) -> Rating:
         (event_id, user_id, avatar),
     ).fetchone()
     if not row or row[0] is None:
-        return Rating()
+        return avatar_start(elo_conn, event_id, user_id, avatar)
     return Rating(row[0], row[1] or START_RD, row[2] or START_VOL, row[3], row[4] or 0.0)
 
 
@@ -654,6 +746,8 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
     if event.get("elo_mode") == "avatar" and winner_avatar and loser_avatar:
         eid = event["event_id"]
         # Any inactivity decay still owed comes off before the game is rated
+        save_avatar_seed(elo_conn, eid, winner_id, winner_avatar, at)
+        save_avatar_seed(elo_conn, eid, loser_id, loser_avatar, at)
         pauses = load_decay_pauses(elo_conn)
         wa_before = decayed(load_avatar(elo_conn, eid, winner_id, winner_avatar),
                             _avatar_games(elo_conn, eid, winner_id, winner_avatar), at,
@@ -704,6 +798,7 @@ def add_adjustment(elo_conn, event, user_id, name, rating, avatar=None, at=None,
     at = at or datetime.datetime.now().isoformat()
     _add_columns(elo_conn, "event_rating_adjustments", ADJUSTMENT_EXTRA_COLUMNS)
     if avatar:
+        save_avatar_seed(elo_conn, event["event_id"], user_id, avatar, at)
         current = load_avatar(elo_conn, event["event_id"], user_id, avatar)
     else:
         current = load_player(elo_conn, user_id)
@@ -1000,7 +1095,12 @@ def pre_game_snapshot(elo_conn, event, winner_id, loser_id, winner_avatar=None, 
         lookup = {(u, a): (e, g) for u, a, e, g in entries}
         others = [(e, g) for _, _, e, g in entries if e is not None]
         for side, uid, avatar in (("winner", winner_id, winner_avatar), ("loser", loser_id, loser_avatar)):
-            elo, games = lookup.get((uid, avatar), (1500, 0))
+            if (uid, avatar) in lookup:
+                elo, games = lookup[(uid, avatar)]
+            elif glicko:
+                elo, games = avatar_start(elo_conn, event["event_id"], uid, avatar).display, 0
+            else:
+                elo, games = 1500, 0
             out[f"{side}_avatar_before"] = elo
             out[f"{side}_avatar_rank"] = _rank_of(elo, games, others, glicko)
     return out
@@ -1057,6 +1157,11 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
     timeline.sort(key=lambda item: (item[0], item[1], item[2]))
 
     pauses = load_decay_pauses(elo_conn)
+    seeds = load_seeds(elo_conn, event_id) if avatar_mode else {}
+
+    def fresh(key):  # an Avatar entry before its first game starts at its saved start
+        return Rating(seeds.get(key, START_RATING))
+
     players: dict[int, Rating] = {}
     avatars: dict[tuple[int, str], Rating] = {}
     player_games: dict[int, int] = {}
@@ -1069,7 +1174,7 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
             rating = None if keep else rating
             if avatar:
                 key = (user_id, avatar)
-                avatars[key] = manual_set(avatars.get(key, Rating()), rating, created_at, rd, vol)
+                avatars[key] = manual_set(avatars.get(key) or fresh(key), rating, created_at, rd, vol)
             else:
                 players[user_id] = manual_set(players.get(user_id, Rating()), rating, created_at, rd, vol)
             continue
@@ -1091,9 +1196,9 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
             wk, lk = (w, m["winner_avatar"]), (l, m["loser_avatar"])
             # Inactivity decay owed at this game comes off first (as apply_match does)
             at_ts = m["timestamp"]
-            wa_before = decayed(avatars.get(wk, Rating()), avatar_games.get(wk, 0), at_ts,
+            wa_before = decayed(avatars.get(wk) or fresh(wk), avatar_games.get(wk, 0), at_ts,
                                 pauses.get(str(w), ()))
-            la_before = decayed(avatars.get(lk, Rating()), avatar_games.get(lk, 0), at_ts,
+            la_before = decayed(avatars.get(lk) or fresh(lk), avatar_games.get(lk, 0), at_ts,
                                 pauses.get(str(l), ()))
             entries = [(decayed(e, avatar_games.get(k, 0), at_ts, pauses.get(str(k[0]), ())).display,
                         avatar_games.get(k, 0))

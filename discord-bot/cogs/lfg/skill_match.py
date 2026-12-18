@@ -10,10 +10,9 @@ on, the pair has to fit both players' ranges. A replay of two weeks
 of real queue joins (Nov 8-22, 2026) with a similar rule had most players
 waiting about 20 seconds longer, the top and bottom of the ladder 1.5-2 minutes.
 
-The rating used is the one the game would be played for: in Ranked, the
-player's season rating on the avatar they queued with in Avatar mode,
-otherwise their season rating. Casual games aren't rated, so Casual uses the
-player's season rating. Players with no games yet count as the starting rating.
+The rating used is the player's lifetime rating in every queue (Bruce,
+2026-12-18): it says how good the player is, whichever Avatar they queued
+with. Players with no games yet count as the starting rating.
 
 Matching normally happens only when someone joins, so as gaps widen two
 waiting players can become a fair pair with nobody new joining. The sweep at
@@ -36,6 +35,7 @@ START_GAP = 120
 WIDEN_STEP = 10
 WIDEN_EVERY_SECONDS = 10
 MAX_GAP = 400
+START_RATING = 1500
 
 
 def allowed_gap(waited_seconds: float, start_gap: int = START_GAP, max_gap: int = MAX_GAP) -> int:
@@ -45,28 +45,22 @@ def allowed_gap(waited_seconds: float, start_gap: int = START_GAP, max_gap: int 
 
 
 def queue_rating(user_id, avatar=None, event=None, elo_db="elo.db"):
-    """The season rating this player's Ranked game would count for, or None if unreadable."""
-    try:
-        from services.glicko2_season import get_event, is_glicko2, load_avatar, load_player
-        from services.avatar_mode import is_avatar_mode
+    """The player's lifetime rating (what Skill matching compares), or None if unreadable.
 
+    Skill matching pairs players by how good they are overall, not by how far
+    along the Avatar they queued with is (Bruce, 2026-12-18). ``avatar`` and
+    ``event`` are accepted for callers but no longer change the number.
+    Players with no lifetime rating yet count as the starting rating.
+    """
+    try:
         conn = sqlite3.connect(elo_db)
         try:
-            event = event or get_event(conn)
-            glicko = is_glicko2(event)
-            if avatar and event and is_avatar_mode(event):
-                if glicko:
-                    return int(round(load_avatar(conn, event["event_id"], user_id, avatar).rating))
-                from repositories.avatar_elo_repo import get_avatar_event_elo
-
-                return int(get_avatar_event_elo(event["event_id"], user_id, avatar))
-            if glicko:
-                return int(round(load_player(conn, user_id).rating))
+            row = conn.execute(
+                "SELECT online_elo FROM overall_standings WHERE user_id = ?", (user_id,)
+            ).fetchone()
         finally:
             conn.close()
-        from repositories.elo_repo import get_user_event_elo
-
-        return int(get_user_event_elo(user_id))
+        return int(round(row[0])) if row and row[0] is not None else START_RATING
     except Exception as e:
         logger.warning(f"Skill matching: could not read rating for {user_id}: {e}")
         return None

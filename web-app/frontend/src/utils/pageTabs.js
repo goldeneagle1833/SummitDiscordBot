@@ -9,4 +9,5 @@ export const HELP_TABS = [
   { to: '/about', label: 'About' },
   { to: '/summit-format', label: 'Format' },
   { to: '/feedback', label: 'Feedback' },
+  { to: '/contact', label: 'Contact' },
 ]

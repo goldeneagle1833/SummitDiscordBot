@@ -100,3 +100,16 @@ class TestOrderMessages:
 
     def test_unknown_order(self, store_admin_session, store_repo):
         assert store_admin_session.get("/api/store/admin/orders/999/messages").status_code == 404
+
+
+class TestContactLink:
+    def test_footer_links_contact_page(self, store_admin_session, store_repo):
+        o = _paid(store_repo, email="buyer@example.com")
+        with patch("services.store_notifications.SMTP_HOST", "smtp.test"), \
+             patch("services.store_notifications.SMTP_FROM", "store@test"), \
+             patch("services.store_notifications.PUBLIC_SITE_URL", "https://site.test"), \
+             patch("services.store_notifications.smtplib.SMTP") as smtp:
+            _post(store_admin_session, o["id"], in_app=False)
+        sent = smtp.return_value.__enter__.return_value.send_message.call_args[0][0]
+        assert "https://site.test/contact" in sent.get_body(("plain",)).get_content()
+        assert 'href="https://site.test/contact"' in sent.get_body(("html",)).get_content()

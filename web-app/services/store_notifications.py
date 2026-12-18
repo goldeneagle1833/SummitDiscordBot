@@ -329,8 +329,12 @@ def _buyer_message_footer(order: dict, store: str) -> str:
     if STORE_REPLY_TO:
         lines.append("Questions? Just reply to this email.")
     else:
-        lines.append(f"Questions? Contact us at {PUBLIC_SITE_URL.rstrip('/')}")
+        lines.append(f"Questions? Contact us: {_contact_url()}")
     return f"{store}\n" + "\n".join(lines)
+
+
+def _contact_url() -> str:
+    return f"{PUBLIC_SITE_URL.rstrip('/')}/contact"
 
 
 def _buyer_message_plain(order: dict, body: str, store: str) -> str:
@@ -343,7 +347,9 @@ def _buyer_message_html(order: dict, body: str, store: str) -> str:
         f'<p style="margin:0 0 14px">{escape(p).replace(chr(10), "<br>")}</p>'
         for p in body.split("\n\n") if p.strip()
     )
-    footer = escape(_buyer_message_footer(order, store)).replace("\n", "<br>")
+    url = _contact_url()
+    footer = escape(_buyer_message_footer(order, store)).replace("\n", "<br>").replace(
+        escape(url), f'<a href="{escape(url)}" style="color:#3653A0">{escape(url)}</a>')
     return (
         '<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#f4f5f7;'
         'font-family:Arial,Helvetica,sans-serif;color:#1f2328">'

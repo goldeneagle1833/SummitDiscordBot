@@ -78,7 +78,7 @@ from cogs.lfg.persistent_confirm import (
     _migrate_match_cards_columns,
 )
 from repositories.elo_repo import migrate_to_dual_elo_system
-from services.elo_service import backfill_deck_data
+from services.elo_service import backfill_deck_data, deck_index_loop
 from services.matchmaking_api import start_matchmaking_api
 
 import config
@@ -116,6 +116,8 @@ async def on_ready():
     # Backfill any missing deck JSON in the background (non-blocking)
     import asyncio
     asyncio.create_task(backfill_deck_data())
+    # Give new games from the website etc. their decks.db deck ids (every 10 min)
+    asyncio.create_task(deck_index_loop())
 
     # Sync slash commands
     try:

@@ -7,6 +7,7 @@ import sqlite3
 from flask import Blueprint, jsonify, request, session
 
 from webapp_config import MATCH_RECORDS_DB_PATH
+from services import deck_store
 from services.curiosa import CuriosaService, is_deck_url, normalize_deck_url
 from utils.auth import require_auth
 from services.summit_player_numbers import bot_player_id
@@ -17,6 +18,16 @@ ARCHIVE_ID_OFFSET = 1_000_000_000
 logger = logging.getLogger(__name__)
 
 games_bp = Blueprint("games", __name__)
+
+
+def _set_deck_id(cur, table, column, deck_id, where, value):
+    """Point the game at its new deck in decks.db.
+
+    NULL if it couldn't be saved, so readers use the JSON on the row instead
+    of the old deck, and the backfill script fills it in later."""
+    if not deck_store.has_id_columns(cur.connection, table):
+        return
+    cur.execute(f"UPDATE {table} SET {column} = ? WHERE {where}", (deck_id, value))
 
 
 @games_bp.route("/record-game", methods=["POST"])
@@ -222,6 +233,13 @@ def update_match_deck():
         if json_deck_data == "{}":
             logger.warning(f"Could not fetch deck data from Curiosa for URL: {deck_url}")
 
+        # Save the deck once in decks.db; the game row points at it by id
+        deck_id = None
+        try:
+            deck_id = deck_store.save_decks(deck_store.decks_db_path(MATCH_RECORDS_DB_PATH), json_deck_data)[0]
+        except Exception as e:
+            logger.warning(f"Could not save deck in decks.db (filled in later): {e}")
+
         conn = sqlite3.connect(str(MATCH_RECORDS_DB_PATH))
         cur = conn.cursor()
 
@@ -251,11 +269,13 @@ def update_match_deck():
                         "UPDATE match_reports_web SET curiosa_url_winner = ?, json_deck_data_winner = ? WHERE match_id = ?",
                         (deck_url, json_deck_data, str(match_id)),
                     )
+                    _set_deck_id(cur, "match_reports_web", "winner_deck_id", deck_id, "match_id = ?", str(match_id))
                 else:
                     cur.execute(
                         "UPDATE match_reports_web SET curiosa_url_loser = ?, json_deck_data_loser = ? WHERE match_id = ?",
                         (deck_url, json_deck_data, str(match_id)),
                     )
+                    _set_deck_id(cur, "match_reports_web", "loser_deck_id", deck_id, "match_id = ?", str(match_id))
             else:
                 # Bot matches use INTEGER rowid and normalized user_id.
                 # Past-season games sit in match_records_archive and the
@@ -290,11 +310,13 @@ def update_match_deck():
                         f"UPDATE {table} SET curiosa_url_winner = ?, json_deck_data_winner = ? WHERE rowid = ?",
                         (deck_url, json_deck_data, row_id),
                     )
+                    _set_deck_id(cur, table, "winner_deck_id", deck_id, "rowid = ?", row_id)
                 else:
                     cur.execute(
                         f"UPDATE {table} SET curiosa_url_loser = ?, json_deck_data_loser = ? WHERE rowid = ?",
                         (deck_url, json_deck_data, row_id),
                     )
+                    _set_deck_id(cur, table, "loser_deck_id", deck_id, "rowid = ?", row_id)
 
             conn.commit()
             conn.close()

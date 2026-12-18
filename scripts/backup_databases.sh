@@ -20,6 +20,7 @@ cd "$REPO"
 
 DBS=(
   discord-bot/match_records.db
+  discord-bot/decks.db
   discord-bot/elo.db
   discord-bot/fart_scores.db
   discord-bot/community.db

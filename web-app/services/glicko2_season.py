@@ -431,6 +431,10 @@ def ensure_match_schema(conn: sqlite3.Connection) -> None:
         *((c, "INTEGER") for c in SNAPSHOT_COLUMNS),
         # Lifetime avatar ELO (per player and avatar, across seasons)
         *((c, "INTEGER") for c in AVATAR_LIFETIME_COLUMNS),
+        # Each side's deck, stored once in decks.db (see deck_store.py), so
+        # a new season table created from this layout has them too
+        ("winner_deck_id", "INTEGER"),
+        ("loser_deck_id", "INTEGER"),
     ))
     if _table_exists(conn, LEGACY_MATCH_TABLE):
         conn.execute(

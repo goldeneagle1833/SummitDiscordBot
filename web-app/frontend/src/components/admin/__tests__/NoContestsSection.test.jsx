@@ -31,6 +31,11 @@ describe('NoContestsSection', () => {
     expect(screen.getByText('no requeue')).toBeInTheDocument()
     expect(screen.getByText('2 min after pairing')).toBeInTheDocument()
     expect(screen.getAllByText('Dodger')).toHaveLength(2)
+    expect(screen.getByText('Pairing #5')).toBeInTheDocument()
+    // By player starts folded
+    expect(screen.getByTestId('by-player')).not.toHaveAttribute('open')
+    fireEvent.click(screen.getByText('By player'))
+    expect(screen.getByTestId('by-player')).toHaveAttribute('open')
   })
 
   it('changes range', async () => {

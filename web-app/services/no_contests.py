@@ -52,6 +52,24 @@ def _names(ids):
         names.update({k: v for k, v in UserProfileRepository().get_custom_display_names(ids).items() if v})
     except Exception:
         pass
+    missing = [i for i in ids if not names.get(i)]
+    if missing:
+        # New or Casual/Unranked-only players have no ladder standing yet
+        try:
+            found = repo.recent_names(missing)
+        except Exception:
+            found = {}
+        profiles = UserProfileRepository()
+        for uid in missing:
+            name = found.get(uid)
+            if not name:
+                try:
+                    profile = profiles.get_by_user_id(uid)
+                    name = profile and profile.get("display_name")
+                except Exception:
+                    name = None
+            if name:
+                names[uid] = name
     return names
 
 

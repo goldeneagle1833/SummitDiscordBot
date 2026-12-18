@@ -193,3 +193,49 @@ def awards_for(no_contest_ids):
     finally:
         conn.close()
     return out
+
+
+def recent_names(user_ids):
+    """{user_id: name} from the bot's match cards and the live match table.
+
+    For players with no ladder standing or profile name yet (new players,
+    Casual/Unranked only), so lists don't show "Unknown player". Newest wins.
+    """
+    from utils.match_tables import live_matches
+
+    ids = sorted({str(u) for u in user_ids if u})
+    out = {}
+    if not ids:
+        return out
+    conn = _connect()
+    try:
+        for start in range(0, len(ids), 400):
+            chunk = ids[start:start + 400]
+            marks = ",".join("?" * len(chunk))
+            queries = []
+            try:
+                table = live_matches(str(webapp_config.MATCH_RECORDS_DB_PATH))
+                queries += [
+                    f"SELECT CAST(winner_id AS TEXT), winner_display_name FROM {table}"
+                    f" WHERE CAST(winner_id AS TEXT) IN ({marks}) ORDER BY timestamp",
+                    f"SELECT CAST(losser_id AS TEXT), losser_display_name FROM {table}"
+                    f" WHERE CAST(losser_id AS TEXT) IN ({marks}) ORDER BY timestamp",
+                ]
+            except Exception:
+                pass
+            queries += [
+                f"SELECT CAST(player1_id AS TEXT), player1_global FROM active_match_cards"
+                f" WHERE CAST(player1_id AS TEXT) IN ({marks}) ORDER BY id",
+                f"SELECT CAST(player2_id AS TEXT), player2_global FROM active_match_cards"
+                f" WHERE CAST(player2_id AS TEXT) IN ({marks}) ORDER BY id",
+            ]
+            for sql in queries:
+                try:
+                    for uid, name in conn.execute(sql, chunk):
+                        if name and str(name).strip() and str(name) != uid:
+                            out[uid] = name  # later rows (newer) overwrite
+                except sqlite3.OperationalError:
+                    continue  # that table does not exist here
+    finally:
+        conn.close()
+    return out

@@ -168,6 +168,7 @@ describe('MetaReport', () => {
       label: range === 'all' ? 'All time' : 'Sep 16–30, 2026',
       format: format || null,
       formats: [{ format: 'Gothic', games: 50 }, { format: 'Cube', games: 14 }],
+      seasons: [{ key: 'season-2026-09-28', label: 'Gothic (Sep 28 – Nov 13)' }],
       from: '2026-06-01',
       through: '2026-09-30',
       definition: { minGames: 8, minMatchupGames: 6, minCardDecks: 8 },
@@ -200,6 +201,8 @@ describe('MetaReport', () => {
     await waitFor(() => expect(getLimitedStats).toHaveBeenLastCalledWith('all', 'Gothic'))
     fireEvent.change(screen.getByLabelText('Games from'), { target: { value: '2026-09-b' } })
     await waitFor(() => expect(getLimitedStats).toHaveBeenLastCalledWith('2026-09-b', 'Gothic'))
+    fireEvent.change(screen.getByLabelText('Games from'), { target: { value: 'season-2026-09-28' } })
+    await waitFor(() => expect(getLimitedStats).toHaveBeenLastCalledWith('season-2026-09-28', 'Gothic'))
   })
 
   it('says so when there are no Limited games', async () => {

@@ -685,7 +685,7 @@ function ElementShare({ share }) {
 function LimitedReport({ limited, loading, failed }) {
   if (failed) return <div className={`${panel} mt-6 text-text-muted`}>Couldn&apos;t load Limited stats. Try again in a moment.</div>
   if (loading || !limited) return <Spinner className="py-20" />
-  const allTime = limited.range === 'all'
+  const allTime = limited.range === 'all' || String(limited.range || '').startsWith('season-')
   if (!limited.available) {
     return (
       <div className={`${panel} mt-6 text-text-muted`}>
@@ -784,7 +784,7 @@ export default function MetaReport() {
   const format = searchParams.get('format') === 'limited' ? 'limited' : 'constructed'
   const isLimited = format === 'limited'
   const mapView = wantsView
-  const limitedRange = /^\d{4}-\d{2}-[ab]$/.test(searchParams.get('range') || '') ? searchParams.get('range') : 'all'
+  const limitedRange = /^(\d{4}-\d{2}-[ab]|season-\d{4}-\d{2}-\d{2}(-gap)?)$/.test(searchParams.get('range') || '') ? searchParams.get('range') : 'all'
   const limitedFormat = (searchParams.get('fmt') || '').slice(0, 40)
   const [limited, setLimited] = useState(null)
   const [limitedFailed, setLimitedFailed] = useState(false)
@@ -879,6 +879,7 @@ export default function MetaReport() {
   }
   const limitedSummary = limited?.summary
   const limitedFormats = limited?.formats || []
+  const limitedSeasons = limited?.seasons || []
   const loading = reports === null || (current && !report && !error)
 
   return (
@@ -901,7 +902,15 @@ export default function MetaReport() {
                   <select id="limited-range" value={limitedRange} onChange={(e) => setLimitedParam('range', e.target.value)}
                           className="bg-bg-surface border border-border rounded px-3 py-2 text-sm max-w-full">
                     <option value="all">All time</option>
-                    {reports.map((r) => <option key={r.slug} value={r.slug}>{r.label}</option>)}
+                    {limitedRange.startsWith('season-') && !limitedSeasons.some((x) => x.key === limitedRange) && <option value={limitedRange}>{limited?.label || 'Season'}</option>}
+                    {limitedSeasons.length > 0 && (
+                      <optgroup label="Limited seasons">
+                        {limitedSeasons.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+                      </optgroup>
+                    )}
+                    <optgroup label="Two-week reports">
+                      {reports.map((r) => <option key={r.slug} value={r.slug}>{r.label}</option>)}
+                    </optgroup>
                   </select>
                 </div>
                 <div>

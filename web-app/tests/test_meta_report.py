@@ -1194,3 +1194,37 @@ def test_a_format_pso_reports_beats_season_dates(limited_db):
     conn.close()
     games = {g["winnerId"]: g["format"] for g in meta_report.limited_games("2026-12-01", "2026-12-14", limited_db)}
     assert games == {1: "Gothic", 3: "Frogimago's Cube (Gothic)"}
+
+
+def test_limited_tab_can_show_one_season(limited_db):
+    elo = sqlite3.connect(str(limited_db.parent / "elo.db"))
+    elo.execute("INSERT INTO limited_events (event_name, start_date, end_date, is_active) VALUES "
+                "('<Gothic>', '2026-09-28T01:52:00', '2026-11-13T18:00:00', 0)")
+    elo.commit()
+    elo.close()
+    deck = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
+    add_limited(limited_db, "2026-05-02", deck, deck, table="limited_match_records_archive")  # older season
+    add_limited(limited_db, "2026-09-01", deck, deck)   # first cube season
+    add_limited(limited_db, "2026-10-01", deck, deck)   # Gothic season
+    add_limited(limited_db, "2026-10-02", deck, deck)
+    add_limited(limited_db, "2026-11-15", deck, deck)   # between seasons
+    add_limited(limited_db, "2026-12-03", deck, deck)   # current cube season
+    today = date(2026, 12, 15)
+    stats = meta_report.limited_stats("all", None, limited_db, today=today)
+    labels = [s["label"] for s in stats["seasons"]]
+    assert labels == ["Frogimago's Cube (since Nov 20)", "Between seasons (Nov 13 – Nov 20)",
+                      "Gothic (Sep 28 – Nov 13)", "Frogimago's Cube (Aug 22 – Sep 28)",
+                      "Earlier season (May 2 – Aug 22)"]
+    keys = [s["key"] for s in stats["seasons"]]
+    gothic = meta_report.limited_stats(keys[2], None, limited_db, today=today)
+    assert gothic["summary"]["games"] == 2 and gothic["label"] == "Gothic (Sep 28 – Nov 13)"
+    assert meta_report.limited_stats(keys[1], None, limited_db, today=today)["summary"]["games"] == 1
+    assert meta_report.limited_stats(keys[4], None, limited_db, today=today)["summary"]["games"] == 1
+    assert meta_report.limited_stats(keys[0], None, limited_db, today=today)["summary"]["games"] == 1
+
+
+def test_limited_endpoint_takes_a_season(client, monkeypatch):
+    monkeypatch.setattr(meta_report, "cached_limited_stats", lambda r, f: {"range": r})
+    assert client.get("/api/meta-reports/limited?range=season-2026-09-28").get_json()["range"] == "season-2026-09-28"
+    assert client.get("/api/meta-reports/limited?range=season-2026-11-13-gap").status_code == 200
+    assert client.get("/api/meta-reports/limited?range=season-x").status_code == 400

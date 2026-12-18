@@ -1152,6 +1152,83 @@ def _season_formats(elo_db_path=None) -> list[tuple[datetime, str | None]]:
     return sorted(seasons, key=lambda s: s[0])
 
 
+LIMITED_SEASON_NAMES = ["Frogimago's Cube", "Gothic", "Frogimago's Cube"]
+
+
+def limited_seasons(elo_db_path=None, match_db_path=None) -> list[dict]:
+    """Each Limited season, newest first: key, name, format, start and end (UTC).
+
+    Seasons since Aug 22, 2026 come from LIMITED_SEASON_FORMATS and limited_events
+    (an ended season stops at its end date; the gap until the next one is
+    "Between seasons"). Older seasons only exist as archived games, grouped by
+    the archive's season number (their names were never kept)."""
+    starts = [[datetime.fromisoformat(start), name, fmt, None]
+              for (start, fmt), name in zip(LIMITED_SEASON_FORMATS, LIMITED_SEASON_NAMES)]
+    first = starts[0][0] if starts else None
+    path = elo_db_path or webapp_config.ELO_DB_PATH
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(limited_events)")}
+            if {"start_date", "event_name"} <= cols:
+                fmt_col = "format" if "format" in cols else "NULL"
+                end_col = "end_date" if "end_date" in cols else "NULL"
+                for begun, name, fmt, ended in conn.execute(
+                        f"SELECT start_date, event_name, {fmt_col}, {end_col} FROM limited_events"):
+                    moment, finish = _stamp(begun), _stamp(ended)
+                    if moment is None:
+                        continue
+                    known = next((x for x in starts if abs((x[0] - moment).total_seconds()) < 3600), None)
+                    if known is not None:
+                        known[3] = finish
+                    elif first is None or moment > first:
+                        clean = " ".join(str(name or "").split()).strip("<>").strip()
+                        starts.append([moment, clean or "Limited season", _clean_format(fmt), finish])
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    # Seasons before the first recorded one: archived games, by season number.
+    mpath = match_db_path or webapp_config.MATCH_RECORDS_DB_PATH
+    try:
+        conn = sqlite3.connect(f"file:{mpath}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(limited_match_records_archive)")}
+            if {"event_id", "timestamp"} <= cols:
+                spans: dict = {}
+                for event_id, stamp in conn.execute(
+                        "SELECT event_id, timestamp FROM limited_match_records_archive"):
+                    moment = _stamp(stamp)
+                    if moment is None or (first is not None and moment >= first):
+                        continue
+                    lo, hi = spans.get(event_id, (moment, moment))
+                    spans[event_id] = (min(lo, moment), max(hi, moment))
+                for lo, _ in spans.values():
+                    starts.append([lo, "Earlier season", NOT_RECORDED, None])
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    starts.sort(key=lambda x: x[0])
+    out = []
+    for i, (start, name, fmt, finish) in enumerate(starts):
+        nxt = starts[i + 1][0] if i + 1 < len(starts) else None
+        end = finish if finish is not None and (nxt is None or finish < nxt) else nxt
+        out.append({"key": f"season-{start:%Y-%m-%d}", "name": name, "format": fmt or None,
+                    "start": start, "end": end})
+        if end is not None and nxt is not None and end < nxt and (nxt - end).total_seconds() > 3600:
+            out.append({"key": f"season-{end:%Y-%m-%d}-gap", "name": "Between seasons", "format": None,
+                        "start": end, "end": nxt})
+    return list(reversed(out))
+
+
+def _season_label(season: dict) -> str:
+    def day(moment):
+        return f"{moment:%b} {moment.day}"
+    span = f"{day(season['start'])} – {day(season['end'])}" if season["end"] else f"since {day(season['start'])}"
+    return f"{season['name']} ({span})"
+
+
 def _season_format(seasons, stamp) -> str | None:
     """The season's format for a game time: a name, NOT_RECORDED, or None (use the cards)."""
     moment = _stamp(stamp)
@@ -1275,7 +1352,8 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                 except (TypeError, ValueError):
                     mins = None
                 games.append({
-                    "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
+                    "day": day, "at": _stamp(stamp), "minutes": mins,
+                    "winnerFirst": _limited_first(w_first, l_first),
                     # Saved format, else the cards played in this game (PSO's report),
                     # else the decks saved for the game or the run.
                     "format": _limited_game_format(
@@ -1449,7 +1527,18 @@ def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
     in one format (None = every format). Raises ValueError for an unknown range."""
     released = limited_released_through(today)
     fmt = _clean_format(fmt)
-    if range_key == "all":
+    seasons = limited_seasons(match_db_path=db_path)
+    season = next((x for x in seasons if x["key"] == range_key), None)
+    if season is not None:
+        through = released.isoformat()
+        if season["end"] is not None:
+            through = min(through, season["end"].date().isoformat())
+        games = [g for g in limited_games(season["start"].date().isoformat(), through, db_path)
+                 if g.get("at") and season["start"] <= g["at"] and (season["end"] is None or g["at"] < season["end"])]
+        previous, period, label = None, None, _season_label(season)
+        span_from = min((g["day"] for g in games), default=None)
+        span_through = max((g["day"] for g in games), default=None)
+    elif range_key == "all":
         games = limited_games(ALL_TIME_START, released.isoformat(), db_path)
         previous, period, label = None, None, "All time"
         span_from = min((g["day"] for g in games), default=None)
@@ -1474,7 +1563,8 @@ def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
         previous = [g for g in previous if pick(g)] if previous is not None else None
     out = limited_section(games, previous, period)
     out.update({"range": range_key, "label": label, "format": fmt, "formats": formats,
-                "from": span_from, "through": span_through, "releasedThrough": released.isoformat()})
+                "from": span_from, "through": span_through, "releasedThrough": released.isoformat(),
+                "seasons": [{"key": x["key"], "label": _season_label(x)} for x in seasons]})
     return out
 
 

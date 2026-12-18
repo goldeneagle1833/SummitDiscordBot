@@ -457,3 +457,12 @@ def predictable_player_numbers(monkeypatch):
 
     counter = iter(range(1_000_000_000_000_001, 1_000_000_000_001_000))
     monkeypatch.setattr(summit_player_numbers, "_pick_number", lambda: next(counter))
+
+
+@pytest.fixture(autouse=True)
+def _private_shared_cache_dir(tmp_path, monkeypatch):
+    """Saved caches (search player data, card stats) go to this test's own
+    folder, never the real /tmp/summit-web-cache or another test's."""
+    from services import shared_stats_cache
+
+    monkeypatch.setattr(shared_stats_cache, "CACHE_DIR", tmp_path / "stats-cache")

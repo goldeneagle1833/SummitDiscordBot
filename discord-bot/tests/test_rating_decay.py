@@ -1,7 +1,8 @@
 """Inactivity decay on Glicko-2 Avatar-mode season ratings.
 
 An avatar entry not played for 10 days loses 10 points a day until it is
-played again; never below 1500; entries under 10 games don't decay; it stops
+played again; never below 1500; entries under 8 games (the top cut minimum)
+don't decay; it stops
 when the season ends. Uses the real record_match / table layout.
 """
 
@@ -84,7 +85,7 @@ def _rebuild(now=None):
         match_conn.close()
 
 
-async def _settled_seer(games=g2.DECAY_MIN_GAMES):
+async def _settled_seer(games=g2.OLD_DECAY_MIN_GAMES):
     """A on Seer beats B on Witch enough times to decay (A above 1500, B below)."""
     start_new_event("Season 9", elo_mode="avatar", rating_system="glicko2")
     for _ in range(games):
@@ -114,7 +115,7 @@ def test_decay_stops_at_1500():
     assert g2.decay_owed(_r(1520, decay=100), 10, until) == 120
 
 
-def test_entries_under_ten_games_do_not_decay():
+def test_entries_under_eight_games_do_not_decay():
     until = _shift("2026-11-01T12:00:00", -30)
     assert g2.decay_owed(_r(1800), g2.DECAY_MIN_GAMES - 1, until) == 0
 
@@ -126,7 +127,7 @@ def test_decay_status_counts_down_then_shows_points():
     assert g2.decay_status(1700, 10, last, 0, _shift(last, -10))["decay_in_days"] == 1
     assert g2.decay_status(1700, 10, last, 0, _shift(last, -6))["decay_in_days"] is None
     assert g2.decay_status(1450, 10, last, 0, _shift(last, -9))["decay_in_days"] is None  # at/below floor
-    assert g2.decay_status(1700, 9, last, 0, _shift(last, -9))["decay_in_days"] is None  # under 10 games
+    assert g2.decay_status(1700, 7, last, 0, _shift(last, -9))["decay_in_days"] is None  # under 8 games
     assert g2.decay_status(1670, 10, last, 30, _shift(last, -13)) == {
         "decay": 30, "idle_days": 13, "decay_in_days": None,
     }
@@ -265,10 +266,10 @@ async def test_warning_resets_after_playing_and_survives_a_rebuild():
 
 
 @pytest.mark.asyncio
-async def test_no_warning_when_already_decaying_or_under_ten_games():
+async def test_no_warning_when_already_decaying_or_under_eight_games():
     await _settled_seer(games=g2.DECAY_MIN_GAMES - 1)
     last = _entry(A, "Seer")["last_played_at"]
-    assert _warnings(_shift(last, -10.1)) == []          # under 10 games
+    assert _warnings(_shift(last, -10.1)) == []          # under 8 games
     await _record(A, B, "Seer", "Witch")
     last = _entry(A, "Seer")["last_played_at"]
     assert _warnings(_shift(last, -12)) == []            # bot was down past the start: no late warning
@@ -312,16 +313,42 @@ async def test_points_taken_under_the_old_rule_come_back_down_to_the_new_one():
     assert seer["rating"] == pytest.approx(start - 20)
 
 
+# ── Switching the minimum from 10 games to 8 ──
+
+SWITCH = g2.DECAY_MIN_GAMES_CHANGED_AT
+
+
+def test_top_cut_entries_decay():
+    assert g2.DECAY_MIN_GAMES == g2.TOP_CUT_MIN_GAMES == 8
+    until = _shift("2026-12-10T12:00:00", -13)
+    for games in (8, 9):
+        assert g2.decay_owed(_r(1800, "2026-12-10T12:00:00"), games, until) == 30
+
+
+def test_8_or_9_game_entries_idle_before_the_switch_count_from_the_switch():
+    old = "2026-11-15T12:00:00"  # 18 days before the switch
+    for games in (8, 9):
+        assert g2.decay_owed(_r(1800, old), games, _shift(SWITCH, -10.5)) == 0  # still in grace
+        assert g2.decay_owed(_r(1800, old), games, _shift(SWITCH, -13)) == 30   # 13 days from the switch
+        s = g2.decay_status(1800, games, old, 0, _shift(SWITCH, -9))
+        assert s["decay_in_days"] == 2 and s["idle_days"] == 26
+    # 10+ games were already decaying under the old rule: unchanged
+    assert g2.decay_owed(_r(1800, old), 10, _shift(SWITCH, -13)) == 200  # 30.5 days idle
+
+
 @pytest.mark.asyncio
-async def test_entries_with_8_or_9_games_get_their_decay_back():
+async def test_9_game_entry_gets_a_warning_then_decays_from_the_switch():
     await _settled_seer(games=9)
-    _backdate(12)
+    _set_entry(A, "Seer", last_played_at="2026-11-15T12:00:00", decay_points=0)
+    _set_entry(B, "Witch", last_played_at="2026-11-15T12:00:00")
+    assert run_decay(now=_shift(SWITCH, -5)) == []         # no back-dated points
+    due = _warnings(_shift(SWITCH, -10.1))
+    assert [w["avatar"] for w in due] == ["Seer"]
+    assert due[0]["starts_at"] == _shift(SWITCH, -11)
     start = _entry(A, "Seer")["rating"]
-    _set_entry(A, "Seer", rating=start - 50, event_elo=round(start - 50), decay_points=50)
-    run_decay()
-    seer = _entry(A, "Seer")
-    assert seer["decay_points"] == 0
-    assert seer["rating"] == pytest.approx(start)
+    run_decay(now=_shift(SWITCH, -11.5))                    # first day of decay
+    assert _entry(A, "Seer")["decay_points"] == 10
+    assert _entry(A, "Seer")["rating"] == pytest.approx(start - 10)
 
 
 @pytest.mark.asyncio

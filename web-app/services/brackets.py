@@ -43,6 +43,10 @@ from utils.draftsorcery import fetch_draftsorcery_deck, is_draftsorcery_url
 
 logger = logging.getLogger(__name__)
 
+# The home page Underdog board reads every game of the season, so it is
+# rebuilt at most this often however many people open the page.
+UNDERDOG_BOARD_SECONDS = 60
+
 SEED_SOURCES = ("ticket_holders", "overall", "limited", "underdog", "manual")
 # The season top cut is constructed; a Limited season gets its own top 8; the
 # underdog bracket (best player on each of the season's weakest avatars, see
@@ -231,6 +235,61 @@ class BracketService:
             "ticket_roster_size": 0,
             "ticket_filter_applied": False,
         }
+
+    def underdog_leaderboard(self) -> dict:
+        """The home page's Underdog board: the running season's weakest avatars.
+
+        Every avatar of the season, weakest first, with the player each of the
+        8 in the field sends (site names, as the leaderboard shows them). The
+        same pick the admin's New bracket preview and the Discord card make,
+        leaving out the avatars the season leaves out. Built at most once a
+        minute: it reads every game of the season.
+        """
+        now = time.monotonic()
+        cached = getattr(self, "_underdog_board", None)
+        if cached and now - cached[0] < UNDERDOG_BOARD_SECONDS:
+            return cached[1]
+
+        from services.standings_hub import underdog_left_out
+
+        event = self._elo_repo.get_active_event()
+        if not event:
+            board = {"event": None, "avatars": [], "min_games": 0, "size": 0, "left_out": []}
+        else:
+            left_out = underdog_left_out(event.get("event_name"))
+            field = underdog_field(event.get("event_id"), exclude=left_out)
+            names = self._site_names([p["user_id"] for p in field["players"]])
+            seeds = {p["avatar"]: i for i, p in enumerate(field["players"], 1)}
+            avatars = []
+            for a in field["avatars"]:
+                player = a.get("player")
+                avatars.append({
+                    "avatar": a["avatar"],
+                    "wins": a["wins"],
+                    "losses": a["losses"],
+                    "games": a["games"],
+                    "avatar_score": a["avatar_score"],
+                    "excluded": a["excluded"],
+                    "note": a["note"],
+                    "player": None if not player else {
+                        "user_id": player["user_id"],
+                        "display_name": names.get(str(player["user_id"])) or player["display_name"],
+                        "wins": player["wins"],
+                        "losses": player["losses"],
+                        "games": player["games"],
+                        "avatar_score": player["avatar_score"],
+                        "seed": seeds.get(a["avatar"]),
+                    },
+                })
+            board = {
+                "event": field["event"],
+                "avatars": avatars,
+                "min_games": field["min_games"],
+                "size": len(field["players"]),
+                "left_out": left_out,
+            }
+        self._underdog_board = (now, board)
+        return board
 
     def _underdog_seed_pool(self, event=None, exclude=()) -> dict:
         """The season's 8 weakest avatars, each sending its best player."""

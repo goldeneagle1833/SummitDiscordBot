@@ -232,6 +232,22 @@ def open_match_table(slug, match_no):
     return jsonify({"success": True, **result}), 200
 
 
+@brackets_bp.route("/brackets/underdog-leaderboard", methods=["GET"])
+def get_underdog_leaderboard():
+    """The home page's Underdog leaderboard for the running season (no login).
+
+    Every avatar of the season, weakest Avatar Score first, with the player
+    each of the 8 weakest sends to the underdog bracket. Public: the same
+    names and records the Avatars page and Discord leaderboard already show.
+    """
+    try:
+        board = service.underdog_leaderboard()
+    except Exception as e:
+        logger.error("Failed to load the underdog leaderboard: %s", e, exc_info=True)
+        return jsonify({"success": False, "error": "Could not load the underdog leaderboard"}), 500
+    return jsonify({"success": True, **board}), 200
+
+
 @brackets_bp.route("/brackets/underdog-standings", methods=["GET"])
 @require_api_key
 def get_underdog_standings():

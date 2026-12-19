@@ -192,6 +192,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.brackets.get_player_postseason",
     "api.brackets.get_bracket_decks",  # visibility is applied per deck inside
     "api.brackets.get_bracket_deck",
+    "api.brackets.get_underdog_leaderboard",  # home Underdog board; names/records already public
     "api.season_badges.get_avatar_honours",
     "api.paper_finishes.get_paper_finishes",  # Top 8 results matched to profiles; public lists
     "api.paper_finishes.get_event_profiles",  # same, for one event's Top 8 page

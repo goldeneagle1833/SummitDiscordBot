@@ -37,6 +37,26 @@ vi.mock('@/api/leaderboard', () => ({
   })),
 }))
 
+vi.mock('@/api/brackets', async (importOriginal) => ({
+  ...(await importOriginal()),
+  getUnderdogLeaderboard: vi.fn(() => Promise.resolve({
+    success: true,
+    event: { event_id: 9, event_name: 'Gothic Season 9' },
+    min_games: 10,
+    size: 2,
+    left_out: ['Frostmage'],
+    avatars: [
+      { avatar: 'Duplicator', games: 214, avatar_score: 583, excluded: false, note: null,
+        player: { user_id: '5', display_name: 'Hank', wins: 11, losses: 17, games: 28, avatar_score: 554, seed: 2 } },
+      { avatar: 'Pathfinder', games: 50, avatar_score: 600, excluded: false, note: 'Nobody has 10 games', player: null },
+      { avatar: 'Templar', games: 243, avatar_score: 869, excluded: false, note: null,
+        player: { user_id: '6', display_name: 'Ira', wins: 17, losses: 10, games: 27, avatar_score: 772, seed: 1 } },
+      { avatar: 'Frostmage', games: 99, avatar_score: 870, excluded: true, note: 'Left out', player: null },
+      { avatar: 'Magician', games: 613, avatar_score: 879, excluded: false, note: 'Outside the 8', player: null },
+    ],
+  })),
+}))
+
 import Home, { bestEntryPerPlayer } from '../Home'
 
 const bodyRows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1)
@@ -86,5 +106,24 @@ describe('Home LM / FM tab', () => {
     expect(screen.getByRole('heading', { name: 'Not yet ranked' })).toBeInTheDocument()
     expect(screen.getByText('Lavamancer 67%')).toBeInTheDocument()
     expect(localStorage.getItem('home_elo_source_preference')).toBe('precon')
+  })
+})
+
+describe('Home Underdog tab', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('lists the weakest avatars and who each sends, weakest first', async () => {
+    renderWithRouter(<Home />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Underdog' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Underdog Leaderboard' })).toBeInTheDocument()
+    const rows = bodyRows()
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^1Duplicator214 games583Hank11-17 · score 554/),
+      expect.stringMatching(/^2Templar243 games869Ira17-10 · score 772/),
+    ])
+    expect(screen.getByText(/Pathfinder \(nobody with 10 games/)).toBeInTheDocument()
+    expect(screen.getByText('Magician (879)')).toBeInTheDocument()
+    expect(screen.getByText('Frostmage')).toBeInTheDocument()
+    expect(localStorage.getItem('home_elo_source_preference')).toBe('underdog')
   })
 })

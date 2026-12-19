@@ -5,6 +5,8 @@ import { get } from '@/api/client'
 import { getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
 import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
+import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
+import { getUnderdogLeaderboard } from '@/api/brackets'
 import NameBadges from '@/components/player/NameBadges'
 import RingedPicture from '@/components/player/RingedPicture'
 import AvatarBadges, { AvatarCell } from '@/components/leaderboard/AvatarBadges'
@@ -315,7 +317,11 @@ function YouTubeVideos() {
 const STORAGE_KEY = 'home_elo_source_preference'
 
 // Paper is hidden: nobody plays on the paper ladder
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM' }
+const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM', underdog: 'Underdog' }
+const SOURCE_TITLES = {
+  precon: 'Lavamancer vs Frostmage precon ladder',
+  underdog: "The season's weakest avatars and who each sends to the underdog bracket",
+}
 const SOURCES = Object.keys(SOURCE_LABELS)
 
 function EloToggle({ source, onChange }) {
@@ -325,7 +331,7 @@ function EloToggle({ source, onChange }) {
         <button
           key={s}
           onClick={() => onChange(s)}
-          title={s === 'precon' ? 'Lavamancer vs Frostmage precon ladder' : undefined}
+          title={SOURCE_TITLES[s]}
           className={`px-4 py-1.5 text-sm font-medium transition-colors ${
             source === s
               ? 'bg-brand-blue text-white'
@@ -624,7 +630,10 @@ export default function Home() {
   const fetchLeaderboard = useCallback(async (src) => {
     setLoading(true)
     try {
-      if (src === 'precon') {
+      if (src === 'underdog') {
+        const data = await getUnderdogLeaderboard()
+        setEventData({ underdog: true, ...data })
+      } else if (src === 'precon') {
         const data = await getPreconStandings()
         setEventData({ precon: true, ...data })
       } else if (src === 'limited') {
@@ -701,12 +710,13 @@ export default function Home() {
 
   const isLimited = eventData?.limited === true
   const isPrecon = eventData?.precon === true
+  const isUnderdog = eventData?.underdog === true
   const hasEvent = isLimited || isPrecon || eventData?.event != null
   const leaderboard = eventData?.leaderboard || []
   const avatarMode = eventData?.event?.elo_mode === 'avatar'
   const endsText = eventEndsText(eventData?.event?.scheduled_end_at)
   // Limited already lists each player once, so Filtered only applies to avatar seasons
-  const canFilter = !isLimited && !isPrecon && avatarMode
+  const canFilter = !isLimited && !isPrecon && !isUnderdog && avatarMode
   const filtered = canFilter && bestOnly
 
   return (
@@ -765,7 +775,15 @@ export default function Home() {
       ) : hasEvent ? (
         <section id={LEADERBOARD_ANCHOR} className="scroll-mt-20">
           <div className="flex flex-wrap justify-between items-end gap-4 mb-5">
-            {isPrecon ? (
+            {isUnderdog ? (
+              <div>
+                <h2 className="text-3xl font-display text-white">Underdog Leaderboard</h2>
+                <p className="text-sm text-text-muted mt-1 max-w-xl">
+                  {eventData.event.event_name}: the 8 lowest Avatar Scores each send their best player
+                  ({eventData.min_games}+ games on it, one avatar per player) to the underdog bracket.
+                </p>
+              </div>
+            ) : isPrecon ? (
               <div>
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-3xl font-display text-white">
@@ -799,7 +817,13 @@ export default function Home() {
               {canFilter && <FilterToggle active={bestOnly} onChange={handleBestOnlyChange} />}
             </div>
           </div>
-          {isPrecon ? (
+          {isUnderdog ? (
+            <UnderdogLeaderboard
+              data={eventData}
+              avatarImageFiles={avatarImageFiles}
+              userId={user ? user.user_id : null}
+            />
+          ) : isPrecon ? (
             <PreconLadder data={eventData} />
           ) : isLimited ? (
             <>

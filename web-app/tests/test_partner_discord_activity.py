@@ -82,3 +82,30 @@ def test_stream_passes_the_bot_refusal_on(client):
         response = client.post(STREAM_URL, json={"discord_id": PLAYER}, headers=KEY)
     assert response.status_code == 403
     assert "Summit Discord" in response.get_json()["error"]
+
+
+def _configured():
+    return (
+        patch(f"{MODULE}.webapp_config.DISCORD_ACTIVITY_CLIENT_ID", "42"),
+        patch(f"{MODULE}.webapp_config.DISCORD_ACTIVITY_CLIENT_SECRET", "shh"),
+    )
+
+
+def test_token_names_discords_reason_for_a_bad_code(client):
+    a, b = _configured()
+    with a, b, patch(f"{MODULE}.requests.post",
+                     return_value=_response(status=400, body={"error": "invalid_grant"})):
+        res = client.post(TOKEN_URL, json={"code": "bad"}, headers=KEY)
+    assert res.status_code == 400
+    assert res.get_json()["discord_error"] == "invalid_grant"
+
+
+def test_token_reports_a_wrong_secret_separately(client):
+    a, b = _configured()
+    with a, b, patch(f"{MODULE}.requests.post",
+                     return_value=_response(status=401, body={"error": "invalid_client"})):
+        res = client.post(TOKEN_URL, json={"code": "abc"}, headers=KEY)
+    assert res.status_code == 503
+    body = res.get_json()
+    assert body["discord_error"] == "invalid_client"
+    assert "shh" not in res.get_data(as_text=True)

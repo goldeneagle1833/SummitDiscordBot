@@ -129,14 +129,14 @@ def _collect_match_rows(event_filter, source_filter):
         "timestamp, match_time, json_deck_data_winner, json_deck_data_loser, "
         "winner_elo_change, loser_elo_change, "
         "winner_lifetime_elo_change, loser_lifetime_elo_change, "
-        "winner_went_first, loser_went_first"
+        "winner_went_first, loser_went_first, match_type"
     )
     col_keys = [
         "winner_id", "winner_display_name", "losser_id", "losser_display_name",
         "timestamp", "match_time", "json_deck_data_winner", "json_deck_data_loser",
         "winner_elo_change", "loser_elo_change",
         "winner_lifetime_elo_change", "loser_lifetime_elo_change",
-        "winner_went_first", "loser_went_first",
+        "winner_went_first", "loser_went_first", "match_type",
         # Glicko-2 game counts, to leave out changes made while provisional
         *provisional.GAMES_COLUMNS,
     ]
@@ -271,8 +271,13 @@ def _query_table(cur, table, columns, where_parts, params, rows, col_keys):
 
 
 def _compute_win_streaks(rows):
-    """Compute top 10 win streaks from chronologically sorted match rows."""
-    sorted_rows = sorted(rows, key=lambda r: r["timestamp"] or "")
+    """Compute top 10 win streaks from chronologically sorted match rows.
+
+    Ranked games only: a Competitive Unranked game neither adds to nor breaks
+    a streak, the same way it never touches a player's ranked record.
+    """
+    ranked = [r for r in rows if r.get("match_type") != "unranked"]
+    sorted_rows = sorted(ranked, key=lambda r: r["timestamp"] or "")
     names = {}
     streaks = {}
 

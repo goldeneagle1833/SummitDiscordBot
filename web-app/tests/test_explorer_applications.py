@@ -166,8 +166,9 @@ class TestSubmitApplication:
     def test_geocoding_is_kicked_off(self, applicant_session, no_background_geocoding):
         applicant_session.post("/api/explorer/applications", json=valid_application())
         no_background_geocoding.assert_called_once()
+        # The pin is worked out from the saved row (store address, else town).
         args = no_background_geocoding.call_args[0]
-        assert args[1:] == ("Mechanicsville", "Virginia", "USA")
+        assert len(args) == 1
 
     def test_applicant_can_read_back_their_own_application(self, applicant_session):
         applicant_session.post("/api/explorer/applications", json=valid_application())
@@ -543,7 +544,7 @@ class TestDeleteAndGeocode:
 
     def test_regeocode_stores_coordinates(self, admin_session, application_id):
         with patch(
-            "routes.api.explorer_applications.geocode_location", return_value=(37.6, -77.4)
+            "services.geocoding.geocode_location", return_value=(37.6, -77.4)
         ):
             res = admin_session.post(f"/api/explorer/applications/{application_id}/geocode")
         assert res.status_code == 200
@@ -554,7 +555,7 @@ class TestDeleteAndGeocode:
         assert stored["geocoded_at"] is not None
 
     def test_regeocode_reports_a_miss(self, admin_session, application_id):
-        with patch("routes.api.explorer_applications.geocode_location", return_value=None):
+        with patch("services.geocoding.geocode_location", return_value=None):
             res = admin_session.post(f"/api/explorer/applications/{application_id}/geocode")
         assert res.status_code == 404
 

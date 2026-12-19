@@ -142,6 +142,13 @@ def create_explorer_application_tables(db_path=None):
         "event_url": "TEXT",
         "event_date": "TEXT",
         "event_link_updated_at": "TEXT",
+        # Where the store is, so its pin sits on the shop and not the town
+        # centre. store_address is typed by the applicant; the lgs_* ones come
+        # from the store's sorcerytcg.com page.
+        "store_address": "TEXT",
+        "lgs_address": "TEXT",
+        "lgs_latitude": "REAL",
+        "lgs_longitude": "REAL",
     }
     cursor.execute("PRAGMA table_info(explorer_applications)")
     existing = {row[1] for row in cursor.fetchall()}

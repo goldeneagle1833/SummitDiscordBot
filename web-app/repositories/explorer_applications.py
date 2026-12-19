@@ -28,6 +28,7 @@ APPLICATION_FIELDS = (
     "state",
     "country",
     "lgs_name",
+    "store_address",
     "lgs_url",
     "lgs_confirmed",
     "expected_attendance",

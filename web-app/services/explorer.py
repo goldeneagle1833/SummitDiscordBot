@@ -647,6 +647,7 @@ class ExplorerService:
 
         # Fetch store info
         store_info = self._fetch_store_info(store_id)
+        from services.explorer_pins import store_coordinates
 
         # Fetch all past events (paginated)
         all_events = self._fetch_store_events(store_id)
@@ -658,9 +659,19 @@ class ExplorerService:
             "store_id": store_id,
             "store_name": store_info.get("name", "Unknown"),
             "address": store_info.get("address", ""),
+            "coordinates": store_coordinates(store_info),
             "status": store_info.get("status", ""),
             "events": events_with_counts,
         }
+
+    def fetch_store_info_for_url(self, url: str) -> dict:
+        """Just the store details (name, address) for a sorcerytcg.com store link."""
+        match = SORCERY_STORE_URL_RE.match(url.strip().split("?")[0].split("/events")[0])
+        if not match:
+            raise ValueError(
+                "URL must be in the format https://sorcerytcg.com/stores/{id}"
+            )
+        return self._fetch_store_info(match.group(1))
 
     def _fetch_store_info(self, store_id: str) -> dict:
         """Fetch basic store info from sorcerytcg.com tRPC."""

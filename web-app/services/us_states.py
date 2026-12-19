@@ -5,6 +5,8 @@ up as "Michigan", "MI", "mi", "Mich." and so on. `normalize_us_state` turns
 any of those into the two-letter code so filters and counts group them.
 """
 
+import difflib
+
 STATE_NAMES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas",
     "CA": "California", "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware",
@@ -90,6 +92,30 @@ def us_state_code(state: str | None) -> str | None:
     squeezed = key.replace(" ", "")
     if len(squeezed) == 2 and squeezed in _LOOKUP:
         return _LOOKUP[squeezed]
+    return _close_state_name(key)
+
+
+# Full state names only, for typo matching ("Pennslyvania", "Tennesee").
+_NAME_KEYS = {_key(name): code for code, name in STATE_NAMES.items()}
+_TYPO_CUTOFF = 0.85   # how close the typed name must be to a real one
+_TYPO_MARGIN = 0.1    # and how clearly it beats the next nearest name
+
+
+def _close_state_name(key: str) -> str | None:
+    """A misspelt full state name, when one state is clearly meant.
+
+    Short answers are left alone (too easy to confuse), and so is a typo that
+    sits close to two states ("Dakoda" could be North or South).
+    """
+    if len(key) < 5:
+        return None
+    scores = sorted(
+        ((difflib.SequenceMatcher(None, key, name).ratio(), name) for name in _NAME_KEYS),
+        reverse=True,
+    )
+    (best, name), (runner_up, _) = scores[0], scores[1]
+    if best >= _TYPO_CUTOFF and best - runner_up >= _TYPO_MARGIN:
+        return _NAME_KEYS[name]
     return None
 
 

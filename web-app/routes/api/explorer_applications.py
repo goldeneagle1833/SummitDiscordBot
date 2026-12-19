@@ -28,7 +28,7 @@ from services.explorer_dates import (
     parse_picked_dates,
     sync_application_dates,
 )
-from services.geocoding import geocode_location
+from services.explorer_pins import place_pin, place_pin_in_background
 from services.explorer_notifications import (
     notify_new_application_in_background,
 )
@@ -125,23 +125,16 @@ def _store_url_error(lgs_url: str) -> str | None:
     return None
 
 
-def _geocode_in_background(application_id: int, city, state, country):
-    """Resolve coordinates off the request path.
+def _geocode_in_background(application_id: int):
+    """Place the application's pin off the request path.
 
     Nominatim is rate limited and can be slow, and the app runs on a small
     number of sync workers — blocking a submission on it would tie one up.
-    If this fails the row simply has no pin, and an admin can retry from the
-    review page.
+    The pin goes on the store's address when we have one, else the town
+    (services/explorer_pins.py). If this fails the row simply has no pin,
+    and an admin can retry from the review page.
     """
-    def run():
-        try:
-            coords = geocode_location(city, state, country)
-            if coords:
-                ExplorerApplicationRepository().set_coordinates(application_id, *coords)
-        except Exception:
-            logger.exception("Background geocoding failed for application %s", application_id)
-
-    threading.Thread(target=run, daemon=True).start()
+    place_pin_in_background(application_id)
 
 
 # ── Public (logged-in applicant) ──────────────────────────────────────────────
@@ -257,9 +250,7 @@ def submit_application():
         application_id = repo.create_application(user_id, fields, source="application")
     _sync_dates(repo, application_id, picked)
 
-    _geocode_in_background(
-        application_id, fields.get("city"), fields.get("state"), fields.get("country")
-    )
+    _geocode_in_background(application_id)
     lookup_attendance_in_background(application_id, fields.get("lgs_url"))
     notify_new_application_in_background({**fields, "id": application_id})
 
@@ -390,18 +381,17 @@ def update_my_application(application_id=None):
     if picked is not None or "proposed_dates" in fields or "proposed_dates_notes" in fields:
         _sync_dates(repo, existing["id"], picked)
 
-    # Re-place the pin if they moved.
-    moved = any(
-        name in fields and fields[name] != (existing.get(name) or "")
-        for name in ("city", "state", "country")
-    )
-    if moved:
-        _geocode_in_background(
-            existing["id"],
-            fields.get("city", existing.get("city")),
-            fields.get("state", existing.get("state")),
-            fields.get("country", existing.get("country")),
-        )
+    def changed(name):
+        return name in fields and (fields[name] or "") != (existing.get(name) or "")
+
+    # A new store link: re-read its attendance and location (that re-pins too).
+    if changed("lgs_url"):
+        from services.explorer_pins import save_store_location
+        save_store_location(existing["id"], None, None)
+        lookup_attendance_in_background(existing["id"], fields["lgs_url"])
+    # Re-place the pin if they moved or gave the store's address.
+    if any(changed(name) for name in ("city", "state", "country", "store_address", "lgs_url")):
+        _geocode_in_background(existing["id"])
 
     return jsonify({
         "success": True,
@@ -779,10 +769,8 @@ def add_candidate():
     )
     _sync_dates(repo, application_id, None)
 
-    if fields.get("city") or fields.get("state"):
-        _geocode_in_background(
-            application_id, fields.get("city"), fields.get("state"), fields.get("country")
-        )
+    if fields.get("city") or fields.get("state") or fields.get("store_address"):
+        _geocode_in_background(application_id)
 
     return jsonify({"success": True, "application_id": application_id}), 201
 
@@ -799,7 +787,8 @@ def delete_application(application_id):
 @explorer_applications_bp.route("/<int:application_id>/geocode", methods=["POST"])
 @require_explorer_admin
 def regeocode(application_id):
-    """Retry geocoding for an application whose pin is missing.
+    """Re-place an application's pin: on the store if we know where it is,
+    else the town.
 
     Runs inline so the admin sees the outcome immediately.
     """
@@ -808,17 +797,17 @@ def regeocode(application_id):
     if not application:
         return jsonify({"success": False, "error": "Application not found"}), 404
 
-    coords = geocode_location(
-        application.get("city"), application.get("state"), application.get("country")
-    )
+    coords, source = place_pin(application_id)
     if not coords:
         return jsonify({
             "success": False,
             "error": "Could not find that location. Check the city and state.",
         }), 404
 
-    repo.set_coordinates(application_id, *coords)
-    return jsonify({"success": True, "latitude": coords[0], "longitude": coords[1]}), 200
+    return jsonify({
+        "success": True, "latitude": coords[0], "longitude": coords[1],
+        "pin_source": source,
+    }), 200
 
 
 @explorer_applications_bp.route("/<int:application_id>/lgs-attendance", methods=["POST"])
@@ -845,7 +834,8 @@ def refresh_lgs_attendance(application_id):
 
 CSV_COLUMNS = (
     "id", "status", "source", "first_name", "last_name", "discord_handle", "email",
-    "city", "state", "country", "lgs_name", "lgs_url", "lgs_confirmed",
+    "city", "state", "country", "lgs_name", "store_address", "lgs_address",
+    "lgs_url", "lgs_confirmed",
     "expected_attendance", "proposed_dates", "proposed_dates_notes", "events_run_count", "avg_headcount",
     "events_run", "motivation", "reference_contact", "anything_else", "referral",
     "lgs_store_name", "lgs_median_players", "lgs_event_count", "lgs_activity_score",

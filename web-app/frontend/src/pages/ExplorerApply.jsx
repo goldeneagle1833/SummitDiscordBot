@@ -66,6 +66,7 @@ const EMPTY_FORM = {
     state: '',
     country: 'USA',
     lgs_name: '',
+    store_address: '',
     lgs_url: '',
     lgs_confirmed: 'No',
     expected_attendance: ATTENDANCE_OPTIONS[3],
@@ -583,6 +584,18 @@ export default function ExplorerApply() {
           <h2 className="text-base font-semibold text-text-primary">Your local game store</h2>
           <Field label="Name of the LGS where you wish to host" hint="Just one, please" required>
             <input required value={form.lgs_name} onChange={update('lgs_name')} className={inputClass} />
+          </Field>
+          <Field
+            label="Store's street address"
+            hint="Puts your store on its own spot on the map. Leave it blank and we use its sorcerytcg.com page, or your town."
+          >
+            <input
+              value={form.store_address}
+              onChange={update('store_address')}
+              placeholder="For example, 1516 NE 37th Ave"
+              autoComplete="street-address"
+              className={inputClass}
+            />
           </Field>
           <Field
             label="Link to the store's page on sorcerytcg.com"

@@ -22,6 +22,19 @@ class TestStateCodes:
         assert normalize_us_state(typed, "USA") == code
         assert normalize_us_state(typed, "") == code
 
+    @pytest.mark.parametrize("typed,code", [
+        ("Pennslyvania", "PA"), ("Pensylvania", "PA"), ("Tennesee", "TN"),
+        ("Conneticut", "CT"), ("Massachusets", "MA"), ("Virgina", "VA"),
+        ("West Virgina", "WV"), ("Misissippi", "MS"), ("Arizonia", "AZ"),
+    ])
+    def test_misspelt_state_names_are_recognised(self, typed, code):
+        assert us_state_code(typed) == code
+        assert normalize_us_state(typed, "USA") == code
+
+    @pytest.mark.parametrize("typed", ["Oregan", "Ohoi", "Dakota", "Carolina", "Springfield"])
+    def test_unclear_answers_stay_as_typed(self, typed):
+        assert us_state_code(typed) is None
+
     def test_unknown_and_foreign_states_are_left_alone(self):
         assert normalize_us_state("Ontario", "Canada") == "Ontario"
         assert normalize_us_state("WA", "Australia") == "WA"

@@ -27,6 +27,7 @@ import { STATUS_COLORS } from '@/components/explorer/statusColors'
 import LgsAttendance from '@/components/explorer/LgsAttendance'
 import ApplicationDates from '@/components/explorer/ApplicationDates'
 import ApplicantLocations from '@/components/explorer/ApplicantLocations'
+import StateMultiSelect from '@/components/explorer/StateMultiSelect'
 import { regionIdsOf, regionLabel, regionOptions } from '@/components/explorer/regions'
 import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar'
 import DecisionMessagesModal from '@/components/explorer/DecisionMessagesModal'
@@ -557,15 +558,14 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                     {option.label}
                   </button>
                 ))}
-                {application.latitude == null && (
-                  <button
-                    disabled={busy}
-                    onClick={() => run(() => regeocodeApplication(application.id))}
-                    className="text-xs px-3 py-1 rounded border border-border text-text-muted hover:border-secondary disabled:opacity-40"
-                  >
-                    Find on map
-                  </button>
-                )}
+                <button
+                  disabled={busy}
+                  onClick={() => run(() => regeocodeApplication(application.id))}
+                  title="Puts the pin on the store's address when we have one, else the town"
+                  className="text-xs px-3 py-1 rounded border border-border text-text-muted hover:border-secondary disabled:opacity-40"
+                >
+                  {application.latitude == null ? 'Find on map' : 'Re-place pin'}
+                </button>
               </div>
 
               {application.status === 'approved' && (
@@ -599,6 +599,13 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                     .filter(Boolean).join(', ')}
                 />
                 <DetailRow label="Local game store" value={application.lgs_name} />
+                <DetailRow
+                  label="Store address"
+                  value={
+                    application.store_address
+                    || (application.lgs_address ? `${application.lgs_address} (from sorcerytcg.com)` : '')
+                  }
+                />
                 <DetailRow label="Store on sorcerytcg.com" value={application.lgs_url} />
                 <DetailRow label="Owner confirmed?" value={application.lgs_confirmed} />
                 <DetailRow label="Expected attendance" value={application.expected_attendance} />
@@ -848,7 +855,7 @@ export default function ExplorerApplications() {
   const [datesCheck, setDatesCheck] = useState(false)
   const [needsEventLink, setNeedsEventLink] = useState(false)
   const [search, setSearch] = useState('')
-  const [stateFilter, setStateFilter] = useState('')
+  const [stateFilter, setStateFilter] = useState([])
   const [regionFilter, setRegionFilter] = useState('')
   const [minScore, setMinScore] = useState('')
   const [view, setViewState] = useState(readView)
@@ -892,6 +899,12 @@ export default function ExplorerApplications() {
     [applications]
   )
 
+  const stateCounts = useMemo(() => {
+    const counts = {}
+    for (const a of applications) if (a.state) counts[a.state] = (counts[a.state] || 0) + 1
+    return counts
+  }, [applications])
+
   const regions = useMemo(() => regionOptions(applications), [applications])
 
   const query = search.trim().toLowerCase()
@@ -901,7 +914,7 @@ export default function ExplorerApplications() {
     && (!needsMyVote || !a.my_vote)
     && (!datesCheck || a.dates_need_check)
     && (!needsEventLink || needsLink(a))
-    && (!stateFilter || a.state === stateFilter)
+    && (!stateFilter.length || stateFilter.includes(a.state))
     && (!regionFilter || regionIdsOf(a).includes(regionFilter))
     && matchesScore(a, minScore)
     && (!query || searchText(a).includes(query))
@@ -910,7 +923,7 @@ export default function ExplorerApplications() {
   // the status filter asks for them.
   const onCalendar = statusFilter ? shown : shown.filter((a) => a.status !== 'rejected')
   const hiddenRejected = shown.length - onCalendar.length
-  const filtersOn = Boolean(query || stateFilter || regionFilter || minScore)
+  const filtersOn = Boolean(query || stateFilter.length || regionFilter || minScore)
   const field = 'bg-bg-surface border border-border rounded px-3 py-1.5 text-sm'
 
   return (
@@ -999,7 +1012,7 @@ export default function ExplorerApplications() {
         <ApplicantLocations
           applications={applications}
           shown={shown}
-          fitKey={`${regionFilter}|${stateFilter}`}
+          fitKey={`${regionFilter}|${stateFilter.join(',')}`}
           onSelect={(application) => setSelectedId(application.id)}
         />
       )}
@@ -1049,10 +1062,13 @@ export default function ExplorerApplications() {
               </option>
             ))}
           </select>
-          <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label="Filter by state" className={field}>
-            <option value="">All states</option>
-            {states.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
+          <StateMultiSelect
+            states={states}
+            counts={stateCounts}
+            value={stateFilter}
+            onChange={setStateFilter}
+            className={field}
+          />
           <select value={minScore} onChange={(e) => setMinScore(e.target.value)} aria-label="Filter by score" className={field}>
             {MIN_SCORES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
@@ -1080,7 +1096,7 @@ export default function ExplorerApplications() {
           {filtersOn && (
             <button
               type="button"
-              onClick={() => { setSearch(''); setStateFilter(''); setRegionFilter(''); setMinScore('') }}
+              onClick={() => { setSearch(''); setStateFilter([]); setRegionFilter(''); setMinScore('') }}
               className="text-xs text-text-muted hover:text-secondary underline"
             >
               Clear

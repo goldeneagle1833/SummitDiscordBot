@@ -479,9 +479,9 @@ def archive_limited_for_event(event_id: int, event_name: str) -> dict:
     }
 
 
-def reset_limited_for_new_event(event_name: str = "Limited Season"):
+def reset_limited_for_new_event(event_name: str = "Limited Season", season_format: str | None = None):
     """Reset limited ELO to 1500 for all players and start a new limited event."""
     reset_limited_elo_to_default()
-    event_info = start_limited_event(event_name)
+    event_info = start_limited_event(event_name, season_format)
     logger.info("Limited ELO reset to 1500 for new limited event: %s (ID: %d)",
                 event_name, event_info["event_id"])

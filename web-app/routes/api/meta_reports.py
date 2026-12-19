@@ -41,6 +41,7 @@ meta_reports_bp = Blueprint("meta_reports", __name__)
 
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}$")
 _SLUG_RE = re.compile(r"^\d{4}-\d{2}-[ab]$")
+_SEASON_RE = re.compile(r"^season-\d{4}-\d{2}-\d{2}(-gap)?$")
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 # Sign-ups send an email, so each client gets a few per hour.
@@ -119,7 +120,7 @@ def get_limited():
     (?range=2026-12-a), optionally one format (?format=Gothic). Totals only,
     from our own Limited match records; nothing after the latest data release."""
     range_key = request.args.get("range") or "all"
-    if range_key != "all" and not _SLUG_RE.match(range_key):
+    if range_key != "all" and not _SLUG_RE.match(range_key) and not _SEASON_RE.match(range_key):
         return jsonify({"error": "Unknown range"}), 400
     fmt = (request.args.get("format") or "").strip()[:40] or None
     try:

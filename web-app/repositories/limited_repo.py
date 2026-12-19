@@ -109,8 +109,12 @@ def create_limited_tables():
         event_name TEXT NOT NULL,
         start_date TEXT NOT NULL,
         end_date TEXT,
-        is_active INTEGER NOT NULL DEFAULT 0
+        is_active INTEGER NOT NULL DEFAULT 0,
+        format TEXT
     )""")
+    # The format a season plays (e.g. "Frogimago's Cube"), set when it starts.
+    if "format" not in {r[1] for r in cur.execute("PRAGMA table_info(limited_events)")}:
+        cur.execute("ALTER TABLE limited_events ADD COLUMN format TEXT")
 
     conn.commit()
     conn.close()

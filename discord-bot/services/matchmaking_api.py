@@ -318,7 +318,18 @@ def _result_fields(payload):
         "loser_id": loser_id,
         "winner_went_first": winner_went_first,
         "players": _pick(payload, "players", "played_cards", "playedCards"),
+        # Optional: the set or cube a Limited game was drafted from ("Gothic",
+        # "Frogimago's Cube v3"). Saved with the report for the Meta Report.
+        "limited_format": _limited_format(_pick(payload, "format", "limited_format", "limitedFormat")),
     }
+
+
+def _limited_format(value):
+    """A reported Limited format, tidied: text up to 60 characters, else None."""
+    if value is None or isinstance(value, (dict, list, bool)):
+        return None
+    cleaned = " ".join(str(value).split())[:60]
+    return cleaned or None
 
 
 def _turn_order_choice(payload):

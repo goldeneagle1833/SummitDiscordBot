@@ -140,6 +140,31 @@ jobs:
             --disallowedTools "Bash,WebFetch,WebSearch,Task,NotebookEdit,Edit(.github/**),Write(.github/**),Read(//proc/**),Read(//etc/**),Read(//sys/**),Read(//root/**),Read(//tmp/**)" \
             --output-format json > "$RUNNER_TEMP/claude.json" \
             || echo "::warning::Claude exited with an error"
+          # Show why Claude stopped (API errors such as a bad key or no
+          # credit come back in this JSON, not on stderr). Short text only.
+          mkdir -p out
+          python3 -I - "$RUNNER_TEMP/claude.json" out/claude_error.txt <<'PY'
+          import json, re, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          try:
+              raw = open(src).read()
+          except OSError:
+              raw = ""
+          try:
+              data = json.loads(raw)
+          except ValueError:
+              data = None
+          if isinstance(data, dict):
+              bad = data.get("is_error") or data.get("subtype") not in (None, "success")
+              msg = str(data.get("result") or data.get("subtype") or "error") if bad else ""
+              print(f"Claude finished: subtype={data.get('subtype')} is_error={data.get('is_error')} turns={data.get('num_turns')}")
+          else:
+              msg = "Claude gave no readable answer: " + raw
+          msg = re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[key]", re.sub(r"\s+", " ", msg)).strip()[:300]
+          if msg:
+              print(f"::error::{msg}")
+              open(dst, "w").write(msg)
+          PY
 
       - name: Collect the change
         run: |
@@ -173,6 +198,7 @@ jobs:
           name: out-${{ matrix.id }}
           path: |
             out/triage.json
+            out/claude_error.txt
             out/change.patch
             out/tests.txt
           if-no-files-found: ignore

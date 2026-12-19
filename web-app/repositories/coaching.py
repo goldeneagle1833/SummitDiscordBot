@@ -48,6 +48,7 @@ MAX_SERVICE_CENTS = 100_000    # $1,000
 DELIVERY_TYPES = ("written", "replay", "live")
 MAX_TURNAROUND_DAYS = 60
 MIN_DURATION_MINUTES, MAX_DURATION_MINUTES = 15, 480
+MAX_SERVICE_AVATARS = 40
 MAX_QUESTIONS = 5
 MAX_QUESTION_LENGTH = 200
 MAX_ANSWER_LENGTH = 1000
@@ -175,6 +176,7 @@ _ADDED_OPTION_COLUMNS = {
     "turnaround_days": "INTEGER",  # "done within N days"
     "duration_minutes": "INTEGER", # live session length
     "questions": "TEXT",          # JSON list of what the buyer must answer
+    "avatars": "TEXT",            # JSON list: the only Avatars this service takes ([] = any)
 }
 _ADDED_COACH_COLUMNS = {
     "availability": "TEXT",       # free text, e.g. "Weeknights after 7 PM"
@@ -332,6 +334,11 @@ def option_from_row(row) -> dict:
     except (TypeError, ValueError):
         q = []
     o["questions"] = [str(x) for x in q] if isinstance(q, list) else []
+    try:
+        a = json.loads(o.get("avatars") or "[]")
+    except (TypeError, ValueError):
+        a = []
+    o["avatars"] = [str(x) for x in a] if isinstance(a, list) else []
     return o
 
 
@@ -367,6 +374,19 @@ def clean_service_details(fields: dict) -> dict:
         if len(q) > MAX_QUESTIONS:
             raise ValueError(f"Up to {MAX_QUESTIONS} questions per service")
         out["questions"] = json.dumps(q)
+    if "avatars" in fields:
+        a = fields["avatars"] or []
+        if not isinstance(a, (list, tuple)):
+            raise ValueError("Avatars must be a list")
+        seen, names = set(), []
+        for x in a:
+            x = " ".join(str(x or "").split())[:MAX_TAG_LENGTH]
+            if x and x.lower() not in seen:
+                seen.add(x.lower())
+                names.append(x)
+        if len(names) > MAX_SERVICE_AVATARS:
+            raise ValueError(f"Up to {MAX_SERVICE_AVATARS} Avatars per service")
+        out["avatars"] = json.dumps(names)
     return out
 
 
@@ -413,10 +433,38 @@ def _open_count(conn, coach_id: int) -> int:
         (coach_id,)).fetchone()[0]
 
 
+def allowed_avatars(options: list[dict]) -> list[str] | None:
+    """Avatars every picked service takes: None = any Avatar, [] = none fits all."""
+    allowed = None
+    for o in options:
+        names = o.get("avatars") or []
+        if not names:
+            continue
+        if allowed is None:
+            allowed = list(names)
+        else:
+            keep = {n.lower() for n in names}
+            allowed = [n for n in allowed if n.lower() in keep]
+    return allowed
+
+
 def clean_answers(options: list[dict], raw) -> list[dict]:
-    """Match the buyer's answers to the picked services' questions. Raises ValueError."""
+    """Match the buyer's answers to the picked services' questions. Raises ValueError.
+
+    A service limited to some Avatars needs the buyer's Avatar ("avatar" key),
+    one of those Avatars; it is saved as the first answer."""
     given = raw if isinstance(raw, dict) else {}
     out = []
+    allowed = allowed_avatars(options)
+    if allowed is not None:
+        limited = ", ".join(o["name"] for o in options if o.get("avatars"))
+        if not allowed:
+            raise ValueError(f"{limited} take different Avatars. Book them separately")
+        picked = str(given.get("avatar") or "").strip().lower()
+        match = next((n for n in allowed if n.lower() == picked), None)
+        if match is None:
+            raise ValueError(f"{limited} only takes {', '.join(allowed)}. Pick your Avatar")
+        out.append({"option": limited, "question": "Avatar", "answer": match})
     for o in options:
         for i, question in enumerate(o.get("questions") or []):
             answer = str(given.get(f"{o['id']}:{i}") or "").strip()[:MAX_ANSWER_LENGTH]
@@ -564,7 +612,8 @@ class CoachingRepository:
             fields["price_cents"] = self._check_service_price(fields["price_cents"])
         allowed = {k: v for k, v in fields.items()
                    if k in ("name", "description", "price_cents", "is_active",
-                            "delivery", "turnaround_days", "duration_minutes", "questions")}
+                            "delivery", "turnaround_days", "duration_minutes", "questions",
+                            "avatars")}
         return self.update_option(option_id, **allowed)
 
     # ------------------------------------------------------------------

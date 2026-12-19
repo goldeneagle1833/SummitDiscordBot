@@ -62,6 +62,23 @@ describe('CoachingBookModal', () => {
     })
   })
 
+  it('makes the buyer pick an Avatar the service takes', async () => {
+    const user = userEvent.setup()
+    getCoachingListing.mockResolvedValue({
+      ...LISTING,
+      options: LISTING.options.map((o) => (o.id === 3 ? { ...o, avatars: ['Geomancer', 'Pathfinder'] } : o)),
+    })
+    renderWithRouter(<CoachingBookModal product={{ id: 5, name: 'Coaching' }} initialCoachId={11} onClose={() => {}} />)
+    expect(await screen.findByText('Only for: Geomancer, Pathfinder')).toBeInTheDocument()
+    await user.click(screen.getByText("Bo's replay breakdown"))
+    expect(screen.getByRole('button', { name: 'Pick your Avatar' })).toBeDisabled()
+    const select = screen.getByLabelText('Your Avatar')
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'Geomancer', 'Pathfinder'])
+    await user.selectOptions(select, 'Pathfinder')
+    await user.click(screen.getByRole('button', { name: 'Continue to payment' }))
+    expect(createCheckout.mock.calls.at(-1)[0].items[0].answers).toEqual({ avatar: 'Pathfinder' })
+  })
+
   it('waits for a coach and a service', async () => {
     const user = userEvent.setup()
     renderWithRouter(<CoachingBookModal product={{ id: 5, name: 'Coaching' }} onClose={() => {}} />)

@@ -104,7 +104,53 @@ const toCents = (v) => Math.round(parseFloat(v) * 100)
 
 const MAX_QUESTIONS = 5
 
-function ServiceForm({ initial, submitLabel, onSubmit, onCancel }) {
+function AvatarLimit({ choices, value, onChange }) {
+  const limited = value !== null
+  const picked = new Set((value || []).map((a) => a.toLowerCase()))
+  const toggle = (name) => onChange(picked.has(name.toLowerCase())
+    ? value.filter((a) => a.toLowerCase() !== name.toLowerCase())
+    : [...value, name])
+  return (
+    <fieldset className="sm:col-span-2">
+      <legend className="text-xs text-text-muted mb-1">Which Avatars you take for this service</legend>
+      <div className="flex flex-wrap gap-4 text-sm text-text-primary mb-2">
+        <label className="flex items-center gap-2">
+          <input type="radio" checked={!limited} onChange={() => onChange(null)} /> Any Avatar
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" checked={limited} onChange={() => onChange(value || [])} /> Only these Avatars
+        </label>
+      </div>
+      {limited && (
+        <>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Avatars you take">
+            {choices.map((name) => {
+              const on = picked.has(name.toLowerCase())
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(name)}
+                  className={`rounded-full border px-3 py-1 text-xs ${on ? 'border-secondary bg-secondary/15 text-secondary' : 'border-border text-text-muted hover:text-text-primary'}`}
+                >
+                  {name}
+                </button>
+              )
+            })}
+          </div>
+          <p className="text-xs text-text-muted mt-1">
+            {picked.size
+              ? `Players can only book this with ${value.join(', ')}. They pick their Avatar when booking.`
+              : 'Pick at least one Avatar.'}
+          </p>
+        </>
+      )}
+    </fieldset>
+  )
+}
+
+function ServiceForm({ initial, submitLabel, onSubmit, onCancel, avatarChoices = [] }) {
   const [name, setName] = useState(initial?.name || '')
   const [price, setPrice] = useState(initial ? (initial.price_cents / 100).toFixed(2) : '')
   const [description, setDescription] = useState(initial?.description || '')
@@ -112,14 +158,17 @@ function ServiceForm({ initial, submitLabel, onSubmit, onCancel }) {
   const [turnaround, setTurnaround] = useState(initial?.turnaround_days ?? '')
   const [duration, setDuration] = useState(initial?.duration_minutes ?? '')
   const [questions, setQuestions] = useState(initial?.questions || [])
+  // null = any Avatar; a list = only these
+  const [avatars, setAvatars] = useState(initial?.avatars?.length ? initial.avatars : null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const cents = toCents(price)
-  const ok = name.trim() && Number.isFinite(cents) && cents >= 100 && cents <= 100000
+  const ok = name.trim() && Number.isFinite(cents) && cents >= 100 && cents <= 100000 &&
+    (avatars === null || avatars.length > 0)
   const live = delivery === 'live'
 
   const reset = () => {
-    setName(''); setPrice(''); setDescription(''); setDelivery(''); setTurnaround(''); setDuration(''); setQuestions([])
+    setName(''); setPrice(''); setDescription(''); setDelivery(''); setTurnaround(''); setDuration(''); setQuestions([]); setAvatars(null)
   }
 
   const save = async (e) => {
@@ -135,6 +184,7 @@ function ServiceForm({ initial, submitLabel, onSubmit, onCancel }) {
         turnaround_days: !live && turnaround !== '' ? Number(turnaround) : null,
         duration_minutes: live && duration !== '' ? Number(duration) : null,
         questions: questions.map((q) => q.trim()).filter(Boolean),
+        avatars: avatars || [],
       })
       if (!initial) reset()
     } catch (err) {
@@ -172,6 +222,7 @@ function ServiceForm({ initial, submitLabel, onSubmit, onCancel }) {
           </label>
         )}
       </div>
+      <AvatarLimit choices={avatarChoices} value={avatars} onChange={setAvatars} />
       <fieldset className="sm:col-span-2">
         <legend className="text-xs text-text-muted mb-1">
           Questions for the player (they answer when booking; answers go in your private channel)
@@ -211,7 +262,7 @@ function ServiceForm({ initial, submitLabel, onSubmit, onCancel }) {
   )
 }
 
-function ServiceRow({ s, onChanged }) {
+function ServiceRow({ s, onChanged, avatarChoices }) {
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState(null)
   if (editing) {
@@ -219,6 +270,7 @@ function ServiceRow({ s, onChanged }) {
       <li className={`${card} p-3`}>
         <ServiceForm
           initial={s}
+          avatarChoices={avatarChoices}
           submitLabel="Save"
           onCancel={() => setEditing(false)}
           onSubmit={async (d) => { await updateMyCoachService(s.id, d); setEditing(false); onChanged() }}
@@ -237,6 +289,9 @@ function ServiceRow({ s, onChanged }) {
           </div>
           {serviceSummary(s) && <p className="text-xs text-secondary/80 mt-0.5">{serviceSummary(s)}</p>}
           {s.description && <p className="text-sm text-text-muted mt-1 whitespace-pre-line">{s.description}</p>}
+          {s.avatars?.length > 0 && (
+            <p className="text-xs text-text-muted mt-1">Only takes: {s.avatars.join(', ')}</p>
+          )}
           {s.questions?.length > 0 && (
             <p className="text-xs text-text-muted mt-1">Asks: {s.questions.join(' · ')}</p>
           )}
@@ -381,7 +436,7 @@ function MyServices({ data, onChanged }) {
         </p>
       )}
       {services.length > 0 && (
-        <ul className="space-y-2 mb-4">{services.map((s) => <ServiceRow key={s.id} s={s} onChanged={onChanged} />)}</ul>
+        <ul className="space-y-2 mb-4">{services.map((s) => <ServiceRow key={s.id} s={s} onChanged={onChanged} avatarChoices={data.avatar_choices || []} />)}</ul>
       )}
       {data.store_open === false ? (
         <p className="text-sm text-text-muted">Coaching isn't open in the store yet. You can add services once it is.</p>
@@ -390,7 +445,7 @@ function MyServices({ data, onChanged }) {
       ) : (
         <div className={`${card} p-4`}>
           <h3 className="text-sm font-semibold text-text-primary mb-2">Add a service</h3>
-          <ServiceForm submitLabel="Add service" onSubmit={async (d) => { await addMyCoachService(d); onChanged() }} />
+          <ServiceForm avatarChoices={data.avatar_choices || []} submitLabel="Add service" onSubmit={async (d) => { await addMyCoachService(d); onChanged() }} />
         </div>
       )}
     </section>

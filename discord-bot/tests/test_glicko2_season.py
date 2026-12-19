@@ -763,3 +763,73 @@ def test_manual_set_can_set_rd_and_volatility_or_keep_the_rating():
     # Old call shape unchanged: rating only, RD as of that moment
     out = g2.manual_set(entry, 1550, "2027-01-01T00:00:00")
     assert (out.rating, out.rd, out.vol) == (1550.0, 110.0, 0.06)
+
+
+# --- New Avatar entries start at the player's lifetime rating ---------------------
+
+
+def _avatar_row(uid, avatar):
+    rows = _rows("SELECT * FROM event_avatar_standings WHERE user_id = ? AND avatar = ?",
+                 (uid, avatar), db="elo.db")
+    return rows[0] if rows else None
+
+
+async def _settle_lifetime(games=g2.SEED_MIN_LIFETIME_GAMES):
+    """A beats B ``games`` times on Seer/Witch, so A's lifetime is settled and high."""
+    for _ in range(games):
+        await _record(winner_id=A, loser_id=B, winner_avatar="Seer", loser_avatar="Witch")
+
+
+@pytest.mark.asyncio
+async def test_new_avatar_starts_at_the_lifetime_rating():
+    event = start_new_event("Season 9", elo_mode="avatar", rating_system="glicko2")
+    await _settle_lifetime()
+    lifetime = _standings()[A]["online_elo"]
+    assert lifetime > 1600
+    conn = sqlite3.connect("elo.db")
+    try:
+        # Before A's first Druid game, the entry already counts at the lifetime rating
+        assert g2.load_avatar(conn, event["event_id"], A, "Druid").display == lifetime
+        assert g2.load_avatar(conn, event["event_id"], A, "Druid").rd == g2.START_RD
+    finally:
+        conn.close()
+    await _record(winner_id=C, loser_id=A, winner_avatar="Imposter", loser_avatar="Druid")
+    row = _rows("SELECT * FROM season_match_records ORDER BY match_id DESC LIMIT 1")[0]
+    assert row["loser_avatar_before"] == lifetime
+    druid = _avatar_row(A, "Druid")
+    assert druid["games_played"] == 1
+    assert druid["event_elo"] == lifetime + row["loser_avatar_elo_change"]
+    assert g2.is_provisional(druid["games_played"])  # still 8 provisional games
+    # C has no lifetime games before this one, so C's Imposter started at 1500
+    assert row["winner_avatar_before"] == 1500
+
+
+@pytest.mark.asyncio
+async def test_unsettled_lifetime_starts_new_avatars_at_1500():
+    start_new_event("Season 9", elo_mode="avatar", rating_system="glicko2")
+    await _settle_lifetime(g2.SEED_MIN_LIFETIME_GAMES - 1)
+    await _record(winner_id=A, loser_id=C, winner_avatar="Druid", loser_avatar="Imposter")
+    row = _rows("SELECT * FROM season_match_records ORDER BY match_id DESC LIMIT 1")[0]
+    assert row["winner_avatar_before"] == 1500
+
+
+@pytest.mark.asyncio
+async def test_avatar_start_is_saved_once_and_survives_a_rebuild():
+    event = start_new_event("Season 9", elo_mode="avatar", rating_system="glicko2")
+    await _settle_lifetime()
+    start = _standings()[A]["online_elo"]
+    await _record(winner_id=C, loser_id=A, winner_avatar="Imposter", loser_avatar="Druid")
+    # A's lifetime moves on, but the Druid entry keeps the start it was given
+    await _record(winner_id=A, loser_id=B, winner_avatar="Seer", loser_avatar="Witch")
+    seeds = _rows("SELECT * FROM event_avatar_seeds WHERE user_id = ? AND avatar = 'Druid'", (A,),
+                  db="elo.db")
+    assert [round(s["rating"]) for s in seeds] == [start]
+    await _record(winner_id=A, loser_id=C, winner_avatar="Druid", loser_avatar="Imposter")
+    before = _season_snapshot()
+    _rebuild()
+    assert _season_snapshot() == before
+    conn = sqlite3.connect("elo.db")
+    try:
+        assert g2.load_seeds(conn, event["event_id"])[(A, "Druid")] == seeds[0]["rating"]
+    finally:
+        conn.close()

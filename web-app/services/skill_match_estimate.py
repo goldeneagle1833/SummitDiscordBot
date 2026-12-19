@@ -152,46 +152,23 @@ def _columns(conn, table):
 
 
 def _ratings(queue: str, user_id=None) -> dict[str, tuple[float, str | None]]:
-    """{user_id: (rating, avatar or None)}; everyone, or just ``user_id``.
+    """{user_id: (rating, None)}; everyone, or just ``user_id``.
 
-    Ranked in an Avatar season uses each player's most-played avatar this
-    season (the bot rates Ranked on the avatar queued with); otherwise the
-    player's season rating.
+    Skill matching compares each player's lifetime rating in every queue (the
+    bot's cogs/lfg/skill_match.py queue_rating), whichever Avatar they queue
+    with. ``queue`` is kept for callers. The second value is always None.
     """
-    from services.glicko2_season import get_event, is_glicko2
-    from services.leaderboard import is_avatar_mode
-
     out: dict[str, tuple[float, str | None]] = {}
     one = "" if user_id is None else " AND user_id = ?"
     args = () if user_id is None else (str(user_id),)
     conn = sqlite3.connect(str(webapp_config.ELO_DB_PATH))
     try:
-        event = get_event(conn)
-        glicko = is_glicko2(event)
-        cols = _columns(conn, "overall_standings")
-        col = "online_event_rating" if glicko and "online_event_rating" in cols else "online_event_elo"
-        if col in cols:
+        if "online_elo" in _columns(conn, "overall_standings"):
             for uid, value in conn.execute(
-                f"SELECT user_id, {col} FROM overall_standings WHERE 1 = 1{one}", args
+                f"SELECT user_id, online_elo FROM overall_standings WHERE 1 = 1{one}", args
             ):
                 if value is not None:
                     out[str(uid)] = (float(value), None)
-        if queue != "testing" and event and is_avatar_mode(event):
-            acols = _columns(conn, "event_avatar_standings")
-            acol = "rating" if glicko and "rating" in acols else "event_elo"
-            best: dict[str, tuple[int, float, str]] = {}
-            for uid, avatar, value, games in conn.execute(
-                f"SELECT user_id, avatar, {acol}, games_played FROM event_avatar_standings "
-                f"WHERE event_id = ?{one}",
-                (event["event_id"], *args),
-            ):
-                if value is None:
-                    continue
-                key = str(uid)
-                if key not in best or (games or 0) > best[key][0]:
-                    best[key] = (games or 0, float(value), avatar)
-            for key, (_, value, avatar) in best.items():
-                out[key] = (value, avatar)
         return out
     finally:
         conn.close()

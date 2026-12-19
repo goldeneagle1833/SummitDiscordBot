@@ -10,10 +10,11 @@ over, which pairs them through the usual path (provisioning, DMs, reporting).
 
 import datetime
 import logging
+import time
 
 import config
 from cogs.lfg import voice as voice_settings
-from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users
+from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users, rejoining_users
 from cogs.lfg.queue_waits import wait_start
 from cogs.lfg.voice import (
     VOICE,
@@ -105,16 +106,30 @@ async def release_voice_holds(bot):
         return
     now = datetime.datetime.now()
     async with lfg_queue_lock:
+        # Taken out of the queue now: a re-join below is dropped if the player
+        # gets paired some other way before it runs (see _process_queue_join).
+        taken_at = time.monotonic()
         lfg_cog.clean_expired_lfg()
         ready = held_players_ready(lfg_cog, now)
+        rejoining_users.update((user_id, queue_type) for user_id, queue_type, _entry in ready)
     if not ready:
         return
 
+    guild = bot.get_guild(config.GUILD_ID)
+    try:
+        await _rejoin_ready(bot, guild, ready, now, taken_at)
+    finally:
+        for user_id, queue_type, _entry in ready:
+            if rejoining_users.get(user_id) == queue_type:
+                rejoining_users.pop(user_id, None)
+
+
+async def _rejoin_ready(bot, guild, ready, now, taken_at):
+    """Run the normal join flow again for each player the sweep took out."""
     from cogs.lfg.queue import _process_queue_join
     from services.matchmaking_api import WebsiteInteraction
     from utils.website_player import queue_member
 
-    guild = bot.get_guild(config.GUILD_ID)
     for user_id, queue_type, entry in ready:
         # A Discord member, or a stand-in for a website-only player
         member = await queue_member(bot, guild, user_id)
@@ -143,6 +158,7 @@ async def release_voice_holds(bot):
                 deck_avatar=entry.get("deck_avatar"),
                 queued_since=entry.get("queued_since") or entry["timestamp"],
                 wait_since=wait_start(entry),
+                requested_at=taken_at,
             )
         except Exception as e:
             logger.error(f"Voice hold: re-join failed for {user_id} in {queue_type}: {e}", exc_info=True)

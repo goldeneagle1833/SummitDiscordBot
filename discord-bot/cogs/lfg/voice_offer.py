@@ -17,6 +17,7 @@ import asyncio
 
 import datetime
 import logging
+import time
 
 import discord
 
@@ -153,6 +154,8 @@ class NoVoiceOfferView(discord.ui.View):
         label = _queue_label(self.queue_type)
 
         async with lfg_queue_lock:
+            # A re-join below is dropped if they get paired another way first
+            taken_at = time.monotonic()
             mine = lfg_queue.get(self.voice_player_id, {}).get("queues", {}).get(self.queue_type)
             theirs = lfg_queue.get(self.no_voice_player_id, {}).get("queues", {}).get(self.queue_type)
             if not mine:
@@ -202,6 +205,7 @@ class NoVoiceOfferView(discord.ui.View):
             alert_avatar=entry.get("alert_avatar", False),
             deck_avatar=entry.get("deck_avatar"),
             wait_since=wait_start(entry),
+            requested_at=taken_at,
         )
 
     @discord.ui.button(label="No thanks", style=discord.ButtonStyle.secondary)

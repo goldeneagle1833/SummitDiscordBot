@@ -19,6 +19,7 @@ from cogs.lfg.state import (
     active_ladder_challenges,
     ladder_challenge_lock,
     LADDER_CHALLENGE_MAX_JOINERS,
+    mark_paired,
     matching_web_users,
 )
 from cogs.lfg.helpers import send_milestone_announcement
@@ -1562,6 +1563,7 @@ class LFGCog(commands.Cog):
                     matched_user_id = user_id
                     lfg_queue.pop(matched_user_id, None)
                     lfg_queue.pop(ctx.author.id, None)
+                    mark_paired(matched_user_id, ctx.author.id)
                     logger.info(f"Pairing {matched_user_id} with {ctx.author.id}")
                     return matched_user_id
         return None
@@ -1982,6 +1984,7 @@ class LFGCog(commands.Cog):
                     # Remove both players from all queues
                     lfg_queue.pop(matched_user_id, None)
                     lfg_queue.pop(user_id, None)
+                    mark_paired(matched_user_id, user_id)
                     matched_at = datetime.datetime.now()
                     log_entry_ended(matched_user_id, "ranked", matched_entry, "matched", matched_at)
                     log_queue_wait(user_id, "ranked", "discord", "matched", matched_at, matched_at)

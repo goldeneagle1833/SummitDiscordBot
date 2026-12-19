@@ -5,6 +5,7 @@ by any submodule without circular dependencies.
 """
 
 import asyncio
+import time
 
 # In-memory LFG queue - players can be in multiple queues simultaneously
 # user_id: {
@@ -26,6 +27,37 @@ lfg_queue_lock = asyncio.Lock()
 pending_web_matches = {}
 # Website players whose queue entry has been consumed while provisioning/messages finish.
 matching_web_users = {}
+
+# When each player was last paired (time.monotonic()). A join that was already on
+# its way before that pairing (a doubled Play Sorcery Online request, or a bot
+# re-join that ran after the player had been paired another way) is dropped
+# instead of queuing the player a second time, which made two games at once
+# (Paladin_of_Io, 2026-12-18). Only touched with lfg_queue_lock held.
+last_paired_at = {}
+_PAIRED_KEEP_SECONDS = 3600
+
+# Players a bot sweep (voice hold, Skill matching, no-voice offer) took out of the
+# queue to re-join them: user_id -> queue type. Still shown as queued on Play
+# Sorcery Online meanwhile.
+rejoining_users = {}
+
+
+def mark_paired(*user_ids):
+    """Record that these players were just paired. Call with lfg_queue_lock held."""
+    now = time.monotonic()
+    for user_id, paired_at in list(last_paired_at.items()):
+        if now - paired_at > _PAIRED_KEEP_SECONDS:
+            last_paired_at.pop(user_id, None)
+    for user_id in user_ids:
+        if user_id is not None:
+            last_paired_at[user_id] = now
+
+
+def paired_since(user_id, since):
+    """Whether this player was paired at or after ``since`` (a time.monotonic() value)."""
+    paired_at = last_paired_at.get(user_id)
+    return paired_at is not None and paired_at >= since
+
 
 # Lock to prevent concurrent update_lfg_status calls (avoids duplicate messages)
 lfg_status_lock = asyncio.Lock()

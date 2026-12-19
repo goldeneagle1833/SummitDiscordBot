@@ -49,15 +49,18 @@ def at(moment, monkeypatch):
 
 def test_selections_cover_all_time_recent_and_each_season(pso):
     keys = {s["key"]: s for s in snaps.selections(NOV_3)}
-    assert set(keys) == {"all", "recent", "season:8"}
+    limited = {f"limited:{k}" for k in snaps.LIMITED_SOURCES}
+    assert set(keys) == {"all", "recent", "season:8"} | limited
     assert keys["season:8"]["from"] == "2026-09-01"
     assert keys["recent"]["through"] == "2026-10-31"
 
 
 def test_first_refresh_saves_everything_then_nothing_until_next_release(pso, monkeypatch):
     at(NOV_3, monkeypatch)
-    assert snaps.refresh_due(NOV_3) == 3
+    assert snaps.refresh_due(NOV_3) == 3 + len(snaps.LIMITED_SOURCES)
     assert {"format": "constructed"} in pso["calls"]
+    assert {"format": "limited"} in pso["calls"]
+    assert {"format": "limited", "limitedSource": "frogimago_cube"} in pso["calls"]
     assert {"format": "constructed", "from": "2026-09-01", "through": "2026-10-31"} in pso["calls"]
     assert snaps.refresh_due(NOV_3) == 0
 
@@ -68,7 +71,7 @@ def test_first_refresh_saves_everything_then_nothing_until_next_release(pso, mon
     nov_15 = datetime(2026, 11, 15, 0, 5, tzinfo=timezone.utc)
     at(nov_15, monkeypatch)
     pso["answer"] = body("2026-11-14")
-    assert snaps.refresh_due(nov_15) == 3
+    assert snaps.refresh_due(nov_15) == 3 + len(snaps.LIMITED_SOURCES)
 
 
 def test_pso_behind_is_retried_hourly_not_every_tick(pso, monkeypatch):
@@ -85,7 +88,8 @@ def test_pso_behind_is_retried_hourly_not_every_tick(pso, monkeypatch):
     hour = datetime(2026, 11, 15, 1, 10, tzinfo=timezone.utc)
     at(hour, monkeypatch)
     pso["answer"] = body("2026-11-14")
-    assert snaps.refresh_due(hour) == 2  # all + recent; Season 8 was already complete
+    # all + recent + each Limited source; Season 8 was already complete
+    assert snaps.refresh_due(hour) == 2 + len(snaps.LIMITED_SOURCES)
 
 
 def test_saved_copy_survives_pso_going_down(pso, monkeypatch):
@@ -122,3 +126,10 @@ def test_card_win_rates_page_reads_the_saved_copy(client, pso, monkeypatch):
         resp = client.get("/api/ranked-analytics/cards?format=constructed&from=2026-09-01&through=2026-10-31")
         assert resp.status_code == 200
     assert len(pso["calls"]) == calls
+
+
+def test_limited_copies_never_stand_in_for_constructed_ranges(pso, monkeypatch):
+    at(NOV_3, monkeypatch)
+    snaps.refresh_due(NOV_3)
+    assert snaps.find(None, None)["key"] == "all"
+    assert snaps.saved("limited:gothic")["releasedThrough"] == "2026-10-31"

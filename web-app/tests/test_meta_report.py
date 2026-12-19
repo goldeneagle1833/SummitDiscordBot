@@ -1075,3 +1075,24 @@ def test_limited_games_get_a_format_from_their_decks(limited_db):
     stats = meta_report.limited_stats("all", None, limited_db, today=date(2026, 12, 15))
     assert {f["format"]: f["games"] for f in stats["formats"]} == {"Gothic": 3, "Cube": 1, "Unknown": 1}
     assert meta_report.limited_stats("all", "Gothic", limited_db, today=date(2026, 12, 15))["summary"]["games"] == 3
+
+
+def test_limited_tab_shows_saved_pso_card_stats_for_the_format(limited_db, monkeypatch):
+    from services import card_snapshots
+    saved = {"limited:gothic": {"releasedThrough": "2026-12-14", "totalGames": 300, "cards": [
+        {"cardName": "Accusation", "deckShare": 12.5,
+         "inDeck": {"playerGames": 40, "matches": 30, "wins": 22, "winRate": 55.0},
+         "inHand": {"playerGames": 25, "matches": 20, "wins": 15, "winRate": 60.0},
+         "played": {"playerGames": 10, "matches": 8, "wins": 4, "winRate": None}}]}}
+    monkeypatch.setattr(card_snapshots, "saved", lambda key: saved.get(key))
+    monkeypatch.setattr(card_snapshots, "get", lambda *_: pytest.fail("never ask PSO live"))
+    monkeypatch.setattr(card_snapshots, "fetch_and_save", lambda *_: pytest.fail("never ask PSO live"))
+    pso = meta_report.limited_stats("all", "Gothic", limited_db, today=date(2026, 12, 15))["psoCards"]
+    assert pso["label"] == "Gothic" and pso["games"] == 300
+    assert pso["cards"][0] == {"card": "Accusation", "deckShare": 12.5, "included": {"winRate": 55.0, "games": 40},
+                               "drawn": {"winRate": 60.0, "games": 25}, "played": {"winRate": None, "games": 10}}
+    assert meta_report.limited_stats("all", None, limited_db, today=date(2026, 12, 15))["psoCards"] is None
+    assert meta_report.pso_limited_source("Frogimago's Cube (Gothic)") == "frogimago_cube"
+    assert meta_report.pso_limited_source("Cube (Gothic)") == "mixed"
+    assert meta_report.pso_limited_source("Beta") == "alpha_beta"
+    assert meta_report.pso_limited_source("Unknown") is None

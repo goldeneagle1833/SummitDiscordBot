@@ -1301,8 +1301,61 @@ def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
         previous = [g for g in previous if pick(g)] if previous is not None else None
     out = limited_section(games, previous, period)
     out.update({"range": range_key, "label": label, "format": fmt, "formats": formats,
-                "from": span_from, "through": span_through, "releasedThrough": released.isoformat()})
+                "from": span_from, "through": span_through, "releasedThrough": released.isoformat(),
+                "psoCards": limited_pso_cards(fmt)})
     return out
+
+
+LIMITED_PSO_CARD_ROWS = 25
+
+
+def pso_limited_source(fmt: str | None) -> str | None:
+    """PSO's Limited card-stat bucket for one of our formats; None when there's no match."""
+    if not fmt:
+        return "all"
+    name = fmt.casefold()
+    if "frogimago" in name:
+        return "frogimago_cube"
+    if name.startswith("cube"):
+        return "mixed"
+    for source, label in (("alpha_beta", "alpha"), ("alpha_beta", "beta"), ("arthurian_legends", "arthurian"),
+                          ("gothic", "gothic"), ("dragonlord", "dragonlord")):
+        if name.startswith(label):
+            return source
+    return None
+
+
+def limited_pso_cards(fmt: str | None) -> dict | None:
+    """PSO's all-time Limited card stats for the format, from the copy saved at each release.
+
+    Never asks PSO while a visitor waits: an unsaved bucket is simply left out.
+    """
+    from services import card_snapshots
+
+    source = pso_limited_source(fmt)
+    if source is None:
+        return None
+    try:
+        body = card_snapshots.saved(card_snapshots.limited_key(source))
+    except sqlite3.Error:
+        return None
+    if not body or not body.get("cards"):
+        return None
+    cards = []
+    for card in body.get("cards") or []:
+        if not isinstance(card, dict) or not card.get("cardName"):
+            continue
+
+        def rate(key, _card=card):
+            part = _card.get(key) if isinstance(_card.get(key), dict) else {}
+            return {"winRate": part.get("winRate"), "games": part.get("playerGames")}
+
+        cards.append({"card": card["cardName"], "deckShare": card.get("deckShare"),
+                      "included": rate("inDeck"), "drawn": rate("inHand"), "played": rate("played")})
+    cards.sort(key=lambda c: -(c["included"]["games"] or 0))
+    return {"source": source, "label": card_snapshots.LIMITED_SOURCES[source],
+            "releasedThrough": body.get("releasedThrough"), "games": body.get("totalGames"),
+            "cards": cards[:LIMITED_PSO_CARD_ROWS]}
 
 
 def cached_limited_stats(range_key: str = "all", fmt: str | None = None) -> dict:

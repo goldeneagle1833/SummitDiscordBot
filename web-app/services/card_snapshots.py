@@ -33,6 +33,18 @@ from services import ranked_analytics
 logger = logging.getLogger(__name__)
 
 FORMAT = "constructed"
+# PSO's Limited card stats are split by where the draft's cards came from
+# (PSO guesses it from each deck). Saved all-time at each release, one per source;
+# "all" is every Limited game. Only ever read from the saved copy (never live).
+LIMITED_SOURCES = {
+    "all": "All sets and cubes",
+    "alpha_beta": "Alpha/Beta",
+    "arthurian_legends": "Arthurian Legends",
+    "gothic": "Gothic",
+    "dragonlord": "Dragonlord",
+    "frogimago_cube": "Frogimago's Cube",
+    "mixed": "Mixed sets",
+}
 RECENT_DAYS = 90
 RETRY_AFTER = timedelta(hours=1)
 
@@ -104,11 +116,20 @@ def selections(now: datetime | None = None) -> list[dict]:
     for season in ranked_analytics.list_seasons():
         chosen.append({"key": f"season:{season['id']}", "label": season["name"],
                        "from": season["from"], "through": season["through"]})
+    for source, label in LIMITED_SOURCES.items():
+        chosen.append({"key": f"limited:{source}", "label": f"Limited: {label}",
+                       "from": None, "through": None, "format": "limited", "source": source})
     return chosen
 
 
+def limited_key(source: str) -> str:
+    return f"limited:{source}"
+
+
 def _params(selection: dict) -> dict:
-    params = {"format": FORMAT}
+    params = {"format": selection.get("format") or FORMAT}
+    if selection.get("source") and selection["source"] != "all":
+        params["limitedSource"] = selection["source"]
     if selection["from"]:
         params["from"] = selection["from"]
     if selection["through"]:
@@ -119,6 +140,8 @@ def _params(selection: dict) -> dict:
 def find(date_from: str | None, date_through: str | None) -> dict | None:
     """The named selection with exactly these dates, or None (a custom range)."""
     for selection in selections():
+        if selection.get("format", FORMAT) != FORMAT:
+            continue
         if (selection["from"] or None, selection["through"] or None) == (date_from or None, date_through or None):
             return selection
     return None

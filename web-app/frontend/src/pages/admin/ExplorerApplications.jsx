@@ -557,15 +557,14 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                     {option.label}
                   </button>
                 ))}
-                {application.latitude == null && (
-                  <button
-                    disabled={busy}
-                    onClick={() => run(() => regeocodeApplication(application.id))}
-                    className="text-xs px-3 py-1 rounded border border-border text-text-muted hover:border-secondary disabled:opacity-40"
-                  >
-                    Find on map
-                  </button>
-                )}
+                <button
+                  disabled={busy}
+                  onClick={() => run(() => regeocodeApplication(application.id))}
+                  title="Puts the pin on the store's address when we have one, else the town"
+                  className="text-xs px-3 py-1 rounded border border-border text-text-muted hover:border-secondary disabled:opacity-40"
+                >
+                  {application.latitude == null ? 'Find on map' : 'Re-place pin'}
+                </button>
               </div>
 
               {application.status === 'approved' && (
@@ -599,6 +598,13 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                     .filter(Boolean).join(', ')}
                 />
                 <DetailRow label="Local game store" value={application.lgs_name} />
+                <DetailRow
+                  label="Store address"
+                  value={
+                    application.store_address
+                    || (application.lgs_address ? `${application.lgs_address} (from sorcerytcg.com)` : '')
+                  }
+                />
                 <DetailRow label="Store on sorcerytcg.com" value={application.lgs_url} />
                 <DetailRow label="Owner confirmed?" value={application.lgs_confirmed} />
                 <DetailRow label="Expected attendance" value={application.expected_attendance} />

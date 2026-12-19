@@ -77,11 +77,13 @@ def recheck_pins(db_path=None, geocode=None) -> list[dict]:
 
     with _connect(db_path) as conn:
         rows = [dict(r) for r in conn.execute(
-            "SELECT id, city, state, country, latitude, longitude FROM explorer_applications"
+            "SELECT * FROM explorer_applications"
         ).fetchall()]
 
     moved = []
     for row in rows:
+        if row.get("store_address") or row.get("lgs_address") or row.get("lgs_latitude") is not None:
+            continue  # pinned on the store itself (services/explorer_pins.py)
         if not is_us_country(row["country"]) or not us_state_code(row["state"]):
             continue
         try:

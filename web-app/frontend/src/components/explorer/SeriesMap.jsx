@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { MapContainer, TileLayer, CircleMarker, Popup, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
+import { spreadOverlappingPoints } from './spreadPoints'
 
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services'
 const ESRI_ATTRIBUTION = 'Tiles &copy; <a href="https://www.esri.com">Esri</a>'
@@ -129,7 +130,7 @@ export default function SeriesMap({
             <TileLayer key={`${style}-labels`} url={tiles.labels} maxZoom={tiles.maxZoom} />
           )}
           {fitToPoints && <FitToPoints points={points} fitKey={fitKey} />}
-          {points.map((point) => (
+          {spreadOverlappingPoints(points).map((point) => (
             <CircleMarker
               key={point.id}
               center={[point.latitude, point.longitude]}

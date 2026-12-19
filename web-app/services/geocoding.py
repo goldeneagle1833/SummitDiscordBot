@@ -7,6 +7,7 @@ the result on the row, so normal page loads never touch the service.
 """
 
 import logging
+import re
 import threading
 import time
 
@@ -128,5 +129,80 @@ def geocode_location(
     if not results:
         if results is not None:
             logger.info("No geocoding result for %r", query)
+        return None
+    return _coords(results[0], query)
+
+
+# "Suite 1A", "Ste 205", "Unit 3", "#4" confuse Nominatim, which maps
+# buildings, not the shops inside them.
+_UNIT_RE = re.compile(
+    r"(?:^|,?\s+|,)(?:\b(?:suite|ste|unit|apt|room|rm|floor|fl)\b\.?\s*|#\s*)[\w-]+\s*(?=,|$)",
+    re.IGNORECASE,
+)
+
+
+_TRAILING_COUNTRY_RE = re.compile(
+    r",\s*(?:us|usa|u\.s\.a?\.?|united states(?: of america)?)\s*$", re.IGNORECASE
+)
+
+
+def clean_street_address(address: str | None) -> str:
+    """Tidy a typed street address for lookup: no suite numbers, single spaces."""
+    text = _UNIT_RE.sub("", (address or "").strip())
+    text = re.sub(r"\s*,\s*,+", ",", text)
+    return re.sub(r"\s+", " ", text).strip(" ,")
+
+
+def geocode_address(
+    address: str | None, city: str | None, state: str | None, country: str | None = None
+) -> tuple[float, float] | None:
+    """Resolve a store's street address to (latitude, longitude).
+
+    Applications only give a town, so every store in one town used to share
+    the town's centre pin. This finds the shop itself. US results must sit in
+    the applicant's state, like city lookups. Returns None when the address is
+    blank or can't be found, so callers fall back to the town.
+    """
+    street = clean_street_address(address)
+    if not street:
+        return None
+
+    code = us_state_code(state) if is_us_country(country) else None
+    if code:
+        state_name = STATE_NAMES[code]
+        lowered = street.lower()
+        # A full address ("922 N Killingsworth St, Portland, OR 97217") already
+        # names the town; a bare street needs it added.
+        street = _TRAILING_COUNTRY_RE.sub("", street).strip(" ,")
+        lowered = street.lower()
+        if city and city.strip() and city.strip().lower() in lowered:
+            query = street
+        else:
+            town = f", {city.strip()}" if city and city.strip() else ""
+            query = f"{street}{town}, {state_name}"
+        first_part = street.split(",")[0].strip()
+        searches = [{"q": query}]
+        if city and city.strip() and first_part and first_part != street:
+            searches.append({"street": first_part, "city": city.strip(),
+                             "state": state_name, "country": "United States"})
+        for params in searches:
+            results = _search(
+                {**params, "countrycodes": "us", "addressdetails": 1, "limit": 5}, query
+            )
+            if results is None:
+                return None
+            for result in results:
+                if _in_state(result, code):
+                    return _coords(result, query)
+        logger.info("No address result inside %s for %r", code, query)
+        return None
+
+    parts = [street]
+    for extra in (city, state, country):
+        if extra and extra.strip() and extra.strip().lower() not in street.lower():
+            parts.append(extra.strip())
+    query = ", ".join(parts)
+    results = _search({"q": query, "limit": 1}, query)
+    if not results:
         return None
     return _coords(results[0], query)

@@ -149,6 +149,15 @@ def lookup_attendance(application_id: int, lgs_url: str | None) -> dict | None:
 
     summary = summarise(attendance)
     _save(application_id, summary)
+
+    # The store page also says where the shop is: keep it and move the pin
+    # there (unless the applicant typed their own store address).
+    from services.explorer_pins import address_text, place_pin_in_background, save_store_location
+    address = address_text(attendance.get("address"))
+    coords = attendance.get("coordinates")
+    if address or coords:
+        save_store_location(application_id, address, coords)
+        place_pin_in_background(application_id)
     return summary
 
 

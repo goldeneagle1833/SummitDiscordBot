@@ -3459,6 +3459,61 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/internal/meta-deck-check:
+    post:
+      tags:
+      - matchmaking
+      summary: How alike a Spellbook is to recent public Top 8 decks (bot, Casual pairings).
+      operationId: check_meta_deck
+      description: API key required. Compares card names (Jaccard, like Deck Rec)
+        against Top 8 decks from Constructed events in the last META_DECK_WINDOW_DAYS
+        days (default 90); meta when at least META_DECK_THRESHOLD (default 0.8).
+      security:
+      - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - cards
+              properties:
+                cards:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Result; match is null when not meta
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    type: boolean
+                  threshold:
+                    type: number
+                  match:
+                    type: object
+                    nullable: true
+                    properties:
+                      similarity:
+                        type: number
+                      percent:
+                        type: integer
+                      avatar:
+                        type: string
+                      event:
+                        type: string
+                      deck_name:
+                        type: string
+        '400':
+          description: cards missing or not a list of names
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/match-history:
     get:
       tags:

@@ -31,6 +31,7 @@ from utils.database import (
 from cogs.lfg.voice import voice_match_tag, voice_match_text
 from repositories.tag_me_repo import pairing_mentions, tag_me_mentions_for
 from utils.player_ids import is_summit_player_number
+from services.meta_deck_warning import warning_text_for
 
 logger = logging.getLogger("discord_bot")
 
@@ -149,6 +150,7 @@ def _build_body(
     self_mention=None,
     self_avatar=None,
     opponent_avatar=None,
+    meta_text="",
 ):
     """Compose one player's match message.
 
@@ -165,6 +167,9 @@ def _build_body(
             f"{opening}\n**Avatars (locked for this match):** "
             f"you — {self_avatar or 'unknown'} · opponent — {opponent_avatar or 'unknown'}"
         )
+    if meta_text:
+        # Casual meta deck warning (services/meta_deck_warning.py)
+        opening = f"{opening}\n\n{meta_text}"
 
     if is_reporter:
         role_line = (
@@ -224,7 +229,8 @@ async def _open_dm_disabled_channel(bot, user_id):
 
 
 async def _send_reporter(
-    bot, reporter, other, *, title, match_card_view, game_url, game_text, voice_text
+    bot, reporter, other, *, title, match_card_view, game_url, game_text, voice_text,
+    meta_matches=None,
 ):
     """Deliver the match card. Returns True if it had to go to the fallback channel."""
     content = _build_body(
@@ -237,6 +243,7 @@ async def _send_reporter(
         voice_text=voice_text,
         self_avatar=reporter.avatar,
         opponent_avatar=other.avatar,
+        meta_text=warning_text_for(reporter.user_id, other.user_id, meta_matches or {}),
     )
 
     if is_summit_player_number(reporter.user_id):
@@ -274,6 +281,10 @@ async def _send_reporter(
                     reporter_name=reporter.display_name,
                     is_reporter=True,
                     self_mention=reporter.user.mention,
+                    # A shared channel: no Avatar or event names
+                    meta_text=warning_text_for(
+                        reporter.user_id, other.user_id, meta_matches or {}, detailed=False
+                    ),
                 )
             )
             if game_url:
@@ -304,7 +315,7 @@ def _report_player_view(other, reporter, pairing_id, match_type, view=None):
 
 async def _send_other(
     bot, reporter, other, *, title, game_url, game_text, voice_text,
-    pairing_id=None, match_type="ranked",
+    pairing_id=None, match_type="ranked", meta_matches=None,
 ):
     """Deliver the informational copy to the player without the report buttons.
 
@@ -322,6 +333,7 @@ async def _send_other(
         voice_text=voice_text,
         self_avatar=other.avatar,
         opponent_avatar=reporter.avatar,
+        meta_text=warning_text_for(other.user_id, reporter.user_id, meta_matches or {}),
     )
 
     if is_summit_player_number(other.user_id):
@@ -358,6 +370,9 @@ async def _send_other(
                     reporter_name=reporter.display_name,
                     is_reporter=False,
                     self_mention=other.user.mention,
+                    meta_text=warning_text_for(
+                        other.user_id, reporter.user_id, meta_matches or {}, detailed=False
+                    ),
                 )
             )
             mentions = pairing_mentions(other.user_id, reporter.user_id)
@@ -413,6 +428,7 @@ async def send_pairing_messages(
     provisioned_links=None,
     headline=None,
     voice=None,
+    meta_matches=None,
 ):
     """Send both players their match message.
 
@@ -460,6 +476,7 @@ async def send_pairing_messages(
         game_url=reporter_game_url,
         game_text=reporter_game_text,
         voice_text=voice_text,
+        meta_matches=meta_matches,
     )
     other_fell_back = await _send_other(
         bot,
@@ -471,6 +488,7 @@ async def send_pairing_messages(
         voice_text=voice_text,
         pairing_id=pairing_id,
         match_type=match_type,
+        meta_matches=meta_matches,
     )
     return PairingDelivery(
         reporter.user_id, reporter_fell_back, other.user_id, other_fell_back

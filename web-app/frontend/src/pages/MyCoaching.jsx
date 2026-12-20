@@ -171,6 +171,11 @@ function ServiceForm({ initial, submitLabel, onSubmit, onCancel }) {
             <input className={`${input} mt-1`} value={turnaround} inputMode="numeric" onChange={(e) => setTurnaround(e.target.value.replace(/\D/g, ''))} placeholder="3" aria-label="Done within days" />
           </label>
         )}
+        {delivery === 'video' && (
+          <p className="sm:col-span-2 text-xs text-text-muted">
+            Record yourself going through it, upload the video (for example unlisted on YouTube or a Google Drive link), then paste the link when you mark the session done. The player gets it in a Discord DM and under My orders.
+          </p>
+        )}
       </div>
       <fieldset className="sm:col-span-2">
         <legend className="text-xs text-text-muted mb-1">

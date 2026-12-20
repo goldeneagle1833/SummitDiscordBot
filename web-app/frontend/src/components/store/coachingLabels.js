@@ -3,6 +3,7 @@
 export const DELIVERY_LABELS = {
   written: 'Written',
   replay: 'Replay review',
+  video: 'Personalized video',
   live: 'Live (voice)',
 }
 

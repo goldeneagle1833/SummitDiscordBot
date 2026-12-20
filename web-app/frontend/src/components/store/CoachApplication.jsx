@@ -20,6 +20,7 @@ const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { mo
 export const DELIVERY_NAMES = {
   written: 'Written notes (deck or game review)',
   replay: 'Replay review (recorded video or voice-over)',
+  video: 'Personalized video (record yourself going through their deck, draft or game and send it)',
   live: 'Live sessions (voice call or screen share)',
 }
 

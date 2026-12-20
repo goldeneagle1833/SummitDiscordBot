@@ -45,7 +45,7 @@ MAX_COACH_SERVICES = 12
 MIN_SERVICE_CENTS = 100        # $1
 MAX_SERVICE_CENTS = 100_000    # $1,000
 # Service details a coach (or admin) can set on an option
-DELIVERY_TYPES = ("written", "replay", "live")
+DELIVERY_TYPES = ("written", "replay", "video", "live")
 MAX_TURNAROUND_DAYS = 60
 MIN_DURATION_MINUTES, MAX_DURATION_MINUTES = 15, 480
 MAX_QUESTIONS = 5
@@ -171,7 +171,7 @@ _ADDED_SESSION_COLUMNS = {
 }
 _ADDED_OPTION_COLUMNS = {
     "coach_id": "INTEGER",
-    "delivery": "TEXT",           # written | replay | live | NULL
+    "delivery": "TEXT",           # written | replay | video | live | NULL
     "turnaround_days": "INTEGER",  # "done within N days"
     "duration_minutes": "INTEGER", # live session length
     "questions": "TEXT",          # JSON list of what the buyer must answer
@@ -341,7 +341,7 @@ def clean_service_details(fields: dict) -> dict:
     if "delivery" in fields:
         d = (fields["delivery"] or "").strip().lower() or None
         if d is not None and d not in DELIVERY_TYPES:
-            raise ValueError("Delivery must be written, replay review or live")
+            raise ValueError("Delivery must be written, replay review, personalized video or live")
         out["delivery"] = d
     for key, low, high, label in (
             ("turnaround_days", 1, MAX_TURNAROUND_DAYS, f"Turnaround must be 1 to {MAX_TURNAROUND_DAYS} days"),

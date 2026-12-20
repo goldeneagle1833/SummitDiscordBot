@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 STATUSES = ("pending", "approved", "rejected", "withdrawn")
 FORMATS = ("Constructed", "Limited")
-DELIVERY = ("written", "replay", "live")
+DELIVERY = ("written", "replay", "video", "live")
 
 # key -> (label, max length, required). The order is the form's order.
 TEXT_FIELDS = {

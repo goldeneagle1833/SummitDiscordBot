@@ -627,6 +627,8 @@ class TestServiceDetails:
         o = repo.get_option(sid)
         assert (o["delivery"], o["turnaround_days"]) == ("replay", 3)
         assert o["questions"] == ["Replay links?", "Your deck?"]
+        repo.update_coach_service(coach["id"], sid, delivery="video")
+        assert repo.get_option(sid)["delivery"] == "video"
         with pytest.raises(ValueError):
             repo.update_coach_service(coach["id"], sid, delivery="carrier pigeon")
         with pytest.raises(ValueError):

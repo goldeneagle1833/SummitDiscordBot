@@ -1,10 +1,12 @@
 """Casual queue meta deck warning.
 
-When a Casual pairing is made, each deck's Spellbook is compared (on the web
-app, ``POST /api/internal/meta-deck-check``) with public Top 8 decks from the
-last 90 days. A deck at least 80% alike (Jaccard on card names, like Deck
-Rec's similar decks) is a "meta" deck. The pairing message and what Play
-Sorcery Online is told about the match then carry a warning.
+When a Casual pairing is made, each deck's Spellbook is checked on the web
+app (``POST /api/internal/meta-deck-check``) against the meta from the Deck
+Archetypes page: the 10 Avatars with the most Top 8 finishes in the last 90
+days and the Top 8 decks of their best archetypes. A deck at least 80% alike
+(Jaccard on card names, like Deck Rec's similar decks) is a "meta" deck. The
+pairing message and what Play Sorcery Online is told about the match then
+carry a warning.
 
 Everything fails open: if a deck can't be read or the web app doesn't answer
 in time, the match goes ahead with no warning.
@@ -100,17 +102,18 @@ async def casual_meta_matches(match_type, deck_urls: dict) -> dict:
 
 
 def own_deck_warning(match: dict, detailed: bool = True) -> str:
-    where = f" ({match['avatar']}, {match['event']})" if detailed and match.get("avatar") else ""
+    like = match.get("archetype") if detailed else None
+    what = f"a Top 8 {like} deck" if like else "a top meta deck"
     return (
-        f"⚠️ **Meta deck:** your deck is {match['percent']}% like a recent Top 8 deck{where}. "
-        "Casual is for relaxed games. Competitive Unranked is the place for tournament decks."
+        f"⚠️ **Meta deck:** your deck is {match['percent']}% like {what}. "
+        "Casual is for relaxed games. Competitive Unranked is the place for meta decks."
     )
 
 
 def opponent_deck_warning(match: dict) -> str:
     # The opponent's Avatar is not named: they haven't seen the deck yet.
     return (
-        f"⚠️ **Heads up:** your opponent's deck is {match['percent']}% like a recent Top 8 deck."
+        f"⚠️ **Heads up:** your opponent's deck is {match['percent']}% like a top meta deck."
     )
 
 
@@ -134,6 +137,7 @@ def pso_meta_deck(user_id, opponent_id, matches: dict) -> dict | None:
         "similarity": match.get("similarity"),
         "percent": match.get("percent"),
         "avatar": match.get("avatar"),
+        "archetype": match.get("archetype"),
         "event": match.get("event"),
         # Shown to this player / to their opponent
         "messageForPlayer": own_deck_warning(match).replace("**", ""),

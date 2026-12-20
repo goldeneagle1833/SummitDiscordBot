@@ -13,7 +13,7 @@ MAX_CARDS = 200
 @meta_deck_bp.route("/internal/meta-deck-check", methods=["POST"])
 @require_api_key
 def check_meta_deck():
-    """How alike a Spellbook is to recent public Top 8 decks.
+    """How alike a Spellbook is to the current meta decks (services/meta_deck_check.py).
 
     Body: {"cards": ["Card name", ...]}. Answers {"meta", "threshold", "match"}.
     """

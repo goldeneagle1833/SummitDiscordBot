@@ -14,7 +14,8 @@ from services.sorcery_online_matchmaking import _provision_player
 
 MATCH = {
     "similarity": 0.86, "percent": 86, "avatar": "Archimago",
-    "event": "Cornerstone Milano", "deck_name": "Dust Archi",
+    "archetype": "Archimago · Air / Water", "event": "Cornerstone Milano",
+    "deck_name": "Dust Archi",
 }
 ME, OPP = 111, 222
 
@@ -83,18 +84,20 @@ def test_spellbook_names_only():
 def test_warning_text_for_each_side():
     matches = {ME: MATCH}
     mine = mdw.warning_text_for(ME, OPP, matches)
-    assert "your deck is 86% like a recent Top 8 deck (Archimago, Cornerstone Milano)" in mine
+    assert "your deck is 86% like a Top 8 Archimago · Air / Water deck" in mine
     assert "Competitive Unranked" in mine
     theirs = mdw.warning_text_for(OPP, ME, matches)
-    assert "your opponent's deck is 86%" in theirs
+    assert "your opponent's deck is 86% like a top meta deck" in theirs
     assert "Archimago" not in theirs  # never names the opponent's Avatar
-    assert "Archimago" not in mdw.warning_text_for(ME, OPP, matches, detailed=False)
+    generic = mdw.warning_text_for(ME, OPP, matches, detailed=False)
+    assert "Archimago" not in generic and "86% like a top meta deck" in generic
     assert mdw.warning_text_for(ME, OPP, {}) == ""
 
 
 def test_pso_field():
     field = mdw.pso_meta_deck(ME, OPP, {ME: MATCH})
     assert field["isMeta"] is True and field["percent"] == 86
+    assert field["archetype"] == "Archimago · Air / Water"
     assert "**" not in field["messageForPlayer"] and "**" not in field["messageForOpponent"]
     assert "Archimago" not in field["messageForOpponent"]
     assert mdw.pso_meta_deck(OPP, ME, {ME: MATCH}) is None

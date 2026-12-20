@@ -3466,8 +3466,11 @@ paths:
       summary: How alike a Spellbook is to recent public Top 8 decks (bot, Casual pairings).
       operationId: check_meta_deck
       description: API key required. Compares card names (Jaccard, like Deck Rec)
-        against Top 8 decks from Constructed events in the last META_DECK_WINDOW_DAYS
-        days (default 90); meta when at least META_DECK_THRESHOLD (default 0.8).
+        against the meta from Deck Archetypes (tournament decks only) over the last
+        META_DECK_WINDOW_DAYS days (default 90) - the META_DECK_TOP_AVATARS (10)
+        Avatars with the most Top 8 finishes and the Top 8 decks of their best
+        META_DECK_ARCHETYPES_PER_AVATAR (2) archetypes; meta when at least
+        META_DECK_THRESHOLD (default 0.8).
       security:
       - ApiKeyAuth: []
       requestBody:
@@ -3505,6 +3508,8 @@ paths:
                       percent:
                         type: integer
                       avatar:
+                        type: string
+                      archetype:
                         type: string
                       event:
                         type: string

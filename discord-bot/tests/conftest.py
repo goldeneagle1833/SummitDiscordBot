@@ -238,3 +238,20 @@ def mock_config():
         "config.MILESTONE_CHANNEL_ID", 444444444
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_meta_deck_lookups(monkeypatch, request):
+    """Casual pairings look decks up online (services/meta_deck_warning.py).
+
+    Tests never reach the network: every deck reads as "not a meta deck"
+    unless a test is marked ``real_meta_deck_check``.
+    """
+    if request.node.get_closest_marker("real_meta_deck_check"):
+        return
+    import services.meta_deck_warning as meta_deck_warning
+
+    async def _not_meta(_deck_url):
+        return None
+
+    monkeypatch.setattr(meta_deck_warning, "check_deck_url", _not_meta)

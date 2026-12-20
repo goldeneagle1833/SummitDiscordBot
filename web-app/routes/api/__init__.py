@@ -68,6 +68,7 @@ from routes.api.standings_hub import standings_hub_bp
 from routes.api.site_search import site_search_bp
 from routes.api.mod_tools import mod_tools_bp
 from routes.api.pilots import pilots_bp
+from routes.api.meta_deck import meta_deck_bp
 
 api_bp.register_blueprint(leaderboard_bp)
 api_bp.register_blueprint(matches_bp)
@@ -111,6 +112,7 @@ api_bp.register_blueprint(coach_applications_bp)
 api_bp.register_blueprint(card_points_bp, url_prefix="/card-points")
 api_bp.register_blueprint(reaction_roles_bp, url_prefix="/reaction-roles")
 api_bp.register_blueprint(matchmaking_bp, url_prefix="/matchmaking")
+api_bp.register_blueprint(meta_deck_bp)
 api_bp.register_blueprint(feedback_bp, url_prefix="/feedback")
 api_bp.register_blueprint(monitoring_bp)
 api_bp.register_blueprint(brackets_bp)

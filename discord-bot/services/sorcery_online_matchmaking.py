@@ -120,6 +120,10 @@ def _provision_player(player):
     if player.get("precon"):
         # Precon queue: PSO loads the named precon ("lavamancer" / "frostmage")
         entry["precon"] = player["precon"]
+    if player.get("meta_deck"):
+        # Casual: this player's deck is a near copy of a recent Top 8 deck
+        # (services/meta_deck_warning.py); PSO can show the warning messages.
+        entry["metaDeck"] = player["meta_deck"]
     return entry
 
 

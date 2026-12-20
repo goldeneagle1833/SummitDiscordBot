@@ -60,6 +60,7 @@ from repositories.limited_repo import save_limited_pairing, get_active_arena_run
 from services.card_points_service import validate_deck_points
 from services.limited_service import auto_start_arena_run
 from services.sorcery_online_matchmaking import provision_sorcery_online_match
+from services.meta_deck_warning import casual_meta_matches, pso_meta_deck, warning_text_for
 from services.avatar_mode import (
     check_join_deck,
     AVATAR_QUEUE_TYPES,
@@ -129,6 +130,8 @@ async def provision_match_and_publish_results(guild_id, pairing_id, queue_type, 
                     "matched_at": matched_at,
                     "game_url": game_url,
                     "voice": bool(voice),
+                    # Casual meta deck warning for this player (None when there is none)
+                    "meta_warning": player.get("meta_warning") or None,
                     "expires_at": time.time() + WEB_MATCH_TTL_SECONDS,
                 }
         matching_web_users.pop(user_id, None)
@@ -1017,6 +1020,21 @@ async def _process_queue_join(
         # work (deck re-reads, seats, DMs, roles, announcements) in the background.
         async def finish_pairing():
             nonlocal joiner_avatar, matched_avatar
+            # Casual: warn when either deck is a near copy of a recent Top 8 deck
+            meta_matches = await casual_meta_matches(
+                match_type,
+                {interaction.user.id: deck_url, matched_user_id: matched_user_deck_url},
+            )
+
+            def meta_fields(user_id, opponent_id):
+                if not meta_matches:
+                    return {}
+                text = warning_text_for(user_id, opponent_id, meta_matches)
+                return {
+                    "meta_deck": pso_meta_deck(user_id, opponent_id, meta_matches),
+                    "meta_warning": text.replace("**", "") or None,
+                }
+
             # Play Sorcery Online seats first: the DMs and website result carry their links
             provisioned_links = await provision_match_and_publish_results(
                 interaction.guild.id,
@@ -1030,6 +1048,7 @@ async def _process_queue_join(
                         "origin": origin,
                         "opponent_name": matched_global,
                         "precon": precon,
+                        **meta_fields(interaction.user.id, matched_user_id),
                     },
                     {
                         "discord_user_id": matched_user_id,
@@ -1038,6 +1057,7 @@ async def _process_queue_join(
                         "origin": matched_user_origin,
                         "opponent_name": joiner_global,
                         "precon": matched_precon,
+                        **meta_fields(matched_user_id, interaction.user.id),
                     },
                 ],
                 voice=bool(match_voice),
@@ -1114,6 +1134,7 @@ async def _process_queue_join(
                 match_type=match_type,
                 provisioned_links=provisioned_links,
                 voice=match_voice,
+                meta_matches=meta_matches,
             )
 
             ladder_note = ""

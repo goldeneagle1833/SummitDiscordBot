@@ -783,3 +783,75 @@ class TestCoachingSetup:
         assert item["link"] == "/store?storefront=coaching"
         client.post("/api/store/admin/coaching/live", json={"live": False})
         assert new_content.latest_store_product() is None
+
+
+# ----------------------------------------------------------------------
+# Deleting a past coach's account
+# ----------------------------------------------------------------------
+
+class TestDeleteCoach:
+    def _paid(self, store, repo, pid, opts, coach):
+        order = _book(store, pid, opts, coach)
+        _pay(store, order)
+        return order, repo.get_session_for_order(order["id"])
+
+    def test_delete_hides_coach_everywhere_but_keeps_records(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.add_coach_service(coach["id"], "Limited coaching", 2000)
+        order, s = self._paid(store, repo, pid, opts, coach)
+        repo.mark_session_done(s["id"], COACH_USER)
+        store.refund_order(order["id"])  # nothing owed now
+        repo.set_coach_stripe(coach["id"], "acct_old")
+        repo.update_coach(coach["id"], is_active=False)
+        repo.delete_coach(coach["id"], "admin")
+
+        assert repo.get_coach_by_user(COACH_USER) is None
+        assert repo.get_coach_by_user(COACH_USER, include_deleted=True) is not None
+        assert repo.list_coaches(include_inactive=True) == []
+        row = repo.get_coach(coach["id"])
+        assert row["deleted_at"] and row["stripe_account_id"] is None
+        assert repo.get_coach_by_account("acct_old") is None
+        # The past session still shows who coached it
+        assert repo.get_session(s["id"])["coach_name"] == "Coach Ana"
+        assert repo.coach_services(coach["id"], include_inactive=False) == []
+
+    def test_open_session_or_money_owed_blocks_delete(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        _, s = self._paid(store, repo, pid, opts, coach)
+        with pytest.raises(ValueError, match="not done yet"):
+            repo.delete_coach(coach["id"])
+        repo.mark_session_done(s["id"], COACH_USER)
+        with pytest.raises(ValueError, match="still owed"):
+            repo.delete_coach(coach["id"])
+        with repo._connect() as conn:
+            conn.execute("UPDATE coaching_sessions SET stripe_transfer_id = 'tr_1' "
+                         "WHERE id = ?", (s["id"],))
+        repo.delete_coach(coach["id"])
+        assert repo.get_coach_by_user(COACH_USER) is None
+
+    def test_deleted_coach_can_be_added_again_fresh(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.update_coach(coach["id"], is_active=False, bookings_paused=True)
+        repo.delete_coach(coach["id"])
+        again = repo.add_coach(COACH_USER, "coachy2", display_name="Ana B",
+                               payout_percent=70)
+        assert again["id"] == coach["id"]
+        assert again["is_active"] and not again.get("deleted_at")
+        assert again["display_name"] == "Ana B" and again["payout_percent"] == 70
+        assert not again["bookings_paused"]
+        assert repo.get_coach_by_user(COACH_USER)["id"] == coach["id"]
+
+    def test_api_delete(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        url = f"/api/store/admin/coaching/coaches/{coach['id']}"
+        _login(client, "regular_user_1")
+        assert client.delete(url).status_code == 403
+        with patch("utils.store_auth.STORE_ADMIN_IDS", ["store_admin_1"]):
+            _login(client, "store_admin_1")
+            assert client.delete(url).status_code == 200
+            assert client.delete(url).status_code == 404
+            data = client.get("/api/store/admin/coaching").get_json()
+            assert data["coaches"] == []
+        _login(client, COACH_USER)
+        assert client.get("/api/coaching/me").get_json()["coach"] is None

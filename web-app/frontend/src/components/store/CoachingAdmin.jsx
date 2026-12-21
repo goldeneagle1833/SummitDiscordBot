@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   adminGetCoaching, adminSetupCoaching, adminSetCoachingLive,
   adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
-  adminUpdateCoach, adminPayCoach, adminRefreshCoach, adminCoachingSessionAction,
+  adminUpdateCoach, adminDeleteCoach, adminPayCoach, adminRefreshCoach, adminCoachingSessionAction,
   adminSetCoachingSettings, coachPayoutsCsvUrl, adminPartnerSetupLink, adminRefreshPartner,
   adminPayPartner,
 } from '@/api/coaching'
@@ -430,6 +430,21 @@ function CoachCard({ coach, options, onChanged }) {
         >
           {coach.is_active ? 'Remove' : 'Add back'}
         </button>
+        {!coach.is_active && (
+          <button
+            type="button"
+            className={`${btn} border-accent-red/60 text-accent-red`}
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm(
+                `Delete ${coach.display_name}'s coach account? They come off this list and their coaching page, their own services are taken down and their Stripe payout account is unlinked. Past sessions and payouts stay in the records. They can apply again later.`,
+              )) return
+              run(() => adminDeleteCoach(coach.id), 'Deleted.')
+            }}
+          >
+            Delete account
+          </button>
+        )}
       </div>
       {!coach.payouts_enabled && coach.is_active && (
         <p className="text-xs text-text-muted mt-2">

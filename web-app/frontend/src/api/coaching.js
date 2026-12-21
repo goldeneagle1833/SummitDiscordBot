@@ -29,6 +29,8 @@ export const adminCreateCoachingOption = (data) => post('/api/store/admin/coachi
 export const adminUpdateCoachingOption = (id, data) => patch(`/api/store/admin/coaching/options/${id}`, data)
 export const adminAddCoach = (data) => post('/api/store/admin/coaching/coaches', data)
 export const adminUpdateCoach = (id, data) => patch(`/api/store/admin/coaching/coaches/${id}`, data)
+// Delete a past coach's account (409 + reason if they have open sessions or money owed)
+export const adminDeleteCoach = (id) => del(`/api/store/admin/coaching/coaches/${id}`)
 export const adminPayCoach = (id, note = '') => post(`/api/store/admin/coaching/coaches/${id}/pay`, { note })
 export const adminRefreshCoach = (id) => post(`/api/store/admin/coaching/coaches/${id}/refresh`)
 // action: done | reopen | reverse | reversal-handled

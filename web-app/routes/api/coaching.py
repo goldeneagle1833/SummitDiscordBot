@@ -568,7 +568,7 @@ def admin_add_coach():
         return jsonify({"error": "Coaches need a Discord account"}), 400
     repo = _repo()
     actor_id, actor_name = _actor()
-    is_new = repo.get_coach_by_user(user_id) is None
+    is_new = repo.get_coach_by_user(user_id) is None  # deleted coaches count as new
     try:
         coach = repo.add_coach(
             user_id, str(data.get("username") or "").strip(),
@@ -606,6 +606,27 @@ def admin_update_coach(coach_id: int):
     actor_id, actor_name = _actor()
     repo.store.log_action(actor_id, actor_name, "coach_update",
                           f"coach={coach_id} fields={sorted(data.keys())}")
+    return jsonify({"success": True})
+
+
+@coaching_bp.route("/store/admin/coaching/coaches/<int:coach_id>", methods=["DELETE"])
+@require_store_admin
+def admin_delete_coach(coach_id: int):
+    """Delete a past coach's account (records of their sessions stay)."""
+    repo = _repo()
+    coach = repo.get_coach(coach_id)
+    if coach is None or coach.get("deleted_at"):
+        return jsonify({"error": "Coach not found"}), 404
+    actor_id, actor_name = _actor()
+    try:
+        repo.delete_coach(coach_id, actor_id)
+    except LookupError:
+        return jsonify({"error": "Coach not found"}), 404
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 409
+    repo.store.log_action(actor_id, actor_name, "coach_delete",
+                          f"coach={coach_id} user={coach['user_id']} "
+                          f"stripe={coach.get('stripe_account_id') or '-'}")
     return jsonify({"success": True})
 
 

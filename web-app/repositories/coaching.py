@@ -182,6 +182,8 @@ _ADDED_COACH_COLUMNS = {
     "bookings_paused": "INTEGER NOT NULL DEFAULT 0",
     "max_open": "INTEGER",        # NULL = no limit on open bookings
     "tags": "TEXT",               # JSON list: formats, elements, specialties
+    "deleted_at": "TEXT",         # deleted by an admin: gone everywhere but records
+    "deleted_by": "TEXT",
 }
 
 
@@ -604,9 +606,10 @@ class CoachingRepository:
                 "WHERE rating IS NOT NULL AND status = 'done' GROUP BY coach_id")}
 
     def list_coaches(self, include_inactive: bool = False) -> list[dict]:
-        query = "SELECT * FROM coaches"
+        """Coaches that aren't deleted (removed ones too with include_inactive)."""
+        query = "SELECT * FROM coaches WHERE deleted_at IS NULL"
         if not include_inactive:
-            query += " WHERE is_active = 1"
+            query += " AND is_active = 1"
         query += " ORDER BY sort_order, display_name COLLATE NOCASE"
         with self._connect() as conn:
             return [self._coach_from_row(r) for r in conn.execute(query).fetchall()]
@@ -616,10 +619,13 @@ class CoachingRepository:
             row = conn.execute("SELECT * FROM coaches WHERE id = ?", (coach_id,)).fetchone()
             return self._coach_from_row(row) if row else None
 
-    def get_coach_by_user(self, user_id: str) -> dict | None:
+    def get_coach_by_user(self, user_id: str, include_deleted: bool = False) -> dict | None:
+        """The player's coach record. A deleted coach counts as no coach."""
+        query = "SELECT * FROM coaches WHERE user_id = ?"
+        if not include_deleted:
+            query += " AND deleted_at IS NULL"
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM coaches WHERE user_id = ?",
-                               (str(user_id),)).fetchone()
+            row = conn.execute(query, (str(user_id),)).fetchone()
             return self._coach_from_row(row) if row else None
 
     def get_coach_by_account(self, account_id: str) -> dict | None:
@@ -641,9 +647,21 @@ class CoachingRepository:
         if not display_name:
             raise ValueError("Give the coach a name")
         now = _now()
-        existing = self.get_coach_by_user(user_id)
+        existing = self.get_coach_by_user(user_id, include_deleted=True)
         with self._connect() as conn:
-            if existing:
+            if existing and existing.get("deleted_at"):
+                # Deleted before: start them over as a fresh coach on the same row
+                # (old sessions still point at it)
+                conn.execute(
+                    """UPDATE coaches SET is_active = 1, deleted_at = NULL,
+                       deleted_by = NULL, username = ?, display_name = ?, bio = ?,
+                       payout_percent = ?, added_by = ?, bookings_paused = 0,
+                       updated_at = ? WHERE id = ?""",
+                    (username or display_name, display_name, (bio or "").strip()[:500],
+                     payout_percent, added_by, now, existing["id"]),
+                )
+                coach_id = existing["id"]
+            elif existing:
                 conn.execute(
                     """UPDATE coaches SET is_active = 1, username = ?, updated_at = ?
                        WHERE id = ?""",
@@ -663,6 +681,62 @@ class CoachingRepository:
                 )
                 coach_id = cur.lastrowid
         return self.get_coach(coach_id)
+
+    def delete_blockers(self, coach_id: int) -> list[str]:
+        """Why a coach can't be deleted yet (empty = OK to delete)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT
+                     SUM(CASE WHEN cs.status = 'paid' THEN 1 ELSE 0 END) AS open_sessions,
+                     SUM(CASE WHEN cs.status IN ('paid', 'done')
+                               AND cs.stripe_transfer_id IS NULL AND cs.coach_cents > 0
+                              THEN cs.coach_cents ELSE 0 END) AS unpaid_cents
+                   FROM coaching_sessions cs
+                   JOIN orders o ON o.id = cs.order_id
+                   WHERE cs.coach_id = ? AND o.status NOT IN ('refunded', 'cancelled')""",
+                (coach_id,),
+            ).fetchone()
+            reversals = conn.execute(
+                "SELECT COUNT(*) FROM coaching_sessions WHERE coach_id = ? "
+                "AND reversal_needed = 1", (coach_id,)).fetchone()[0]
+        reasons = []
+        if row["open_sessions"]:
+            n = row["open_sessions"]
+            reasons.append(f"{n} session{'' if n == 1 else 's'} not done yet "
+                           "(mark done or refund first)")
+        if row["unpaid_cents"]:
+            reasons.append(f"${row['unpaid_cents'] / 100:,.2f} still owed to them "
+                           "(pay them first)")
+        if reversals:
+            reasons.append("a paid-out session was refunded and still needs a reversal")
+        return reasons
+
+    def delete_coach(self, coach_id: int, deleted_by: str = "") -> None:
+        """Delete a coach's account from coaching.
+
+        The row stays so past sessions and payouts keep their coach's name,
+        but the coach is gone from the store, Store Admin and /coaching (they
+        see the apply form again). Their own services come down and their
+        Stripe payout account is unlinked. Raises ValueError if they still
+        have open sessions or money owed.
+        """
+        coach = self.get_coach(coach_id)
+        if coach is None or coach.get("deleted_at"):
+            raise LookupError("Coach not found")
+        reasons = self.delete_blockers(coach_id)
+        if reasons:
+            raise ValueError("Can't delete yet: " + "; ".join(reasons))
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE coaches SET is_active = 0, deleted_at = ?, deleted_by = ?,
+                   stripe_account_id = NULL, payouts_enabled = 0,
+                   details_submitted = 0, updated_at = ? WHERE id = ?""",
+                (now, str(deleted_by or ""), now, coach_id),
+            )
+            conn.execute(
+                "UPDATE coaching_options SET is_active = 0, updated_at = ? "
+                "WHERE coach_id = ?", (now, coach_id))
 
     @staticmethod
     def _check_split(coach_percent: int, partner_percent: int) -> None:

@@ -45,6 +45,7 @@ MODERATION_REPEAT_DAYS); and a weekly summary every Monday 9 AM Eastern.
 import datetime
 import io
 import logging
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import discord
@@ -95,6 +96,12 @@ from repositories.pairing_bans_repo import get_pairing_ban
 logger = logging.getLogger("discord_bot")
 
 MOD_TOOLS_URL = "https://sorcererssummit.com/mod-tools"
+PROFILE_URL = "https://sorcererssummit.com/player"
+
+
+def profile_url(user_id) -> str:
+    """The player's public profile on the website."""
+    return f"{PROFILE_URL}/{quote(str(user_id), safe='')}"
 
 
 def mod_page_url(target_id) -> str:
@@ -1026,9 +1033,10 @@ async def resolve_name(client, user_id, fallback=None) -> str:
 
 
 def _who(name, user_id) -> str:
+    link = f"[View profile]({profile_url(user_id)})"
     if is_discord_id(user_id):
-        return f"{name} (<@{user_id}>)\n`{user_id}`"
-    return f"{name}\n`{user_id}` (no Discord account)"
+        return f"{name} (<@{user_id}>)\n`{user_id}`\n{link}"
+    return f"{name}\n`{user_id}` (no Discord account)\n{link}"
 
 
 def _history_line(target_id) -> str:

@@ -1123,3 +1123,17 @@ def test_last_match_lookup_needs_two_different_players():
     assert get_last_match_between(a, a) is None
     assert get_last_match_between(a, None) is None
     assert get_last_match_between(a, b) is None
+
+
+@pytest.mark.asyncio
+async def test_report_and_block_alerts_link_both_profiles():
+    a, b = 960000000000000001, 960000000000000002
+    embed = await mod.build_report_embed(MagicMock(), {
+        "id": 5, "reporter_id": str(a), "reported_id": str(b), "reasons": [], "source": "discord"})
+    assert f"[View profile](https://sorcererssummit.com/player/{b})" in _field(embed, "Reported player")
+    assert f"[View profile](https://sorcererssummit.com/player/{a})" in _field(embed, "Reported by")
+
+    embed = await mod.build_block_embed(MagicMock(), {
+        "user_id": str(a), "blocked_user_id": "g:abc/1", "reason": "", "created_at": "2026-12-01"})
+    assert "[View profile](https://sorcererssummit.com/player/g%3Aabc%2F1)" in _field(embed, "Blocked player")
+    assert f"[View profile](https://sorcererssummit.com/player/{a})" in _field(embed, "Blocked by")

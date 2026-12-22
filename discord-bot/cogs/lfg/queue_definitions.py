@@ -24,6 +24,17 @@ QUEUE_DEFINITIONS = (
         "deck_mode": "required",
     },
     {
+        # Both players must bring a Dragonlord deck (checked at join). No
+        # rating, leaderboard or decay change; Dragonlord mirrors stay out of
+        # the Meta Report and Avatar win rates.
+        "type": "dragonlord",
+        "label": "Dragonlord Only",
+        "emoji": "🐉",
+        "status_note": "Dragonlord decks only, your rating doesn't change",
+        "pilot": "DragonlordQueue",
+        "deck_mode": "required",
+    },
+    {
         "type": "testing",
         "label": "Casual",
         "emoji": "⭐",

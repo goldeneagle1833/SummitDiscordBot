@@ -36,6 +36,10 @@ logger = logging.getLogger("discord_bot")
 # no rating change, but the avatars are kept on the game for the data pages).
 AVATAR_QUEUE_TYPES = ("ranked", "unranked")
 
+# Queues where both players must bring one Avatar, in every season mode.
+# Dragonlord Only: no rating change, every deck's avatar must be Dragonlord.
+AVATAR_ONLY_QUEUES = {"dragonlord": "Dragonlord"}
+
 DECK_REQUIRED_MESSAGE = (
     "This season rates every avatar separately, so ranked games need a deck link. "
     "Paste your Curiosa or Play Sorcery Online deck link and join again."
@@ -61,9 +65,45 @@ def is_avatar_mode(event: dict | None = None) -> bool:
     return event_mode(event) == AVATAR_MODE
 
 
+def required_avatar(queue_type: str | None) -> str | None:
+    """The one Avatar every deck in this queue must use (None: any Avatar)."""
+    return AVATAR_ONLY_QUEUES.get(queue_type or "")
+
+
 def needs_avatar(queue_type: str) -> bool:
     """Whether joining this queue right now requires a readable deck avatar."""
+    if required_avatar(queue_type):
+        return True
     return queue_type in AVATAR_QUEUE_TYPES and is_avatar_mode()
+
+
+def keeps_pairing_avatars(match_type: str | None) -> bool:
+    """Whether a pairing of this type locks both players' avatars from their decks."""
+    if required_avatar(match_type):
+        return True
+    return match_type in AVATAR_QUEUE_TYPES and is_avatar_mode()
+
+
+def _same_avatar(a: str | None, b: str | None) -> bool:
+    def norm(name):
+        return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def wrong_avatar_message(required: str, found: str | None = None) -> str:
+    found_text = f" That deck's Avatar is {found}." if found else ""
+    return (
+        f"This queue is {required} only: your deck's Avatar must be {required}.{found_text} "
+        f"Paste a {required} deck link and join again."
+    )
+
+
+def avatar_only_deck_required_message(required: str) -> str:
+    return (
+        f"This queue is {required} only, so it needs a deck link. "
+        f"Paste your Curiosa or Play Sorcery Online {required} deck link and join again."
+    )
 
 
 def _looks_like_deck_link(url: str) -> bool:
@@ -71,19 +111,23 @@ def _looks_like_deck_link(url: str) -> bool:
     return bool(get_pso_deck_id(url)) or "sorcerytcg.com/decks/" in lowered or "curiosa.io/decks/" in lowered
 
 
-async def check_join_deck(deck_url: str | None) -> tuple[str | None, str | None]:
+async def check_join_deck(deck_url: str | None, queue_type: str | None = None) -> tuple[str | None, str | None]:
     """Join-time check for Avatar mode: (avatar, error_message).
 
     Runs before the player is queued, so a bad link fails immediately instead
-    of after they've been paired.
+    of after they've been paired. For a one-Avatar queue (``queue_type`` in
+    AVATAR_ONLY_QUEUES) the deck's avatar must also be that Avatar.
     """
+    required = required_avatar(queue_type)
     if not deck_url:
-        return None, DECK_REQUIRED_MESSAGE
+        return None, avatar_only_deck_required_message(required) if required else DECK_REQUIRED_MESSAGE
     if not _looks_like_deck_link(deck_url):
         return None, DECK_UNREADABLE_MESSAGE
     avatar = await read_deck_avatar(deck_url)
     if not avatar:
         return None, DECK_UNREADABLE_MESSAGE
+    if required and not _same_avatar(avatar, required):
+        return None, wrong_avatar_message(required, avatar)
     return avatar, None
 
 

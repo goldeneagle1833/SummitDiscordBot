@@ -40,6 +40,13 @@ KNOWN_PILOTS = {
                        "Ranked rules, no rating change. Games still count for the Meta Report and Avatar pages.",
         "where": "bot",
     },
+    "DragonlordQueue": {
+        "label": "Dragonlord Only queue",
+        "description": "Discord LFG (and Play Sorcery Online) Dragonlord Only queue is open: both decks "
+                       "must use the Dragonlord Avatar, no rating change. Mirror games stay out of the "
+                       "Meta Report and Avatar win rates.",
+        "where": "bot",
+    },
     "PointsQueue": {"label": "Rumble (Omens) queue", "description": "Discord LFG points queue is open.", "where": "bot"},
     "RumbleQueue": {"label": "Rumble queue", "description": "Discord LFG Rumble queue is open.", "where": "bot"},
     "GrewWolves": {"label": "Limited queue", "description": "Discord LFG Limited queue is open.", "where": "bot"},

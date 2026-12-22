@@ -40,6 +40,8 @@ from repositories.pairing_bans_repo import get_pairing_ban, pairing_ban_message
 from repositories.elo_repo import set_pairing_replay, upgrade_pairing_to_voice
 from services.avatar_mode import (
     AVATAR_QUEUE_TYPES,
+    avatar_only_deck_required_message,
+    required_avatar,
     DECK_REQUIRED_MESSAGE,
     DECK_UNREADABLE_MESSAGE,
     active_event_mode,
@@ -179,6 +181,9 @@ async def _status(bot, user_id):
                     or rejoining_users.get(user_id) == queue_type
                 ),
                 "deck_mode": deck_mode,
+                # One-Avatar queues (Dragonlord Only): every deck must use this
+                # Avatar; null for queues that take any Avatar.
+                "required_avatar": required_avatar(queue_type),
                 # Every queue takes a voice / no_voice choice (voice is the default).
                 "voice_options": queue_has_voice_choice(queue_type),
                 # Voice rooms are on Discord: a website-only player can only pick no voice
@@ -398,9 +403,14 @@ async def start_matchmaking_api(bot):
             new_player_message = ranked_block_message(user_id)
             if new_player_message:
                 raise web.HTTPForbidden(text=new_player_message.replace("**", ""))
-        avatar_required = queue_type in AVATAR_QUEUE_TYPES and active_event_mode() == "avatar"
+        only_avatar = required_avatar(queue_type)
+        avatar_required = bool(only_avatar) or (
+            queue_type in AVATAR_QUEUE_TYPES and active_event_mode() == "avatar"
+        )
         if avatar_required and not deck_url:
-            raise web.HTTPBadRequest(text=DECK_REQUIRED_MESSAGE)
+            raise web.HTTPBadRequest(
+                text=avatar_only_deck_required_message(only_avatar) if only_avatar else DECK_REQUIRED_MESSAGE
+            )
         if queue_type == "limited":
             active_run = get_active_arena_run(user_id)
             if not (
@@ -428,6 +438,15 @@ async def start_matchmaking_api(bot):
         )
         if avatar_required and DECK_UNREADABLE_MESSAGE in interaction.followup.messages:
             raise web.HTTPBadRequest(text=DECK_UNREADABLE_MESSAGE)
+        if only_avatar:
+            # Wrong Avatar for a one-Avatar queue: nobody was queued, say why
+            wrong = next(
+                (m for m in interaction.followup.messages
+                 if isinstance(m, str) and m.startswith(f"This queue is {only_avatar} only")),
+                None,
+            )
+            if wrong:
+                raise web.HTTPBadRequest(text=wrong)
         return web.json_response(await _status(bot, user_id))
 
     async def leave(request):

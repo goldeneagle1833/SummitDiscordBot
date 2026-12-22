@@ -65,6 +65,7 @@ _MATCH_TYPE_PRESENTATION = {
     "limited": ("🎲", "Limited"),
     "ranked": ("⚔️", "Ranked"),
     "unranked": ("🎯", "Competitive Unranked"),
+    "dragonlord": ("🐉", "Dragonlord Only"),
     "rumble": ("💥", "Rumble"),
     "points": ("📊", "Rumble (Omens)"),
     "precon": ("🧙", "Precon (LM/FM)"),
@@ -75,6 +76,18 @@ _CASUAL_PRESENTATION = ("⭐", "Casual")
 def match_type_presentation(match_type):
     """Return the (emoji, label) pair every message for this match type uses."""
     return _MATCH_TYPE_PRESENTATION.get(match_type or "ranked", _CASUAL_PRESENTATION)
+
+
+# Queues whose name reads better from the presentation label than from the
+# capitalized internal type ("Dragonlord Only", not "Dragonlord").
+_PRESENTATION_NAMED_QUEUES = ("points", "precon", "unranked", "dragonlord")
+
+
+def queue_display_name(queue_type):
+    """The queue's name in "You're already in the ... queue!" style messages."""
+    if queue_type in _PRESENTATION_NAMED_QUEUES:
+        return match_type_presentation(queue_type)[1]
+    return (queue_type or "ranked").capitalize()
 
 
 def deck_text_if_private(interaction, deck_text: str) -> str:

@@ -16,6 +16,7 @@ from repositories.queue_waits import fetch_waits
 QUEUE_LABELS = {
     "ranked": "Ranked",
     "unranked": "Competitive Unranked",
+    "dragonlord": "Dragonlord Only",
     "testing": "Casual",
     "limited": "Limited",
     "points": "Rumble (Omens)",
@@ -27,7 +28,7 @@ QUEUE_LABELS = {
 INSTANT_SECONDS = 1
 
 # Display order: the busiest queues first, then anything new
-QUEUE_ORDER = ["ranked", "unranked", "testing", "limited", "points", "rumble", "precon"]
+QUEUE_ORDER = ["ranked", "unranked", "dragonlord", "testing", "limited", "points", "rumble", "precon"]
 
 
 def _percentile(sorted_values, q):

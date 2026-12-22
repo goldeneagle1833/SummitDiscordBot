@@ -82,6 +82,9 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
       <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400">Omens</span>
     ) : m.match_type === 'limited' ? (
       <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400">Limited</span>
+    ) : m.match_type === 'dragonlord' ? (
+      // Dragonlord Only queue: both decks Dragonlord, no rating change
+      <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-red-500/20 text-red-400" title="Dragonlord Only queue: no rating change">Dragonlord</span>
     ) : m.match_type === 'unranked' ? (
       // Competitive Unranked: Ranked rules, no rating change
       <span className="text-xs text-text-muted" title="Competitive Unranked: Ranked rules, no rating change">Unranked</span>
@@ -109,7 +112,8 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
   )
   const ratingChange = (m) => (
     // Competitive Unranked never moves a rating: a muted dash, not "+0"
-    m.match_type === 'unranked' ? <span className="text-text-muted" title="Competitive Unranked: no rating change">-</span> :
+    m.match_type === 'unranked' || m.match_type === 'dragonlord'
+      ? <span className="text-text-muted" title="No rating change">-</span> :
     isHidden(m, 'elo_change') ? <HiddenChange /> : (
       <span className={m.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}>
         {isNum(m.elo_change) ? <>{m.result === 'Win' ? '+' : ''}{m.elo_change}</> : '-'}

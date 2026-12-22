@@ -112,5 +112,9 @@ describe('MatchFilters Unranked type', () => {
     expect(unratedGamesNote({ casual: { wins: 1, losses: 0 }, unranked: { wins: 1, losses: 0 } }))
       .toBe('Casual and Unranked games do not affect ratings.')
     expect(unratedGamesNote({ casual: { wins: 0, losses: 0 } })).toBeUndefined()
+    expect(unratedGamesNote({ dragonlord: { wins: 2, losses: 1 } })).toBe('Dragonlord Only games do not affect ratings.')
+    expect(unratedGamesNote({
+      casual: { wins: 1, losses: 0 }, unranked: { wins: 1, losses: 0 }, dragonlord: { wins: 0, losses: 1 },
+    })).toBe('Casual, Unranked and Dragonlord Only games do not affect ratings.')
   })
 })

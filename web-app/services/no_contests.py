@@ -18,6 +18,7 @@ QUEUE_LABELS = {
     "ranked": "Ranked",
     "testing": "Casual",
     "unranked": "Unranked",
+    "dragonlord": "Dragonlord Only",
     "limited": "Limited",
     "points": "Omens",
     "rumble": "Rumble",

@@ -1,5 +1,5 @@
 /**
- * Filters for the Matches tab: game type (ranked, unranked or casual), opponent, result, my avatar, opponent
+ * Filters for the Matches tab: game type (ranked, unranked, Dragonlord Only or casual), opponent, result, my avatar, opponent
  * avatar, play/draw and (when the viewer may see the player's Card Stats) a card
  * the player played, from saved Play Sorcery Online card data. The server applies them before paging and sends back the record
  * for what is left, shown as a one-line summary.
@@ -41,6 +41,7 @@ export default function MatchFilters({ filters = {}, data, onChange, locked = {}
   const ranked = data?.ranked || { wins: 0, losses: 0 }
   const casual = data?.casual || { wins: 0, losses: 0 }
   const unranked = data?.unranked || { wins: 0, losses: 0 }
+  const dragonlord = data?.dragonlord || { wins: 0, losses: 0 }
   const type = filters.game_type || ''
   const showRecord = (key, r) => type === key || (type === '' && r.wins + r.losses > 0)
   const precon = data?.precon
@@ -59,6 +60,7 @@ export default function MatchFilters({ filters = {}, data, onChange, locked = {}
             <option value="">All games</option>
             <option value="ranked">Ranked</option>
             <option value="unranked">Unranked</option>
+            <option value="dragonlord">Dragonlord Only</option>
             <option value="casual">Casual</option>
           </select>
         </label>
@@ -126,6 +128,9 @@ export default function MatchFilters({ filters = {}, data, onChange, locked = {}
             {showRecord('unranked', unranked) && (
               <><span className={`text-text-muted ${type === 'unranked' ? '' : 'ml-3'}`}>Unranked:</span> {record(unranked)}</>
             )}
+            {showRecord('dragonlord', dragonlord) && (
+              <><span className={`text-text-muted ${type === 'dragonlord' ? '' : 'ml-3'}`}>Dragonlord Only:</span> {record(dragonlord)}</>
+            )}
             {showRecord('casual', casual) && (
               <><span className={`text-text-muted ${type === 'casual' ? '' : 'ml-3'}`}>Casual:</span> {record(casual)}</>
             )}
@@ -189,10 +194,12 @@ function CardFilter({ cards, value, onPick }) {
 /** Match History subtitle when the list holds games that never move a rating. */
 export function unratedGamesNote(matchFilters) {
   const games = (r) => (r ? r.wins + r.losses : 0)
-  const casual = games(matchFilters?.casual) > 0
-  const unranked = games(matchFilters?.unranked) > 0
-  if (casual && unranked) return 'Casual and Unranked games do not affect ratings.'
-  if (unranked) return 'Unranked games do not affect ratings.'
-  if (casual) return 'Casual games do not affect ratings.'
-  return undefined
+  const names = [
+    ['casual', 'Casual'],
+    ['unranked', 'Unranked'],
+    ['dragonlord', 'Dragonlord Only'],
+  ].filter(([key]) => games(matchFilters?.[key]) > 0).map(([, name]) => name)
+  if (!names.length) return undefined
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return `${list} games do not affect ratings.`
 }

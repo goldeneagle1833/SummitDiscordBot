@@ -139,6 +139,7 @@ def build_alert_message(player_name, avatar, opponent_name, match_type, table_ur
 _ALERT_COLORS = {
     "ranked": discord.Color.gold(),
     "unranked": discord.Color.gold(),
+    "dragonlord": discord.Color.dark_red(),
     "rumble": discord.Color.orange(),
     "points": discord.Color.orange(),
 }

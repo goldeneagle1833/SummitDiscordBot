@@ -48,6 +48,7 @@ CORE_TAGS = ("Ranked", "Casual", OTHER_AVATAR_TAG)
 QUEUE_TAGS = {
     "ranked": "Ranked",
     "unranked": "Unranked",
+    "dragonlord": "Casual",
     "testing": "Casual",
     "casual": "Casual",
     "limited": "Limited",

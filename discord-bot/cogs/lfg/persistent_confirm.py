@@ -499,6 +499,8 @@ async def _execute_match_confirmation(
                 elo_msg = f" *({label} match - ELO not affected)*"
         elif data["match_type"] in ("testing",):
             elo_msg = " *(Casual match - ELO not affected)*"
+        elif data["match_type"] == "dragonlord":
+            elo_msg = " *(Dragonlord Only - rating not affected)*"
         elif data["match_type"] == "unranked":
             elo_msg = " *(Competitive Unranked - rating not affected)*"
         elif not event_active:
@@ -1438,7 +1440,7 @@ def create_confirmation_view(
     # Avatar-mode events: the avatars locked when the match was made ride along
     avatar_note = ""
     # (Competitive Unranked keeps its avatars too: no rating, but the data pages use them)
-    keeps_avatars = match_type == "unranked" or match_type not in ("limited", *NON_ELO_MATCH_TYPES)
+    keeps_avatars = match_type in ("unranked", "dragonlord") or match_type not in ("limited", *NON_ELO_MATCH_TYPES)
     locked = get_pairing_avatars(pairing_id) if keeps_avatars else {}
     if locked:
         data["winner_avatar"] = locked.get(winner_id)

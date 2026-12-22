@@ -2759,6 +2759,18 @@ def player_api(player_id):
         if avatar_change is not None:
             elo_change = avatar_change[0] if did_win else avatar_change[1]
             change_hidden = avatar_change[2] if did_win else avatar_change[3]
+        # Avatar ratings at game time, so the table can explain the change:
+        # ours before -> after and the opponent's going in (Avatar-mode games only)
+        rating_info = {}
+        if avatar_change is not None and len(avatar_change) >= 8:
+            me, opp = (0, 1) if did_win else (1, 0)
+            if not change_hidden and avatar_change[4 + me] is not None:
+                rating_info["rating_before"] = avatar_change[4 + me]
+                rating_info["rating_after"] = avatar_change[6 + me]
+            if avatar_change[2 + opp]:
+                rating_info["opponent_rating_provisional"] = True
+            elif avatar_change[4 + opp] is not None:
+                rating_info["opponent_rating"] = avatar_change[4 + opp]
 
         player_deck_url = None
         opponent_deck_url = None
@@ -2809,6 +2821,7 @@ def player_api(player_id):
             # Glicko-2: null (with elo_change_hidden) while the player was provisional
             "elo_change": None if change_hidden else (elo_change if elo_change else 0),
             **({"elo_change_hidden": True} if change_hidden else {}),
+            **rating_info,
             "date": row[6],
             "first_player": "Play"
             if player_on_play

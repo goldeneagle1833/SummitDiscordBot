@@ -706,3 +706,106 @@ def article_share_image(article_id: int):
 def articles_subpage(_subpath: str):
     """/articles/mine, /articles/new, /articles/<id>/edit: always the SPA."""
     return _serve_spa()
+
+
+# ---------------------------------------------------------------------------
+# Deck builder decks: /decks/<id> and /deck-builder/build?deck=<id>
+# ---------------------------------------------------------------------------
+
+def _public_saved_deck(deck_id: str | None):
+    """(deck, owner name) for a Public deck builder deck, else None.
+
+    Private decks never get a card of their own, so a pasted link can't show
+    anything the owner hasn't made public.
+    """
+    if not deck_id:
+        return None
+    try:
+        from repositories.deck_builder_repo import DeckBuilderRepository
+        deck = DeckBuilderRepository().get_any_deck(deck_id)
+    except Exception:
+        logger.exception("Deck OG preview failed for %s", deck_id)
+        return None
+    if not deck or not deck.get("is_public"):
+        return None
+    owner_name = ""
+    try:
+        from repositories.user_profiles import UserProfileRepository
+        profile = UserProfileRepository().get_by_user_id(str(deck.get("user_id")))
+        owner_name = (profile or {}).get("display_name") or ""
+    except Exception:
+        logger.exception("Deck OG owner lookup failed for %s", deck_id)
+    return deck, owner_name
+
+
+def _saved_deck_card(deck: dict, owner_name: str) -> dict:
+    from services import deck_share_card as dsc
+    avatar = dsc.avatar_name(deck)
+    who = " · ".join(p for p in [avatar, f"by {owner_name}" if owner_name else ""] if p)
+    description = " | ".join(p for p in [who, dsc.count_line(deck).replace("  ·  ", ", ")] if p)
+    return dict(
+        title=deck.get("name") or "Deck",
+        description=f"{description}. Sorcery: Contested Realm deck on Sorcerers Summit.",
+        url=f"{SITE_URL}/decks/{deck['id']}",
+        image=f"{SITE_URL}/img/og/deck/{deck['id']}.png?v={dsc.card_key(deck, owner_name)}",
+        large_image={"width": dsc.WIDTH, "height": dsc.HEIGHT, "alt": deck.get("name") or "Deck"},
+    )
+
+
+_DECK_BUILDER_CARD = dict(
+    title="Deck Builder — Sorcerers Summit",
+    description="Build, save and share Sorcery: Contested Realm decks.",
+    url=f"{SITE_URL}/deck-builder",
+)
+
+
+def _deck_page(deck_id: str | None, fallback: dict | None):
+    found = _public_saved_deck(deck_id)
+    card = _saved_deck_card(*found) if found else fallback
+    if not _is_bot():
+        return _serve_spa_with_card(**card) if card else _serve_spa()
+    return _og_html(**(card or _DECK_BUILDER_CARD))
+
+
+@og_preview_bp.route("/decks/<deck_id>")
+def og_saved_deck(deck_id: str):
+    """A saved deck builder deck (Public ones get a card with a deck banner)."""
+    return _deck_page(deck_id, None)
+
+
+@og_preview_bp.route("/deck-builder/build")
+def og_deck_builder_build():
+    """Builder links with ?deck=<id> preview like /decks/<id> when the deck is Public."""
+    return _deck_page(request.args.get("deck"), _DECK_BUILDER_CARD)
+
+
+@og_preview_bp.route("/deck-builder")
+def og_deck_builder():
+    if not _is_bot():
+        return _serve_spa_with_card(**_DECK_BUILDER_CARD)
+    return _og_html(**_DECK_BUILDER_CARD)
+
+
+@og_preview_bp.route("/deck-builder/<path:_subpath>")
+def deck_builder_subpage(_subpath: str):
+    """/deck-builder/new etc.: always the SPA."""
+    return _serve_spa()
+
+
+@og_preview_bp.route("/img/og/deck/<deck_id>.png")
+def deck_share_image(deck_id: str):
+    """1200x630 share banner for a Public deck builder deck (og:image)."""
+    from flask import abort, make_response
+    found = _public_saved_deck(deck_id)
+    if not found:
+        abort(404)
+    from services.deck_share_card import get_png
+    try:
+        data = get_png(*found)
+    except Exception:
+        logger.exception("Deck share image failed for %s", deck_id)
+        abort(404)
+    resp = make_response(data)
+    resp.headers["Content-Type"] = "image/png"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp

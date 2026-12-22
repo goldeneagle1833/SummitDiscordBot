@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import DeckDisplay from '@/components/deck/DeckDisplay'
 import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
@@ -80,6 +81,8 @@ export function fromSaved(saved) {
     sourceUrl: saved.source_url || '',
     savedId: saved.id,
     isPublic: Boolean(saved.is_public),
+    // Public as last saved: only then can other people open the share link
+    savedPublic: Boolean(saved.is_public),
   }
 }
 
@@ -183,9 +186,10 @@ export default function DeckBuilderBuild() {
     try {
       if (deck.savedId) {
         await updateSavedDeck(deck.savedId, payload)
+        setDeck((d) => ({ ...d, savedPublic: Boolean(payload.is_public) }))
       } else {
         const res = await saveNewDeck(payload)
-        setDeck((d) => ({ ...d, savedId: res.id }))
+        setDeck((d) => ({ ...d, savedId: res.id, savedPublic: Boolean(payload.is_public) }))
         justSavedId.current = String(res.id)
         setSearchParams({ deck: String(res.id) }, { replace: true })
       }
@@ -238,14 +242,15 @@ export default function DeckBuilderBuild() {
   // Behind the deck_builder_layout pilot (Admin > Pilots); admins always see it
   if (!allowed) {
     if (pilotOn === null || authLoading) return <Spinner className="py-20" />
+    // A builder link someone shared (?deck=<id>): show them the deck page instead
+    if (savedParam) return <Navigate to={`/decks/${encodeURIComponent(savedParam)}`} replace />
     return <Navigate to="/deck-builder" replace />
   }
 
   if (!deck && savedParam) {
-    if (!user) return <p className="text-center text-text-muted py-16">Log in to open your saved decks.</p>
-    return loadError
-      ? <p className="text-center text-accent-red py-16">{loadError}</p>
-      : <Spinner className="py-20" />
+    // Not logged in, or not their deck: open the deck page (Public decks show for anyone)
+    if ((!user && !authLoading) || loadError) return <Navigate to={`/decks/${encodeURIComponent(savedParam)}`} replace />
+    return <Spinner className="py-20" />
   }
 
   if (!deck) {
@@ -321,6 +326,25 @@ export default function DeckBuilderBuild() {
               >
                 {copied ? 'Copied ✓' : 'Copy list'}
               </button>
+              {deck.savedId && (deck.savedPublic ? (
+                <ShareLinkButton
+                  path={`/decks/${deck.savedId}`}
+                  nativeShare
+                  shareTitle={deck.name}
+                  shareText={`${deck.name}${deck.avatarName ? ` (${deck.avatarName})` : ''} on Sorcerers Summit`}
+                  hint="Copy a link to this deck"
+                  className="text-sm px-3 py-1.5 border border-border bg-bg-raised/80 text-text-primary hover:text-secondary"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSaveMsg('Only you can open a Private deck. Switch to Public and save to share it.')}
+                  className="text-sm px-3 py-1.5 rounded border border-border bg-bg-raised/80 text-text-muted hover:text-secondary"
+                  title="Make this deck Public to share it"
+                >
+                  Share
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={save}

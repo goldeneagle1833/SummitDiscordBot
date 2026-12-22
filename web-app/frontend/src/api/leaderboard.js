@@ -12,6 +12,8 @@ export const getArchivedLimitedLeaderboard = (eventId) => get(`/api/leaderboard/
 export const getRunMatchups = (runId) => get(`/api/limited/run/${runId}/matchups`)
 // Lavamancer vs Frostmage precon ladder (current or latest season unless one is named)
 export const getPreconStandings = (seasonId) => get(seasonId ? `/api/precon/standings?season_id=${seasonId}` : '/api/precon/standings')
+// Dragonlord ladder: one rating per player per champion dragon (all time)
+export const getDragonlordLeaderboard = () => get('/api/leaderboard/dragonlord')
 export const getCombinedLeaderboard = () => get('/api/leaderboard/combined')
 export const getEloDistribution = () => get('/api/elo-distribution')
 export const getEvents = () => get('/api/events')

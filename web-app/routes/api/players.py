@@ -2186,7 +2186,8 @@ def player_api(player_id):
         return len(row) > 19 and row[19] in ("casual", "testing")
 
     def _is_unranked_row(row):
-        return len(row) > 19 and row[19] == "unranked"
+        # Competitive Unranked and Dragonlord Only: no rating, no player stats
+        return len(row) > 19 and row[19] in ("unranked", "dragonlord")
 
     ranked_stat_rows = [r for r in all_rows if not _is_casual_row(r) and not _is_unranked_row(r)]
     casual_stat_rows = [r for r in all_rows if _is_casual_row(r)]
@@ -2552,7 +2553,9 @@ def player_api(player_id):
 
     # Competitive Unranked ("unranked") goes with the non-ranked list, so it
     # never shows as a Ranked game; the Type filter can pick it out on its own.
-    NON_RANKED_LIST_TYPES = ("casual", "testing", "unranked")
+    # Dragonlord Only ("dragonlord") works the same way.
+    NON_RANKED_LIST_TYPES = ("casual", "testing", "unranked", "dragonlord")
+    OWN_FILTER_TYPES = ("unranked", "dragonlord")
     ranked_rows = [r for r in sorted_rows if not (len(r) > 19 and r[19] in NON_RANKED_LIST_TYPES)]
     casual_rows = [r for r in sorted_rows if len(r) > 19 and r[19] in NON_RANKED_LIST_TYPES]
 
@@ -2672,10 +2675,10 @@ def player_api(player_id):
         casual_rows = []
     elif game_type == "casual":
         ranked_rows = []
-        casual_rows = [r for r in casual_rows if r[19] != "unranked"]
-    elif game_type == "unranked":
+        casual_rows = [r for r in casual_rows if r[19] not in OWN_FILTER_TYPES]
+    elif game_type in OWN_FILTER_TYPES:
         ranked_rows = []
-        casual_rows = [r for r in casual_rows if r[19] == "unranked"]
+        casual_rows = [r for r in casual_rows if r[19] == game_type]
     else:
         game_type = ""
     if game_type:
@@ -3356,8 +3359,9 @@ def player_api(player_id):
                 "options": filter_options,
                 "active": match_filters,
                 "ranked": _record(ranked_rows),
-                "casual": _record([r for r in casual_rows if r[19] != "unranked"]),
+                "casual": _record([r for r in casual_rows if r[19] not in OWN_FILTER_TYPES]),
                 "unranked": _record([r for r in casual_rows if r[19] == "unranked"]),
+                "dragonlord": _record([r for r in casual_rows if r[19] == "dragonlord"]),
             },
             "casual_pagination": {
                 "current_page": casual_page,

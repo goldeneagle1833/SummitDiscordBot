@@ -1361,6 +1361,8 @@ class LFGCog(commands.Cog):
             return "testing"
         if type_a == "unranked" or type_b == "unranked":
             return "unranked"
+        if type_a == "dragonlord" or type_b == "dragonlord":
+            return "dragonlord"
         return "ranked"
 
     def check_if_someone_is_lfg(
@@ -1399,7 +1401,8 @@ class LFGCog(commands.Cog):
         )
 
         # Casual (testing), rumble, limited, and omens (points) have no pairing restrictions
-        is_casual = queue_type in ("testing", "rumble", "limited", "points", "precon")
+        # Dragonlord Only is a small pool, so rematches are allowed there too
+        is_casual = queue_type in ("testing", "rumble", "limited", "points", "precon", "dragonlord")
 
         for user_id, user_data in lfg_queue.items():
             if user_id == ctx.author.id:

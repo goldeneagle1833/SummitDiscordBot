@@ -194,6 +194,14 @@ describe('MatchHistoryTable type column', () => {
     const row = screen.getAllByRole('row')[1]
     expect(within(row).getAllByRole('cell')[1]).toHaveTextContent('Unranked')
   })
+
+  it('labels Dragonlord Only games as Dragonlord', () => {
+    renderWithRouter(
+      <MatchHistoryTable title="Match History" matches={[{ ...match(1, true), match_type: 'dragonlord' }]} isOwner={false} />
+    )
+    const row = screen.getAllByRole('row')[1]
+    expect(within(row).getAllByRole('cell')[1]).toHaveTextContent('Dragonlord')
+  })
 })
 
 describe('MatchHistoryTable Change Result button', () => {

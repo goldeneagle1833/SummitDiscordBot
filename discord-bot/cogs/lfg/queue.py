@@ -105,7 +105,7 @@ async def provision_match_and_publish_results(guild_id, pairing_id, queue_type, 
     on_replay_url = on_table_url = None
     if queue_type != "limited":
         def on_replay_url(url):
-            set_pairing_replay(pairing_id, url)
+            return set_pairing_replay(pairing_id, url)
 
         def on_table_url(url):
             set_pairing_table(pairing_id, url)

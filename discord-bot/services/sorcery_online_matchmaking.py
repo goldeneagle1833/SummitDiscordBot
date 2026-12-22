@@ -60,6 +60,23 @@ def _named_table_link(name: str) -> str:
     return f"https://{PSO_HOST}/?table={urllib.parse.quote(name)}&join=spectator"
 
 
+_UNSAFE_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
+
+
+def _strip_seat_params(value: str) -> str:
+    """PSO's table link as sent, minus any parameter that would put a viewer in a seat."""
+    parsed = urllib.parse.urlparse(value)
+    if not parsed.query:
+        return value
+    params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in params if k.lower() not in _SEAT_PARAMS]
+    if len(kept) == len(params):
+        return value  # nothing to take out: keep PSO's link exactly as sent
+    if not any(k.lower() == "table" for k, _ in kept):
+        return None  # a player's seat link, never a shared table link
+    return urllib.parse.urlunparse(parsed._replace(query=urllib.parse.urlencode(kept)))
+
+
 def table_url_from_response(data, _depth=0) -> str | None:
     """The table's shared spectator link (PSO's ``tableUrl``), if PSO sent one.
 
@@ -71,6 +88,18 @@ def table_url_from_response(data, _depth=0) -> str | None:
     """
     if _depth > 4:
         return None
+    if _depth == 0 and isinstance(data, dict):
+        # PSO's own tableUrl is saved as sent, whatever host or format
+        # (Bruce, 2026-12-22); only seat parameters are taken out, since the
+        # table link is shown to other people.
+        sent = data.get("tableUrl") or data.get("table_url")
+        if isinstance(sent, str) and sent.strip():
+            sent = sent.strip()
+            if not sent.lower().replace(" ", "").startswith(_UNSAFE_SCHEMES):
+                if sent.startswith("/") and not sent.startswith("//"):
+                    sent = f"https://{PSO_HOST}{sent}"
+                shared = _strip_seat_params(sent)
+                return shared[:500] if shared else None
     if isinstance(data, str):
         return _table_link(data)
     if isinstance(data, list):
@@ -97,6 +126,28 @@ def table_url_from_response(data, _depth=0) -> str | None:
             if link:
                 return link
     return None
+
+
+def describe_link(value) -> str:
+    """A log-safe outline of a link PSO sent: its type, scheme, host and path shape.
+
+    Long path pieces and query values (replay ids, seat tokens) are masked, so
+    the log shows why a link was turned down without keeping the link itself.
+    """
+    if value is None:
+        return "None"
+    if not isinstance(value, str):
+        return f"{type(value).__name__} (not a string)"
+    text = value.strip()
+    if not text:
+        return "empty string"
+    parsed = urllib.parse.urlparse(text)
+    path = "/".join(
+        "<id>" if len(piece) > 12 else piece for piece in (parsed.path or "").split("/")
+    )
+    keys = sorted({k for k, _ in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)})
+    query = f"?{'&'.join(f'{k}=...' for k in keys)}" if keys else ""
+    return f"{parsed.scheme or '(no scheme)'}://{parsed.hostname or '(no host)'}{path}{query}"
 
 
 def summit_matchmaking_api_key():
@@ -194,6 +245,11 @@ async def provision_sorcery_online_match(
                                 "Play Sorcery Online table for pairing %s: fields %s, table link %s",
                                 pairing_id, sorted(data), "found" if table_url else "missing",
                             )
+                            if not table_url and data.get("tableUrl") is not None:
+                                logger.warning(
+                                    "Play Sorcery Online tableUrl for pairing %s not recognised: %s",
+                                    pairing_id, describe_link(data.get("tableUrl")),
+                                )
                             if table_url and on_table_url:
                                 try:
                                     on_table_url(table_url)
@@ -203,9 +259,19 @@ async def provision_sorcery_online_match(
                                         pairing_id, exc,
                                     )
                             replay_url = data.get("replayUrl") or data.get("replay_url")
+                            if not replay_url and ("replayUrl" in data or "replay_url" in data):
+                                logger.warning(
+                                    "Play Sorcery Online sent no replay link for pairing %s: %s",
+                                    pairing_id,
+                                    describe_link(data.get("replayUrl", data.get("replay_url"))),
+                                )
                             if replay_url and on_replay_url:
                                 try:
-                                    on_replay_url(replay_url)
+                                    if on_replay_url(replay_url) is False:
+                                        logger.warning(
+                                            "Play Sorcery Online replay link for pairing %s not saved: %s",
+                                            pairing_id, describe_link(replay_url),
+                                        )
                                 except Exception as exc:
                                     logger.warning(
                                         "Could not save Play Sorcery Online replay for pairing %s: %r",

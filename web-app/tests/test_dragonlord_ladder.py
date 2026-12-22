@@ -72,15 +72,16 @@ def test_games_without_a_clear_champion_are_skipped():
 def dbs(tmp_path):
     match_db, elo_db = tmp_path / "match_records.db", tmp_path / "elo.db"
     conn = sqlite3.connect(match_db)
+    # Like production: no match_id column, games are addressed by rowid
     conn.execute("""CREATE TABLE match_records (
-        match_id INTEGER PRIMARY KEY, winner_id TEXT, winner_display_name TEXT,
+        winner_id TEXT, winner_display_name TEXT,
         losser_id TEXT, losser_display_name TEXT, timestamp TEXT, match_type TEXT,
         json_deck_data_winner TEXT, json_deck_data_loser TEXT)""")
     conn.executemany(
-        "INSERT INTO match_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO match_records VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            (1, "1", "Ann", "2", "Ben", "2026-12-22 10:00:00", "dragonlord", _deck("Ignis Rex"), _deck("Talamh Dreig")),
-            (2, "1", "Ann", "2", "Ben", "2026-12-22 11:00:00", "ranked", _deck("Ignis Rex"), _deck("Talamh Dreig")),
+            ("1", "Ann", "2", "Ben", "2026-12-22 10:00:00", "dragonlord", _deck("Ignis Rex"), _deck("Talamh Dreig")),
+            ("1", "Ann", "2", "Ben", "2026-12-22 11:00:00", "ranked", _deck("Ignis Rex"), _deck("Talamh Dreig")),
         ],
     )
     conn.commit()
@@ -111,6 +112,30 @@ def test_api(client, monkeypatch):
     assert data["standings"] == [] and data["queue_open"] is False
 
 
+def test_api_still_answers_queue_open_when_the_ladder_fails(client, monkeypatch):
+    # Production 2026-12-22: a 500 here hid the home page tab even with the queue on
+    def boom():
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(dl, "leaderboard", boom)
+    monkeypatch.setattr("services.pilots.is_pilot_active", lambda name, user_id=None: True)
+    resp = client.get("/api/leaderboard/dragonlord")
+    data = resp.get_json()
+    assert resp.status_code == 200
+    assert data["queue_open"] is True and data["standings"] == [] and data["unavailable"] is True
+
+
+def test_catalog_with_odd_values_still_reads():
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE card_catalog (name, rarity, sub_types)")
+    conn.executemany("INSERT INTO card_catalog VALUES (?, ?, ?)", [
+        ("Ignis Rex", "Unique", "Dragon"), (None, "Unique", "Dragon"), ("Odd", 3, 7),
+    ])
+    assert dl.unique_dragon_names(conn) == {"ignis rex"}
+
+
 def test_rows_carry_the_dragon_card_image():
     games = [_game(1, "1", "2", "2026-12-10 10:00:00", _deck("Ignis Rex"), _deck("Talamh Dreig"))]
     ladder = dl.add_champion_images(
@@ -135,3 +160,9 @@ def test_same_dragon_in_different_decks_counts_for_one_entry():
     ]
     rows = [r for r in dl.build_ladder(games, DRAGONS)["standings"] if r["player_id"] == "1"]
     assert [(r["champion"], r["wins"], r["losses"]) for r in rows] == [("Ignis Rex", 2, 1)]
+
+
+def test_champion_in_the_maybe_board_counts():
+    deck = json.dumps({"avatar": [{"name": "Dragonlord"}], "sideboard": [],
+                       "maybeboard": [{"name": "Ignis Rex", "rarity": "Unique", "type": "Minion"}]})
+    assert dl.deck_champion(deck, DRAGONS) == "Ignis Rex"

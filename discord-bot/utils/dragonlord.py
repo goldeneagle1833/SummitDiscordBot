@@ -19,7 +19,8 @@ logger = logging.getLogger("discord_bot")
 DRAGONLORD = "Dragonlord"
 # How every champion refusal starts (the website / PSO join turns these into a 400)
 CHAMPION_ERROR_PREFIXES = ("Dragonlord needs a champion", "Your deck's collection has more than one Unique Dragon")
-_COLLECTION_SECTIONS = ("sideboard", "collection")
+# Bruce 2026-12-22: the champion can also sit in the maybe board
+_COLLECTION_SECTIONS = ("sideboard", "collection", "maybeboard")
 
 
 def _deck_dict(deck):
@@ -85,11 +86,11 @@ def champion_error(deck, dragons: set[str] | None = None) -> str | None:
     if not found:
         return (
             "Dragonlord needs a champion: put one Unique Dragon in your deck's collection "
-            "(sideboard) and join again. The Dragonlord ladder rates you per champion."
+            "(sideboard) or maybe board and join again. The Dragonlord ladder rates you per champion."
         )
     if len(found) > 1:
         return (
             f"Your deck's collection has more than one Unique Dragon ({', '.join(found)}). "
-            "Keep only your champion there so the Dragonlord ladder knows which dragon you're playing."
+            "Keep only your champion in the collection and maybe board so the Dragonlord ladder knows which dragon you're playing."
         )
     return None

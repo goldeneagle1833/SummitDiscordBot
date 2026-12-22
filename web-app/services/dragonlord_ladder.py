@@ -28,7 +28,8 @@ MATCH_TYPE = "dragonlord"
 # Same as the main board: an entry is provisional (no rating shown, no rank)
 # for its first 8 games
 MIN_RANKED_GAMES = g2.PROVISIONAL_GAMES
-_COLLECTION_SECTIONS = ("sideboard", "collection")
+# Bruce 2026-12-22: the champion can also sit in the maybe board
+_COLLECTION_SECTIONS = ("sideboard", "collection", "maybeboard")
 _CACHE_SECONDS = 60
 
 _cache_lock = threading.Lock()
@@ -46,12 +47,12 @@ def unique_dragon_names(conn_elo) -> set[str] | None:
         rows = conn_elo.execute("SELECT name, rarity, sub_types FROM card_catalog").fetchall()
     except sqlite3.Error:
         return None
-    if not rows or not any((sub or "").strip() for _, _, sub in rows):
+    if not rows or not any(str(sub or "").strip() for _, _, sub in rows):
         return None
     return {
-        name.lower()
+        str(name).lower()
         for name, rarity, sub in rows
-        if (rarity or "").lower() == "unique" and "dragon" in (sub or "").lower()
+        if name and str(rarity or "").lower() == "unique" and "dragon" in str(sub or "").lower()
     }
 
 
@@ -107,11 +108,13 @@ def load_games(match_conn) -> list[dict]:
         if not {"match_type", "json_deck_data_winner", "json_deck_data_loser"} <= cols:
             continue
         rows = match_conn.execute(
-            f"""SELECT match_id, winner_id, winner_display_name, losser_id, losser_display_name,
+            # rowid, like the rest of the site: the live tables don't all have
+            # a match_id column (production's didn't: "no such column")
+            f"""SELECT rowid, winner_id, winner_display_name, losser_id, losser_display_name,
                        timestamp, json_deck_data_winner, json_deck_data_loser
                 FROM {table}
                 WHERE match_type = ?
-                ORDER BY timestamp ASC, match_id ASC""",
+                ORDER BY timestamp ASC, rowid ASC""",
             (MATCH_TYPE,),
         ).fetchall()
         for r in rows:

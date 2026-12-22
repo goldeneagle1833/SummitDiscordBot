@@ -12,6 +12,7 @@ const SECTIONS = [
       { to: '/admin/pilots', label: 'Pilots', blurb: 'Turn new features and test layouts on or off.' },
       { to: '/admin/monitoring', label: 'Monitoring', blurb: 'Site health and traffic.' },
       { to: '/admin/views', label: 'View Counts', blurb: 'Most viewed profiles, articles, decks, events, cards and Avatars.' },
+      { to: '/admin/page-activity', label: 'Page Activity', blurb: 'Time on each page, where people go next or leave, and a click heat map.' },
       { to: '/admin/deck-builder-usage', label: 'Deck Builder Usage', blurb: 'Who uses the deck builder, decks saved, imports, exports and copies.' },
       { to: '/admin/year-review-stats', label: 'Year in Review Stats', blurb: 'Players who opened their Year in Review, shares and notice closes.' },
       { to: '/admin/searches', label: 'Saved Searches', blurb: 'What people search for, and searches that found nothing.' },

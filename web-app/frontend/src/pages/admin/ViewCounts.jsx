@@ -176,6 +176,8 @@ export default function ViewCounts() {
         <p className="text-sm text-text-muted mt-1">
           How many people opened each profile, article, Deck Rec page, Top 8 event, card, Avatar, Meta Report, store tab and coaching page. One person counts once a day per page; bots and
           players opening their own profile or article don&apos;t count. The same counts show on each page, except the store and coaching pages, which only show here.
+          For how long people stay, where they go next and what they click, see{' '}
+          <Link to="/admin/page-activity" className="text-primary hover:underline">Page Activity</Link>.
         </p>
       </div>
 

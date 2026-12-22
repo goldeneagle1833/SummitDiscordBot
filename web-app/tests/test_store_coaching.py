@@ -855,3 +855,77 @@ class TestDeleteCoach:
             assert data["coaches"] == []
         _login(client, COACH_USER)
         assert client.get("/api/coaching/me").get_json()["coach"] is None
+
+
+class TestCoachingStats:
+    def _sold(self, store, repo, pid, opts, coach, keys=("deck",), buyer=BUYER):
+        order = store.create_order(
+            user_id=buyer, username="Buyer", shipping_address={},
+            items=[{"product_id": pid, "quantity": 1,
+                    "option_ids": [opts[k] for k in keys], "coach_id": coach["id"]}])
+        _pay(store, order)
+        return order, repo.get_session_for_order(order["id"])
+
+    def test_totals_per_coach_services_and_months(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.update_option(opts["deck"], turnaround_days=2)
+        other = repo.add_coach("444444444444444444", "other", display_name="Coach Bo")
+        _, s1 = self._sold(store, repo, pid, opts, coach, ("deck",))
+        _, s2 = self._sold(store, repo, pid, opts, coach, ("deck", "game"))
+        _, s3 = self._sold(store, repo, pid, opts, other, ("live",), buyer="555555555555555555")
+        o4, _ = self._sold(store, repo, pid, opts, other, ("game",), buyer="555555555555555555")
+        store.refund_order(o4["id"])
+        repo.mark_session_done(s1["id"], COACH_USER)
+        repo.rate_session(s1["id"], BUYER, 5)
+        repo.mark_session_done(s3["id"], "444444444444444444")
+        # s3 finished 4 days after it was paid
+        with repo._connect() as conn:
+            paid = (datetime.now(timezone.utc) - timedelta(days=4)).isoformat()
+            conn.execute("UPDATE coaching_sessions SET paid_at = ? WHERE id = ?", (paid, s3["id"]))
+
+        stats = repo.stats()
+        t = stats["totals"]
+        assert t["bookings"] == 3 and t["refunded"] == 1
+        assert t["sales_cents"] == 1500 + 3500 + 4000
+        assert t["avg_order_cents"] == 3000
+        assert t["buyers"] == 2 and t["repeat_buyers"] == 1
+        assert t["done"] == 2 and t["open"] == 1
+        assert t["avg_rating"] == 5 and t["ratings"] == 1
+        # Only the deck review promises a turnaround (2 days), and it was on time
+        assert t["on_time"] == 1 and t["on_time_known"] == 1
+        assert 47 < t["avg_turnaround_hours"] < 49
+
+        by_name = {c["name"]: c for c in stats["coaches"]}
+        assert by_name["Coach Ana"]["bookings"] == 2 and by_name["Coach Ana"]["sales_cents"] == 5000
+        assert by_name["Coach Bo"]["bookings"] == 1 and by_name["Coach Bo"]["refunded"] == 1
+        assert [c["name"] for c in stats["coaches"]] == ["Coach Ana", "Coach Bo"]
+        assert stats["services"][0] == {"name": "Deck review", "bookings": 2, "sales_cents": 3000}
+        assert sum(m["bookings"] for m in stats["by_month"]) == 3
+
+        # A window that starts after everything was booked
+        future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        assert repo.stats(future)["totals"]["bookings"] == 0
+
+    def test_admin_endpoint(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        pid = store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                        stock_quantity=100, product_type="coaching")
+        repo.create_option(pid, "Deck review", 1500)
+        coach = repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        from repositories.item_views import ItemViewsRepository
+        views = ItemViewsRepository()
+        views.record("coaching", "store_tab", "v1")
+        views.record("coaching", "store_tab", "v2")
+        views.record("coaching", f"coach-{coach['id']}", "v1")
+
+        _login(client, "regular_user_1")
+        assert client.get("/api/store/admin/coaching/stats").status_code == 403
+        with patch("utils.store_auth.STORE_ADMIN_IDS", ["store_admin_1"]):
+            _login(client, "store_admin_1")
+            data = client.get("/api/store/admin/coaching/stats?days=30").get_json()
+        assert data["days"] == 30
+        assert data["totals"]["bookings"] == 0
+        assert data["views"]["store_tab"] == 2 and data["views"]["coach_links"] == 1
+        # Coaches with no bookings still get a row, with their link views
+        assert data["coaches"] == [{**{k: data["coaches"][0][k] for k in data["coaches"][0]},
+                                    "name": "Coach Ana", "bookings": 0, "link_views": 1}]

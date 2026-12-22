@@ -22,6 +22,8 @@ export const rateCoachingSession = (sessionId, rating, comment) =>
 
 // Store Admin > Coaching
 export const adminGetCoaching = () => get('/api/store/admin/coaching')
+// Stats card: bookings, buyers, ratings, turnaround, page views. days: 30 | 90 | 365 | 0 (all time)
+export const adminGetCoachingStats = (days = 30) => get(`/api/store/admin/coaching/stats?days=${days}`)
 // One click: make the hidden listing the store's Coaching tab books against
 export const adminSetupCoaching = () => post('/api/store/admin/coaching/setup')
 export const adminSetCoachingLive = (live) => post('/api/store/admin/coaching/live', { live })

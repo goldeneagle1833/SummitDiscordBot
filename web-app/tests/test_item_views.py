@@ -154,7 +154,7 @@ def test_generic_view_counts_and_returns_total(client, fake_targets):
     assert client.post("/api/views/card", json={"id": "Pudge Butcher"}, headers=BROWSER).get_json() == {"views": 2}
     # Not a real page: not counted
     assert client.post("/api/views/card", json={"id": "Made Up Card"}, headers=BROWSER).get_json() == {"views": 0}
-    assert client.post("/api/views/store", json={"id": "x"}, headers=BROWSER).status_code == 404
+    assert client.post("/api/views/nope", json={"id": "x"}, headers=BROWSER).status_code == 404
     # Bots read the number but don't add to it
     assert client.post("/api/views/card", json={"id": "Pudge Butcher"},
                        headers={"User-Agent": "Googlebot/2.1"}).get_json() == {"views": 2}
@@ -171,7 +171,9 @@ def test_admin_page_lists_new_kinds(client, fake_targets, monkeypatch):
     _login(client, "admin_user_1")
     body = client.get(URL).get_json()
     by_kind = {k["kind"]: k for k in body["kinds"]}
-    assert set(by_kind) == {"profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report", "year_review"}
+    assert set(by_kind) == {"profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report", "year_review",
+                            "store", "coaching"}
+    assert by_kind["store"]["label"] == "Store" and by_kind["coaching"]["label"] == "Coaching"
     assert by_kind["avatar"]["label"] == "Avatars"
     assert by_kind["top8_event"]["rows"][0]["name"] == "top8_event:scg_con_2025"
     assert by_kind["meta_report"]["views"] == 1
@@ -182,3 +184,34 @@ def test_resolve_rejects_bad_ids():
     assert resolve("top8_event", "../etc") is None
     assert resolve("card", "x" * 200) is None
     assert resolve("meta_report", "") is None
+
+
+def test_store_and_coaching_targets(tmp_path, monkeypatch):
+    """Store tabs count by storefront slug; coaching by tab, apply page and coach link."""
+    from repositories.coaching import CoachingRepository
+    from repositories.store import StoreRepository
+    import repositories.store as store_mod
+    import repositories.coaching as coaching_mod
+    from services.view_targets import describe, resolve
+
+    store = StoreRepository(db_path=tmp_path / "store.db")
+    coaching = CoachingRepository(store)
+    coach = coaching.add_coach("222222222222222222", "coachy", display_name="Coach Ana")
+    monkeypatch.setattr(store_mod, "StoreRepository", lambda *a, **k: store)
+    monkeypatch.setattr(coaching_mod, "CoachingRepository", lambda *a, **k: coaching)
+
+    assert resolve("store", "summit") == "summit"
+    assert resolve("store", "no-such-shop") is None
+    assert resolve("coaching", "store_tab") == "store_tab"
+    assert resolve("coaching", "apply") == "apply"
+    assert resolve("coaching", f"coach-{coach['id']}") == f"coach-{coach['id']}"
+    assert resolve("coaching", "coach-999") is None
+    assert resolve("coaching", "coach-x") is None
+    assert resolve("coaching", "anything") is None
+
+    assert describe("store", ["summit"])["summit"] == {"name": "Summit Store (Tokens tab)", "url": "/store"}
+    names = describe("coaching", ["store_tab", "apply", f"coach-{coach['id']}"])
+    assert names["store_tab"]["url"] == "/store?storefront=coaching"
+    assert names["apply"]["url"] == "/coaching"
+    assert names[f"coach-{coach['id']}"] == {
+        "name": "Coach link: Coach Ana", "url": f"/store?storefront=coaching&coach={coach['id']}"}

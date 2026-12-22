@@ -7,6 +7,7 @@ import {
 import { DELIVERY_LABELS, ratingLabel, serviceSummary } from '@/components/store/coachingLabels'
 import { formatMoney } from '@/api/store'
 import { useAuth } from '@/context/AuthContext'
+import useViewCount from '@/hooks/useViewCount'
 import Spinner from '@/components/ui/Spinner'
 import CoachApplication from '@/components/store/CoachApplication'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -466,7 +467,7 @@ function SessionCard({ s, onChanged }) {
 
 export default function MyCoaching() {
   usePageTitle('My coaching')
-  const { user } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const [params, setParams] = useSearchParams()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -488,6 +489,9 @@ export default function MyCoaching() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, load])
+
+  // Count visits to the apply-to-coach page (admin only), not coaches' own dashboard
+  useViewCount('coaching', !authLoading && (!user || (data && !data.coach)) ? 'apply' : null)
 
   // Not logged in, or not a coach: the application to become one
   if (!user) return <CoachApplication user={null} />

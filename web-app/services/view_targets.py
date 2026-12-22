@@ -17,7 +17,13 @@ GENERIC_KINDS = {
     "avatar": "Avatars",
     "meta_report": "Meta Reports",
     "year_review": "Year in Review",
+    "store": "Store",
+    "coaching": "Coaching",
 }
+
+# Coaching page ids: the store's Coaching tab, the apply-to-coach page
+# (/coaching for non-coaches), and "coach-<id>" for a coach's own booking link
+COACHING_PAGES = {"store_tab": "Store Coaching tab", "apply": "Apply to coach page"}
 
 
 def _card(name: str, avatar: bool) -> str | None:
@@ -57,6 +63,20 @@ def resolve(kind: str, raw_id) -> str | None:
 
             report = MetaReportRepository().get(raw)
             return raw if report and report.get("status") == "published" else None
+        if kind == "store":
+            # A storefront tab (by slug)
+            from repositories.store import StoreRepository
+
+            return raw if StoreRepository().get_storefront_by_slug(raw) else None
+        if kind == "coaching":
+            if raw in COACHING_PAGES:
+                return raw
+            if raw.startswith("coach-") and raw[6:].isdigit():
+                from repositories.coaching import CoachingRepository
+
+                coach = CoachingRepository().get_coach(int(raw[6:]))
+                return raw if coach and not coach.get("deleted_at") else None
+            return None
     except Exception as e:
         logger.warning("Could not check %s view target %r: %s", kind, raw, e)
     return None
@@ -92,4 +112,40 @@ def describe(kind: str, ids) -> dict:
         return {i: out.get(i) or {"name": f"Meta Report {i}", "url": f"/meta-report/{i}"} for i in ids}
     if kind == "year_review":
         return {i: {"name": f"{i} Year in Review", "url": f"/year-in-review?year={i}"} for i in ids}
+    if kind == "store":
+        try:
+            from repositories.store import DEFAULT_STOREFRONT_SLUG, StoreRepository
+
+            repo = StoreRepository()
+            for i in ids:
+                sf = repo.get_storefront_by_slug(i)
+                if i == DEFAULT_STOREFRONT_SLUG:
+                    out[i] = {"name": "Summit Store (Tokens tab)", "url": "/store"}
+                elif i == "explorer-series":
+                    out[i] = {"name": f"{(sf or {}).get('name') or 'Explorer Series'} (Explorer Series Shop)",
+                              "url": "/explorer-series/shop"}
+                else:
+                    out[i] = {"name": (sf or {}).get("name") or i,
+                              "url": f"/store?storefront={urllib.parse.quote(i)}"}
+        except Exception as e:
+            logger.warning("View counts: could not read storefronts: %s", e)
+        return {i: out.get(i) or {"name": i, "url": "/store"} for i in ids}
+    if kind == "coaching":
+        coaches = {}
+        try:
+            from repositories.coaching import CoachingRepository
+
+            coaches = {f"coach-{c['id']}": c["display_name"]
+                       for c in CoachingRepository().list_coaches(include_inactive=True)}
+        except Exception as e:
+            logger.warning("View counts: could not read coaches: %s", e)
+        for i in ids:
+            if i == "store_tab":
+                out[i] = {"name": COACHING_PAGES[i], "url": "/store?storefront=coaching"}
+            elif i == "apply":
+                out[i] = {"name": COACHING_PAGES[i], "url": "/coaching"}
+            else:
+                out[i] = {"name": f"Coach link: {coaches.get(i) or i}",
+                          "url": f"/store?storefront=coaching&coach={i[6:]}"}
+        return out
     return {i: {"name": i, "url": "/"} for i in ids}

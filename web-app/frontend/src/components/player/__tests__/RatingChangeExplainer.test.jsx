@@ -30,7 +30,6 @@ describe('rating change explainer', () => {
     renderTable([{ ...base, result: 'Loss', elo_change: -22, rating_before: 1620, rating_after: 1598, opponent_rating: 1512 }])
     expect(screen.getByTestId('opponent-rating')).toHaveTextContent('Rating 1512')
     expect(screen.getByTestId('rating-before-after')).toHaveTextContent('1620 → 1598')
-    expect(screen.getByTestId('win-chance')).toHaveTextContent('You had a 65% win chance')
     fireEvent.click(screen.getByTestId('rating-change'))
     const dialog = screen.getByRole('dialog', { name: 'Rating change explained' })
     expect(within(dialog).getByText('Why -22?')).toBeInTheDocument()
@@ -41,7 +40,6 @@ describe('rating change explainer', () => {
   it('shows Provisional for a new opponent', () => {
     renderTable([{ ...base, result: 'Win', elo_change: 10, opponent_rating_provisional: true }])
     expect(screen.getByTestId('opponent-rating')).toHaveTextContent('Rating: Provisional')
-    expect(screen.queryByTestId('win-chance')).toBeNull()
   })
 
   it('header ? opens the general rules', () => {

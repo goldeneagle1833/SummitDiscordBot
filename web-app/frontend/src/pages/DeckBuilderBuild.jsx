@@ -4,6 +4,7 @@ import DeckDisplay from '@/components/deck/DeckDisplay'
 import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { BUILDER_DECK_KEY } from '@/components/deck/CopyToBuilderButton'
+import TryBuilderDeckButton from '@/components/deck/TryBuilderDeckButton'
 import { getAvatarImageFiles } from '@/api/cards'
 import { fetchAllCards, saveNewDeck, updateSavedDeck, loadSavedDeck } from '@/api/deckBuilder'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -335,6 +336,13 @@ export default function DeckBuilderBuild() {
                   {linkCopied ? 'Link copied ✓' : 'Copy link'}
                 </button>
               )}
+              <TryBuilderDeckButton
+                deckName={deck.name}
+                avatarName={deck.avatarName}
+                cards={deck.cards}
+                sideboard={deck.sideboard}
+                champion={deck.avatarName === CHAMPION_AVATAR ? deck.champion : null}
+              />
               <button
                 type="button"
                 onClick={save}

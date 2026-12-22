@@ -621,10 +621,10 @@ class PointsQueueModal(discord.ui.Modal, title="Join Rumble (Omens) Queue"):
             self.deck_url.value, self.recent_decks_select, self.recent_decks
         )
         if not deck_url or not any(host in deck_url.lower() for host in (
-            "curiosa.io", "sorcerytcg.com", "draftsorcery.com", "playsorceryonline.com"
+            "curiosa.io", "sorcerytcg.com", "draftsorcery.com", "playsorceryonline.com", "sorcererssummit.com"
         )):
             await interaction.followup.send(
-                "Please provide a valid deck URL (Curiosa, Play Sorcery Online, or DraftSorcery).",
+                "Please provide a valid deck URL (Curiosa, Play Sorcery Online, DraftSorcery, or a Sorcerers Summit deck).",
                 ephemeral=True,
             )
             return

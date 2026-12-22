@@ -20,7 +20,7 @@ from flask import Blueprint, jsonify, request, session
 
 from repositories.deck_builder_repo import DeckBuilderRepository
 from services.curiosa import CuriosaService
-from utils.auth import require_auth
+from utils.auth import require_api_key, require_auth
 from utils.formatting import normalize_card_name
 from repositories.card_catalog import CardCatalogRepository
 from utils.card_images import resolve_card_image
@@ -508,3 +508,49 @@ def public_deck(deck_id):
     deck["owner_id"] = bot_player_id(owner)
     deck.pop("card_tags", None)
     return jsonify(deck)
+
+
+def _is_site(card: dict) -> bool:
+    return "site" in str(card.get("type") or "").lower()
+
+
+def _queue_card(card: dict) -> dict:
+    """A saved card in the shape the bot's deck checks read (name, quantity, type, rarity)."""
+    full = _enrich_card(card)
+    return {k: full.get(k) for k in ("name", "quantity", "type", "rarity", "cost", "elements", "sub_types")}
+
+
+@deck_builder_bp.route("/link-deck/<deck_id>", methods=["GET"])
+@require_api_key
+def link_deck(deck_id):
+    """A saved Summit deck by its link id, for the Discord bot's queues.
+
+    Same shape as a sorcerytcg.com deck after the bot converts it (avatar,
+    spellbook, atlas, sideboard, maybeboard lists), so the queue's avatar,
+    points and Dragonlord champion checks read it unchanged. Only the random
+    link id finds a deck (never the row number), so having the link is what
+    lets a deck join, public or private, like any other deck site's link.
+    """
+    key = str(deck_id or "").strip()
+    if not key or key.isdigit():
+        return jsonify({"error": "Deck not found"}), 404
+    deck = _repo.get_any_deck(key)
+    if not deck:
+        return jsonify({"error": "Deck not found"}), 404
+    avatar = deck.get("avatar")
+    avatar_cards = [_queue_card(avatar if isinstance(avatar, dict) else {"name": avatar})] if avatar else []
+    main = [c for c in deck.get("mainboard") or [] if isinstance(c, dict)]
+    main = [_queue_card(c) for c in main]
+    from services.summit_player_numbers import bot_player_id
+
+    return jsonify({
+        "id": deck.get("id"),
+        "name": deck.get("name") or "",
+        "owner_id": bot_player_id(deck.get("user_id")),
+        "is_public": bool(deck.get("is_public")),
+        "avatar": avatar_cards,
+        "spellbook": [c for c in main if not _is_site(c)],
+        "atlas": [c for c in main if _is_site(c)],
+        "sideboard": [_queue_card(c) for c in deck.get("sideboard") or [] if isinstance(c, dict)],
+        "maybeboard": [],
+    })

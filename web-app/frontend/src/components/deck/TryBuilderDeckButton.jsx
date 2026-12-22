@@ -12,17 +12,20 @@ export const PSO_PLAY_URL = `${PSO_DECK_BUILDER_URL}play`
 export const tryDeckLink = (decklist) =>
   `${PSO_PLAY_URL}?${new URLSearchParams({ decklist: JSON.stringify(decklist) })}`
 
+/** The collection plus Dragonlord's Dragon, which is set aside before the game. */
+export function withChampion(sideboard, champion) {
+  const collection = [...(sideboard || [])]
+  if (champion && !collection.some((c) => c?.name === champion)) collection.push({ name: champion, qty: 1 })
+  return collection
+}
+
 /**
  * "Try this Deck" for a deck in the builder. `champion` (Dragonlord's Dragon)
  * is set aside before the game, so it goes in the collection.
  */
 export default function TryBuilderDeckButton({ deckName, avatarName, cards, sideboard, champion }) {
   const decklist = useMemo(() => {
-    const collection = [...(sideboard || [])]
-    if (champion && !collection.some((c) => c?.name === champion)) {
-      collection.push({ name: champion, qty: 1 })
-    }
-    return psoDecklist({ deckName, avatarName, cards, collection })
+    return psoDecklist({ deckName, avatarName, cards, collection: withChampion(sideboard, champion) })
   }, [deckName, avatarName, cards, sideboard, champion])
   const hasCards = decklist.atlas.length > 0 || decklist.spellbook.length > 0
   const plain = useMemo(() => tryDeckLink(decklist), [decklist])

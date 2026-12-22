@@ -4,7 +4,8 @@ import DeckDisplay from '@/components/deck/DeckDisplay'
 import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { BUILDER_DECK_KEY } from '@/components/deck/CopyToBuilderButton'
-import TryBuilderDeckButton from '@/components/deck/TryBuilderDeckButton'
+import TryBuilderDeckButton, { withChampion } from '@/components/deck/TryBuilderDeckButton'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { getAvatarImageFiles } from '@/api/cards'
 import { fetchAllCards, saveNewDeck, updateSavedDeck, loadSavedDeck } from '@/api/deckBuilder'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -301,6 +302,16 @@ export default function DeckBuilderBuild() {
                   <> · Dragonlord&apos;s Dragon: <span className={deck.champion ? 'text-text-primary font-semibold' : 'text-secondary'}>{deck.champion || 'pick a Unique Dragon'}</span></>
                 )}
               </p>
+              {deck.avatarName && (
+                <div className="mt-2" data-testid="builder-open-elsewhere">
+                  <PsoDeckBuilderLink
+                    deckName={deck.name}
+                    avatarName={deck.avatarName}
+                    cards={deck.cards}
+                    collection={withChampion(deck.sideboard, deck.avatarName === CHAMPION_AVATAR ? deck.champion : null)}
+                  />
+                </div>
+              )}
             </div>
             <div className="shrink-0 flex flex-col items-start lg:items-end gap-1.5">
             <div className="flex flex-wrap gap-2">

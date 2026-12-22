@@ -39,3 +39,12 @@ describe('TryBuilderDeckButton', () => {
     expect(screen.queryByTestId('try-builder-deck')).toBeNull()
   })
 })
+
+describe('withChampion', () => {
+  it('adds the dragon once', async () => {
+    const { withChampion } = await import('../TryBuilderDeckButton')
+    expect(withChampion([{ name: 'Frog', qty: 1 }], 'Talamh Dreig')).toEqual([{ name: 'Frog', qty: 1 }, { name: 'Talamh Dreig', qty: 1 }])
+    expect(withChampion([{ name: 'Talamh Dreig', qty: 1 }], 'Talamh Dreig')).toHaveLength(1)
+    expect(withChampion(null, null)).toEqual([])
+  })
+})

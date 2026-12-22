@@ -9,6 +9,17 @@ vi.mock('@/api/cards', () => ({
   getSeasonAvatarBadges: vi.fn(() => Promise.resolve({ badges: [] })),
 }))
 vi.mock('@/api/leaderboard', () => ({
+  getDragonlordLeaderboard: vi.fn(() => Promise.resolve({
+    queue_open: true,
+    min_ranked_games: 5,
+    standings: [
+      { champion: 'Ignis Rex', player_id: '1', player_name: 'Alice', rating: 1588, wins: 6, losses: 1,
+        games: 7, win_rate: 85.7, ranked: true, rank: 1 },
+      { champion: 'Talamh Dreig', player_id: '1', player_name: 'Alice', rating: 1490, wins: 1, losses: 2,
+        games: 3, win_rate: 33.3, ranked: false, rank: null },
+    ],
+    stats: { games: 10, players: 2, entries: 2, champions: 2 },
+  })),
   getLimitedLeaderboard: vi.fn(() => Promise.resolve({ leaderboard: [] })),
   getPreconStandings: vi.fn(() => Promise.resolve({
     season: {
@@ -125,5 +136,22 @@ describe('Home Underdog tab', () => {
     expect(screen.getByText('Magician (879)')).toBeInTheDocument()
     expect(screen.getByText('Frostmage')).toBeInTheDocument()
     expect(localStorage.getItem('home_elo_source_preference')).toBe('underdog')
+  })
+})
+
+describe('Home Dragonlord tab', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('shows each champion dragon as the name with the player as a tag', async () => {
+    renderWithRouter(<Home />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Dragonlord' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Dragonlord Ladder' })).toBeInTheDocument()
+    const names = screen.getAllByTestId('champion-name').map((el) => el.textContent)
+    expect(names).toEqual(['Ignis Rex', 'Talamh Dreig'])
+    const tags = screen.getAllByTestId('champion-player-tag')
+    expect(tags[0]).toHaveTextContent('Alice')
+    expect(tags[0]).toHaveAttribute('href', '/player/1')
+    expect(screen.getByText('Under 5 games (not ranked yet)')).toBeInTheDocument()
+    expect(localStorage.getItem('home_elo_source_preference')).toBe('dragonlord')
   })
 })

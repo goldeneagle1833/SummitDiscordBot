@@ -2,7 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { get } from '@/api/client'
-import { getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
+import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
+import { DragonlordLadder } from '@/components/leaderboard/DragonlordLadderContent'
 import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
@@ -317,22 +318,23 @@ function YouTubeVideos() {
 const STORAGE_KEY = 'home_elo_source_preference'
 
 // Paper is hidden: nobody plays on the paper ladder
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM', underdog: 'Underdog' }
+const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM', dragonlord: 'Dragonlord', underdog: 'Underdog' }
 const SOURCE_TITLES = {
+  dragonlord: 'Dragonlord ladder: one rating per player per champion dragon',
   precon: 'Lavamancer vs Frostmage precon ladder',
   underdog: "The season's weakest avatars and who each sends to the underdog bracket",
 }
 const SOURCES = Object.keys(SOURCE_LABELS)
 
-function EloToggle({ source, onChange }) {
+function EloToggle({ source, onChange, hidden = [] }) {
   return (
-    <div className="inline-flex bg-bg-surface border border-border rounded-soft overflow-hidden">
-      {SOURCES.map((s) => (
+    <div className="inline-flex max-w-full overflow-x-auto bg-bg-surface border border-border rounded-soft">
+      {SOURCES.filter((s) => s === source || !hidden.includes(s)).map((s) => (
         <button
           key={s}
           onClick={() => onChange(s)}
           title={SOURCE_TITLES[s]}
-          className={`px-4 py-1.5 text-sm font-medium transition-colors ${
+          className={`shrink-0 whitespace-nowrap px-3 sm:px-4 py-1.5 text-sm font-medium transition-colors ${
             source === s
               ? 'bg-brand-blue text-white'
               : 'text-text-muted hover:bg-bg-elevated hover:text-primary'
@@ -633,6 +635,9 @@ export default function Home() {
       if (src === 'underdog') {
         const data = await getUnderdogLeaderboard()
         setEventData({ underdog: true, ...data })
+      } else if (src === 'dragonlord') {
+        const data = await getDragonlordLeaderboard()
+        setEventData({ dragonlord: true, ...data })
       } else if (src === 'precon') {
         const data = await getPreconStandings()
         setEventData({ precon: true, ...data })
@@ -682,6 +687,18 @@ export default function Home() {
     return () => { cancelled = true }
   }, [])
 
+  // The Dragonlord tab shows once its queue is open or it has games
+  const [dragonlordShown, setDragonlordShown] = useState(source === 'dragonlord')
+  useEffect(() => {
+    let cancelled = false
+    getDragonlordLeaderboard()
+      .then((data) => {
+        if (!cancelled && (data?.queue_open || data?.stats?.games > 0)) setDragonlordShown(true)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
   const handleSourceChange = (src) => {
     setSource(src)
     localStorage.setItem(STORAGE_KEY, src)
@@ -711,12 +728,13 @@ export default function Home() {
   const isLimited = eventData?.limited === true
   const isPrecon = eventData?.precon === true
   const isUnderdog = eventData?.underdog === true
-  const hasEvent = isLimited || isPrecon || eventData?.event != null
+  const isDragonlord = eventData?.dragonlord === true
+  const hasEvent = isLimited || isPrecon || isDragonlord || eventData?.event != null
   const leaderboard = eventData?.leaderboard || []
   const avatarMode = eventData?.event?.elo_mode === 'avatar'
   const endsText = eventEndsText(eventData?.event?.scheduled_end_at)
   // Limited already lists each player once, so Filtered only applies to avatar seasons
-  const canFilter = !isLimited && !isPrecon && !isUnderdog && avatarMode
+  const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && avatarMode
   const filtered = canFilter && bestOnly
 
   return (
@@ -783,6 +801,18 @@ export default function Home() {
                   ({eventData.min_games}+ games on it, one avatar per player) to the underdog bracket.
                 </p>
               </div>
+            ) : isDragonlord ? (
+              <div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-3xl font-display text-white">Dragonlord Ladder</h2>
+                  <span className="text-[11px] font-bold tracking-[0.12em] uppercase px-2.5 py-1 rounded-full bg-red-500/15 border border-red-400/30 text-red-300">
+                    Champions
+                  </span>
+                </div>
+                <p className="text-sm text-text-muted mt-1 max-w-xl">
+                  Dragonlord Only queue games. Each champion dragon is rated on its own, so a player can appear once per dragon.
+                </p>
+              </div>
             ) : isPrecon ? (
               <div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -812,8 +842,8 @@ export default function Home() {
                 )}
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              <EloToggle source={source} onChange={handleSourceChange} />
+            <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
+              <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
               {canFilter && <FilterToggle active={bestOnly} onChange={handleBestOnlyChange} />}
             </div>
           </div>
@@ -823,6 +853,8 @@ export default function Home() {
               avatarImageFiles={avatarImageFiles}
               userId={user ? user.user_id : null}
             />
+          ) : isDragonlord ? (
+            <DragonlordLadder data={eventData} />
           ) : isPrecon ? (
             <PreconLadder data={eventData} />
           ) : isLimited ? (
@@ -868,7 +900,7 @@ export default function Home() {
       ) : (
         <section id={LEADERBOARD_ANCHOR} className="text-center py-4 scroll-mt-20">
           <div className="flex justify-center mb-6">
-            <EloToggle source={source} onChange={handleSourceChange} />
+            <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
           </div>
           <div className="max-w-2xl mx-auto px-6 py-10 mb-8 bg-bg-surface border border-border rounded-[10px]">
             <h2 className="text-3xl font-display text-white mb-2">No Active Event</h2>

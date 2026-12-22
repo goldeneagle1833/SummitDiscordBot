@@ -84,7 +84,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
       <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400">Limited</span>
     ) : m.match_type === 'dragonlord' ? (
       // Dragonlord Only queue: both decks Dragonlord, no rating change
-      <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-red-500/20 text-red-400" title="Dragonlord Only queue: no rating change">Dragonlord</span>
+      <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-red-500/20 text-red-400" title="Dragonlord Only queue: counts for the Dragonlord ladder">Dragonlord</span>
     ) : m.match_type === 'unranked' ? (
       // Competitive Unranked: Ranked rules, no rating change
       <span className="text-xs text-text-muted" title="Competitive Unranked: Ranked rules, no rating change">Unranked</span>

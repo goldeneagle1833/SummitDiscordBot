@@ -43,8 +43,8 @@ KNOWN_PILOTS = {
     "DragonlordQueue": {
         "label": "Dragonlord Only queue",
         "description": "Discord LFG (and Play Sorcery Online) Dragonlord Only queue is open: both decks "
-                       "must use the Dragonlord Avatar, no rating change. Mirror games stay out of the "
-                       "Meta Report and Avatar win rates.",
+                       "must use the Dragonlord Avatar with one Unique Dragon champion. Games feed the "
+                       "Dragonlord ladder (home page tab), not season ratings, and stay out of the Meta Report.",
         "where": "bot",
     },
     "PointsQueue": {"label": "Rumble (Omens) queue", "description": "Discord LFG points queue is open.", "where": "bot"},

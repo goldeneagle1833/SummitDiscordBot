@@ -440,9 +440,12 @@ async def start_matchmaking_api(bot):
             raise web.HTTPBadRequest(text=DECK_UNREADABLE_MESSAGE)
         if only_avatar:
             # Wrong Avatar for a one-Avatar queue: nobody was queued, say why
+            from utils.dragonlord import CHAMPION_ERROR_PREFIXES
+
+            refusals = (f"This queue is {only_avatar} only", *CHAMPION_ERROR_PREFIXES)
             wrong = next(
                 (m for m in interaction.followup.messages
-                 if isinstance(m, str) and m.startswith(f"This queue is {only_avatar} only")),
+                 if isinstance(m, str) and m.startswith(refusals)),
                 None,
             )
             if wrong:

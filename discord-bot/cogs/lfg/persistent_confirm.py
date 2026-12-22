@@ -500,7 +500,7 @@ async def _execute_match_confirmation(
         elif data["match_type"] in ("testing",):
             elo_msg = " *(Casual match - ELO not affected)*"
         elif data["match_type"] == "dragonlord":
-            elo_msg = " *(Dragonlord Only - rating not affected)*"
+            elo_msg = " *(Dragonlord Only - counts for the Dragonlord ladder, season rating not affected)*"
         elif data["match_type"] == "unranked":
             elo_msg = " *(Competitive Unranked - rating not affected)*"
         elif not event_active:

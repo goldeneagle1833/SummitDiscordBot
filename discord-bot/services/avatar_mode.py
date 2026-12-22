@@ -14,6 +14,7 @@ get_event_ladder() so both modes share one code path.
 """
 
 from utils.match_tables import live_matches
+import json
 import logging
 import sqlite3
 from dataclasses import dataclass
@@ -26,7 +27,8 @@ from repositories.elo_repo import (
     get_user_event_elo,
 )
 from repositories.avatar_elo_repo import get_avatar_event_elo
-from utils.avatars import read_deck_avatar
+from utils.avatars import avatar_from_deck, read_deck_avatar
+from utils.dragonlord import DRAGONLORD, champion_error
 from utils.deck_checker import get_pso_deck_id
 
 logger = logging.getLogger("discord_bot")
@@ -123,12 +125,35 @@ async def check_join_deck(deck_url: str | None, queue_type: str | None = None) -
         return None, avatar_only_deck_required_message(required) if required else DECK_REQUIRED_MESSAGE
     if not _looks_like_deck_link(deck_url):
         return None, DECK_UNREADABLE_MESSAGE
+    if required:
+        # One-Avatar queue: read the whole deck once, for the avatar and the
+        # Dragonlord champion (one Unique Dragon in the collection)
+        deck_json = await read_deck_json(deck_url)
+        avatar = avatar_from_deck(deck_json)
+        if not avatar:
+            return None, DECK_UNREADABLE_MESSAGE
+        if not _same_avatar(avatar, required):
+            return None, wrong_avatar_message(required, avatar)
+        if _same_avatar(required, DRAGONLORD):
+            error = champion_error(deck_json)
+            if error:
+                return None, error
+        return avatar, None
     avatar = await read_deck_avatar(deck_url)
     if not avatar:
         return None, DECK_UNREADABLE_MESSAGE
-    if required and not _same_avatar(avatar, required):
-        return None, wrong_avatar_message(required, avatar)
     return avatar, None
+
+
+async def read_deck_json(deck_url: str):
+    """The deck's JSON (dict) from its link, or {} when unreadable."""
+    from utils.deck_checker import scrape_curosa_async
+
+    try:
+        return json.loads(await scrape_curosa_async(deck_url) or "{}")
+    except Exception as exc:
+        logger.warning("read_deck_json: fetch failed for %s: %s", deck_url, exc)
+        return {}
 
 
 async def lock_match_avatar(deck_url: str | None, join_avatar: str | None) -> str | None:

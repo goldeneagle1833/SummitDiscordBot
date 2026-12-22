@@ -102,16 +102,48 @@ def test_avatar_always_required_in_any_season_mode():
         assert not keeps_pairing_avatars("testing")
 
 
+def _deck(avatar, *collection):
+    return {
+        "avatar": [{"name": avatar}],
+        "sideboard": [{"name": n, "rarity": "Unique", "type": "Minion"} for n in collection],
+    }
+
+
+DRAGONS = {"ignis rex", "talamh dreig"}
+
+
 @pytest.mark.asyncio
 async def test_join_check_accepts_only_dragonlord_decks():
-    with patch("services.avatar_mode.read_deck_avatar", AsyncMock(return_value="Dragonlord")):
+    with patch("services.avatar_mode.read_deck_json", AsyncMock(return_value=_deck("Dragonlord", "Ignis Rex"))), \
+         patch("utils.dragonlord.unique_dragon_names", return_value=DRAGONS):
         assert await check_join_deck(DECK, "dragonlord") == ("Dragonlord", None)
-    with patch("services.avatar_mode.read_deck_avatar", AsyncMock(return_value="Sparkmage")):
+    with patch("services.avatar_mode.read_deck_json", AsyncMock(return_value=_deck("Sparkmage"))):
         avatar, error = await check_join_deck(DECK, "dragonlord")
         assert avatar is None
         assert "Dragonlord only" in error and "Sparkmage" in error
+    with patch("services.avatar_mode.read_deck_avatar", AsyncMock(return_value="Sparkmage")):
         # Other queues still take any Avatar
         assert await check_join_deck(DECK, "ranked") == ("Sparkmage", None)
+
+
+@pytest.mark.asyncio
+async def test_join_check_needs_exactly_one_champion_dragon():
+    with patch("utils.dragonlord.unique_dragon_names", return_value=DRAGONS):
+        with patch("services.avatar_mode.read_deck_json", AsyncMock(return_value=_deck("Dragonlord", "Boudicca"))):
+            avatar, error = await check_join_deck(DECK, "dragonlord")
+            assert avatar is None and "champion" in error
+        with patch("services.avatar_mode.read_deck_json",
+                   AsyncMock(return_value=_deck("Dragonlord", "Ignis Rex", "Talamh Dreig"))):
+            avatar, error = await check_join_deck(DECK, "dragonlord")
+            assert avatar is None and "Ignis Rex, Talamh Dreig" in error
+
+
+def test_champion_without_catalog_sub_types_uses_unique_minions():
+    from utils.dragonlord import deck_champion
+
+    assert deck_champion(_deck("Dragonlord", "Ignis Rex"), None) == "Ignis Rex"
+    assert deck_champion(_deck("Dragonlord", "Ignis Rex", "Boudicca"), DRAGONS) == "Ignis Rex"
+    assert deck_champion(_deck("Dragonlord"), DRAGONS) is None
 
 
 @pytest.mark.asyncio

@@ -3094,6 +3094,19 @@ paths:
                           type: integer
                         losses:
                           type: integer
+  /api/leaderboard/dragonlord:
+    get:
+      tags:
+      - leaderboard
+      summary: Dragonlord ladder, one rating per player per champion dragon.
+      operationId: leaderboard_get_dragonlord_leaderboard
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
   /api/leaderboard/limited:
     get:
       tags:

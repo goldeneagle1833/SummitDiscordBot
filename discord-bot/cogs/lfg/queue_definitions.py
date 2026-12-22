@@ -24,13 +24,15 @@ QUEUE_DEFINITIONS = (
         "deck_mode": "required",
     },
     {
-        # Both players must bring a Dragonlord deck (checked at join). No
-        # rating, leaderboard or decay change; Dragonlord mirrors stay out of
-        # the Meta Report and Avatar win rates.
+        # Both players must bring a Dragonlord deck with one Unique Dragon in
+        # its collection, the champion (checked at join). No season rating,
+        # leaderboard or decay change: the games feed the separate Dragonlord
+        # ladder (one rating per player per champion, web-app
+        # services/dragonlord_ladder.py). Mirrors stay out of the Meta Report.
         "type": "dragonlord",
         "label": "Dragonlord Only",
         "emoji": "🐉",
-        "status_note": "Dragonlord decks only, your rating doesn't change",
+        "status_note": "Dragonlord decks with one Unique Dragon champion, own Dragonlord ladder",
         "pilot": "DragonlordQueue",
         "deck_mode": "required",
     },

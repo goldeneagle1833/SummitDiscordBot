@@ -197,9 +197,9 @@ export function unratedGamesNote(matchFilters) {
   const names = [
     ['casual', 'Casual'],
     ['unranked', 'Unranked'],
-    ['dragonlord', 'Dragonlord Only'],
   ].filter(([key]) => games(matchFilters?.[key]) > 0).map(([, name]) => name)
-  if (!names.length) return undefined
-  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-  return `${list} games do not affect ratings.`
+  const notes = []
+  if (names.length) notes.push(`${names.join(' and ')} games do not affect ratings.`)
+  if (games(matchFilters?.dragonlord) > 0) notes.push('Dragonlord Only games count only for the Dragonlord ladder.')
+  return notes.length ? notes.join(' ') : undefined
 }

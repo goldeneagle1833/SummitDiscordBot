@@ -129,6 +129,25 @@ def get_ticket_holder_leaderboard():
         return jsonify({"success": False, "error": "Could not build leaderboard"}), 500
 
 
+@leaderboard_bp.route("/leaderboard/dragonlord")
+def get_dragonlord_leaderboard():
+    """Dragonlord ladder: one rating per player per champion dragon (all time).
+
+    ``queue_open`` says whether the Dragonlord Only queue pilot is on, so the
+    home page can hide the tab until the queue opens or games exist.
+    """
+    from services import dragonlord_ladder
+    from services.pilots import is_pilot_active
+
+    try:
+        data = dict(dragonlord_ladder.leaderboard())
+        data["queue_open"] = is_pilot_active("DragonlordQueue")
+        return jsonify(data)
+    except Exception as e:
+        logger.error(f"Error fetching Dragonlord leaderboard: {e}", exc_info=True)
+        return jsonify({"error": "Could not load the Dragonlord leaderboard"}), 500
+
+
 @leaderboard_bp.route("/leaderboard/limited")
 def get_limited_leaderboard():
     """Get limited format ELO leaderboard with stats and trophy runs.

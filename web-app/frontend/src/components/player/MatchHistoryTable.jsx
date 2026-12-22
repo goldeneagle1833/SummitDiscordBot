@@ -134,14 +134,6 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
       </span>
     )
   )
-  // "1620 → 1598" under the change, when the game saved the Avatar ratings
-  const beforeAfter = (m) => (
-    isNum(m.rating_before) && isNum(m.rating_after) && !isHidden(m, 'elo_change') ? (
-      <span className="block text-[11px] font-normal text-text-muted whitespace-nowrap" data-testid="rating-before-after">
-        {Math.round(m.rating_before)} &rarr; {Math.round(m.rating_after)}
-      </span>
-    ) : null
-  )
   // "You were favored" / "the underdog" / "Even match": no percent on the row (it's in the popup)
   const oddsTag = (m) => {
     if (!explainable(m)) return null
@@ -283,7 +275,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                   {resultBadge(m)}
                   {typeLabel(m)}
                   {voiceIcon(m)}
-                  <span className="ml-auto font-medium text-right">{ratingChange(m)}{beforeAfter(m)}{oddsTag(m)}</span>
+                  <span className="ml-auto font-medium text-right">{ratingChange(m)}{oddsTag(m)}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="text-text-muted text-xs">vs</span>
@@ -379,7 +371,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                     )}
                     <OpponentRating match={m} className="block text-[11px] text-text-muted" />
                   </td>
-                  <td className={`${td} font-medium`}>{ratingChange(m)}{beforeAfter(m)}{oddsTag(m)}</td>
+                  <td className={`${td} font-medium`}>{ratingChange(m)}{oddsTag(m)}</td>
                   {showReplay && <td className={`${td} text-text-muted`}>{replayLink(m)}</td>}
                   <td className={`${td} text-text-muted text-xs`}>{m.first_player || '-'}</td>
                   <td className={`${td} text-text-muted`}>

@@ -32,10 +32,10 @@ describe('rating change explainer', () => {
     expect(changeReason({ result: 'Loss', opponent_rating_provisional: true })).toMatch(/first 8 games/)
   })
 
-  it('shows the opponent rating and before/after, and explains on tap', () => {
+  it('shows the opponent rating and odds tag, and explains on tap', () => {
     renderTable([{ ...base, result: 'Loss', elo_change: -22, rating_before: 1620, rating_after: 1598, opponent_rating: 1512 }])
     expect(screen.getByTestId('opponent-rating')).toHaveTextContent('Rating 1512')
-    expect(screen.getByTestId('rating-before-after')).toHaveTextContent('1620 → 1598')
+    expect(screen.queryByTestId('rating-before-after')).toBeNull()
     expect(screen.getByTestId('odds-tag')).toHaveTextContent('You were favored')
     expect(screen.queryByText(/% win chance/)).toBeNull()
     fireEvent.click(screen.getByTestId('rating-change'))

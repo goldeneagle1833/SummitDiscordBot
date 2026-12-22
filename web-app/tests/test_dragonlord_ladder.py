@@ -111,6 +111,30 @@ def test_api(client, monkeypatch):
     assert data["standings"] == [] and data["queue_open"] is False
 
 
+def test_api_still_answers_queue_open_when_the_ladder_fails(client, monkeypatch):
+    # Production 2026-12-22: a 500 here hid the home page tab even with the queue on
+    def boom():
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(dl, "leaderboard", boom)
+    monkeypatch.setattr("services.pilots.is_pilot_active", lambda name, user_id=None: True)
+    resp = client.get("/api/leaderboard/dragonlord")
+    data = resp.get_json()
+    assert resp.status_code == 200
+    assert data["queue_open"] is True and data["standings"] == [] and data["unavailable"] is True
+
+
+def test_catalog_with_odd_values_still_reads():
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE card_catalog (name, rarity, sub_types)")
+    conn.executemany("INSERT INTO card_catalog VALUES (?, ?, ?)", [
+        ("Ignis Rex", "Unique", "Dragon"), (None, "Unique", "Dragon"), ("Odd", 3, 7),
+    ])
+    assert dl.unique_dragon_names(conn) == {"ignis rex"}
+
+
 def test_rows_carry_the_dragon_card_image():
     games = [_game(1, "1", "2", "2026-12-10 10:00:00", _deck("Ignis Rex"), _deck("Talamh Dreig"))]
     ladder = dl.add_champion_images(

@@ -46,12 +46,12 @@ def unique_dragon_names(conn_elo) -> set[str] | None:
         rows = conn_elo.execute("SELECT name, rarity, sub_types FROM card_catalog").fetchall()
     except sqlite3.Error:
         return None
-    if not rows or not any((sub or "").strip() for _, _, sub in rows):
+    if not rows or not any(str(sub or "").strip() for _, _, sub in rows):
         return None
     return {
-        name.lower()
+        str(name).lower()
         for name, rarity, sub in rows
-        if (rarity or "").lower() == "unique" and "dragon" in (sub or "").lower()
+        if name and str(rarity or "").lower() == "unique" and "dragon" in str(sub or "").lower()
     }
 
 

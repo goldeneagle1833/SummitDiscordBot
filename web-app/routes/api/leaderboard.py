@@ -139,13 +139,22 @@ def get_dragonlord_leaderboard():
     from services import dragonlord_ladder
     from services.pilots import is_pilot_active
 
+    queue_open = is_pilot_active("DragonlordQueue")
     try:
         data = dict(dragonlord_ladder.leaderboard())
-        data["queue_open"] = is_pilot_active("DragonlordQueue")
-        return jsonify(data)
     except Exception as e:
-        logger.error(f"Error fetching Dragonlord leaderboard: {e}", exc_info=True)
-        return jsonify({"error": "Could not load the Dragonlord leaderboard"}), 500
+        # Still answer with queue_open, so the home page shows the tab (and
+        # its empty state) instead of hiding it because of a 500
+        logger.error(f"Error building Dragonlord leaderboard: {e!r}", exc_info=True)
+        data = {
+            "standings": [],
+            "champions": [],
+            "stats": {"games": 0, "players": 0, "entries": 0, "champions": 0},
+            "min_ranked_games": dragonlord_ladder.MIN_RANKED_GAMES,
+            "unavailable": True,
+        }
+    data["queue_open"] = queue_open
+    return jsonify(data)
 
 
 @leaderboard_bp.route("/leaderboard/limited")

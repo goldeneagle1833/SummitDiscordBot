@@ -12,6 +12,39 @@ const TYPES = ['All', 'Avatar', 'Minion', 'Magic', 'Artifact', 'Aura', 'Site']
 const ELEMENTS = [['air', 'Air'], ['earth', 'Earth'], ['fire', 'Fire'], ['water', 'Water']]
 const PAGE = 60
 
+// Rarity order, lowest to highest. Cards with no rarity (some Avatars) sort last.
+export const RARITY_RANK = { ordinary: 1, exceptional: 2, elite: 3, unique: 4 }
+const rarityRank = (card) => RARITY_RANK[String(card?.rarity || '').toLowerCase()] || 0
+
+export const SORTS = [
+  ['cost', 'Cost'],
+  ['name', 'Name'],
+  ['rarity-high', 'Rarity: Unique first'],
+  ['rarity-low', 'Rarity: Ordinary first'],
+]
+
+const byName = (a, b) => (a.name || '').localeCompare(b.name || '')
+const byCost = (a, b) => cardCost(a) - cardCost(b) || byName(a, b)
+
+/** Sort function for a sort key. Rarity ties fall back to cost, then name. */
+export function sortCards(cards, sort) {
+  const list = [...cards]
+  if (sort === 'name') return list.sort(byName)
+  if (sort === 'rarity-high' || sort === 'rarity-low') {
+    const dir = sort === 'rarity-high' ? -1 : 1
+    return list.sort((a, b) => {
+      const ra = rarityRank(a); const rb = rarityRank(b)
+      if (ra !== rb) {
+        if (!ra) return 1 // no rarity always last
+        if (!rb) return -1
+        return dir * (ra - rb)
+      }
+      return byCost(a, b)
+    })
+  }
+  return list.sort(byCost)
+}
+
 function typeOf(card) {
   if (/avatar/i.test(card.type || '')) return 'Avatar'
   return cardType(card)
@@ -76,10 +109,11 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
   const [type, setType] = useState('All')
   const [els, setEls] = useState([])
   const [limit, setLimit] = useState(PAGE)
+  const [sort, setSort] = useState('cost')
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    return (allCards || []).filter((c) => {
+    const list = (allCards || []).filter((c) => {
       if (needle && !(c.name || '').toLowerCase().includes(needle) && !(c.rules_text || '').toLowerCase().includes(needle)) return false
       if (type !== 'All' && typeOf(c) !== type) return false
       if (els.length) {
@@ -89,8 +123,9 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
         if (!els.some((el) => (th[el] || 0) > 0 || text.includes(el))) return false
       }
       return true
-    }).sort((a, b) => cardCost(a) - cardCost(b) || (a.name || '').localeCompare(b.name || ''))
-  }, [allCards, q, type, els])
+    })
+    return sortCards(list, sort)
+  }, [allCards, q, type, els, sort])
 
   // Sites turn landscape when they are the only cards showing.
   const sitesOnly = shown.length > 0 && shown.every((c) => typeOf(c) === 'Site')
@@ -121,7 +156,16 @@ export default function CardBrowser({ allCards, loading, countOf, collectionCoun
           ))}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-text-muted">{loading ? 'Loading cards…' : `${shown.length} cards`}</p>
+          <div className="flex items-center gap-3">
+            <p className="text-xs text-text-muted">{loading ? 'Loading cards…' : `${shown.length} cards`}</p>
+            <label className="inline-flex items-center gap-1.5 text-xs text-text-muted">
+              Sort
+              <select value={sort} onChange={(e) => { setSort(e.target.value); setLimit(PAGE) }} data-testid="card-sort"
+                className="rounded-full border border-border bg-bg-surface px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-secondary">
+                {SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          </div>
           <div role="radiogroup" aria-label="Add cards to" className="inline-flex items-center rounded-full border border-border p-0.5 text-xs" data-testid="add-target">
             <span className="px-2 text-text-muted">Add to</span>
             {[['main', 'Deck'], ['collection', 'Collection']].map(([key, label]) => (

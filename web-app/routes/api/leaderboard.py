@@ -129,6 +129,34 @@ def get_ticket_holder_leaderboard():
         return jsonify({"success": False, "error": "Could not build leaderboard"}), 500
 
 
+@leaderboard_bp.route("/leaderboard/dragonlord")
+def get_dragonlord_leaderboard():
+    """Dragonlord ladder: one rating per player per champion dragon (all time).
+
+    ``queue_open`` says whether the Dragonlord Only queue pilot is on, so the
+    home page can hide the tab until the queue opens or games exist.
+    """
+    from services import dragonlord_ladder
+    from services.pilots import is_pilot_active
+
+    queue_open = is_pilot_active("DragonlordQueue")
+    try:
+        data = dict(dragonlord_ladder.leaderboard())
+    except Exception as e:
+        # Still answer with queue_open, so the home page shows the tab (and
+        # its empty state) instead of hiding it because of a 500
+        logger.error(f"Error building Dragonlord leaderboard: {e!r}", exc_info=True)
+        data = {
+            "standings": [],
+            "champions": [],
+            "stats": {"games": 0, "players": 0, "entries": 0, "champions": 0},
+            "min_ranked_games": dragonlord_ladder.MIN_RANKED_GAMES,
+            "unavailable": True,
+        }
+    data["queue_open"] = queue_open
+    return jsonify(data)
+
+
 @leaderboard_bp.route("/leaderboard/limited")
 def get_limited_leaderboard():
     """Get limited format ELO leaderboard with stats and trophy runs.

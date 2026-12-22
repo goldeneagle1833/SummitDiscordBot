@@ -50,6 +50,7 @@ PET_MIN_RATIO = 2.0
 TYPE_LABELS = {
     "ranked": "Ranked",
     "unranked": "Competitive Unranked",
+    "dragonlord": "Dragonlord Only",
     "testing": "Casual",
     "casual": "Casual",
     "limited": "Limited",

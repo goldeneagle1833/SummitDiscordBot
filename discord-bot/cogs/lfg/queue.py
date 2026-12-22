@@ -19,7 +19,7 @@ from cogs.lfg.state import (
 )
 from cogs.lfg.voice_offer import offer_no_voice_game
 from cogs.lfg.queue_definitions import queue_definition, queue_is_enabled
-from cogs.lfg.helpers import correction_tip, match_type_presentation
+from cogs.lfg.helpers import correction_tip, match_type_presentation, queue_display_name
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
     VOICE,
@@ -64,6 +64,8 @@ from services.meta_deck_warning import casual_meta_matches, pso_meta_deck, warni
 from services.avatar_mode import (
     check_join_deck,
     AVATAR_QUEUE_TYPES,
+    keeps_pairing_avatars,
+    required_avatar,
     is_avatar_mode,
     lock_match_avatar,
     needs_avatar,
@@ -288,7 +290,7 @@ def add_voice_select(modal, last_answers=None):
 
 # Season rules shown under the title of the Ranked/Casual join modal.
 SEASON_RULES_NOTICE = "For Gothic Season 9 **(Seer/Scry is back. LM and FM are legal)**"
-SEASON_RULES_QUEUES = ("ranked", "unranked", "testing")
+SEASON_RULES_QUEUES = ("ranked", "unranked", "dragonlord", "testing")
 
 
 def add_season_rules_notice(modal):
@@ -415,7 +417,18 @@ class DeckURLModal(discord.ui.Modal, title="Join LFG Queue"):
         )
         self.queue_type = queue_type
         self.recent_decks = [] if queue_type == "limited" else list(recent_decks or [])
-        if needs_avatar(queue_type):
+        only_avatar = required_avatar(queue_type)
+        if only_avatar:
+            # One-Avatar queue: only offer recent decks known to use that Avatar
+            self.recent_decks = [
+                deck for deck in self.recent_decks
+                if (deck.get("avatar") or "").lower() == only_avatar.lower()
+            ]
+        if only_avatar:
+            self.deck_url.label = f"{only_avatar} deck URL (required)"
+            self.deck_url.placeholder = f"Curiosa or Play Sorcery Online {only_avatar} deck link"
+            self.deck_url.required = not self.recent_decks
+        elif needs_avatar(queue_type):
             # Avatar-mode season: the deck link is how the avatar is known
             self.deck_url.label = "Deck URL (required: sets your avatar)"
             self.deck_url.placeholder = "Curiosa or Play Sorcery Online deck link"
@@ -609,10 +622,10 @@ class PointsQueueModal(discord.ui.Modal, title="Join Rumble (Omens) Queue"):
         )
         if not deck_url or not any(host in deck_url.lower() for host in (
             "curiosa.io", "sorcerytcg.com", "draftsorcery.com", "playsorceryonline.com",
-            "playsorcery.online",
+            "playsorcery.online", "sorcererssummit.com",
         )):
             await interaction.followup.send(
-                "Please provide a valid deck URL (Curiosa, Play Sorcery Online, or DraftSorcery).",
+                "Please provide a valid deck URL (Curiosa, Play Sorcery Online, DraftSorcery, or a Sorcerers Summit deck).",
                 ephemeral=True,
             )
             return
@@ -760,7 +773,7 @@ async def _process_queue_join(
     # queued, so a bad link fails now instead of after they're paired.
     join_avatar = None
     if needs_avatar(queue_type):
-        join_avatar, deck_error = await check_join_deck(deck_url)
+        join_avatar, deck_error = await check_join_deck(deck_url, queue_type)
         if deck_error:
             await interaction.followup.send(deck_error, ephemeral=True)
             return
@@ -783,7 +796,7 @@ async def _process_queue_join(
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
             await interaction.followup.send(
-                f"You're already in the {match_type_presentation(queue_type)[1] if queue_type == 'unranked' else queue_type.capitalize()} queue!", ephemeral=True
+                f"You're already in the {queue_display_name(queue_type)} queue!", ephemeral=True
             )
             return
 
@@ -964,7 +977,7 @@ async def _process_queue_join(
         # Avatar-mode season: pair on the avatars read at join time; finish_pairing
         # re-reads both decks afterwards and updates the pairing if they changed.
         joiner_avatar = matched_avatar = None
-        if match_type in AVATAR_QUEUE_TYPES and is_avatar_mode():
+        if keeps_pairing_avatars(match_type):
             joiner_avatar, matched_avatar = join_avatar, matched_join_avatar
         elif match_type == "precon":
             # Coin flip: one player gets Lavamancer, the other Frostmage. The
@@ -1064,7 +1077,7 @@ async def _process_queue_join(
                 voice=bool(match_voice),
             )
 
-            if match_type in AVATAR_QUEUE_TYPES and is_avatar_mode():
+            if keeps_pairing_avatars(match_type):
                 locked = await asyncio.gather(
                     lock_match_avatar(deck_url, join_avatar),
                     lock_match_avatar(matched_user_deck_url, matched_join_avatar),
@@ -1205,10 +1218,7 @@ async def _process_queue_join(
                 logger.error(f"Failed to assign active player role: {e}")
         run_in_background(finish_pairing(), f"finish pairing {pairing_id}")
     else:
-        queue_label = (
-            match_type_presentation(queue_type)[1]
-            if queue_type in ("points", "precon", "unranked") else queue_type.capitalize()
-        )
+        queue_label = queue_display_name(queue_type)
         deck_msg = f"\n**Deck:** {deck_url}" if deck_url else ""
         if queue_type == "precon":
             deck_msg += f"\n**Precon:** {PRECON_RANDOM_NOTE}"
@@ -1284,6 +1294,7 @@ class JoinQueueButtons(discord.ui.View):
             "points": self.join_points_button,
             "ranked": self.join_ranked_button,
             "unranked": self.join_unranked_button,
+            "dragonlord": self.join_dragonlord_button,
             "testing": self.join_testing_button,
             "limited": self.join_limited_button,
             "rumble": self.join_rumble_button,
@@ -1307,7 +1318,7 @@ class JoinQueueButtons(discord.ui.View):
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
             await interaction.response.send_message(
-                f"You're already in the {match_type_presentation(queue_type)[1] if queue_type == 'unranked' else queue_type.capitalize()} queue!", ephemeral=True
+                f"You're already in the {queue_display_name(queue_type)} queue!", ephemeral=True
             )
             return
         if queue_type == "ranked":  # new-player gate is Ranked only
@@ -1376,6 +1387,21 @@ class JoinQueueButtons(discord.ui.View):
             )
             return
         await self._handle_join(interaction, "unranked")
+
+    @discord.ui.button(
+        label="🐉 Join Dragonlord Only",
+        style=discord.ButtonStyle.primary,
+        custom_id="join_lfg_dragonlord",
+    )
+    async def join_dragonlord_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if not queue_is_enabled("dragonlord"):
+            await interaction.response.send_message(
+                "Dragonlord Only queue is not currently available.", ephemeral=True
+            )
+            return
+        await self._handle_join(interaction, "dragonlord")
 
     @discord.ui.button(
         label="⭐ Join Casual",

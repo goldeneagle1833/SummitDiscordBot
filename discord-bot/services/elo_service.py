@@ -45,6 +45,9 @@ logger = logging.getLogger("discord_bot")
 # Unrated games that still keep both avatars on the record (Avatar-mode
 # seasons), because the Meta Report and Avatar pages count them
 UNRATED_AVATAR_MATCH_TYPES = ("unranked",)
+# Unrated one-Avatar queues: the avatars are kept in every season mode, so
+# Match History shows them (services/avatar_mode.AVATAR_ONLY_QUEUES)
+ALWAYS_KEEP_AVATAR_MATCH_TYPES = ("dragonlord",)
 
 
 # --- Pure ELO Calculations ---
@@ -1332,12 +1335,14 @@ async def record_match(
         # These won't be written but need names for the INSERT below
         winner_new_elo = winner_new_event_elo = None
         loser_new_elo = loser_new_event_elo = None
-        if match_type in UNRATED_AVATAR_MATCH_TYPES:
+        if match_type in UNRATED_AVATAR_MATCH_TYPES or match_type in ALWAYS_KEEP_AVATAR_MATCH_TYPES:
             # Competitive Unranked: no rating moves, but in an Avatar-mode
             # season the avatars stay on the game for the Meta Report and
-            # Avatar pages
+            # Avatar pages. Dragonlord Only always keeps them (both Dragonlord).
             unrated_event = get_active_event()
-            if unrated_event and unrated_event.get("elo_mode") == AVATAR_MODE:
+            if match_type in ALWAYS_KEEP_AVATAR_MATCH_TYPES or (
+                unrated_event and unrated_event.get("elo_mode") == AVATAR_MODE
+            ):
                 winner_avatar, loser_avatar = await resolve_match_avatars(
                     pairing_id, winner_id, loser_id, winner_avatar, loser_avatar,
                     winner_deck_url, loser_deck_url,

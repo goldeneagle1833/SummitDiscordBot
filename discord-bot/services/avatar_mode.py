@@ -14,6 +14,7 @@ get_event_ladder() so both modes share one code path.
 """
 
 from utils.match_tables import live_matches
+import json
 import logging
 import sqlite3
 from dataclasses import dataclass
@@ -26,8 +27,9 @@ from repositories.elo_repo import (
     get_user_event_elo,
 )
 from repositories.avatar_elo_repo import get_avatar_event_elo
-from utils.avatars import read_deck_avatar
-from utils.deck_checker import get_pso_deck_id
+from utils.avatars import avatar_from_deck, read_deck_avatar
+from utils.dragonlord import DRAGONLORD, champion_error
+from utils.deck_checker import get_pso_deck_id, get_summit_deck_id
 
 logger = logging.getLogger("discord_bot")
 
@@ -35,6 +37,10 @@ logger = logging.getLogger("discord_bot")
 # season: Ranked (moves the avatar ladder) and Competitive Unranked (same rules,
 # no rating change, but the avatars are kept on the game for the data pages).
 AVATAR_QUEUE_TYPES = ("ranked", "unranked")
+
+# Queues where both players must bring one Avatar, in every season mode.
+# Dragonlord Only: no rating change, every deck's avatar must be Dragonlord.
+AVATAR_ONLY_QUEUES = {"dragonlord": "Dragonlord"}
 
 DECK_REQUIRED_MESSAGE = (
     "This season rates every avatar separately, so ranked games need a deck link. "
@@ -61,30 +67,96 @@ def is_avatar_mode(event: dict | None = None) -> bool:
     return event_mode(event) == AVATAR_MODE
 
 
+def required_avatar(queue_type: str | None) -> str | None:
+    """The one Avatar every deck in this queue must use (None: any Avatar)."""
+    return AVATAR_ONLY_QUEUES.get(queue_type or "")
+
+
 def needs_avatar(queue_type: str) -> bool:
     """Whether joining this queue right now requires a readable deck avatar."""
+    if required_avatar(queue_type):
+        return True
     return queue_type in AVATAR_QUEUE_TYPES and is_avatar_mode()
+
+
+def keeps_pairing_avatars(match_type: str | None) -> bool:
+    """Whether a pairing of this type locks both players' avatars from their decks."""
+    if required_avatar(match_type):
+        return True
+    return match_type in AVATAR_QUEUE_TYPES and is_avatar_mode()
+
+
+def _same_avatar(a: str | None, b: str | None) -> bool:
+    def norm(name):
+        return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def wrong_avatar_message(required: str, found: str | None = None) -> str:
+    found_text = f" That deck's Avatar is {found}." if found else ""
+    return (
+        f"This queue is {required} only: your deck's Avatar must be {required}.{found_text} "
+        f"Paste a {required} deck link and join again."
+    )
+
+
+def avatar_only_deck_required_message(required: str) -> str:
+    return (
+        f"This queue is {required} only, so it needs a deck link. "
+        f"Paste your Curiosa or Play Sorcery Online {required} deck link and join again."
+    )
 
 
 def _looks_like_deck_link(url: str) -> bool:
     lowered = (url or "").lower()
-    return bool(get_pso_deck_id(url)) or "sorcerytcg.com/decks/" in lowered or "curiosa.io/decks/" in lowered
+    return (
+        bool(get_pso_deck_id(url)) or bool(get_summit_deck_id(url))
+        or "sorcerytcg.com/decks/" in lowered or "curiosa.io/decks/" in lowered
+    )
 
 
-async def check_join_deck(deck_url: str | None) -> tuple[str | None, str | None]:
+async def check_join_deck(deck_url: str | None, queue_type: str | None = None) -> tuple[str | None, str | None]:
     """Join-time check for Avatar mode: (avatar, error_message).
 
     Runs before the player is queued, so a bad link fails immediately instead
-    of after they've been paired.
+    of after they've been paired. For a one-Avatar queue (``queue_type`` in
+    AVATAR_ONLY_QUEUES) the deck's avatar must also be that Avatar.
     """
+    required = required_avatar(queue_type)
     if not deck_url:
-        return None, DECK_REQUIRED_MESSAGE
+        return None, avatar_only_deck_required_message(required) if required else DECK_REQUIRED_MESSAGE
     if not _looks_like_deck_link(deck_url):
         return None, DECK_UNREADABLE_MESSAGE
+    if required:
+        # One-Avatar queue: read the whole deck once, for the avatar and the
+        # Dragonlord champion (one Unique Dragon in the collection)
+        deck_json = await read_deck_json(deck_url)
+        avatar = avatar_from_deck(deck_json)
+        if not avatar:
+            return None, DECK_UNREADABLE_MESSAGE
+        if not _same_avatar(avatar, required):
+            return None, wrong_avatar_message(required, avatar)
+        if _same_avatar(required, DRAGONLORD):
+            error = champion_error(deck_json)
+            if error:
+                return None, error
+        return avatar, None
     avatar = await read_deck_avatar(deck_url)
     if not avatar:
         return None, DECK_UNREADABLE_MESSAGE
     return avatar, None
+
+
+async def read_deck_json(deck_url: str):
+    """The deck's JSON (dict) from its link, or {} when unreadable."""
+    from utils.deck_checker import scrape_curosa_async
+
+    try:
+        return json.loads(await scrape_curosa_async(deck_url) or "{}")
+    except Exception as exc:
+        logger.warning("read_deck_json: fetch failed for %s: %s", deck_url, exc)
+        return {}
 
 
 async def lock_match_avatar(deck_url: str | None, join_avatar: str | None) -> str | None:

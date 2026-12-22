@@ -2125,6 +2125,7 @@ def queue_settings_summary():
 _QUEUE_LABELS = {
     "ranked": "Ranked",
     "testing": "Casual",
+    "dragonlord": "Dragonlord Only",
     "points": "Omens",
     "rumble": "Rumble",
     "precon": "Precon",

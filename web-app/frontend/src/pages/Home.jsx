@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { get } from '@/api/client'
-import { getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
+import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
 import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
@@ -248,7 +248,7 @@ export function PromoCarousel() {
 
 // ── Stat Bar ──────────────────────────────────────────────────
 
-function StatBar({ leaderboard, totalGames, eloKey = 'event_elo' }) {
+function StatBar({ leaderboard, totalGames, eloKey = 'event_elo', gamesLabel = 'Ranked Games', entriesLabel = 'Avatar Entries' }) {
   if (!leaderboard.length) return null
   const total = leaderboard.length
   // Avatar-mode seasons list one row per player and avatar; count people once
@@ -258,8 +258,8 @@ function StatBar({ leaderboard, totalGames, eloKey = 'event_elo' }) {
   const top = rated.length ? rated[0][eloKey] : '\u2014'
   const avg = rated.length ? Math.round(rated.reduce((s, p) => s + (p[eloKey] || 0), 0) / rated.length) : '\u2014'
   const stats = [['Players', players]]
-  if (typeof totalGames === 'number') stats.push(['Ranked Games', totalGames])
-  if (total !== players) stats.push(['Avatar Entries', total])
+  if (typeof totalGames === 'number') stats.push([gamesLabel, totalGames])
+  if (total !== players) stats.push([entriesLabel, total])
   stats.push(['Top Rating', top], ['Avg Rating', avg])
   return (
     <div className="grid grid-cols-3 gap-x-6 gap-y-3 sm:flex sm:flex-wrap sm:gap-x-9">
@@ -317,22 +317,23 @@ function YouTubeVideos() {
 const STORAGE_KEY = 'home_elo_source_preference'
 
 // Paper is hidden: nobody plays on the paper ladder
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM', underdog: 'Underdog' }
+const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM', dragonlord: 'Dragonlord', underdog: 'Underdog' }
 const SOURCE_TITLES = {
+  dragonlord: 'Dragonlord ladder: one rating per player per champion dragon',
   precon: 'Lavamancer vs Frostmage precon ladder',
   underdog: "The season's weakest avatars and who each sends to the underdog bracket",
 }
 const SOURCES = Object.keys(SOURCE_LABELS)
 
-function EloToggle({ source, onChange }) {
+function EloToggle({ source, onChange, hidden = [] }) {
   return (
-    <div className="inline-flex bg-bg-surface border border-border rounded-soft overflow-hidden">
-      {SOURCES.map((s) => (
+    <div className="inline-flex max-w-full overflow-x-auto bg-bg-surface border border-border rounded-soft">
+      {SOURCES.filter((s) => s === source || !hidden.includes(s)).map((s) => (
         <button
           key={s}
           onClick={() => onChange(s)}
           title={SOURCE_TITLES[s]}
-          className={`px-4 py-1.5 text-sm font-medium transition-colors ${
+          className={`shrink-0 whitespace-nowrap px-3 sm:px-4 py-1.5 text-sm font-medium transition-colors ${
             source === s
               ? 'bg-brand-blue text-white'
               : 'text-text-muted hover:bg-bg-elevated hover:text-primary'
@@ -397,6 +398,45 @@ function avatarImageSrc(avatar, files) {
   return file ? sizedImage(`/avatar-images/${file}`, 400) : null
 }
 
+/**
+ * Dragonlord ladder: the entry's champion dragon, its place among that
+ * dragon's players, and the dragon's card to the right (like the Avatar
+ * column's portrait). Links to the card's page.
+ */
+function ChampionCell({ champion, rank, image = null }) {
+  const place = rank ? `#${rank.place} of ${rank.of} ${champion} player${rank.of === 1 ? '' : 's'}` : null
+  return (
+    <Link
+      to={`/card/${encodeURIComponent(champion)}`}
+      title={champion}
+      className="group inline-flex items-center gap-3"
+      data-testid="champion-cell"
+    >
+      <span className="text-left min-w-[12rem]">
+        <span className="block text-text-muted group-hover:text-secondary transition-colors">{champion}</span>
+        {place && (
+          <span className={`block text-xs ${rank.place === 1 ? 'text-secondary' : 'text-text-muted'}`}>{place}</span>
+        )}
+      </span>
+      {image ? (
+        <img
+          src={`/card-images/${encodeURIComponent(image)}`}
+          alt={`${champion} card`}
+          width={40}
+          height={56}
+          loading="lazy"
+          data-testid="champion-card-image"
+          className="w-10 h-14 shrink-0 rounded object-cover ring-1 ring-secondary/60"
+        />
+      ) : (
+        <span className="w-10 h-14 shrink-0 rounded bg-bg-elevated text-[10px] font-bold text-secondary inline-flex items-center justify-center ring-1 ring-secondary/60">
+          {champion.slice(0, 2)}
+        </span>
+      )}
+    </Link>
+  )
+}
+
 const RANK_LABELS = { 1: 'I', 2: 'II', 3: 'III' }
 
 function RankCell({ rank, pinned }) {
@@ -415,7 +455,9 @@ function RankCell({ rank, pinned }) {
   return <span className="text-text-muted">{rank}</span>
 }
 
-function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0 }) {
+// championMode: the Dragonlord ladder. Same rows as an Avatar-mode season, but
+// the Avatar column holds each entry's champion dragon (no Avatar page link or art).
+function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0, championMode = false }) {
   if (!leaderboard.length) {
     return <p className="text-center text-text-muted py-8">No matches played yet</p>
   }
@@ -458,7 +500,7 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
         <td className="py-2.5 px-4">
           <span className="inline-flex items-center gap-2">
             <Link to={`/player/${player.id}`} tabIndex={-1} aria-hidden="true" className="shrink-0 mr-0.5">
-              <RingedPicture playerId={player.id} name={player.name} avatar={avatarMode ? player.avatar : null} />
+              <RingedPicture playerId={player.id} name={player.name} avatar={avatarMode && !championMode ? player.avatar : null} />
             </Link>
             <Link to={`/player/${player.id}`} className="hover:text-secondary transition-colors">
               {player.name}
@@ -474,7 +516,12 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
             <AvatarBadges badges={badgesForRow(player)} withLabel />
           </td>
         )}
-        {avatarMode && (
+        {championMode && (
+          <td className="py-2.5 px-4">
+            <ChampionCell champion={player.avatar} rank={avatarRank} image={player.champion_image} />
+          </td>
+        )}
+        {avatarMode && !championMode && (
           <td className="py-2.5 px-4">
             <AvatarCell
               avatar={player.avatar}
@@ -507,7 +554,7 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
               <th className="py-3 px-4 w-16 text-text-muted font-semibold">Rank</th>
               <th className="py-3 px-4 text-text-muted font-semibold">Player</th>
               {showBadges && <th className="py-3 px-4 text-text-muted font-semibold">Badge</th>}
-              {avatarMode && <th className="py-3 px-4 text-text-muted font-semibold">Avatar</th>}
+              {avatarMode && <th className="py-3 px-4 text-text-muted font-semibold">{championMode ? 'Dragon' : 'Avatar'}</th>}
               <th className="py-3 px-4 text-right text-text-muted font-semibold">Rating</th>
             </tr>
           </thead>
@@ -633,6 +680,9 @@ export default function Home() {
       if (src === 'underdog') {
         const data = await getUnderdogLeaderboard()
         setEventData({ underdog: true, ...data })
+      } else if (src === 'dragonlord') {
+        const data = await getDragonlordLeaderboard()
+        setEventData({ dragonlord: true, ...data })
       } else if (src === 'precon') {
         const data = await getPreconStandings()
         setEventData({ precon: true, ...data })
@@ -682,6 +732,18 @@ export default function Home() {
     return () => { cancelled = true }
   }, [])
 
+  // The Dragonlord tab shows once its queue is open or it has games
+  const [dragonlordShown, setDragonlordShown] = useState(source === 'dragonlord')
+  useEffect(() => {
+    let cancelled = false
+    getDragonlordLeaderboard()
+      .then((data) => {
+        if (!cancelled && (data?.queue_open || data?.stats?.games > 0)) setDragonlordShown(true)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
   const handleSourceChange = (src) => {
     setSource(src)
     localStorage.setItem(STORAGE_KEY, src)
@@ -711,12 +773,13 @@ export default function Home() {
   const isLimited = eventData?.limited === true
   const isPrecon = eventData?.precon === true
   const isUnderdog = eventData?.underdog === true
-  const hasEvent = isLimited || isPrecon || eventData?.event != null
-  const leaderboard = eventData?.leaderboard || []
+  const isDragonlord = eventData?.dragonlord === true
+  const hasEvent = isLimited || isPrecon || isDragonlord || eventData?.event != null
+  const leaderboard = (eventData?.dragonlord ? eventData?.standings : eventData?.leaderboard) || []
   const avatarMode = eventData?.event?.elo_mode === 'avatar'
   const endsText = eventEndsText(eventData?.event?.scheduled_end_at)
   // Limited already lists each player once, so Filtered only applies to avatar seasons
-  const canFilter = !isLimited && !isPrecon && !isUnderdog && avatarMode
+  const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && avatarMode
   const filtered = canFilter && bestOnly
 
   return (
@@ -783,6 +846,18 @@ export default function Home() {
                   ({eventData.min_games}+ games on it, one avatar per player) to the underdog bracket.
                 </p>
               </div>
+            ) : isDragonlord ? (
+              <div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-3xl font-display text-white">Dragonlord Ladder</h2>
+                  <span className="text-[11px] font-bold tracking-[0.12em] uppercase px-2.5 py-1 rounded-full bg-red-500/15 border border-red-400/30 text-red-300">
+                    Champions
+                  </span>
+                </div>
+                <p className="text-sm text-text-muted mt-1 max-w-xl">
+                  Dragonlord Only queue games, on their own rating. Season and lifetime ratings never change.
+                </p>
+              </div>
             ) : isPrecon ? (
               <div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -812,8 +887,8 @@ export default function Home() {
                 )}
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              <EloToggle source={source} onChange={handleSourceChange} />
+            <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
+              <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
               {canFilter && <FilterToggle active={bestOnly} onChange={handleBestOnlyChange} />}
             </div>
           </div>
@@ -823,6 +898,34 @@ export default function Home() {
               avatarImageFiles={avatarImageFiles}
               userId={user ? user.user_id : null}
             />
+          ) : isDragonlord ? (
+            leaderboard.length ? (
+              <>
+                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-4">
+                  <StatBar
+                    leaderboard={leaderboard}
+                    totalGames={eventData.stats?.games}
+                    gamesLabel="Dragonlord Games"
+                    entriesLabel="Champion Entries"
+                  />
+                  <p className="max-w-lg text-[13px] leading-relaxed text-text-muted md:text-right">
+                    Each champion dragon is rated separately, so a player can appear once per dragon.
+                    An entry shows its rating after {eventData.min_ranked_games} games.
+                  </p>
+                </div>
+                <EventLeaderboardTable
+                  leaderboard={leaderboard}
+                  avatarMode
+                  championMode
+                  userId={user ? user.user_id : null}
+                />
+              </>
+            ) : (
+              <p className="text-center text-text-muted py-8">
+                No Dragonlord games yet. Join the Dragonlord Only queue with a Dragonlord deck and one
+                Unique Dragon in its collection to put your champion on the board.
+              </p>
+            )
           ) : isPrecon ? (
             <PreconLadder data={eventData} />
           ) : isLimited ? (
@@ -868,7 +971,7 @@ export default function Home() {
       ) : (
         <section id={LEADERBOARD_ANCHOR} className="text-center py-4 scroll-mt-20">
           <div className="flex justify-center mb-6">
-            <EloToggle source={source} onChange={handleSourceChange} />
+            <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
           </div>
           <div className="max-w-2xl mx-auto px-6 py-10 mb-8 bg-bg-surface border border-border rounded-[10px]">
             <h2 className="text-3xl font-display text-white mb-2">No Active Event</h2>

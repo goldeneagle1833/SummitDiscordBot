@@ -236,6 +236,7 @@ async def _notify_sorcery_online_match_recorded(
         "limited": "Limited",
         "ranked": "Ranked",
         "unranked": "Competitive Unranked",
+        "dragonlord": "Dragonlord Only",
         "rumble": "Rumble",
         "points": "Rumble (Omens)",
         "testing": "Casual",

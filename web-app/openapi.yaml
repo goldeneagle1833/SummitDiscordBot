@@ -3094,6 +3094,40 @@ paths:
                           type: integer
                         losses:
                           type: integer
+  /api/deck-builder/link-deck/{deck_id}:
+    get:
+      tags:
+      - deck-builder
+      summary: A saved Summit deck by link id, in the bot's deck shape (API key, used by the LFG queue).
+      operationId: deck_builder_link_deck
+      parameters:
+      - name: deck_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: No deck with that link id
+  /api/leaderboard/dragonlord:
+    get:
+      tags:
+      - leaderboard
+      summary: Dragonlord ladder, one rating per player per champion dragon.
+      operationId: leaderboard_get_dragonlord_leaderboard
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
   /api/leaderboard/limited:
     get:
       tags:

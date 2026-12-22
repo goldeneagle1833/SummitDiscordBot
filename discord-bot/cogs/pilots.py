@@ -13,12 +13,19 @@ class PilotsCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    async def _refresh_lfg_status(self):
+        """Queue pilots change which join buttons the LFG message shows."""
+        lfg_cog = self.bot.get_cog("LFGCog")
+        if lfg_cog:
+            await lfg_cog.update_lfg_status()
+
     @commands.command()
     @is_bot_admin()
     async def pilot_on(self, ctx, name: str):
         """Enable a pilot. Usage: !pilot_on <name>"""
         enable_pilot(name)
         await ctx.send(f"Pilot **{name}** is now **ON**.")
+        await self._refresh_lfg_status()
 
     @commands.command()
     @is_bot_admin()
@@ -26,6 +33,7 @@ class PilotsCog(commands.Cog):
         """Disable a pilot. Usage: !pilot_off <name>"""
         disable_pilot(name)
         await ctx.send(f"Pilot **{name}** is now **OFF**.")
+        await self._refresh_lfg_status()
 
     @commands.command()
     @is_bot_admin()

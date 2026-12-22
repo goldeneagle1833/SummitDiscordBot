@@ -312,3 +312,39 @@ def test_unranked_type_filter(client, unranked_game):
     data = client.get("/api/player/100?combined=1&game_type=casual").get_json()
     assert [m["match_type"] for m in data["matches"]] == ["casual"]
 
+
+
+@pytest.fixture
+def dragonlord_game(filter_matches, match_db):
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        """INSERT INTO match_records
+           (winner_id, winner_display_name, winner_elo_change,
+            losser_id, losser_display_name, loser_elo_change,
+            timestamp, match_type, json_deck_data_winner, json_deck_data_loser)
+           VALUES ('300', 'Bob', 0, '100', 'Hicham', 0, '2026-10-09 13:00:00', 'dragonlord', ?, ?)""",
+        (_deck("Dragonlord"), _deck("Dragonlord")),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_dragonlord_games_show_in_match_history_but_not_the_ranked_record(client, dragonlord_game):
+    data = client.get("/api/player/100?combined=1").get_json()
+    assert data["matches"][0]["match_type"] == "dragonlord"
+    mf = data["match_filters"]
+    assert mf["ranked"] == {"wins": 2, "losses": 2}
+    assert mf["casual"] == {"wins": 0, "losses": 1}
+    assert mf["dragonlord"] == {"wins": 0, "losses": 1}
+    # Profile stats stay Ranked only
+    assert (data["wins"], data["losses"]) == (2, 2)
+
+
+def test_dragonlord_type_filter(client, dragonlord_game):
+    data = client.get("/api/player/100?combined=1&game_type=dragonlord").get_json()
+    assert [m["match_type"] for m in data["matches"]] == ["dragonlord"]
+    assert data["match_filters"]["active"] == {"game_type": "dragonlord"}
+    assert data["match_filters"]["casual"] == {"wins": 0, "losses": 0}
+    # Casual leaves it out
+    casual = client.get("/api/player/100?combined=1&game_type=casual").get_json()
+    assert "dragonlord" not in [m["match_type"] for m in casual["matches"]]

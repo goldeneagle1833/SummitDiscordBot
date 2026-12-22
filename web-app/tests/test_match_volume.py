@@ -39,7 +39,7 @@ def test_types_and_windows():
 
     w = _run(conn)
     assert w["day"]["current"] == {
-        "ranked": 2, "unranked": 1, "casual": 0, "limited": 1, "rumble": 0, "omens": 0, "postseason": 0, "paper": 1,
+        "ranked": 2, "unranked": 1, "dragonlord": 0, "casual": 0, "limited": 1, "rumble": 0, "omens": 0, "postseason": 0, "paper": 1,
     }
     assert w["day"]["previous"]["casual"] == 1
     assert w["day"]["previous"]["omens"] == 1

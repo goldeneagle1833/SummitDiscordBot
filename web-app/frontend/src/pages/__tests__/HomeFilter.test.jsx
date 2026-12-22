@@ -9,6 +9,19 @@ vi.mock('@/api/cards', () => ({
   getSeasonAvatarBadges: vi.fn(() => Promise.resolve({ badges: [] })),
 }))
 vi.mock('@/api/leaderboard', () => ({
+  getDragonlordLeaderboard: vi.fn(() => Promise.resolve({
+    queue_open: true,
+    min_ranked_games: 8,
+    standings: [
+      { id: '1', entry_id: '1:Ignis Rex', name: 'Alice', avatar: 'Ignis Rex', event_elo: 1588,
+        provisional: false, provisional_games: 9, champion: 'Ignis Rex', champion_image: 'bet-ignis_rex-b-s.webp' },
+      { id: '2', entry_id: '2:Ignis Rex', name: 'Bob', avatar: 'Ignis Rex', event_elo: 1520,
+        provisional: false, provisional_games: 8, champion: 'Ignis Rex' },
+      { id: '1', entry_id: '1:Talamh Dreig', name: 'Alice', avatar: 'Talamh Dreig', event_elo: null,
+        provisional: true, provisional_games: 3, champion: 'Talamh Dreig' },
+    ],
+    stats: { games: 20, players: 2, entries: 3, champions: 2 },
+  })),
   getLimitedLeaderboard: vi.fn(() => Promise.resolve({ leaderboard: [] })),
   getPreconStandings: vi.fn(() => Promise.resolve({
     season: {
@@ -125,5 +138,26 @@ describe('Home Underdog tab', () => {
     expect(screen.getByText('Magician (879)')).toBeInTheDocument()
     expect(screen.getByText('Frostmage')).toBeInTheDocument()
     expect(localStorage.getItem('home_elo_source_preference')).toBe('underdog')
+  })
+})
+
+describe('Home Dragonlord tab', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('uses the main board layout: player name, then the champion dragon', async () => {
+    renderWithRouter(<Home />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Dragonlord' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Dragonlord Ladder' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Dragon' })).toBeInTheDocument()
+    const rows = bodyRows()
+    expect(rows[0]).toHaveTextContent('Alice')
+    expect(within(rows[0]).getByTestId('champion-cell')).toHaveTextContent('Ignis Rex#1 of 2 Ignis Rex players')
+    expect(rows[0]).toHaveTextContent('1588')
+    expect(within(rows[0]).getByTestId('champion-card-image')).toHaveAttribute('src', '/card-images/bet-ignis_rex-b-s.webp')
+    expect(within(rows[0]).getByTestId('champion-cell')).toHaveAttribute('href', '/card/Ignis%20Rex')
+    expect(within(rows[2]).getByTestId('champion-cell')).toHaveTextContent('Talamh Dreig')
+    expect(rows[2]).toHaveTextContent('Provisional (3/8)')
+    expect(screen.getByText('Champion Entries')).toBeInTheDocument()
+    expect(localStorage.getItem('home_elo_source_preference')).toBe('dragonlord')
   })
 })

@@ -226,6 +226,7 @@ class LFGCog(commands.Cog):
         self.bot = bot
         self.lfg_channel_id = config.LFG_CHANNEL_ID
         self._season_end_retry_after = None  # set when a scheduled season end fails
+        self._last_enabled_queues = None  # queue switches seen by check_expired_queue
         create_blocked_users_table()
         self.check_expired_queue.start()  # Start the background task
         self.cleanup_old_status_messages.start()  # Clean up old messages on startup
@@ -753,11 +754,22 @@ class LFGCog(commands.Cog):
             self.clean_expired_lfg()
             final_count = len(lfg_queue)
 
+            # A queue switched on or off (e.g. on the website's Admin > Pilots
+            # page) changes the join buttons, so the message is redrawn too.
+            enabled_now = tuple(d["type"] for d in enabled_queue_definitions())
+            queues_changed = (
+                self._last_enabled_queues is not None and enabled_now != self._last_enabled_queues
+            )
+            self._last_enabled_queues = enabled_now
+
             # If someone was removed, update the status message
-            if initial_count != final_count:
-                logger.info(
-                    f"Auto-removed {initial_count - final_count} expired queue entries"
-                )
+            if initial_count != final_count or queues_changed:
+                if initial_count != final_count:
+                    logger.info(
+                        f"Auto-removed {initial_count - final_count} expired queue entries"
+                    )
+                if queues_changed:
+                    logger.info(f"Enabled queues changed to {enabled_now}; refreshing LFG status")
                 await self.update_lfg_status()
 
             # Clean up old processed matches (older than 1 hour)

@@ -24,14 +24,14 @@ from PIL import Image, ImageDraw, ImageFilter
 import webapp_config
 from services.article_share_card import (
     GOLD, HEIGHT, MUTED, TEXT, WIDTH, _SANS_FONT,
-    _background, _fit_title, _font, _paste_logo, _rounded, _wrap,
+    _LOGO, _background, _fit_title, _font, _paste_logo, _rounded, _wrap,
 )
 from utils.card_images import resolve_card_image
 
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path(tempfile.gettempdir()) / "summit-web-cache" / "og-decks"
-_VERSION = "2"  # bump when the layout changes so old cached images are redrawn
+_VERSION = "3"  # bump when the layout changes so old cached images are redrawn
 KEY_CARDS = 2
 
 ELEMENTS = ("air", "earth", "fire", "water")
@@ -201,6 +201,55 @@ def _element_chips(draw: ImageDraw.ImageDraw, left: int, y: int, max_w: int, sha
         x += w + gap
 
 
+def _deck_glow(img: Image.Image, shares) -> None:
+    """Behind the cards: a diagonal gradient in the deck's element colours
+    (each colour's band sized by its share), fading out towards the text."""
+    if not shares:
+        return
+    # Colour stops along a diagonal, one band per element
+    stops, pos = [], 0.0
+    for el, pct in shares:
+        mid = pos + pct / 200
+        stops.append((mid, EL_COLOR[el]))
+        pos += pct / 100
+    n = 256
+    ramp = Image.new("RGB", (n, 1))
+    for i in range(n):
+        t = i / (n - 1)
+        if t <= stops[0][0]:
+            col = stops[0][1]
+        elif t >= stops[-1][0]:
+            col = stops[-1][1]
+        else:
+            for (a, ca), (b, cb) in zip(stops, stops[1:]):
+                if a <= t <= b:
+                    k = (t - a) / (b - a) if b > a else 0
+                    col = tuple(round(ca[j] + (cb[j] - ca[j]) * k) for j in range(3))
+                    break
+        ramp.putpixel((i, 0), col)
+    diag = int((WIDTH ** 2 + HEIGHT ** 2) ** 0.5) + 2
+    band = ramp.resize((diag, diag), Image.BILINEAR).rotate(-28, resample=Image.BILINEAR)
+    band = band.crop(((diag - WIDTH) // 2, (diag - HEIGHT) // 2, (diag - WIDTH) // 2 + WIDTH, (diag - HEIGHT) // 2 + HEIGHT))
+    # Strongest behind the cards, gone by the text column
+    row = Image.new("L", (WIDTH, 1))
+    for x in range(WIDTH):
+        row.putpixel((x, 0), 0 if x < 430 else min(175, int((x - 430) * 175 / 330)))
+    fade = row.resize((WIDTH, HEIGHT))
+    img.paste(band, (0, 0), fade)
+
+
+def _watermark_logo(img: Image.Image, cx: int, cy: int, width: int = 640, strength: float = 0.16) -> None:
+    """Faint, see-through Summit mountain logo (keyed off its black backdrop)."""
+    try:
+        logo = Image.open(_LOGO).convert("RGB")
+    except Exception:
+        return
+    h = round(logo.height * width / logo.width)
+    logo = logo.resize((width, h), Image.LANCZOS)
+    mask = logo.convert("L").point(lambda v: 0 if v < 28 else int(min(255, (v - 28) * 6) * strength))
+    img.paste(logo, (cx - width // 2, cy - h // 2), mask.filter(ImageFilter.GaussianBlur(0.6)))
+
+
 def _paste_fan(img: Image.Image, front: Image.Image | None, back: list[Image.Image]) -> int:
     """Avatar card upright in front, key cards fanned out behind it. Returns the
     left edge of the drawing so the text stays clear of it."""
@@ -243,6 +292,9 @@ def render(deck: dict, owner_name: str = "") -> bytes:
     draw = ImageDraw.Draw(img)
 
     avatar = avatar_name(deck)
+    shares = element_shares(deck)
+    _deck_glow(img, shares)
+    _watermark_logo(img, WIDTH - 335, HEIGHT // 2, width=860, strength=0.14)
     front = _card_image(avatar)
     # Key cards that have art (skip any we have no image for)
     back = [im for im in (_card_image(n) for n in key_cards(deck, 8)) if im is not None][:KEY_CARDS]
@@ -258,7 +310,6 @@ def render(deck: dict, owner_name: str = "") -> bytes:
     draw.rectangle((left, 70, left + 6, 100), fill=GOLD)
     draw.text((left + 20, 70), "SUMMIT DECK", font=_font(_SANS_FONT, 26, 700), fill=GOLD)
 
-    shares = element_shares(deck)
     title_top = 124
     title_bottom = 300 if shares else 340
     font, lines, line_h = _fit_title(draw, deck.get("name") or "Untitled deck", max_w, title_bottom - title_top)

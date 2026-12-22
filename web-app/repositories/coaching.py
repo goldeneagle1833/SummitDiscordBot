@@ -1054,6 +1054,112 @@ class CoachingRepository:
                                   - totals["partner_cents"])
         return totals
 
+    def stats(self, since: str | None = None) -> dict:
+        """Coaching stats for Store Admin: bookings, buyers, ratings, turnaround.
+
+        `since` (ISO time) limits to sessions paid from then on; None = all time.
+        A booking is a paid or done session whose order wasn't refunded/cancelled.
+        """
+        where = "cs.paid_at IS NOT NULL" + (" AND cs.paid_at >= ?" if since else "")
+        args = (since,) if since else ()
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                f"""SELECT cs.id, cs.coach_id, cs.buyer_user_id, cs.options, cs.status,
+                           cs.amount_cents, cs.coach_cents, cs.partner_cents, cs.paid_at,
+                           cs.done_at, cs.rating, o.status AS order_status,
+                           c.display_name AS coach_name
+                    FROM coaching_sessions cs
+                    JOIN orders o ON o.id = cs.order_id
+                    JOIN coaches c ON c.id = cs.coach_id
+                    WHERE {where}""", args).fetchall()]
+            turnaround = {r[0]: r[1] for r in conn.execute(
+                "SELECT id, turnaround_days FROM coaching_options WHERE turnaround_days > 0")}
+
+        def refunded(r):
+            return r["status"] in ("refunded", "cancelled") or r["order_status"] in ("refunded", "cancelled")
+
+        def hours(r):
+            try:
+                start = datetime.fromisoformat(r["paid_at"])
+                end = datetime.fromisoformat(r["done_at"])
+            except (TypeError, ValueError):
+                return None
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
+            return max((end - start).total_seconds() / 3600, 0)
+
+        def options(r):
+            try:
+                return json.loads(r["options"] or "[]")
+            except (TypeError, ValueError):
+                return []
+
+        def on_time(r, h):
+            """True/False when the session's services promise a turnaround, else None."""
+            days = [turnaround[o["id"]] for o in options(r)
+                    if isinstance(o, dict) and o.get("id") in turnaround]
+            return None if not days or h is None else h <= max(days) * 24
+
+        def summarize(group: list[dict], every: list[dict]) -> dict:
+            done = [r for r in group if r["status"] == "done"]
+            times = [h for h in (hours(r) for r in done) if h is not None]
+            timed = [t for t in (on_time(r, hours(r)) for r in done) if t is not None]
+            rated = [r["rating"] for r in done if r["rating"]]
+            per_buyer: dict[str, int] = {}
+            for r in group:
+                per_buyer[r["buyer_user_id"]] = per_buyer.get(r["buyer_user_id"], 0) + 1
+            sales = sum(r["amount_cents"] for r in group)
+            return {
+                "bookings": len(group),
+                "sales_cents": sales,
+                "coach_cents": sum(r["coach_cents"] for r in group),
+                "avg_order_cents": round(sales / len(group)) if group else 0,
+                "buyers": len(per_buyer),
+                "repeat_buyers": sum(1 for n in per_buyer.values() if n > 1),
+                "open": sum(1 for r in group if r["status"] == "paid"),
+                "done": len(done),
+                "refunded": sum(1 for r in every if refunded(r)),
+                "avg_turnaround_hours": round(sum(times) / len(times), 1) if times else None,
+                "on_time": sum(timed), "on_time_known": len(timed),
+                "avg_rating": round(sum(rated) / len(rated), 2) if rated else None,
+                "ratings": len(rated),
+            }
+
+        sold = [r for r in rows if r["status"] in ("paid", "done") and not refunded(r)]
+        coaches = []
+        for coach_id in sorted({r["coach_id"] for r in rows}):
+            group = [r for r in sold if r["coach_id"] == coach_id]
+            every = [r for r in rows if r["coach_id"] == coach_id]
+            coaches.append({"coach_id": coach_id, "name": every[0]["coach_name"],
+                            **summarize(group, every)})
+        coaches.sort(key=lambda c: (-c["bookings"], -c["sales_cents"], c["name"].lower()))
+
+        services: dict[str, dict] = {}
+        for r in sold:
+            for o in options(r):
+                if not isinstance(o, dict):
+                    continue
+                name = o.get("name") or "Service"
+                s = services.setdefault(name, {"name": name, "bookings": 0, "sales_cents": 0})
+                s["bookings"] += 1
+                s["sales_cents"] += int(o.get("price_cents") or 0)
+        top_services = sorted(services.values(), key=lambda s: (-s["bookings"], -s["sales_cents"], s["name"]))
+
+        months: dict[str, dict] = {}
+        for r in sold:
+            m = str(r["paid_at"])[:7]
+            row = months.setdefault(m, {"month": m, "bookings": 0, "sales_cents": 0})
+            row["bookings"] += 1
+            row["sales_cents"] += r["amount_cents"]
+        return {
+            "totals": summarize(sold, rows),
+            "coaches": coaches,
+            "services": top_services[:10],
+            "by_month": [months[m] for m in sorted(months)][-12:],
+        }
+
     def create_payout(self, coach_id: int | None, kind: str, period: str | None,
                       created_by: str, note: str = "", payee: str = "coach") -> int:
         with self._connect() as conn:

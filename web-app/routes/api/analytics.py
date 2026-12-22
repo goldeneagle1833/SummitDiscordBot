@@ -17,6 +17,10 @@ from webapp_config import BANNER_UPLOADS_DIR
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 analytics_bp = Blueprint("analytics", __name__)
 
 
@@ -41,6 +45,62 @@ def page_view():
             username=data.get("username"),
         )
     return "", 204
+
+
+@analytics_bp.route("/analytics/page-visit", methods=["POST"])
+def page_visit():
+    """Time on page, scroll depth, next page and clicks for one page visit (public endpoint).
+
+    Sent by the React app as the visit goes on (same visit_id each time).
+    Bots, admin/checkout/account pages and anything typed into a field are never saved.
+    """
+    from services import page_activity
+    from utils.view_counting import is_bot_request
+
+    if not is_bot_request():
+        try:
+            page_activity.record(request.get_json(silent=True, force=True) or {})
+        except Exception as e:  # never break the page over analytics
+            logger.debug("page-visit not saved: %s", e)
+    return "", 204
+
+
+@analytics_bp.route("/admin/page-activity", methods=["GET"])
+@require_admin
+def page_activity_pages():
+    """Pages by visits with average time, exits, scroll and clicks (admin only).
+
+    ?days=1|7|30|90|0 (0 = all kept), ?device=desktop|tablet|phone.
+    """
+    from repositories.page_activity import PageActivityRepository
+
+    days = _days_arg()
+    device = request.args.get("device") or None
+    return jsonify({"days": days, "pages": PageActivityRepository().pages(days or None, device)})
+
+
+@analytics_bp.route("/admin/page-activity/page", methods=["GET"])
+@require_admin
+def page_activity_detail():
+    """One page: time on page, where people went next, most clicked, heat map points (admin only).
+
+    ?page=/store&days=7&device=desktop|tablet|phone
+    """
+    from repositories.page_activity import PageActivityRepository
+
+    page = (request.args.get("page") or "")[:200]
+    if not page.startswith("/"):
+        return jsonify({"error": "Pick a page"}), 400
+    device = request.args.get("device") or None
+    return jsonify(PageActivityRepository().page_detail(page, _days_arg() or None, device))
+
+
+def _days_arg() -> int:
+    try:
+        days = int(request.args.get("days", 7))
+    except ValueError:
+        days = 7
+    return days if days in (0, 1, 7, 30, 90) else 7
 
 
 @analytics_bp.route("/analytics/banner-click", methods=["POST"])

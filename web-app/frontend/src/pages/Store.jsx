@@ -16,6 +16,7 @@ import NewTag from '@/components/common/NewTag'
 import { useIsNew } from '@/hooks/useNewContent'
 import { ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
 import { sizedImage } from '../utils/sizedImage'
+import useViewCount from '@/hooks/useViewCount'
 
 export function LoginPromptModal({ onClose }) {
   const returnUrl = encodeURIComponent(window.location.href)
@@ -189,6 +190,13 @@ export default function Store({ storefrontSlug = null }) {
       : [{ key: sf.slug, label: sf.name, sf, params: { storefront: sf.slug } }]
   ))
   const activeTabKey = coachingTab && hasCoaching ? COACHING_TAB : active.slug
+  const linkedCoachId = Number(params.get('coach')) || null
+
+  // View counts (admin only): each store tab, the Coaching tab, and coaches' own booking links
+  const showingCoaching = !loading && coachingTab && hasCoaching
+  useViewCount('store', !loading && !error && !showingCoaching && active.id !== -1 ? active.slug : null)
+  useViewCount('coaching', showingCoaching ? 'store_tab' : null)
+  useViewCount('coaching', showingCoaching && linkedCoachId ? `coach-${linkedCoachId}` : null)
 
   useEffect(() => {
     Promise.all([
@@ -213,7 +221,6 @@ export default function Store({ storefrontSlug = null }) {
     setParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const linkedCoachId = Number(params.get('coach')) || null
 
   // A saved cart may reference sold-out, hidden, or over-limit items
   useEffect(() => {

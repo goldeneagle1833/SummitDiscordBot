@@ -272,6 +272,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
 
     # -- Analytics (public tracking endpoints) --
     "api.analytics.page_view",
+    # Time on page + clicks from the React app (bots/admin pages dropped in services/page_activity.py)
+    "api.analytics.page_visit",
     "api.analytics.banner_click",
     "api.analytics.heartbeat",
     "api.analytics.active_banners",

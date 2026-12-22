@@ -14,7 +14,8 @@ import webapp_config
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report", "year_review")
+KINDS = ("profile", "article", "deck_rec", "top8_event", "card", "avatar", "meta_report", "year_review",
+         "store", "coaching")
 _ready_paths: set[str] = set()
 
 
@@ -117,7 +118,8 @@ class ItemViewsRepository:
         finally:
             conn.close()
 
-    def summary(self, days: int | None = None, today: str | None = None) -> dict:
+    def summary(self, days: int | None = None, today: str | None = None,
+                kinds: tuple[str, ...] | None = None) -> dict:
         """Views per item for each kind over the last `days` days (None = all time).
 
         Returns {kind: {"views": total, "visitors": unique visitors, "since": first day,
@@ -133,6 +135,8 @@ class ItemViewsRepository:
         for kind in KINDS:
             if kind != "profile":
                 sources[kind] = ("SELECT item_id, visitor, day FROM item_views WHERE kind = ?", (kind,))
+        if kinds is not None:
+            sources = {k: v for k, v in sources.items() if k in kinds}
         conn = self._connect()
         try:
             out = {}

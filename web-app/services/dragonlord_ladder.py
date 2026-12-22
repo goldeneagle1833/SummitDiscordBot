@@ -107,11 +107,13 @@ def load_games(match_conn) -> list[dict]:
         if not {"match_type", "json_deck_data_winner", "json_deck_data_loser"} <= cols:
             continue
         rows = match_conn.execute(
-            f"""SELECT match_id, winner_id, winner_display_name, losser_id, losser_display_name,
+            # rowid, like the rest of the site: the live tables don't all have
+            # a match_id column (production's didn't: "no such column")
+            f"""SELECT rowid, winner_id, winner_display_name, losser_id, losser_display_name,
                        timestamp, json_deck_data_winner, json_deck_data_loser
                 FROM {table}
                 WHERE match_type = ?
-                ORDER BY timestamp ASC, match_id ASC""",
+                ORDER BY timestamp ASC, rowid ASC""",
             (MATCH_TYPE,),
         ).fetchall()
         for r in rows:

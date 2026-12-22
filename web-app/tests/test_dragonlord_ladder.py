@@ -72,15 +72,16 @@ def test_games_without_a_clear_champion_are_skipped():
 def dbs(tmp_path):
     match_db, elo_db = tmp_path / "match_records.db", tmp_path / "elo.db"
     conn = sqlite3.connect(match_db)
+    # Like production: no match_id column, games are addressed by rowid
     conn.execute("""CREATE TABLE match_records (
-        match_id INTEGER PRIMARY KEY, winner_id TEXT, winner_display_name TEXT,
+        winner_id TEXT, winner_display_name TEXT,
         losser_id TEXT, losser_display_name TEXT, timestamp TEXT, match_type TEXT,
         json_deck_data_winner TEXT, json_deck_data_loser TEXT)""")
     conn.executemany(
-        "INSERT INTO match_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO match_records VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            (1, "1", "Ann", "2", "Ben", "2026-12-22 10:00:00", "dragonlord", _deck("Ignis Rex"), _deck("Talamh Dreig")),
-            (2, "1", "Ann", "2", "Ben", "2026-12-22 11:00:00", "ranked", _deck("Ignis Rex"), _deck("Talamh Dreig")),
+            ("1", "Ann", "2", "Ben", "2026-12-22 10:00:00", "dragonlord", _deck("Ignis Rex"), _deck("Talamh Dreig")),
+            ("1", "Ann", "2", "Ben", "2026-12-22 11:00:00", "ranked", _deck("Ignis Rex"), _deck("Talamh Dreig")),
         ],
     )
     conn.commit()

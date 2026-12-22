@@ -29,7 +29,7 @@ from repositories.elo_repo import (
 from repositories.avatar_elo_repo import get_avatar_event_elo
 from utils.avatars import avatar_from_deck, read_deck_avatar
 from utils.dragonlord import DRAGONLORD, champion_error
-from utils.deck_checker import get_pso_deck_id
+from utils.deck_checker import get_pso_deck_id, get_summit_deck_id
 
 logger = logging.getLogger("discord_bot")
 
@@ -110,7 +110,10 @@ def avatar_only_deck_required_message(required: str) -> str:
 
 def _looks_like_deck_link(url: str) -> bool:
     lowered = (url or "").lower()
-    return bool(get_pso_deck_id(url)) or "sorcerytcg.com/decks/" in lowered or "curiosa.io/decks/" in lowered
+    return (
+        bool(get_pso_deck_id(url)) or bool(get_summit_deck_id(url))
+        or "sorcerytcg.com/decks/" in lowered or "curiosa.io/decks/" in lowered
+    )
 
 
 async def check_join_deck(deck_url: str | None, queue_type: str | None = None) -> tuple[str | None, str | None]:

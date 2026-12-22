@@ -44,6 +44,80 @@ def get_pso_deck_id(url: str) -> str | None:
     return deck_id if _PSO_DECK_ID_RE.match(deck_id) else None
 
 
+# Decks saved in the Summit deck builder: https://sorcererssummit.com/decks/<link id>.
+# The bot reads them from the web app (same server) through an API-key route
+# that hands them back in the same avatar/spellbook/atlas/sideboard shape.
+_SUMMIT_HOSTS = ("sorcererssummit.com", "www.sorcererssummit.com")
+_SUMMIT_DECK_PATH_RE = re.compile(r"^/decks/([A-Za-z0-9_-]{6,})/?$")
+SUMMIT_LINK_DECK_PATH = "/api/deck-builder/link-deck/"
+
+
+def get_summit_deck_id(url: str) -> str | None:
+    """Return the link id from a Summit deck link, else None."""
+    if not url or not isinstance(url, str):
+        return None
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+    except ValueError:
+        return None
+    if (parsed.hostname or "").lower() not in _SUMMIT_HOSTS:
+        return None
+    match = _SUMMIT_DECK_PATH_RE.match(parsed.path or "")
+    if not match or match.group(1).isdigit():
+        return None
+    return match.group(1)
+
+
+def _summit_get_json(path: str) -> dict | None:
+    """GET a web app API path as the bot (unix socket when present, else the public site)."""
+    import http.client
+    import socket
+
+    from services.local_web import PUBLIC_WEB_APP_URL, WEB_APP_SOCKET, web_api_key
+
+    headers = {"X-API-Key": web_api_key(), "Accept": "application/json"}
+    if WEB_APP_SOCKET and os.path.exists(WEB_APP_SOCKET):
+        class _UnixConnection(http.client.HTTPConnection):
+            def connect(self):
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.settimeout(15)
+                self.sock.connect(WEB_APP_SOCKET)
+
+        conn = _UnixConnection("localhost", timeout=15)
+        try:
+            conn.request("GET", path, headers={**headers, "Host": "localhost"})
+            resp = conn.getresponse()
+            body = resp.read()
+            return json.loads(body) if resp.status == 200 else None
+        finally:
+            conn.close()
+    response = requests.get(PUBLIC_WEB_APP_URL + path, headers=headers, timeout=15, verify=_REQUESTS_VERIFY)
+    return response.json() if response.status_code == 200 else None
+
+
+def fetch_summit_deck(deck_url: str) -> dict | None:
+    """A Summit deck builder deck in the legacy deck shape, or None."""
+    deck_id = get_summit_deck_id(deck_url)
+    if not deck_id:
+        return None
+    try:
+        data = _summit_get_json(SUMMIT_LINK_DECK_PATH + urllib.parse.quote(deck_id))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not (data.get("avatar") or data.get("spellbook") or data.get("atlas")):
+        return None
+    return {
+        "id": data.get("id", deck_id),
+        "name": data.get("name", ""),
+        "username": "",
+        "avatar": data.get("avatar") or [],
+        "spellbook": data.get("spellbook") or [],
+        "atlas": data.get("atlas") or [],
+        "sideboard": data.get("sideboard") or [],
+        "maybeboard": data.get("maybeboard") or [],
+    }
+
+
 def pso_deck_url(deck_id: str) -> str:
     """The canonical share link for a PSO-hosted deck."""
     return f"https://{_PSO_HOST}/?deck={deck_id}"
@@ -249,6 +323,8 @@ def fetch_deck_by_url(deck_url: str) -> dict | None:
 
     Returns the legacy-format dict or None on failure.
     """
+    if get_summit_deck_id(deck_url):
+        return fetch_summit_deck(deck_url)
     if get_pso_deck_id(deck_url):
         return fetch_sorcery_online_deck(deck_url)
     deck_id = get_deck_id(deck_url)
@@ -280,6 +356,13 @@ def scrape_Curosa(deck_url, name):
     Retries once after 30 seconds only if the sorcerytcg.com API returns a
     400 error.
     """
+    if get_summit_deck_id(deck_url):
+        legacy_deck = fetch_summit_deck(deck_url)
+        if not legacy_deck:
+            print("Summit did not return valid deck data.")
+            return "{}"
+        _append_deck_to_file(legacy_deck, name)
+        return json.dumps(legacy_deck)
     if get_pso_deck_id(deck_url):
         legacy_deck = fetch_sorcery_online_deck(deck_url)
         if not legacy_deck:

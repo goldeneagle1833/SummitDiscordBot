@@ -121,3 +121,34 @@ def test_migration_backfills_link_ids(tmp_path, monkeypatch):
     mig.create_deck_builder_tables()
     links = [r[0] for r in sqlite3.connect(path).execute("SELECT public_id FROM saved_decks")]
     assert len(links) == 2 and all(links) and len(set(links)) == 2
+
+
+KEY = {"X-API-Key": "test-api-key-123"}
+
+
+def test_link_deck_for_the_bot_queue(client, repo, monkeypatch):
+    # Bruce 2026-12-22: join the LFG queue with a Summit deck link
+    monkeypatch.setattr(db_routes, "_get_card_metadata", lambda: {
+        "ignisrex": {"type": "Minion", "rarity": "Unique", "sub_types": "Dragon"},
+        "aridDesert".lower(): {"type": "Site", "rarity": "Ordinary"},
+    })
+    monkeypatch.setattr(db_routes, "_resolve_card_image", lambda name: None)
+    deck_id = repo.save_deck(
+        "u1", "Dragons", [{"name": "Arid Desert", "quantity": 2}, {"name": "Firebolts", "quantity": 4}],
+        [{"name": "Ignis Rex", "quantity": 1}], {}, avatar={"name": "Dragonlord"}, is_public=False,
+    )
+    r = client.get(f"/api/deck-builder/link-deck/{deck_id}", headers=KEY)
+    assert r.status_code == 200
+    deck = r.get_json()
+    assert deck["avatar"][0]["name"] == "Dragonlord"
+    assert [c["name"] for c in deck["atlas"]] == ["Arid Desert"]
+    assert [(c["name"], c["quantity"]) for c in deck["spellbook"]] == [("Firebolts", 4)]
+    assert deck["sideboard"][0]["name"] == "Ignis Rex" and deck["sideboard"][0]["rarity"] == "Unique"
+    assert deck["maybeboard"] == [] and deck["is_public"] is False
+
+
+def test_link_deck_needs_key_and_link_id(client, repo):
+    deck_id = repo.save_deck("u1", "D", [], [], {}, avatar={"name": "Dragonlord"}, is_public=True)
+    assert client.get(f"/api/deck-builder/link-deck/{deck_id}").status_code in (401, 403)
+    assert client.get("/api/deck-builder/link-deck/1", headers=KEY).status_code == 404
+    assert client.get("/api/deck-builder/link-deck/nope", headers=KEY).status_code == 404

@@ -4,7 +4,7 @@ import { editMatchComment, editMatchTime, requestMatchCorrection } from '@/api/g
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden, isNum } from '@/utils/provisional'
 import useMediaQuery from '@/hooks/useMediaQuery'
-import RatingChangeExplainer, { OpponentRating } from './RatingChangeExplainer'
+import RatingChangeExplainer, { OpponentRating, odds } from './RatingChangeExplainer'
 
 // Bot matches from this season can be corrected; archived ones show as rowid + this
 const ARCHIVED_MATCH_OFFSET = 1000000000
@@ -142,6 +142,14 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
       </span>
     ) : null
   )
+  // "You were favored" / "the underdog" / "Even match": no percent on the row (it's in the popup)
+  const oddsTag = (m) => {
+    if (!explainable(m)) return null
+    const label = odds(m)
+    return label ? (
+      <span className="block text-[11px] font-normal text-text-muted whitespace-nowrap" data-testid="odds-tag">{label}</span>
+    ) : null
+  }
   const replayLink = (m) => (
     m.replay_url ? (
       <a href={m.replay_url} target="_blank" rel="noopener noreferrer" className="text-secondary hover:underline text-xs">Watch</a>
@@ -275,7 +283,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                   {resultBadge(m)}
                   {typeLabel(m)}
                   {voiceIcon(m)}
-                  <span className="ml-auto font-medium text-right">{ratingChange(m)}{beforeAfter(m)}</span>
+                  <span className="ml-auto font-medium text-right">{ratingChange(m)}{beforeAfter(m)}{oddsTag(m)}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="text-text-muted text-xs">vs</span>
@@ -371,7 +379,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                     )}
                     <OpponentRating match={m} className="block text-[11px] text-text-muted" />
                   </td>
-                  <td className={`${td} font-medium`}>{ratingChange(m)}{beforeAfter(m)}</td>
+                  <td className={`${td} font-medium`}>{ratingChange(m)}{beforeAfter(m)}{oddsTag(m)}</td>
                   {showReplay && <td className={`${td} text-text-muted`}>{replayLink(m)}</td>}
                   <td className={`${td} text-text-muted text-xs`}>{m.first_player || '-'}</td>
                   <td className={`${td} text-text-muted`}>

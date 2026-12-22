@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import MatchHistoryTable from '../MatchHistoryTable'
-import { winChance, changeReason } from '../RatingChangeExplainer'
+import { winChance, changeReason, odds } from '../RatingChangeExplainer'
 
 const base = {
   match_id: 1, opponent: 'Bob', opponent_id: '2', date: '2026-12-20 12:00:00',
@@ -20,6 +20,12 @@ describe('rating change explainer', () => {
     expect(winChance(null, 1500)).toBeNull()
   })
 
+  it('tags favored, underdog and even', () => {
+    expect(odds({ rating_before: 1700, opponent_rating: 1500 })).toBe('You were favored')
+    expect(odds({ rating_before: 1500, opponent_rating: 1700 })).toBe('You were the underdog')
+    expect(odds({ rating_before: 1600, opponent_rating: 1610 })).toBe('Even match')
+  })
+
   it('names upsets and expected results', () => {
     expect(changeReason({ result: 'Loss', rating_before: 1700, opponent_rating: 1450 })).toMatch(/lower-rated.*Upsets cost/)
     expect(changeReason({ result: 'Win', rating_before: 1450, opponent_rating: 1700 })).toMatch(/higher-rated.*Upsets earn/)
@@ -30,6 +36,8 @@ describe('rating change explainer', () => {
     renderTable([{ ...base, result: 'Loss', elo_change: -22, rating_before: 1620, rating_after: 1598, opponent_rating: 1512 }])
     expect(screen.getByTestId('opponent-rating')).toHaveTextContent('Rating 1512')
     expect(screen.getByTestId('rating-before-after')).toHaveTextContent('1620 → 1598')
+    expect(screen.getByTestId('odds-tag')).toHaveTextContent('You were favored')
+    expect(screen.queryByText(/% win chance/)).toBeNull()
     fireEvent.click(screen.getByTestId('rating-change'))
     const dialog = screen.getByRole('dialog', { name: 'Rating change explained' })
     expect(within(dialog).getByText('Why -22?')).toBeInTheDocument()
@@ -40,6 +48,7 @@ describe('rating change explainer', () => {
   it('shows Provisional for a new opponent', () => {
     renderTable([{ ...base, result: 'Win', elo_change: 10, opponent_rating_provisional: true }])
     expect(screen.getByTestId('opponent-rating')).toHaveTextContent('Rating: Provisional')
+    expect(screen.queryByTestId('odds-tag')).toBeNull()
   })
 
   it('header ? opens the general rules', () => {

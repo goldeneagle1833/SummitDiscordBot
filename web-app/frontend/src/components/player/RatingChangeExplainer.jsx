@@ -6,6 +6,16 @@ export function winChance(rating, opponentRating) {
   return 1 / (1 + 10 ** ((opponentRating - rating) / 400))
 }
 
+/** Short row tag from the win chance going in, or null (no ratings, or a provisional opponent). */
+export function odds(match) {
+  if (match.opponent_rating_provisional) return null
+  const chance = winChance(match.rating_before, match.opponent_rating)
+  if (chance === null) return null
+  if (chance >= 0.55) return 'You were favored'
+  if (chance <= 0.45) return 'You were the underdog'
+  return 'Even match'
+}
+
 /** One sentence on why this game moved the rating by about this much. */
 export function changeReason(match) {
   const win = match.result === 'Win'

@@ -5,6 +5,9 @@ describe('deckLinks', () => {
   it('reads the deck id out of a Play Sorcery Online link', () => {
     expect(getPsoDeckId('https://playsorceryonline.com/?deck=pD-1gXa3cg8c')).toBe('pD-1gXa3cg8c')
     expect(getPsoDeckId('https://www.playsorceryonline.com/?foo=1&deck=pD-1gXa3cg8c')).toBe('pD-1gXa3cg8c')
+    // PSO's new address since 2026-12-20
+    expect(getPsoDeckId('https://playsorcery.online/?deck=pD-1gXa3cg8c')).toBe('pD-1gXa3cg8c')
+    expect(getPsoDeckId('https://playsorcery.online.evil.com/?deck=pD-1gXa3cg8c')).toBeNull()
   })
 
   it('rejects PSO links that are not deck links', () => {

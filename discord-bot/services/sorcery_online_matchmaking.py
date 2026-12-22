@@ -20,6 +20,8 @@ BOT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 PROVISION_ATTEMPTS = 3
 PROVISION_RETRY_DELAYS = (0.25, 0.75)
 PSO_HOST = "playsorceryonline.com"
+# PSO moved to playsorcery.online on 2026-12-20; links on either address count
+PSO_HOSTS = (PSO_HOST, "playsorcery.online")
 # Table names look like "glowing-lantern-citadel"
 _TABLE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -45,7 +47,7 @@ def _table_link(value) -> str | None:
         value = f"https://{PSO_HOST}/?{value.lstrip('&')}"
     parsed = urllib.parse.urlparse(value)
     host = (parsed.hostname or "").lower().removeprefix("www.")
-    if host != PSO_HOST and not host.endswith("." + PSO_HOST):
+    if not any(host == h or host.endswith("." + h) for h in PSO_HOSTS):
         return None
     params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
     name = next((v.strip() for k, v in params if k == "table"), "")

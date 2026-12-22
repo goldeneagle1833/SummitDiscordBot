@@ -21,6 +21,8 @@ _TRPC_BASE = "https://sorcerytcg.com/api/trpc/deck.get"
 # hands the deck back in the same avatar/spellbook/atlas/sideboard shape
 # sorcerytcg.com decks are stored in.
 _PSO_HOST = "playsorceryonline.com"
+# PSO moved to playsorcery.online on 2026-12-20; links on either address count
+_PSO_HOSTS = (_PSO_HOST, "playsorcery.online")
 _PSO_DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,}$")
 PSO_DECK_EXPORT_URL = "https://playsorceryonline.com/api/decks/export"
 # Tags a stored deck as PSO-hosted so its id is never mistaken for a Curiosa id.
@@ -38,7 +40,7 @@ def get_pso_deck_id(url: str) -> str | None:
     host = (parsed.netloc or "").lower().split(":")[0]
     if parsed.scheme not in ("http", "https"):
         return None
-    if host != _PSO_HOST and not host.endswith("." + _PSO_HOST):
+    if not any(host == h or host.endswith("." + h) for h in _PSO_HOSTS):
         return None
     deck_id = urllib.parse.parse_qs(parsed.query).get("deck", [""])[0].strip()
     return deck_id if _PSO_DECK_ID_RE.match(deck_id) else None

@@ -343,6 +343,9 @@ PSO_REPLY = {
     ({"tableUrl": "https://new-host.example/play?table=x"}, "https://new-host.example/play?table=x"),
     ({"tableUrl": "https://playsorceryonline.com/table/K7QF"}, "https://playsorceryonline.com/table/K7QF"),
     ({"tableUrl": "/table/K7QF"}, "https://playsorceryonline.com/table/K7QF"),
+    ({"tableUrl": "https://playsorcery.online/?table=C24CDM&join=spectator"},
+     "https://playsorcery.online/?table=C24CDM&join=spectator"),
+    ({"room": "https://playsorcery.online/?table=a-b-c"}, "https://playsorcery.online/?table=a-b-c"),
     ({"tableUrl": "javascript:alert(1)"}, None),
     ({"players": []}, None),
     # Other shapes: nested, a different key, a relative link

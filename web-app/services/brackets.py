@@ -1784,7 +1784,7 @@ class BracketService:
 
     # -- Replays --------------------------------------------------
 
-    REPLAY_HOSTS = ("playsorceryonline.com",)
+    REPLAY_HOSTS = ("playsorceryonline.com", "playsorcery.online")
 
     def set_replay(self, slug: str, match_no: int, replay_url: str, admin_id: str) -> dict:
         """Attach a Play Sorcery Online replay to a match. Public when the bracket ends."""

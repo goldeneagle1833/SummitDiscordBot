@@ -9,6 +9,8 @@
  */
 
 const PSO_HOST = 'playsorceryonline.com'
+// PSO moved to playsorcery.online on 2026-12-20; links on either address count
+const PSO_HOSTS = [PSO_HOST, 'playsorcery.online']
 const CURIOSA_HOSTS = ['sorcerytcg.com', 'curiosa.io']
 const PSO_DECK_ID_RE = /^[A-Za-z0-9_-]{6,}$/
 
@@ -31,7 +33,7 @@ function parse(url) {
 /** The deck id from a Play Sorcery Online deck link, or null. */
 export function getPsoDeckId(url) {
   const parsed = parse(url)
-  if (!parsed || !hostMatches(parsed.hostname, PSO_HOST)) return null
+  if (!parsed || !PSO_HOSTS.some((h) => hostMatches(parsed.hostname, h))) return null
   const id = (parsed.searchParams.get('deck') || '').trim()
   return PSO_DECK_ID_RE.test(id) ? id : null
 }

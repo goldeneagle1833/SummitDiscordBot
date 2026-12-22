@@ -541,6 +541,8 @@ def link_deck(deck_id):
     avatar_cards = [_queue_card(avatar if isinstance(avatar, dict) else {"name": avatar})] if avatar else []
     main = [c for c in deck.get("mainboard") or [] if isinstance(c, dict)]
     main = [_queue_card(c) for c in main]
+    sideboard = [_queue_card(c) for c in deck.get("sideboard") or [] if isinstance(c, dict)]
+    champion = str(avatar.get("champion") or "").strip() if isinstance(avatar, dict) else ""
     from services.summit_player_numbers import bot_player_id
 
     return jsonify({
@@ -551,6 +553,9 @@ def link_deck(deck_id):
         "avatar": avatar_cards,
         "spellbook": [c for c in main if not _is_site(c)],
         "atlas": [c for c in main if _is_site(c)],
-        "sideboard": [_queue_card(c) for c in deck.get("sideboard") or [] if isinstance(c, dict)],
-        "maybeboard": [],
+        "sideboard": sideboard,
+        # The builder's "Dragonlord's Dragon" pick is set aside, not in the
+        # deck, so it rides along here for the Dragonlord champion check
+        "maybeboard": [_queue_card({"name": champion, "quantity": 1})]
+        if champion and champion.lower() not in {c["name"].lower() for c in sideboard if c.get("name")} else [],
     })

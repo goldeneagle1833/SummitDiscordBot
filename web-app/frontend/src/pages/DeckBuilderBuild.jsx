@@ -130,6 +130,7 @@ export default function DeckBuilderBuild() {
   const [loadingCards, setLoadingCards] = useState(true)
   const [files, setFiles] = useState([])
   const [copied, setCopied] = useState(false)
+  const [linkCopied, setLinkCopied] = useState(false)
 
   const pilotOn = usePilot('deck_builder_layout')
   const { user, loading: authLoading } = useAuth()
@@ -321,6 +322,19 @@ export default function DeckBuilderBuild() {
               >
                 {copied ? 'Copied ✓' : 'Copy list'}
               </button>
+              {deck.savedId && !/^\d+$/.test(String(deck.savedId)) && (
+                // The deck's share link: opens the deck page and joins the LFG queue
+                <button
+                  type="button"
+                  data-testid="copy-deck-link"
+                  title={`${window.location.origin}/decks/${deck.savedId}`}
+                  onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/decks/${deck.savedId}`)
+                    .then(() => { setLinkCopied(true); setTimeout(() => setLinkCopied(false), 1500) })}
+                  className="text-sm px-3 py-1.5 rounded border border-border bg-bg-raised/80 text-text-primary hover:text-secondary"
+                >
+                  {linkCopied ? 'Link copied ✓' : 'Copy link'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={save}

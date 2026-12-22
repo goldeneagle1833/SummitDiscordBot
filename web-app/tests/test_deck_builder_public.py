@@ -152,3 +152,18 @@ def test_link_deck_needs_key_and_link_id(client, repo):
     assert client.get(f"/api/deck-builder/link-deck/{deck_id}").status_code in (401, 403)
     assert client.get("/api/deck-builder/link-deck/1", headers=KEY).status_code == 404
     assert client.get("/api/deck-builder/link-deck/nope", headers=KEY).status_code == 404
+
+
+def test_link_deck_carries_the_builder_champion_pick(client, repo, monkeypatch):
+    # The builder keeps "Dragonlord's Dragon" on the Avatar, outside the deck
+    monkeypatch.setattr(db_routes, "_get_card_metadata", lambda: {
+        "talamhdreig": {"type": "Minion", "rarity": "Unique", "sub_types": "Dragon"}})
+    monkeypatch.setattr(db_routes, "_resolve_card_image", lambda name: None)
+    deck_id = repo.save_deck("u1", "AoE", [], [{"name": "Wild Boars", "quantity": 1}], {},
+                             avatar={"name": "Dragonlord", "champion": "Talamh Dreig"}, is_public=True)
+    deck = client.get(f"/api/deck-builder/link-deck/{deck_id}", headers=KEY).get_json()
+    assert [(c["name"], c["rarity"]) for c in deck["maybeboard"]] == [("Talamh Dreig", "Unique")]
+    # Already in the collection: not added twice
+    deck_id = repo.save_deck("u1", "AoE", [], [{"name": "Talamh Dreig", "quantity": 1}], {},
+                             avatar={"name": "Dragonlord", "champion": "Talamh Dreig"}, is_public=True)
+    assert client.get(f"/api/deck-builder/link-deck/{deck_id}", headers=KEY).get_json()["maybeboard"] == []

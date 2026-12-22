@@ -7,6 +7,7 @@ import { getPublicDeck } from '@/api/deckBuilder'
 import usePageTitle from '@/hooks/usePageTitle'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import Spinner from '@/components/ui/Spinner'
+import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import { sizedImage } from '@/utils/sizedImage'
 
 /** A saved deck builder deck: public ones for anyone, private ones for the owner. */
@@ -51,11 +52,25 @@ export default function SavedDeckView() {
                 <Link to={`/player/${encodeURIComponent(deck.owner_id)}?tab=decks`} className="text-secondary hover:underline">Owner's profile</Link>
               </p>
             </div>
-            {deck.is_owner && builderOn && (
-              <Link to={`/deck-builder/build?deck=${deck.id}`} className="text-sm px-3 py-1.5 rounded bg-secondary text-black font-medium hover:bg-secondary/80 self-start sm:self-auto">
-                Edit in builder
-              </Link>
-            )}
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              {deck.is_public ? (
+                <ShareLinkButton
+                  path={`/decks/${deck.id}`}
+                  nativeShare
+                  shareTitle={deck.name}
+                  shareText={`${deck.name}${avatarName ? ` (${avatarName})` : ''} on Sorcerers Summit`}
+                  hint="Copy a link to this deck"
+                  className="text-sm px-3 py-1.5 border border-border bg-bg-raised/80 text-text-primary hover:text-secondary"
+                />
+              ) : deck.is_owner && (
+                <span className="text-xs text-text-muted" data-testid="private-share-note">Private: make it Public to share</span>
+              )}
+              {deck.is_owner && builderOn && (
+                <Link to={`/deck-builder/build?deck=${deck.id}`} className="text-sm px-3 py-1.5 rounded bg-secondary text-black font-medium hover:bg-secondary/80">
+                  Edit in builder
+                </Link>
+              )}
+            </div>
           </div>
         </div>
       </div>

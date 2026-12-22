@@ -339,13 +339,18 @@ PSO_REPLY = {
     ({"tableUrl": "https://playsorceryonline.com/play?m=s1.secret"}, None),
     ({"tableUrl": "https://playsorceryonline.com/?table=K7QF&m=s1.secret&join=spectator"},
      "https://playsorceryonline.com/?table=K7QF&join=spectator"),
-    ({"tableUrl": "https://evil.example/play?table=x"}, None),
+    # Whatever host or format PSO sends is saved as sent (Bruce, 2026-12-22)
+    ({"tableUrl": "https://new-host.example/play?table=x"}, "https://new-host.example/play?table=x"),
+    ({"tableUrl": "https://playsorceryonline.com/table/K7QF"}, "https://playsorceryonline.com/table/K7QF"),
+    ({"tableUrl": "/table/K7QF"}, "https://playsorceryonline.com/table/K7QF"),
+    ({"tableUrl": "javascript:alert(1)"}, None),
     ({"players": []}, None),
     # Other shapes: nested, a different key, a relative link
     ({"match": {"links": {"watch": "https://playsorceryonline.com/play?table=a-b-c&x=1"}}},
      "https://playsorceryonline.com/play?table=a-b-c&x=1"),
     ({"room": "/?table=a-b-c&join=spectator"}, "https://playsorceryonline.com/?table=a-b-c&join=spectator"),
-    ({"tableUrl": "https://playsorceryonline.com/play?table=bad name!"}, None),
+    ({"tableUrl": "https://playsorceryonline.com/play?table=bad name!"},
+     "https://playsorceryonline.com/play?table=bad name!"),
 ])
 def test_table_link_is_read_from_the_pso_reply(data, expected):
     from services.sorcery_online_matchmaking import table_url_from_response

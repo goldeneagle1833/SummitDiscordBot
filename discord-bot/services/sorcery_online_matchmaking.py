@@ -60,6 +60,23 @@ def _named_table_link(name: str) -> str:
     return f"https://{PSO_HOST}/?table={urllib.parse.quote(name)}&join=spectator"
 
 
+_UNSAFE_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
+
+
+def _strip_seat_params(value: str) -> str:
+    """PSO's table link as sent, minus any parameter that would put a viewer in a seat."""
+    parsed = urllib.parse.urlparse(value)
+    if not parsed.query:
+        return value
+    params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in params if k.lower() not in _SEAT_PARAMS]
+    if len(kept) == len(params):
+        return value  # nothing to take out: keep PSO's link exactly as sent
+    if not any(k.lower() == "table" for k, _ in kept):
+        return None  # a player's seat link, never a shared table link
+    return urllib.parse.urlunparse(parsed._replace(query=urllib.parse.urlencode(kept)))
+
+
 def table_url_from_response(data, _depth=0) -> str | None:
     """The table's shared spectator link (PSO's ``tableUrl``), if PSO sent one.
 
@@ -71,6 +88,18 @@ def table_url_from_response(data, _depth=0) -> str | None:
     """
     if _depth > 4:
         return None
+    if _depth == 0 and isinstance(data, dict):
+        # PSO's own tableUrl is saved as sent, whatever host or format
+        # (Bruce, 2026-12-22); only seat parameters are taken out, since the
+        # table link is shown to other people.
+        sent = data.get("tableUrl") or data.get("table_url")
+        if isinstance(sent, str) and sent.strip():
+            sent = sent.strip()
+            if not sent.lower().replace(" ", "").startswith(_UNSAFE_SCHEMES):
+                if sent.startswith("/") and not sent.startswith("//"):
+                    sent = f"https://{PSO_HOST}{sent}"
+                shared = _strip_seat_params(sent)
+                return shared[:500] if shared else None
     if isinstance(data, str):
         return _table_link(data)
     if isinstance(data, list):

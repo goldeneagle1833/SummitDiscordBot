@@ -39,11 +39,17 @@ async def _record(pairing_id=None):
     return result[0]
 
 
-def test_only_sorcery_online_links_are_kept():
+def test_any_replay_link_pso_sends_is_kept():
+    # Saved as sent, whatever host or format (Bruce, 2026-12-22)
     assert clean_replay_url(REPLAY) == REPLAY
     assert clean_replay_url("https://www.playsorceryonline.com/replays/x") is not None
-    assert clean_replay_url("https://evil.example/replay/x") is None
+    assert clean_replay_url("https://new-host.example/replay/x") == "https://new-host.example/replay/x"
+    assert clean_replay_url("lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G") == "lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G"
+    # Only links that would run code when clicked are refused
     assert clean_replay_url("javascript:alert(1)") is None
+    assert clean_replay_url(" JavaScript:alert(1)") is None
+    assert clean_replay_url("data:text/html,x") is None
+    assert clean_replay_url({"url": REPLAY}) is None
     assert clean_replay_url("") is None
     assert clean_replay_url(None) is None
 
@@ -70,10 +76,12 @@ async def test_replay_arriving_after_the_result_fills_in_the_match():
     assert _stored_replay(match_id) == REPLAY
 
 
-def test_non_sorcery_online_link_is_ignored():
+def test_unsafe_link_is_ignored_other_hosts_saved():
     pairing_id = save_pairing(1, 10, 20, "", "", "ranked")
-    assert set_pairing_replay(pairing_id, "https://evil.example/replay") is False
+    assert set_pairing_replay(pairing_id, "javascript:alert(1)") is False
     assert get_pairing_replay(pairing_id) is None
+    assert set_pairing_replay(pairing_id, "https://new-host.example/replay/x") is True
+    assert get_pairing_replay(pairing_id) == "https://new-host.example/replay/x"
 
 
 def _table_session(body):
@@ -157,8 +165,6 @@ async def test_queue_pairing_saves_the_table_link(monkeypatch):
 
 def test_relative_replay_path_gets_the_sorcery_online_host():
     assert clean_replay_url("/replay/abc") == "https://playsorceryonline.com/replay/abc"
-    # A protocol-relative link to another site stays on PSO's host
-    assert clean_replay_url("//evil.example/replay/x").startswith("https://playsorceryonline.com/")
 
 
 def test_describe_link_masks_ids_and_shows_host():
@@ -173,27 +179,42 @@ def test_describe_link_masks_ids_and_shows_host():
 
 
 @pytest.mark.asyncio
-async def test_unrecognised_links_are_logged(monkeypatch, caplog):
+async def test_links_on_another_host_are_saved_as_sent(monkeypatch):
+    from repositories.elo_repo import get_pairing_table
+
     monkeypatch.setenv("DRAFT_SORCERY_API_KEY", "configured-key")
     pairing_id = save_pairing(1, 10, 20, "", "", "ranked")
     players = [
         {"discord_user_id": 10, "display_name": "A", "origin": "discord", "opponent_name": "B"},
         {"discord_user_id": 20, "display_name": "B", "origin": "discord", "opponent_name": "A"},
     ]
+    replay = "https://other.example/replay/lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G"
     session = _table_session({
-        "players": SEATS,
-        "replayUrl": "https://other.example/replay/lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G",
-        "tableUrl": "https://other.example/?table=K7QF",
+        "players": SEATS, "replayUrl": replay,
+        "tableUrl": "https://other.example/t/K7QF?m=s1.secret",
     })
-    caplog.set_level("WARNING", logger="discord_bot")
     with patch("services.sorcery_online_matchmaking.aiohttp.ClientSession", return_value=session):
         links = await provision_match_and_publish_results(1, pairing_id, "ranked", players)
-    assert links  # seats still handed out
+    assert links
+    assert get_pairing_replay(pairing_id) == replay
+    # A seat-only link is never kept as the shared table link
+    assert get_pairing_table(pairing_id) is None
+
+
+@pytest.mark.asyncio
+async def test_unsafe_links_are_logged_masked(monkeypatch, caplog):
+    monkeypatch.setenv("DRAFT_SORCERY_API_KEY", "configured-key")
+    pairing_id = save_pairing(1, 10, 20, "", "", "ranked")
+    players = [
+        {"discord_user_id": 10, "display_name": "A", "origin": "discord", "opponent_name": "B"},
+        {"discord_user_id": 20, "display_name": "B", "origin": "discord", "opponent_name": "A"},
+    ]
+    session = _table_session({"players": SEATS, "replayUrl": "javascript:alert(1)"})
+    caplog.set_level("WARNING", logger="discord_bot")
+    with patch("services.sorcery_online_matchmaking.aiohttp.ClientSession", return_value=session):
+        await provision_match_and_publish_results(1, pairing_id, "ranked", players)
     assert get_pairing_replay(pairing_id) is None
-    text = caplog.text
-    assert "replay link for pairing %s not saved: https://other.example/replay/<id>" % pairing_id in text
-    assert "tableUrl for pairing %s not recognised: https://other.example/?table=..." % pairing_id in text
-    assert "lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G" not in text
+    assert "replay link for pairing %s not saved: javascript://(no host)" % pairing_id in caplog.text
 
 
 @pytest.mark.asyncio

@@ -1305,20 +1305,27 @@ def upgrade_pairing_to_voice(pairing_id: int) -> str:
 
 
 REPLAY_HOSTS = ("playsorceryonline.com",)
+# Schemes that would run code if a "Watch" link were clicked; never saved
+_UNSAFE_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
 
 
 def clean_replay_url(url) -> str | None:
-    """A Play Sorcery Online replay link, or None for anything else."""
-    url = str(url or "").strip()
+    """PSO's replay link, saved as sent (whatever host or format).
+
+    Bruce (2026-12-22): save whatever PSO sends rather than checking its
+    format, so a change on PSO's side never loses replays again. Only a
+    value that would run code in a browser when clicked is refused. A bare
+    path ("/replay/<id>") gets PSO's host so the Watch link opens.
+    """
+    if url is None or isinstance(url, (dict, list, bool)):
+        return None
+    url = str(url).strip()
     if not url:
         return None
-    if url.startswith("/"):
-        # A path on PSO's own site, e.g. "/replay/<id>"
-        url = f"https://{REPLAY_HOSTS[0]}{url}"
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if parsed.scheme not in ("http", "https") or host not in REPLAY_HOSTS:
+    if url.lower().replace(" ", "").startswith(_UNSAFE_SCHEMES):
         return None
+    if url.startswith("/") and not url.startswith("//"):
+        url = f"https://{REPLAY_HOSTS[0]}{url}"
     return url[:500]
 
 

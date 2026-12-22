@@ -742,7 +742,7 @@ def _saved_deck_card(deck: dict, owner_name: str) -> dict:
     from services import deck_share_card as dsc
     avatar = dsc.avatar_name(deck)
     who = " · ".join(p for p in [avatar, f"by {owner_name}" if owner_name else ""] if p)
-    description = " | ".join(p for p in [who, dsc.count_line(deck).replace("  ·  ", ", ")] if p)
+    description = " | ".join(p for p in [who, dsc.count_line(deck).replace("  ·  ", ", "), dsc.element_line(deck)] if p)
     return dict(
         title=deck.get("name") or "Deck",
         description=f"{description}. Sorcery: Contested Realm deck on Sorcerers Summit.",

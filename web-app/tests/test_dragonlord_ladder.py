@@ -160,3 +160,9 @@ def test_same_dragon_in_different_decks_counts_for_one_entry():
     ]
     rows = [r for r in dl.build_ladder(games, DRAGONS)["standings"] if r["player_id"] == "1"]
     assert [(r["champion"], r["wins"], r["losses"]) for r in rows] == [("Ignis Rex", 2, 1)]
+
+
+def test_champion_in_the_maybe_board_counts():
+    deck = json.dumps({"avatar": [{"name": "Dragonlord"}], "sideboard": [],
+                       "maybeboard": [{"name": "Ignis Rex", "rarity": "Unique", "type": "Minion"}]})
+    assert dl.deck_champion(deck, DRAGONS) == "Ignis Rex"

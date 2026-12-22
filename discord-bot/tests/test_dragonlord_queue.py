@@ -239,3 +239,15 @@ async def test_avatar_mode_season_is_not_touched():
         assert glicko2_season.season_matches(match_conn, event) == []
     finally:
         match_conn.close()
+
+
+def test_champion_in_the_maybe_board_counts():
+    # Bruce 2026-12-22: the dragon can sit in the maybe board instead
+    from utils.dragonlord import champion_error, deck_champion
+
+    deck = {"avatar": [{"name": "Dragonlord"}], "sideboard": [],
+            "maybeboard": [{"name": "Ignis Rex", "rarity": "Unique", "type": "Minion"}]}
+    assert deck_champion(deck, DRAGONS) == "Ignis Rex"
+    assert champion_error(deck, DRAGONS) is None
+    deck["sideboard"] = [{"name": "Talamh Dreig", "rarity": "Unique", "type": "Minion"}]
+    assert champion_error(deck, DRAGONS).startswith("Your deck's collection has more than one Unique Dragon")

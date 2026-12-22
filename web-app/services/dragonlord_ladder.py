@@ -28,7 +28,8 @@ MATCH_TYPE = "dragonlord"
 # Same as the main board: an entry is provisional (no rating shown, no rank)
 # for its first 8 games
 MIN_RANKED_GAMES = g2.PROVISIONAL_GAMES
-_COLLECTION_SECTIONS = ("sideboard", "collection")
+# Bruce 2026-12-22: the champion can also sit in the maybe board
+_COLLECTION_SECTIONS = ("sideboard", "collection", "maybeboard")
 _CACHE_SECONDS = 60
 
 _cache_lock = threading.Lock()

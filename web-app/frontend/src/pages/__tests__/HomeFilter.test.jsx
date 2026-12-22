@@ -14,7 +14,7 @@ vi.mock('@/api/leaderboard', () => ({
     min_ranked_games: 8,
     standings: [
       { id: '1', entry_id: '1:Ignis Rex', name: 'Alice', avatar: 'Ignis Rex', event_elo: 1588,
-        provisional: false, provisional_games: 9, champion: 'Ignis Rex' },
+        provisional: false, provisional_games: 9, champion: 'Ignis Rex', champion_image: 'bet-ignis_rex-b-s.webp' },
       { id: '2', entry_id: '2:Ignis Rex', name: 'Bob', avatar: 'Ignis Rex', event_elo: 1520,
         provisional: false, provisional_games: 8, champion: 'Ignis Rex' },
       { id: '1', entry_id: '1:Talamh Dreig', name: 'Alice', avatar: 'Talamh Dreig', event_elo: null,
@@ -153,6 +153,8 @@ describe('Home Dragonlord tab', () => {
     expect(rows[0]).toHaveTextContent('Alice')
     expect(within(rows[0]).getByTestId('champion-cell')).toHaveTextContent('Ignis Rex#1 of 2 Ignis Rex players')
     expect(rows[0]).toHaveTextContent('1588')
+    expect(within(rows[0]).getByTestId('champion-card-image')).toHaveAttribute('src', '/card-images/bet-ignis_rex-b-s.webp')
+    expect(within(rows[0]).getByTestId('champion-cell')).toHaveAttribute('href', '/card/Ignis%20Rex')
     expect(within(rows[2]).getByTestId('champion-cell')).toHaveTextContent('Talamh Dreig')
     expect(rows[2]).toHaveTextContent('Provisional (3/8)')
     expect(screen.getByText('Champion Entries')).toBeInTheDocument()

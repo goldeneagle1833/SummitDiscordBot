@@ -398,16 +398,42 @@ function avatarImageSrc(avatar, files) {
   return file ? sizedImage(`/avatar-images/${file}`, 400) : null
 }
 
-/** Dragonlord ladder: the entry's champion dragon and its place among that dragon's players. */
-function ChampionCell({ champion, rank }) {
+/**
+ * Dragonlord ladder: the entry's champion dragon, its place among that
+ * dragon's players, and the dragon's card to the right (like the Avatar
+ * column's portrait). Links to the card's page.
+ */
+function ChampionCell({ champion, rank, image = null }) {
   const place = rank ? `#${rank.place} of ${rank.of} ${champion} player${rank.of === 1 ? '' : 's'}` : null
   return (
-    <span className="inline-block text-left min-w-[12rem]" data-testid="champion-cell">
-      <span className="block text-text-muted">{champion}</span>
-      {place && (
-        <span className={`block text-xs ${rank.place === 1 ? 'text-secondary' : 'text-text-muted'}`}>{place}</span>
+    <Link
+      to={`/card/${encodeURIComponent(champion)}`}
+      title={champion}
+      className="group inline-flex items-center gap-3"
+      data-testid="champion-cell"
+    >
+      <span className="text-left min-w-[12rem]">
+        <span className="block text-text-muted group-hover:text-secondary transition-colors">{champion}</span>
+        {place && (
+          <span className={`block text-xs ${rank.place === 1 ? 'text-secondary' : 'text-text-muted'}`}>{place}</span>
+        )}
+      </span>
+      {image ? (
+        <img
+          src={`/card-images/${encodeURIComponent(image)}`}
+          alt={`${champion} card`}
+          width={40}
+          height={56}
+          loading="lazy"
+          data-testid="champion-card-image"
+          className="w-10 h-14 shrink-0 rounded object-cover ring-1 ring-secondary/60"
+        />
+      ) : (
+        <span className="w-10 h-14 shrink-0 rounded bg-bg-elevated text-[10px] font-bold text-secondary inline-flex items-center justify-center ring-1 ring-secondary/60">
+          {champion.slice(0, 2)}
+        </span>
       )}
-    </span>
+    </Link>
   )
 }
 
@@ -492,7 +518,7 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
         )}
         {championMode && (
           <td className="py-2.5 px-4">
-            <ChampionCell champion={player.avatar} rank={avatarRank} />
+            <ChampionCell champion={player.avatar} rank={avatarRank} image={player.champion_image} />
           </td>
         )}
         {avatarMode && !championMode && (

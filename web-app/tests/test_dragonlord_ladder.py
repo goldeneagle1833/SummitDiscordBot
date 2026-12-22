@@ -109,3 +109,29 @@ def test_api(client, monkeypatch):
     monkeypatch.setattr(dl, "leaderboard", lambda: {"standings": [], "stats": {"games": 0}})
     data = client.get("/api/leaderboard/dragonlord").get_json()
     assert data["standings"] == [] and data["queue_open"] is False
+
+
+def test_rows_carry_the_dragon_card_image():
+    games = [_game(1, "1", "2", "2026-12-10 10:00:00", _deck("Ignis Rex"), _deck("Talamh Dreig"))]
+    ladder = dl.add_champion_images(
+        dl.build_ladder(games, DRAGONS), {dl.card_image_key("Ignis Rex"): "bet-ignis_rex-b-s.webp"}
+    )
+    images = {r["champion"]: r["champion_image"] for r in ladder["standings"]}
+    assert images == {"Ignis Rex": "bet-ignis_rex-b-s.webp", "Talamh Dreig": None}
+    assert {c["champion"]: c["champion_image"] for c in ladder["champions"]}["Ignis Rex"] == "bet-ignis_rex-b-s.webp"
+
+
+def test_same_dragon_in_different_decks_counts_for_one_entry():
+    # Bruce 2026-12-22: the entry is player + champion dragon, never the deck link
+    deck_a = json.loads(_deck("Ignis Rex"))
+    deck_a["url"] = "https://curiosa.io/decks/aaa"
+    deck_b = json.loads(_deck("Ignis Rex", "Boudicca"))
+    deck_b["url"] = "https://curiosa.io/decks/bbb"
+    deck_b["spellbook"].append({"name": "Firebolts", "rarity": "Ordinary", "type": "Magic"})
+    games = [
+        _game(1, "1", "2", "2026-12-10 10:00:00", json.dumps(deck_a), _deck("Talamh Dreig")),
+        _game(2, "1", "2", "2026-12-11 10:00:00", json.dumps(deck_b), _deck("Talamh Dreig")),
+        _game(3, "2", "1", "2026-12-12 10:00:00", _deck("Talamh Dreig"), _deck("Ignis Rex")),
+    ]
+    rows = [r for r in dl.build_ladder(games, DRAGONS)["standings"] if r["player_id"] == "1"]
+    assert [(r["champion"], r["wins"], r["losses"]) for r in rows] == [("Ignis Rex", 2, 1)]

@@ -20,6 +20,7 @@ import time
 import webapp_config
 from services import glicko2_season as g2
 from utils.match_tables import LEGACY_MATCH_TABLE, SEASON_MATCH_TABLE
+from utils.card_images import card_image_key, get_card_image_map
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +213,19 @@ def build_ladder(games: list[dict], dragons: set[str] | None) -> dict:
     }
 
 
+def add_champion_images(ladder: dict, image_map: dict | None = None) -> dict:
+    """Give each row and champion the dragon's card image file (under /card-images/), or None."""
+    if image_map is None:
+        try:
+            image_map = get_card_image_map()
+        except Exception:  # pragma: no cover - a missing image folder must not break the ladder
+            logger.warning("Dragonlord ladder: card images unavailable", exc_info=True)
+            image_map = {}
+    for item in [*ladder.get("standings", []), *ladder.get("champions", [])]:
+        item["champion_image"] = image_map.get(card_image_key(item["champion"]))
+    return ladder
+
+
 def leaderboard(match_db=None, elo_db=None) -> dict:
     """The Dragonlord ladder, cached for a minute."""
     key = (str(match_db), str(elo_db))
@@ -234,7 +248,7 @@ def leaderboard(match_db=None, elo_db=None) -> dict:
             elo_conn.close()
     except sqlite3.Error:
         logger.warning("Dragonlord ladder: card catalog unreadable, using any Unique minion")
-    result = build_ladder(games, dragons)
+    result = add_champion_images(build_ladder(games, dragons))
     with _cache_lock:
         _cache[key] = (now, result)
     return result

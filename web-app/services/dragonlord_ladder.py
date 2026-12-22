@@ -6,8 +6,9 @@ collection (sideboard), read from the deck saved with the game; the bot's
 join check makes sure every deck has exactly one. Ratings are rebuilt from
 the games in time order (all time, no seasons), so nothing extra is stored.
 
-Each leaderboard row is a champion entry: the dragon's name first, the
-player as a tag under it. A player with two champions has two rows.
+Each leaderboard row is a champion entry laid out like the main season
+board: the player's name, then the champion dragon where the main board
+shows the Avatar. A player with two champions has two rows.
 """
 
 import json
@@ -23,7 +24,9 @@ from utils.match_tables import LEGACY_MATCH_TABLE, SEASON_MATCH_TABLE
 logger = logging.getLogger(__name__)
 
 MATCH_TYPE = "dragonlord"
-MIN_RANKED_GAMES = 5  # an entry needs this many games for a rank number
+# Same as the main board: an entry is provisional (no rating shown, no rank)
+# for its first 8 games
+MIN_RANKED_GAMES = g2.PROVISIONAL_GAMES
 _COLLECTION_SECTIONS = ("sideboard", "collection")
 _CACHE_SECONDS = 60
 
@@ -159,7 +162,17 @@ def build_ladder(games: list[dict], dragons: set[str] | None) -> dict:
     rows = []
     for e in entries.values():
         games_played = e["wins"] + e["losses"]
+        provisional = games_played < MIN_RANKED_GAMES
         rows.append({
+            # Main-board row shape (EventLeaderboardTable): id, entry_id, name,
+            # avatar (here the champion dragon), event_elo, provisional
+            "id": e["player_id"],
+            "entry_id": f"{e['player_id']}:{e['champion']}",
+            "name": names.get(e["player_id"]) or f"Player {e['player_id']}",
+            "avatar": e["champion"],
+            "event_elo": None if provisional else e["rating"].display,
+            "provisional": provisional,
+            "provisional_games": games_played,
             "champion": e["champion"],
             "player_id": e["player_id"],
             "player_name": names.get(e["player_id"]) or f"Player {e['player_id']}",

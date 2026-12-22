@@ -11,14 +11,16 @@ vi.mock('@/api/cards', () => ({
 vi.mock('@/api/leaderboard', () => ({
   getDragonlordLeaderboard: vi.fn(() => Promise.resolve({
     queue_open: true,
-    min_ranked_games: 5,
+    min_ranked_games: 8,
     standings: [
-      { champion: 'Ignis Rex', player_id: '1', player_name: 'Alice', rating: 1588, wins: 6, losses: 1,
-        games: 7, win_rate: 85.7, ranked: true, rank: 1 },
-      { champion: 'Talamh Dreig', player_id: '1', player_name: 'Alice', rating: 1490, wins: 1, losses: 2,
-        games: 3, win_rate: 33.3, ranked: false, rank: null },
+      { id: '1', entry_id: '1:Ignis Rex', name: 'Alice', avatar: 'Ignis Rex', event_elo: 1588,
+        provisional: false, provisional_games: 9, champion: 'Ignis Rex' },
+      { id: '2', entry_id: '2:Ignis Rex', name: 'Bob', avatar: 'Ignis Rex', event_elo: 1520,
+        provisional: false, provisional_games: 8, champion: 'Ignis Rex' },
+      { id: '1', entry_id: '1:Talamh Dreig', name: 'Alice', avatar: 'Talamh Dreig', event_elo: null,
+        provisional: true, provisional_games: 3, champion: 'Talamh Dreig' },
     ],
-    stats: { games: 10, players: 2, entries: 2, champions: 2 },
+    stats: { games: 20, players: 2, entries: 3, champions: 2 },
   })),
   getLimitedLeaderboard: vi.fn(() => Promise.resolve({ leaderboard: [] })),
   getPreconStandings: vi.fn(() => Promise.resolve({
@@ -142,16 +144,18 @@ describe('Home Underdog tab', () => {
 describe('Home Dragonlord tab', () => {
   beforeEach(() => localStorage.clear())
 
-  it('shows each champion dragon as the name with the player as a tag', async () => {
+  it('uses the main board layout: player name, then the champion dragon', async () => {
     renderWithRouter(<Home />)
     fireEvent.click(await screen.findByRole('button', { name: 'Dragonlord' }))
     expect(await screen.findByRole('heading', { level: 2, name: 'Dragonlord Ladder' })).toBeInTheDocument()
-    const names = screen.getAllByTestId('champion-name').map((el) => el.textContent)
-    expect(names).toEqual(['Ignis Rex', 'Talamh Dreig'])
-    const tags = screen.getAllByTestId('champion-player-tag')
-    expect(tags[0]).toHaveTextContent('Alice')
-    expect(tags[0]).toHaveAttribute('href', '/player/1')
-    expect(screen.getByText('Under 5 games (not ranked yet)')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Dragon' })).toBeInTheDocument()
+    const rows = bodyRows()
+    expect(rows[0]).toHaveTextContent('Alice')
+    expect(within(rows[0]).getByTestId('champion-cell')).toHaveTextContent('Ignis Rex#1 of 2 Ignis Rex players')
+    expect(rows[0]).toHaveTextContent('1588')
+    expect(within(rows[2]).getByTestId('champion-cell')).toHaveTextContent('Talamh Dreig')
+    expect(rows[2]).toHaveTextContent('Provisional (3/8)')
+    expect(screen.getByText('Champion Entries')).toBeInTheDocument()
     expect(localStorage.getItem('home_elo_source_preference')).toBe('dragonlord')
   })
 })

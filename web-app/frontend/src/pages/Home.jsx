@@ -3,7 +3,6 @@ import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { get } from '@/api/client'
 import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
-import { DragonlordLadder } from '@/components/leaderboard/DragonlordLadderContent'
 import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
@@ -249,7 +248,7 @@ export function PromoCarousel() {
 
 // ── Stat Bar ──────────────────────────────────────────────────
 
-function StatBar({ leaderboard, totalGames, eloKey = 'event_elo' }) {
+function StatBar({ leaderboard, totalGames, eloKey = 'event_elo', gamesLabel = 'Ranked Games', entriesLabel = 'Avatar Entries' }) {
   if (!leaderboard.length) return null
   const total = leaderboard.length
   // Avatar-mode seasons list one row per player and avatar; count people once
@@ -259,8 +258,8 @@ function StatBar({ leaderboard, totalGames, eloKey = 'event_elo' }) {
   const top = rated.length ? rated[0][eloKey] : '\u2014'
   const avg = rated.length ? Math.round(rated.reduce((s, p) => s + (p[eloKey] || 0), 0) / rated.length) : '\u2014'
   const stats = [['Players', players]]
-  if (typeof totalGames === 'number') stats.push(['Ranked Games', totalGames])
-  if (total !== players) stats.push(['Avatar Entries', total])
+  if (typeof totalGames === 'number') stats.push([gamesLabel, totalGames])
+  if (total !== players) stats.push([entriesLabel, total])
   stats.push(['Top Rating', top], ['Avg Rating', avg])
   return (
     <div className="grid grid-cols-3 gap-x-6 gap-y-3 sm:flex sm:flex-wrap sm:gap-x-9">
@@ -399,6 +398,19 @@ function avatarImageSrc(avatar, files) {
   return file ? sizedImage(`/avatar-images/${file}`, 400) : null
 }
 
+/** Dragonlord ladder: the entry's champion dragon and its place among that dragon's players. */
+function ChampionCell({ champion, rank }) {
+  const place = rank ? `#${rank.place} of ${rank.of} ${champion} player${rank.of === 1 ? '' : 's'}` : null
+  return (
+    <span className="inline-block text-left min-w-[12rem]" data-testid="champion-cell">
+      <span className="block text-text-muted">{champion}</span>
+      {place && (
+        <span className={`block text-xs ${rank.place === 1 ? 'text-secondary' : 'text-text-muted'}`}>{place}</span>
+      )}
+    </span>
+  )
+}
+
 const RANK_LABELS = { 1: 'I', 2: 'II', 3: 'III' }
 
 function RankCell({ rank, pinned }) {
@@ -417,7 +429,9 @@ function RankCell({ rank, pinned }) {
   return <span className="text-text-muted">{rank}</span>
 }
 
-function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0 }) {
+// championMode: the Dragonlord ladder. Same rows as an Avatar-mode season, but
+// the Avatar column holds each entry's champion dragon (no Avatar page link or art).
+function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0, championMode = false }) {
   if (!leaderboard.length) {
     return <p className="text-center text-text-muted py-8">No matches played yet</p>
   }
@@ -460,7 +474,7 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
         <td className="py-2.5 px-4">
           <span className="inline-flex items-center gap-2">
             <Link to={`/player/${player.id}`} tabIndex={-1} aria-hidden="true" className="shrink-0 mr-0.5">
-              <RingedPicture playerId={player.id} name={player.name} avatar={avatarMode ? player.avatar : null} />
+              <RingedPicture playerId={player.id} name={player.name} avatar={avatarMode && !championMode ? player.avatar : null} />
             </Link>
             <Link to={`/player/${player.id}`} className="hover:text-secondary transition-colors">
               {player.name}
@@ -476,7 +490,12 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
             <AvatarBadges badges={badgesForRow(player)} withLabel />
           </td>
         )}
-        {avatarMode && (
+        {championMode && (
+          <td className="py-2.5 px-4">
+            <ChampionCell champion={player.avatar} rank={avatarRank} />
+          </td>
+        )}
+        {avatarMode && !championMode && (
           <td className="py-2.5 px-4">
             <AvatarCell
               avatar={player.avatar}
@@ -509,7 +528,7 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
               <th className="py-3 px-4 w-16 text-text-muted font-semibold">Rank</th>
               <th className="py-3 px-4 text-text-muted font-semibold">Player</th>
               {showBadges && <th className="py-3 px-4 text-text-muted font-semibold">Badge</th>}
-              {avatarMode && <th className="py-3 px-4 text-text-muted font-semibold">Avatar</th>}
+              {avatarMode && <th className="py-3 px-4 text-text-muted font-semibold">{championMode ? 'Dragon' : 'Avatar'}</th>}
               <th className="py-3 px-4 text-right text-text-muted font-semibold">Rating</th>
             </tr>
           </thead>
@@ -730,7 +749,7 @@ export default function Home() {
   const isUnderdog = eventData?.underdog === true
   const isDragonlord = eventData?.dragonlord === true
   const hasEvent = isLimited || isPrecon || isDragonlord || eventData?.event != null
-  const leaderboard = eventData?.leaderboard || []
+  const leaderboard = (eventData?.dragonlord ? eventData?.standings : eventData?.leaderboard) || []
   const avatarMode = eventData?.event?.elo_mode === 'avatar'
   const endsText = eventEndsText(eventData?.event?.scheduled_end_at)
   // Limited already lists each player once, so Filtered only applies to avatar seasons
@@ -810,7 +829,7 @@ export default function Home() {
                   </span>
                 </div>
                 <p className="text-sm text-text-muted mt-1 max-w-xl">
-                  Dragonlord Only queue games. Each champion dragon is rated on its own, so a player can appear once per dragon.
+                  Dragonlord Only queue games, on their own rating. Season and lifetime ratings never change.
                 </p>
               </div>
             ) : isPrecon ? (
@@ -854,7 +873,33 @@ export default function Home() {
               userId={user ? user.user_id : null}
             />
           ) : isDragonlord ? (
-            <DragonlordLadder data={eventData} />
+            leaderboard.length ? (
+              <>
+                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-4">
+                  <StatBar
+                    leaderboard={leaderboard}
+                    totalGames={eventData.stats?.games}
+                    gamesLabel="Dragonlord Games"
+                    entriesLabel="Champion Entries"
+                  />
+                  <p className="max-w-lg text-[13px] leading-relaxed text-text-muted md:text-right">
+                    Each champion dragon is rated separately, so a player can appear once per dragon.
+                    An entry shows its rating after {eventData.min_ranked_games} games.
+                  </p>
+                </div>
+                <EventLeaderboardTable
+                  leaderboard={leaderboard}
+                  avatarMode
+                  championMode
+                  userId={user ? user.user_id : null}
+                />
+              </>
+            ) : (
+              <p className="text-center text-text-muted py-8">
+                No Dragonlord games yet. Join the Dragonlord Only queue with a Dragonlord deck and one
+                Unique Dragon in its collection to put your champion on the board.
+              </p>
+            )
           ) : isPrecon ? (
             <PreconLadder data={eventData} />
           ) : isLimited ? (

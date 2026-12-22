@@ -45,18 +45,21 @@ def test_each_player_champion_pair_is_its_own_entry():
     # Latest name is used for the player tag
     assert rows[("1", "Ignis Rex")]["player_name"] == "Bruce"
     assert ladder["stats"] == {"games": 3, "players": 2, "entries": 3, "champions": 2}
-    # Nobody has 5 games yet, so no rank numbers
-    assert all(r["rank"] is None and not r["ranked"] for r in ladder["standings"])
+    # Nobody has 8 games yet: provisional like the main board, no rating or rank
+    assert all(r["rank"] is None and r["provisional"] and r["event_elo"] is None for r in ladder["standings"])
+    row = rows[("1", "Ignis Rex")]
+    assert (row["id"], row["name"], row["avatar"], row["entry_id"]) == ("1", "Bruce", "Ignis Rex", "1:Ignis Rex")
 
 
-def test_winners_rise_and_ranks_need_five_games():
+def test_winners_rise_and_ranks_need_eight_games():
     games = [
         _game(i, "1", "2", f"2026-12-{10 + i} 10:00:00", _deck("Ignis Rex"), _deck("Talamh Dreig"))
-        for i in range(5)
+        for i in range(8)
     ]
     rows = dl.build_ladder(games, DRAGONS)["standings"]
     assert [(r["champion"], r["rank"]) for r in rows] == [("Ignis Rex", 1), ("Talamh Dreig", 2)]
-    assert rows[0]["rating"] > 1500 > rows[1]["rating"]
+    assert rows[0]["event_elo"] > 1500 > rows[1]["event_elo"]
+    assert dl.build_ladder(games[:7], DRAGONS)["standings"][0]["provisional"]
 
 
 def test_games_without_a_clear_champion_are_skipped():

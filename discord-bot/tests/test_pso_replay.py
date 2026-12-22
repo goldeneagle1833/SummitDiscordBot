@@ -153,3 +153,55 @@ async def test_queue_pairing_saves_the_table_link(monkeypatch):
     with patch("services.sorcery_online_matchmaking.aiohttp.ClientSession", return_value=session):
         await provision_match_and_publish_results(1, pairing_id, "ranked", players)
     assert get_pairing_table(pairing_id) == "https://playsorceryonline.com/?table=K7QF&join=spectator"
+
+
+def test_relative_replay_path_gets_the_sorcery_online_host():
+    assert clean_replay_url("/replay/abc") == "https://playsorceryonline.com/replay/abc"
+    # A protocol-relative link to another site stays on PSO's host
+    assert clean_replay_url("//evil.example/replay/x").startswith("https://playsorceryonline.com/")
+
+
+def test_describe_link_masks_ids_and_shows_host():
+    from services.sorcery_online_matchmaking import describe_link
+
+    assert describe_link(REPLAY) == "https://playsorceryonline.com/replay/<id>"
+    assert describe_link("https://new.example/?table=K7QF&m=secret") == "https://new.example/?m=...&table=..."
+    assert describe_link(None) == "None"
+    assert describe_link("") == "empty string"
+    assert describe_link({"url": REPLAY}) == "dict (not a string)"
+    assert "secret" not in describe_link("https://x.example/?m=secret")
+
+
+@pytest.mark.asyncio
+async def test_unrecognised_links_are_logged(monkeypatch, caplog):
+    monkeypatch.setenv("DRAFT_SORCERY_API_KEY", "configured-key")
+    pairing_id = save_pairing(1, 10, 20, "", "", "ranked")
+    players = [
+        {"discord_user_id": 10, "display_name": "A", "origin": "discord", "opponent_name": "B"},
+        {"discord_user_id": 20, "display_name": "B", "origin": "discord", "opponent_name": "A"},
+    ]
+    session = _table_session({
+        "players": SEATS,
+        "replayUrl": "https://other.example/replay/lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G",
+        "tableUrl": "https://other.example/?table=K7QF",
+    })
+    caplog.set_level("WARNING", logger="discord_bot")
+    with patch("services.sorcery_online_matchmaking.aiohttp.ClientSession", return_value=session):
+        links = await provision_match_and_publish_results(1, pairing_id, "ranked", players)
+    assert links  # seats still handed out
+    assert get_pairing_replay(pairing_id) is None
+    text = caplog.text
+    assert "replay link for pairing %s not saved: https://other.example/replay/<id>" % pairing_id in text
+    assert "tableUrl for pairing %s not recognised: https://other.example/?table=..." % pairing_id in text
+    assert "lZCHVAbWU8UyASz5LkW9iXhtf47Bdt7G" not in text
+
+
+@pytest.mark.asyncio
+async def test_empty_replay_field_is_logged(monkeypatch, caplog):
+    monkeypatch.setenv("DRAFT_SORCERY_API_KEY", "configured-key")
+    session = _table_session({"players": SEATS, "replayUrl": None, "tableUrl": ""})
+    caplog.set_level("WARNING", logger="discord_bot")
+    with patch("services.sorcery_online_matchmaking.aiohttp.ClientSession", return_value=session):
+        await provision_sorcery_online_match(1, 7, "ranked", [], on_replay_url=lambda u: True)
+    assert "sent no replay link for pairing 7: None" in caplog.text
+    assert "tableUrl for pairing 7 not recognised: empty string" in caplog.text

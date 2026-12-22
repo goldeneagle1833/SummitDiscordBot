@@ -1312,6 +1312,9 @@ def clean_replay_url(url) -> str | None:
     url = str(url or "").strip()
     if not url:
         return None
+    if url.startswith("/"):
+        # A path on PSO's own site, e.g. "/replay/<id>"
+        url = f"https://{REPLAY_HOSTS[0]}{url}"
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower().removeprefix("www.")
     if parsed.scheme not in ("http", "https") or host not in REPLAY_HOSTS:

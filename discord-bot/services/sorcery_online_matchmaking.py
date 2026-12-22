@@ -99,6 +99,28 @@ def table_url_from_response(data, _depth=0) -> str | None:
     return None
 
 
+def describe_link(value) -> str:
+    """A log-safe outline of a link PSO sent: its type, scheme, host and path shape.
+
+    Long path pieces and query values (replay ids, seat tokens) are masked, so
+    the log shows why a link was turned down without keeping the link itself.
+    """
+    if value is None:
+        return "None"
+    if not isinstance(value, str):
+        return f"{type(value).__name__} (not a string)"
+    text = value.strip()
+    if not text:
+        return "empty string"
+    parsed = urllib.parse.urlparse(text)
+    path = "/".join(
+        "<id>" if len(piece) > 12 else piece for piece in (parsed.path or "").split("/")
+    )
+    keys = sorted({k for k, _ in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)})
+    query = f"?{'&'.join(f'{k}=...' for k in keys)}" if keys else ""
+    return f"{parsed.scheme or '(no scheme)'}://{parsed.hostname or '(no host)'}{path}{query}"
+
+
 def summit_matchmaking_api_key():
     """Read the shared integration key used by both Summit services."""
     file_key = dotenv_values(BOT_ENV_PATH).get("DRAFT_SORCERY_API_KEY")
@@ -194,6 +216,11 @@ async def provision_sorcery_online_match(
                                 "Play Sorcery Online table for pairing %s: fields %s, table link %s",
                                 pairing_id, sorted(data), "found" if table_url else "missing",
                             )
+                            if not table_url and data.get("tableUrl") is not None:
+                                logger.warning(
+                                    "Play Sorcery Online tableUrl for pairing %s not recognised: %s",
+                                    pairing_id, describe_link(data.get("tableUrl")),
+                                )
                             if table_url and on_table_url:
                                 try:
                                     on_table_url(table_url)
@@ -203,9 +230,19 @@ async def provision_sorcery_online_match(
                                         pairing_id, exc,
                                     )
                             replay_url = data.get("replayUrl") or data.get("replay_url")
+                            if not replay_url and ("replayUrl" in data or "replay_url" in data):
+                                logger.warning(
+                                    "Play Sorcery Online sent no replay link for pairing %s: %s",
+                                    pairing_id,
+                                    describe_link(data.get("replayUrl", data.get("replay_url"))),
+                                )
                             if replay_url and on_replay_url:
                                 try:
-                                    on_replay_url(replay_url)
+                                    if on_replay_url(replay_url) is False:
+                                        logger.warning(
+                                            "Play Sorcery Online replay link for pairing %s not saved: %s",
+                                            pairing_id, describe_link(replay_url),
+                                        )
                                 except Exception as exc:
                                     logger.warning(
                                         "Could not save Play Sorcery Online replay for pairing %s: %r",

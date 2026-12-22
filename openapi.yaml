@@ -1102,6 +1102,67 @@ paths:
                 type: object
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/analytics/page-visit:
+    post:
+      tags:
+      - analytics
+      summary: Time on page, scroll depth, next page and clicks for one page visit (public endpoint).
+      operationId: analytics_page_visit
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: visit_id, sid, page, device, seconds, scroll_pct, next_page, left_site, clicks [{x, vw, y, h, label}]. See `services/page_activity.py`.
+      responses:
+        '204':
+          description: Saved (or ignored for bots and private pages)
+  /api/admin/page-activity:
+    get:
+      tags:
+      - analytics
+      summary: Pages by visits with average time, exits, scroll and clicks (admin only).
+      operationId: analytics_page_activity_pages
+      parameters:
+      - name: days
+        in: query
+        schema: {type: integer, enum: [0, 1, 7, 30, 90]}
+      - name: device
+        in: query
+        schema: {type: string, enum: [desktop, tablet, phone]}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/admin/page-activity/page:
+    get:
+      tags:
+      - analytics
+      summary: One page's time on page, next pages, most clicked and heat map points (admin only).
+      operationId: analytics_page_activity_detail
+      parameters:
+      - name: page
+        in: query
+        required: true
+        schema: {type: string}
+      - name: days
+        in: query
+        schema: {type: integer, enum: [0, 1, 7, 30, 90]}
+      - name: device
+        in: query
+        schema: {type: string, enum: [desktop, tablet, phone]}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/analytics/stats:
     get:
       tags:

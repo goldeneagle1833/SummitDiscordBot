@@ -145,6 +145,7 @@ export default function LimitedArena({ limited, playerId, isOwner = false, profi
         <MatchHistoryTable
           title="Recent Limited Matches"
           headingLevel={4}
+          ratingHelp={false}
           matches={limited.recent_matches}
           playerId={playerId}
           isOwner={isOwner}

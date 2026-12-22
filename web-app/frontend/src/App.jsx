@@ -126,6 +126,7 @@ const ChartDetail = lazyPage(() => import('@/pages/admin/ChartDetail'))
 const Monitoring = lazyPage(() => import('@/pages/admin/Monitoring'))
 const BotTraffic = lazyPage(() => import('@/pages/admin/BotTraffic'))
 const ViewCounts = lazyPage(() => import('@/pages/admin/ViewCounts'))
+const PageActivity = lazyPage(() => import('@/pages/admin/PageActivity'))
 const DeckBuilderUsage = lazyPage(() => import('@/pages/admin/DeckBuilderUsage'))
 const YearReviewStats = lazyPage(() => import('@/pages/admin/YearReviewStats'))
 const NewFeaturesAdmin = lazyPage(() => import('@/pages/admin/NewFeaturesAdmin'))
@@ -154,6 +155,7 @@ const SeasonFeedback = lazyPage(() => import('@/pages/SeasonFeedback'))
 // Error pages
 import ErrorPage from '@/pages/ErrorPage'
 import usePolling from '@/hooks/usePolling'
+import { createPageActivityTracker, pageKey } from '@/utils/pageActivity'
 import NotFound from '@/pages/NotFound'
 
 function LazyPage({ children }) {
@@ -210,9 +212,23 @@ function usePageTracking(user) {
   }, [location.pathname, user])
 }
 
+// Time on page, scroll depth, next page and clicks (Admin > Page Activity).
+// Off inside a frame, so the admin heat map preview doesn't count itself.
+let pageActivityTracker = null
+function usePageActivity() {
+  const location = useLocation()
+  const page = pageKey(location.pathname, location.search)
+  useEffect(() => {
+    if (window.top !== window.self) return
+    if (!pageActivityTracker) pageActivityTracker = createPageActivityTracker({ sid: SESSION_ID })
+    pageActivityTracker.setPage(page)
+  }, [page])
+}
+
 function TrackingProvider({ children }) {
   const { user } = useAuth()
   usePageTracking(user || null)
+  usePageActivity()
   useHeartbeat(user || null)
   return children
 }
@@ -382,6 +398,7 @@ const router = createBrowserRouter([
       { path: '/admin/monitoring', element: <AdminGuard><Monitoring /></AdminGuard> },
       { path: '/admin/bots', element: <AdminGuard><BotTraffic /></AdminGuard> },
       { path: '/admin/views', element: <AdminGuard><ViewCounts /></AdminGuard> },
+      { path: '/admin/page-activity', element: <AdminGuard><PageActivity /></AdminGuard> },
       { path: '/admin/deck-builder-usage', element: <AdminGuard><DeckBuilderUsage /></AdminGuard> },
       { path: '/admin/year-review-stats', element: <AdminGuard><YearReviewStats /></AdminGuard> },
       { path: '/admin/new-features', element: <AdminGuard><NewFeaturesAdmin /></AdminGuard> },

@@ -20,11 +20,13 @@ const KIND_STYLE = {
   avatar: 'bg-teal-500/15 text-teal-300',
   meta_report: 'bg-orange-500/15 text-orange-300',
   year_review: 'bg-yellow-500/15 text-yellow-300',
+  store: 'bg-lime-500/15 text-lime-300',
+  coaching: 'bg-indigo-500/15 text-indigo-300',
 }
 const KIND_NAME = {
   profile: 'Profile', article: 'Article', deck_rec: 'Deck Rec',
   top8_event: 'Top 8 Event', card: 'Card', avatar: 'Avatar', meta_report: 'Meta Report',
-  year_review: 'Year in Review',
+  year_review: 'Year in Review', store: 'Store', coaching: 'Coaching',
 }
 
 const fmt = (n) => (n ?? 0).toLocaleString('en-US')
@@ -172,8 +174,10 @@ export default function ViewCounts() {
         <Link to="/admin" className="text-sm text-text-muted hover:text-secondary">&larr; Admin</Link>
         <h1 className="text-2xl font-display text-secondary mt-1">View Counts</h1>
         <p className="text-sm text-text-muted mt-1">
-          How many people opened each profile, article, Deck Rec page, Top 8 event, card, Avatar and Meta Report. One person counts once a day per page; bots and
-          players opening their own profile or article don&apos;t count. The same counts show on each page.
+          How many people opened each profile, article, Deck Rec page, Top 8 event, card, Avatar, Meta Report, store tab and coaching page. One person counts once a day per page; bots and
+          players opening their own profile or article don&apos;t count. The same counts show on each page, except the store and coaching pages, which only show here.
+          For how long people stay, where they go next and what they click, see{' '}
+          <Link to="/admin/page-activity" className="text-primary hover:underline">Page Activity</Link>.
         </p>
       </div>
 

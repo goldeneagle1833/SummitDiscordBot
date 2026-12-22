@@ -18,7 +18,7 @@ import io
 import logging
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import stripe
 from flask import Blueprint, Response, jsonify, request, session
@@ -509,6 +509,53 @@ def admin_coaching():
         },
         "stripe_configured": CoachPayoutService.is_configured(),
     })
+
+
+@coaching_bp.route("/store/admin/coaching/stats", methods=["GET"])
+@require_store_admin
+def admin_coaching_stats():
+    """Coaching stats card: bookings, buyers, ratings, turnaround, page views.
+
+    ?days=30|90|365|0 (0 = all time). Counts only.
+    """
+    try:
+        days = int(request.args.get("days", 30))
+    except ValueError:
+        days = 30
+    if days not in (0, 7, 30, 90, 365):
+        days = 30
+    since = None
+    if days:
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    data = _repo().stats(since)
+
+    # Page views (once per visitor per day) for the same window
+    views = {"store_tab": 0, "apply": 0, "coach_links": {}, "since": None}
+    try:
+        from repositories.item_views import ItemViewsRepository
+
+        summary = ItemViewsRepository().summary(days or None, kinds=("coaching",))["coaching"]
+        items = summary["items"]
+        views["store_tab"] = items.get("store_tab", 0)
+        views["apply"] = items.get("apply", 0)
+        views["coach_links"] = {int(k[6:]): v for k, v in items.items()
+                                if k.startswith("coach-") and k[6:].isdigit()}
+        views["since"] = summary["since"]
+    except Exception as e:
+        logger.warning("Coaching stats: could not read view counts: %s", e)
+    # Active coaches with nothing booked yet still get a row
+    listed = {c["coach_id"] for c in data["coaches"]}
+    empty = {k: None if k.startswith("avg_turnaround") or k == "avg_rating" else 0
+             for k in data["totals"]}
+    for coach in _repo().list_coaches():
+        if coach["id"] not in listed:
+            data["coaches"].append({"coach_id": coach["id"], "name": coach["display_name"], **empty})
+    for c in data["coaches"]:
+        c["link_views"] = views["coach_links"].get(c["coach_id"], 0)
+    views["coach_links"] = sum(views["coach_links"].values())
+    data["views"] = views
+    data["days"] = days
+    return jsonify(data)
 
 
 def _int_or_400(value, name: str):

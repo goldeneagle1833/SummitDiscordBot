@@ -14,12 +14,14 @@ vi.mock('@/api/coaching', async () => {
     }),
   }
 })
+vi.mock('@/api/views', () => ({ recordView: vi.fn().mockResolvedValue({ views: 3 }) }))
 vi.mock('@/api/store', async () => {
   const actual = await vi.importActual('@/api/store')
   return { ...actual, getProducts: vi.fn(), getStorefronts: vi.fn() }
 })
 
 import { useAuth } from '@/context/AuthContext'
+import { recordView } from '@/api/views'
 import { getProducts, getStorefronts } from '@/api/store'
 import { CART_KEY, loadCart, cartKey } from '@/hooks/useStoreCart'
 import Store from '../Store'
@@ -322,6 +324,21 @@ describe('Store storefront tabs', () => {
     renderStore('/store?book=30&coach=7')
     expect(await screen.findByRole('radio', { name: /Coach Ana/ })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('tab', { name: 'Coaching' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('counts views of each tab and of coach links, without showing them', async () => {
+    const COACHING = { id: 30, name: 'Summit Coaching', price_cents: 0, currency: 'USD',
+      stock_quantity: 100, max_per_user_monthly: null, storefront_id: 1, product_type: 'coaching' }
+    getProducts.mockResolvedValue({ products: [{ ...TOKEN, storefront_id: 1 }, COACHING] })
+    recordView.mockClear()
+    renderStore('/store?storefront=coaching&coach=7')
+    await screen.findByRole('radio', { name: /Coach Ana/ })
+    await waitFor(() => expect(recordView).toHaveBeenCalledWith('coaching', 'coach-7'))
+    expect(recordView).toHaveBeenCalledWith('coaching', 'store_tab')
+    expect(recordView).not.toHaveBeenCalledWith('store', expect.anything())
+    await userEvent.click(screen.getByRole('tab', { name: /Tokens/ }))
+    await waitFor(() => expect(recordView).toHaveBeenCalledWith('store', 'summit'))
+    expect(screen.queryByText(/3 views/)).not.toBeInTheDocument()
   })
 
   it('shows no Coaching tab when nothing is for sale there', async () => {

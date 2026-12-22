@@ -4,10 +4,13 @@ import { editMatchComment, editMatchTime, requestMatchCorrection } from '@/api/g
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden, isNum } from '@/utils/provisional'
 import useMediaQuery from '@/hooks/useMediaQuery'
+import RatingChangeExplainer, { OpponentRating, odds } from './RatingChangeExplainer'
 
 // Bot matches from this season can be corrected; archived ones show as rowid + this
 const ARCHIVED_MATCH_OFFSET = 1000000000
 const canCorrect = (m) => m.match_source === 'bot' && Number(m.match_id) > 0 && Number(m.match_id) < ARCHIVED_MATCH_OFFSET
+
+const NO_EXPLAIN_TYPES = new Set(['casual', 'testing', 'limited', 'points', 'unranked', 'dragonlord'])
 
 const ELEMENT_IMG = '/static/images/elements/'
 const ELEMENT_FILE = {
@@ -30,7 +33,7 @@ function ElementIcons({ elements, small = false }) {
   )
 }
 
-export default function MatchHistoryTable({ title, subtitle, matches, pagination, playerId, isOwner, profileVisibility, perPage, perPageOptions, onPageChange, onPerPageChange, onEditDeck, onMatchUpdate, emptyText = 'No matches recorded.', showReplay = true, showChangeResult = true, headingLevel = 3 }) {
+export default function MatchHistoryTable({ title, subtitle, matches, pagination, playerId, isOwner, profileVisibility, perPage, perPageOptions, onPageChange, onPerPageChange, onEditDeck, onMatchUpdate, emptyText = 'No matches recorded.', showReplay = true, showChangeResult = true, headingLevel = 3, ratingHelp = true }) {
   const showDeckUrls = isOwner || profileVisibility?.deck_urls
   const showSnapshots = isOwner || profileVisibility?.deck_snapshots
   const [noteModal, setNoteModal] = useState(null)
@@ -45,6 +48,8 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
   const [correctSending, setCorrectSending] = useState(false)
   const [correctError, setCorrectError] = useState(null)
   const [correctionsSent, setCorrectionsSent] = useState({})
+  // Rating explainer popup: a match, or 'general' from the Rating header
+  const [explain, setExplain] = useState(null)
   // Below Tailwind's lg breakpoint (phones, small tablets) the table becomes a list of cards
   const isPhone = useMediaQuery('(max-width: 1023px)')
 
@@ -110,16 +115,37 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
       <Link to={`/avatar/${encodeURIComponent(name)}`} className="text-secondary hover:underline">{name}</Link>
     ) : <span className="text-text-muted">-</span>
   )
+  // Ranked Avatar games get the tap-to-explain number; Casual, Limited and Omens keep a plain one
+  const explainable = (m) => ratingHelp && isNum(m.elo_change) && !NO_EXPLAIN_TYPES.has(m.match_type)
   const ratingChange = (m) => (
     // Competitive Unranked never moves a rating: a muted dash, not "+0"
-    m.match_type === 'unranked' || m.match_type === 'dragonlord'
-      ? <span className="text-text-muted" title="No rating change">-</span> :
-    isHidden(m, 'elo_change') ? <HiddenChange /> : (
+    m.match_type === 'unranked' ? <span className="text-text-muted" title="Competitive Unranked: no rating change">-</span> :
+    m.match_type === 'dragonlord' ? <span className="text-text-muted" title="Dragonlord Only: counts for the Dragonlord ladder, no rating change">-</span> :
+    isHidden(m, 'elo_change') ? <HiddenChange /> : explainable(m) ? (
+      // Tap the number to see why it moved that much
+      <button
+        type="button"
+        onClick={() => setExplain(m)}
+        className={`bg-transparent border-none p-0 cursor-pointer underline decoration-dotted underline-offset-2 ${m.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}`}
+        title="Why this much? Tap to see"
+        data-testid="rating-change"
+      >
+        {m.result === 'Win' ? '+' : ''}{m.elo_change}
+      </button>
+    ) : (
       <span className={m.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}>
         {isNum(m.elo_change) ? <>{m.result === 'Win' ? '+' : ''}{m.elo_change}</> : '-'}
       </span>
     )
   )
+  // "You were favored" / "the underdog" / "Even match": no percent on the row (it's in the popup)
+  const oddsTag = (m) => {
+    if (!explainable(m)) return null
+    const label = odds(m)
+    return label ? (
+      <span className="block text-[11px] font-normal text-text-muted whitespace-nowrap" data-testid="odds-tag">{label}</span>
+    ) : null
+  }
   const replayLink = (m) => (
     m.replay_url ? (
       <a href={m.replay_url} target="_blank" rel="noopener noreferrer" className="text-secondary hover:underline text-xs">Watch</a>
@@ -232,6 +258,15 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
     <section>
       <Heading className={`${headingClass} mb-1`}>{title}</Heading>
       {subtitle && <p className="text-xs text-text-muted mb-3">{subtitle}</p>}
+      {isPhone && ratingHelp && (
+        <button
+          type="button"
+          onClick={() => setExplain('general')}
+          className="text-xs text-secondary hover:underline bg-transparent border-none p-0 mb-2 cursor-pointer"
+        >
+          How is the rating number worked out?
+        </button>
+      )}
       {isPhone ? (
         // Phone: one card per match, so nothing needs sideways scrolling
         <ul className="divide-y divide-border/50 border-y border-border/50" data-testid="match-cards">
@@ -244,13 +279,14 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                   {resultBadge(m)}
                   {typeLabel(m)}
                   {voiceIcon(m)}
-                  <span className="ml-auto font-medium">{ratingChange(m)}</span>
+                  <span className="ml-auto font-medium text-right">{ratingChange(m)}{oddsTag(m)}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="text-text-muted text-xs">vs</span>
                   <Link to={`/player/${m.opponent_id}`} className="text-secondary hover:underline font-medium">{m.opponent}</Link>
                   {isOwner && m.opponent_avatar && <span className="text-xs">({avatarLink(m.opponent_avatar)})</span>}
                   {isOwner && <ElementIcons elements={m.opponent_elements} small />}
+                  <OpponentRating match={m} className="text-[11px] text-text-muted" />
                 </div>
                 {isOwner && (
                   <div className="flex flex-wrap items-center gap-x-1.5 text-xs">
@@ -287,7 +323,19 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                 <th className={th}>Type</th>
                 {isOwner && <th className={th}>Avatar</th>}
                 <th className={th}>Opponent</th>
-                <th className={th}>Rating</th>
+                <th className={th}>
+                  <span className="inline-flex items-center gap-1">
+                    Rating
+                    {ratingHelp && <button
+                      type="button"
+                      onClick={() => setExplain('general')}
+                      // The "?" is drawn by CSS so the header still reads "Rating"
+                      className="w-4 h-4 rounded-full border border-border text-[10px] leading-none text-text-muted hover:text-secondary hover:border-secondary bg-transparent cursor-pointer after:content-['?']"
+                      aria-label="How the rating number works"
+                      title="How the rating number works"
+                    />}
+                  </span>
+                </th>
                 {showReplay && <th className={th}>Replay</th>}
                 <th className={th}>Play/Draw</th>
                 <th className={th}>Date</th>
@@ -325,8 +373,9 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                         <ElementIcons elements={m.opponent_elements} small />
                       </div>
                     )}
+                    <OpponentRating match={m} className="block text-[11px] text-text-muted" />
                   </td>
-                  <td className={`${td} font-medium`}>{ratingChange(m)}</td>
+                  <td className={`${td} font-medium`}>{ratingChange(m)}{oddsTag(m)}</td>
                   {showReplay && <td className={`${td} text-text-muted`}>{replayLink(m)}</td>}
                   <td className={`${td} text-text-muted text-xs`}>{m.first_player || '-'}</td>
                   <td className={`${td} text-text-muted`}>
@@ -457,6 +506,9 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
             )}
           </div>
         </div>
+      )}
+      {explain && (
+        <RatingChangeExplainer match={explain === 'general' ? null : explain} onClose={() => setExplain(null)} />
       )}
       {noteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => setNoteModal(null)}>

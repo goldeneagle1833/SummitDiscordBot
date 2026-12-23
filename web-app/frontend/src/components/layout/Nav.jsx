@@ -10,6 +10,7 @@ import usePolling from '@/hooks/usePolling'
 import { DECK_URL_PLACEHOLDER } from '@/utils/deckLinks'
 import { STORE_LIVE } from '@/utils/store'
 import SocialLinks from '@/components/layout/SocialLinks'
+import SiteSearch from '@/components/search/SiteSearch'
 import useNewContent from '@/hooks/useNewContent'
 import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 import { dismissArrival, pageKeyForPath } from '@/utils/newContent'
@@ -22,21 +23,22 @@ import NewFeatureBar from '@/components/layout/NewFeatureBar'
 // from the Avatars page toggle, so neither is a top bar option (Bruce, 2026-10-16)
 
 // Always first on the top bar, in this order; links a user adds follow them.
-// Deck Archetypes and Top 8 Decks came off the top bar (Bruce, 2026-11-10);
-// they stay in the menu and can still be added back through Customize.
-export const PERMANENT_LINKS = ['Avatars', 'Feedback']
+// Top 8 Decks and Deck Rec are locked on the top bar so both are one click
+// away (Bruce, 2026-12-23). Deck Archetypes came off it (Bruce, 2026-11-10);
+// it stays in the menu and can still be added back through Customize.
+export const PERMANENT_LINKS = ['Top 8 Decks', 'Sorcery Deck Rec', 'Avatars', 'Feedback']
 // Locked links that sit at the end of the top bar (just before Store) instead
 // of first. Feedback came back on the top bar for everyone (Bruce, 2026-11-20).
 const TRAILING_LINKS = ['Feedback']
-const DROPPED_FROM_TOP_BAR = ['Deck Archetypes', 'Top 8 Decks']
-// Marks saved prefs made after that change, so the two links are dropped
-// from older saves only once and a person can add them back
+const DROPPED_FROM_TOP_BAR = ['Deck Archetypes']
+// Marks saved prefs made after that change, so the link is dropped from
+// older saves only once and a person can add it back
 const PREFS_VERSION_MARK = '__v2'
 
 // Same order as the hamburger menu; the top bar shows added links in this order
 export const ALL_NAV_OPTIONS = [
-  { to: '/deck-rec', label: 'Sorcery Deck Rec' },
-  { to: '/top-8', label: 'Top 8 Decks' },
+  { to: '/deck-rec', label: 'Sorcery Deck Rec', barLabel: 'Deck Rec', wideOnly: true },
+  { to: '/top-8', label: 'Top 8 Decks', wideOnly: true },
   { to: '/deck-builder', label: 'Deck Visualizer' },
   { to: '/deck-archetypes', label: 'Deck Archetypes' },
   { to: '/avatars', label: 'Avatars' },
@@ -92,8 +94,9 @@ function saveNavPrefs(labels) {
 }
 
 // Thin line between top bar links (desktop/tablet only, like the links)
-function NavDivider() {
-  return <span aria-hidden="true" className="hidden md:block w-px h-4 bg-white/15 shrink-0" />
+// ``wide``: for links that only fit from lg up (tablets have them in the menu)
+function NavDivider({ wide }) {
+  return <span aria-hidden="true" className={`hidden ${wide ? 'lg:block' : 'md:block'} w-px h-4 bg-white/15 shrink-0`} />
 }
 
 function ConfirmMatchModal({ confirmation, onClose, onConfirmed }) {
@@ -562,6 +565,50 @@ function LiveIndicator({ streamer }) {
   )
 }
 
+// Search from any page: an icon on the top bar that drops the site search
+// box down, with matching decks listed first
+function NavSearch() {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  const { pathname } = useLocation()
+
+  useEffect(() => setOpen(false), [pathname])
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div ref={ref} className="shrink-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center justify-center w-9 h-9 rounded hover:bg-white/10 transition-colors text-secondary"
+        aria-label="Search"
+        aria-expanded={open}
+        title="Search"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-4-4" />
+        </svg>
+      </button>
+      {open && (
+        <div className="fixed left-2 right-2 top-[68px] sm:left-auto sm:right-6 sm:w-[460px] z-[1050] bg-bg-base border border-border rounded-lg shadow-harsh p-2">
+          <SiteSearch className="relative w-full" decksFirst autoFocus onNavigate={() => setOpen(false)} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Nav() {
   const builderOn = useDeckBuilderPilot()
   const tokenOn = useTokenCreatorPilot()
@@ -661,17 +708,19 @@ export default function Nav() {
           {/* Right */}
           <div className="flex items-center gap-3 flex-1 min-w-0 justify-end">
             <LiveIndicator streamer={navChecks.streamer} />
+            <NavSearch />
 
             {/* Nav links - visible on desktop, with a light divider between each */}
-            {activeNavLinks.map(({ to, href, label }, i) => [
-              i > 0 && <NavDivider key={`${label}-divider`} />,
+            {activeNavLinks.map(({ to, href, label, barLabel, wideOnly }, i) => [
+              // A divider sits between two links that are both showing
+              i > 0 && <NavDivider key={`${label}-divider`} wide={activeNavLinks[i - 1].wideOnly} />,
               href ? (
                 <a
                   key={label}
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hidden md:inline-block whitespace-nowrap text-sm lg:text-base text-text hover:text-secondary font-medium transition-colors"
+                  className="hidden md:inline-block whitespace-nowrap text-sm xl:text-base text-text hover:text-secondary font-medium transition-colors"
                 >
                   {label}
                 </a>
@@ -679,11 +728,11 @@ export default function Nav() {
                 <Link
                   key={label}
                   to={to}
-                  className={`hidden md:inline-flex items-center whitespace-nowrap text-sm lg:text-base font-medium transition-colors ${
+                  className={`hidden ${wideOnly ? 'lg:inline-flex' : 'md:inline-flex'} items-center whitespace-nowrap text-sm xl:text-base font-medium transition-colors ${
                     location.pathname === to ? 'text-secondary' : 'text-text hover:text-secondary'
                   }`}
                 >
-                  {label}
+                  {barLabel || label}
                   {isNew(to) && <NewDot className="ml-1.5" />}
                 </Link>
               ),
@@ -695,7 +744,7 @@ export default function Nav() {
             {storeShown && (
               <Link
                 to="/store"
-                className={`hidden md:inline-flex items-center whitespace-nowrap text-sm lg:text-base font-medium transition-colors ${
+                className={`hidden md:inline-flex items-center whitespace-nowrap text-sm xl:text-base font-medium transition-colors ${
                   location.pathname === '/store' ? 'text-secondary' : 'text-text hover:text-secondary'
                 }`}
               >

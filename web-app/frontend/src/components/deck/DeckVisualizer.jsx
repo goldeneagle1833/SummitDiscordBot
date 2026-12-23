@@ -207,7 +207,7 @@ function RarityDonut({ title, segments }) {
 }
 
 /* ---- Deck Stats ---- */
-export function DeckStatsBar({ cards, spellbookCards, compact = false }) {
+export function DeckStatsBar({ cards, spellbookCards, compact = false, onOpen = null }) {
   const stats = useMemo(() => {
     if (!cards.length) return null
 
@@ -348,7 +348,15 @@ export function DeckStatsBar({ cards, spellbookCards, compact = false }) {
   if (!stats) return null
 
   return (
-    <div className={`bg-bg-surface border border-border rounded-lg p-4 ${compact ? '' : 'mb-4'}`} data-testid="deck-stats">
+    // onOpen: the whole box opens the full stats window (the "Full stats"
+    // button under it does the same for keyboards and screen readers)
+    <div
+      className={`bg-bg-surface border border-border rounded-lg p-4 ${compact ? '' : 'mb-4'} ${onOpen ? 'cursor-pointer hover:border-secondary/60 transition-colors' : ''}`}
+      data-testid="deck-stats"
+      onClick={onOpen || undefined}
+      title={onOpen ? 'Open full stats' : undefined}
+      data-track-label={onOpen ? 'Deck stats box' : undefined}
+    >
       <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-3">Deck Stats</h4>
 
       {/* Main layout: left column (stats + mana curve), right column (donuts).
@@ -676,6 +684,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
           alts={zoomCards.map((z) => z.card.name)}
           startIndex={zoomAt}
           alt="Card"
+          closeOnImage
           onClose={() => setZoomAt(null)}
         />
       )}

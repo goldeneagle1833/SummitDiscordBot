@@ -108,6 +108,22 @@ export function panView(v, dfx, dfy) {
   return clampView({ x0, x1: x0 + w, y0, y1: y0 + h })
 }
 
+// Tap area around each dot and how far away a click on empty map still
+// picks the nearest dot (both in chart units, about screen pixels on desktop).
+const HIT_RADIUS = 12
+const SNAP_RADIUS = 28
+
+// The dot closest to (x, y), if one is within `radius`.
+export function nearestDot(points, x, y, radius) {
+  let best = null
+  let bestD = radius * radius
+  for (const p of points) {
+    const d = (p.x - x) ** 2 + (p.y - y) ** 2
+    if (d <= bestD) { best = p; bestD = d }
+  }
+  return best
+}
+
 export const isZoomed = (v) => v.x1 - v.x0 < 0.999 || v.y1 - v.y0 < 0.999
 
 const reducedMotion = () =>
@@ -347,6 +363,22 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
   const clearFilter = () => { setTierPick([]); setAvatarPick([]) }
   // While filtering, only the picked decks get names, so the map stays readable.
   const labels = placeLabels(filtering ? labelPool.filter(matches) : labelPool, W, H, L)
+  const pickDot = (a) => {
+    if (dragged.current) { dragged.current = false; return }
+    setPicked(pickedName === a.avatar ? null : a)
+  }
+  // The dots are small, so a click near one (not just on it) picks it. The
+  // click heat map showed many misses landing a short way from a dot.
+  const onMapClick = (e) => {
+    if (e.defaultPrevented) return
+    const svg = svgRef.current
+    const rect = svg?.getBoundingClientRect?.()
+    if (!rect || !rect.width || !rect.height) return
+    const vx = (e.clientX - rect.left) * (W / rect.width)
+    const vy = (e.clientY - rect.top) * (H / rect.height)
+    const hit = nearestDot(points.filter(onMap), vx, vy, SNAP_RADIUS)
+    if (hit) { e.preventDefault(); pickDot(hit) }
+  }
 
   // Where each Avatar on screen sat in the reports up to the one shown.
   const trailFor = (avatar) => {
@@ -464,7 +496,7 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
           <button type="button" onClick={() => setView(FULL_VIEW)} className={segBtn(false)}>Reset</button>
         )}
       </div>
-      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block select-none" role="img"
+      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block select-none" role="img" onClick={onMapClick} data-track-label="Meta map (between dots)"
            aria-label="Archetypes by share of decks and win rate"
            style={{ touchAction: zoomed ? 'none' : 'pan-x pan-y', cursor: zoomed ? 'grab' : undefined }}>
         <defs>
@@ -508,16 +540,21 @@ export default function MetaMap({ archetypes, linkAvatars = false, noun = 'deck'
         ))}
         {points.map((a) => (
           <g key={`${a.avatar}|${a.elements || ''}`} style={move(a.x, a.y)} opacity={dim(a.avatar)}>
+            {/* Bigger see-through tap area so the small dot is easy to hit */}
+            <circle cx={0} cy={0} r={HIT_RADIUS} fill="transparent" className="cursor-pointer" data-dot-hit={a.avatar} data-track-label="Meta map dot"
+                    onClick={(e) => { e.preventDefault(); pickDot(a) }} />
             <circle cx={0} cy={0} r="5.5" fill={TIER_COLORS[a.tier]}
-                    stroke={pickedName === a.avatar ? '#f0f6fc' : '#0d1117'} strokeWidth="1.5" className="cursor-pointer"
-                    onClick={() => { if (dragged.current) { dragged.current = false; return } setPicked(pickedName === a.avatar ? null : a) }}>
+                    stroke={pickedName === a.avatar ? '#f0f6fc' : '#0d1117'} strokeWidth="1.5" className="cursor-pointer" data-track-label="Meta map dot"
+                    onClick={(e) => { e.preventDefault(); pickDot(a) }}>
               <title>{`${a.avatar}: ${a.share}% of decks, ${a.winRate}% win rate, ${a.games} games`}</title>
             </circle>
           </g>
         ))}
         </g>
         {labels.map((a) => (
-          <g key={`l-${a.avatar}|${a.elements || ''}`} style={move(a.lx, a.ly)} opacity={dim(a.avatar)} pointerEvents="none">
+          <g key={`l-${a.avatar}|${a.elements || ''}`} style={move(a.lx, a.ly)} opacity={dim(a.avatar)}
+             className="cursor-pointer" data-dot-label={a.avatar} data-track-label="Meta map label"
+             onClick={(e) => { e.preventDefault(); const p = points.find((q) => q.avatar === a.avatar && q.elements === a.elements); if (p) pickDot(p) }}>
             <text x={0} y={0} textAnchor={a.anchor} fontSize="11" fill="#f0f6fc"
                   stroke="#161b22" strokeWidth="3" strokeLinejoin="round" paintOrder="stroke">{a.label}</text>
           </g>

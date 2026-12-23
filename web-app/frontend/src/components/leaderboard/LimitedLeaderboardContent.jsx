@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { rowLink } from '@/utils/rowClick'
 
 const SHOW_OPTIONS = [
   { value: 16, label: 'Top 16' },
@@ -81,6 +82,7 @@ export function TrophyRuns({ runs }) {
 }
 
 export function LimitedLeaderboardTable({ data }) {
+  const navigate = useNavigate()
   const [showCount, setShowCount] = useState(16)
   const visible = data.slice(0, showCount === Infinity ? data.length : showCount)
 
@@ -120,7 +122,12 @@ export function LimitedLeaderboardTable({ data }) {
               const winPct = totalGames > 0 ? ((entry.wins / totalGames) * 100).toFixed(1) : '0.0'
 
               return (
-                <tr key={entry.id} className="hover:bg-bg-elevated transition-colors">
+                <tr
+                  key={entry.id}
+                  className="hover:bg-bg-elevated transition-colors cursor-pointer"
+                  onClick={rowLink(navigate, `/player/${entry.id}`)}
+                  data-track-label="Leaderboard row"
+                >
                   <td className="px-3 py-2 text-sm text-text-muted">{rankDisplay}</td>
                   <td className="px-3 py-2">
                     <Link

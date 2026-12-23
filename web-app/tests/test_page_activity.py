@@ -69,6 +69,15 @@ def test_visit_updates_in_place_and_records_exit_or_next_page(client):
     assert pages[0]["page"] == "/store" and pages[0]["visits"] == 3 and pages[0]["clicks"] == 2
 
 
+def test_dead_clicks_are_counted_with_or_without_a_hint(client):
+    labels = ["Tokens", "", '(not a link or button) text "Druid 1848"']
+    client.post(URL, headers=BROWSER, json={**_visit("visit-0001"), "clicks": [
+        {"x": 1, "vw": 1366, "y": 10, "h": 1000, "label": label} for label in labels]})
+    d = PageActivityRepository().page_detail("/store", days=7)
+    assert (d["total_clicks"], d["dead_clicks"]) == (3, 2)
+    assert labels[2] in [t["label"] for t in d["top_clicked"]]
+
+
 def test_admin_endpoints(client):
     client.post(URL, json=_visit("visit-0001"), headers=BROWSER)
     _login(client, "regular_user_1")

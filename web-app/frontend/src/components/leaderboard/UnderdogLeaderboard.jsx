@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { rowLink } from '@/utils/rowClick'
 import { getAvatarImagePath } from '@/utils/avatarBadges'
 import { sizedImage } from '@/utils/sizedImage'
 import { topPlayersLink } from '@/components/leaderboard/AvatarBadges'
@@ -19,6 +20,7 @@ const record = (p) => `${p.wins}-${p.losses}`
  * underdog bracket right now (best Avatar Score with enough games on it).
  */
 export default function UnderdogLeaderboard({ data, avatarImageFiles = [], userId = null }) {
+  const navigate = useNavigate()
   const avatars = data?.avatars || []
   const minGames = data?.min_games || 10
   const field = avatars.filter((a) => a.player)
@@ -58,7 +60,9 @@ export default function UnderdogLeaderboard({ data, avatarImageFiles = [], userI
               return (
                 <tr
                   key={a.avatar}
-                  className={`border-b border-border/50 ${isMine(p) ? 'bg-brand-panel/50 font-semibold' : 'hover:bg-bg-elevated/40'}`}
+                  onClick={rowLink(navigate, `/player/${p.user_id}`)}
+                  data-track-label="Leaderboard row"
+                  className={`cursor-pointer border-b border-border/50 ${isMine(p) ? 'bg-brand-panel/50 font-semibold' : 'hover:bg-bg-elevated/40'}`}
                 >
                   <td className="hidden sm:table-cell py-2.5 px-3 sm:px-4 text-text-muted">{i + 1}</td>
                   <td className="py-2.5 px-3 sm:px-4">

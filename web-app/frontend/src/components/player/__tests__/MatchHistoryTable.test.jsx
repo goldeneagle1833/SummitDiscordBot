@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, within, fireEvent } from '@testing-library/react'
 import { renderWithRouter } from '@/test/test-utils'
 import MatchHistoryTable from '../MatchHistoryTable'
 
@@ -239,5 +239,35 @@ describe('MatchHistoryTable Change Result button', () => {
     expect(dialog).toHaveTextContent('Opp 7 gets a Discord DM to confirm')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('MatchHistoryTable match details', () => {
+  const full = {
+    ...match(7, true), match_time: 31, first_player: 'Play', player_avatar: 'Druid', opponent_avatar: 'Witch',
+    match_comment: 'secret plan', player_deck_url: 'https://curiosa.io/decks/abc', has_deck_json: true,
+  }
+  const openRow = () => fireEvent.click(screen.getByText('Ranked'))
+
+  it('opens from anywhere on the row, but not from its links', () => {
+    renderWithRouter(<MatchHistoryTable title="H" matches={[full]} isOwner playerId="9" />)
+    fireEvent.click(screen.getByRole('link', { name: 'Opp 7' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    openRow()
+    const box = screen.getByRole('dialog', { name: 'Match details' })
+    expect(box).toHaveTextContent('Druid')
+    expect(box).toHaveTextContent('Witch')
+    expect(box).toHaveTextContent('secret plan')
+    fireEvent.click(within(box).getByRole('button', { name: 'Why this rating change?' }))
+    expect(screen.getByRole('dialog', { name: 'Rating change explained' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Match details' })).toBeNull()
+  })
+
+  it('hides avatars, note, deck and snapshot from visitors', () => {
+    renderWithRouter(<MatchHistoryTable title="H" matches={[full]} isOwner={false} playerId="9" />)
+    openRow()
+    const box = screen.getByRole('dialog', { name: 'Match details' })
+    for (const text of ['Druid', 'Witch', 'secret plan', 'Snapshot', 'Deck']) expect(box).not.toHaveTextContent(text)
+    expect(box).toHaveTextContent('31 min')
   })
 })

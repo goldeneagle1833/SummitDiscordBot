@@ -15,6 +15,7 @@ import { isHidden } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
 import { ParitySummary } from '@/components/avatar/RatingParity'
 import AvatarGuideTab from '@/components/guides/AvatarGuideTab'
+import DecksLink from '@/components/deck/DecksLink'
 
 // Bracket cells with fewer games than this are faded as too thin to read
 const FEW_GAMES = 20
@@ -495,7 +496,10 @@ export default function AvatarDetail() {
               )}
             </div>
           </div>
-          <TopPlayerBadge topPlayers={avatar.top_players} />
+          <div className="flex flex-col gap-3 sm:items-end">
+            <TopPlayerBadge topPlayers={avatar.top_players} />
+            <DecksLink to={`/deck-rec?avatar=${encodeURIComponent(avatar.name)}`}>See {avatar.name} decks</DecksLink>
+          </div>
         </div>
 
         {/* Stats | Guide tabs */}

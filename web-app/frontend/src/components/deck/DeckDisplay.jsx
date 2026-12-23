@@ -80,17 +80,16 @@ function useAvatarFiles(given) {
  * Full stats from the old Deck Visualizer, kept out of the way: a button
  * under Deck Stats opens them full width in a window.
  */
-function MoreStats({ cards, avatarName, edit = false }) {
-  const [popped, setPopped] = useState(false)
+function MoreStats({ cards, avatarName, popped, setPopped, onOpen }) {
   useEffect(() => {
     if (!popped) return undefined
     const onKey = (e) => { if (e.key === 'Escape') setPopped(false) }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [popped])
+  }, [popped, setPopped])
   return (
     <>
-      <button type="button" onClick={() => { setPopped(true); trackBuilder('full_stats', edit ? 'builder' : 'deck_page') }} data-testid="more-stats"
+      <button type="button" onClick={onOpen} data-testid="more-stats"
         className="w-full flex items-center justify-between rounded-lg border border-border bg-bg-surface px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-text-muted hover:text-secondary hover:border-secondary/60 transition-colors">
         Full stats
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 2h5v5M14 2 8 8M7 3H3v10h10V9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -113,6 +112,8 @@ function MoreStats({ cards, avatarName, edit = false }) {
 export default function DeckDisplay({ cards, sideboard = [], avatarName = '', imageFiles, listNote = null, stacked = false, actions = null, edit = null, deckName = '' }) {
   const [view, setView] = useState(edit && !cards?.length ? 'add' : 'visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
+  const [fullStats, setFullStats] = useState(false)
+  const openFullStats = () => { setFullStats(true); trackBuilder('full_stats', edit ? 'builder' : 'deck_page') }
   const files = useAvatarFiles(imageFiles)
   const builderOn = useDeckBuilderPilot()
   const handleHover = useCallback((image, rect) => setPopup({ image, rect }), [])
@@ -223,8 +224,8 @@ export default function DeckDisplay({ cards, sideboard = [], avatarName = '', im
               </div>
             </div>
             {edit?.avatarPanel}
-            {main.length > 0 && <DeckStatsBar cards={main} spellbookCards={spellCards} compact />}
-            {main.length > 0 && <MoreStats cards={main} avatarName={avatarName} edit={Boolean(edit)} />}
+            {main.length > 0 && <DeckStatsBar cards={main} spellbookCards={spellCards} compact onOpen={openFullStats} />}
+            {main.length > 0 && <MoreStats cards={main} avatarName={avatarName} popped={fullStats} setPopped={setFullStats} onOpen={openFullStats} />}
             {view === 'deck' && listNote}
           </aside>
           {view === 'deck' ? (

@@ -34,9 +34,34 @@ describe('pageActivity', () => {
       <div data-no-track><button id="hidden">Private</button></div>`
     expect(clickLabel(document.getElementById('inner'))).toBe('Book coaching')
     expect(clickLabel(document.getElementById('i'))).toBe('text field: Search')
-    expect(clickLabel(document.getElementById('d'))).toBe('')
+    expect(clickLabel(document.getElementById('d'))).toBe('(not a link or button) text "plain text"')
     expect(clickLabel(document.getElementById('a'))).toBe('link to /cards')
     expect(clickLabel(document.getElementById('hidden'))).toBe('')
+  })
+
+  it('names backdrops, pointer-cursor elements, dropdowns and dead clicks', () => {
+    document.body.innerHTML = `
+      <div id="backdrop" data-track-label="Close image viewer (backdrop)">
+        <button id="x" aria-label="Close image viewer">x</button>
+        <span id="count">1 / 40</span>
+      </div>
+      <div id="tile" style="cursor: pointer"><span id="tileText">Imposter</span></div>
+      <span>Event:</span><select id="ev"><option>All Events</option></select>
+      <select id="sorted" aria-label="Sort by"><option>Score</option></select>
+      <img id="card" alt="The Pallid Bust" />
+      <div id="editor" contenteditable="true"><p id="typed">my private draft</p></div>
+      <section id="empty"><div><p>a</p><p>b</p><p>c</p></div></section>`
+    const $ = (id) => document.getElementById(id)
+    expect(clickLabel($('backdrop'))).toBe('Close image viewer (backdrop)')
+    expect(clickLabel($('count'))).toBe('Close image viewer (backdrop)')
+    expect(clickLabel($('x'))).toBe('Close image viewer')
+    expect(clickLabel($('tileText'))).toBe('Imposter')
+    expect(clickLabel($('ev'))).toBe('select field: Event')
+    expect(clickLabel($('sorted'))).toBe('select field: Sort by')
+    expect(clickLabel($('card'))).toBe('(not a link or button) image "The Pallid Bust"')
+    expect(clickLabel($('typed'))).toBe('(not a link or button) text editor')
+    expect(clickLabel($('empty'))).toBe('(not a link or button) empty space')
+    expect(clickLabel(document.body)).toBe('(not a link or button) empty space')
   })
 
   it('times each page, sends the next page, and skips private pages', () => {

@@ -25,6 +25,8 @@ MAX_CLICK_POINTS = 4000  # points sent to the heat map
 TIME_BUCKETS = ((10, "Under 10 s"), (30, "10-30 s"), (60, "30 s-1 min"),
                 (180, "1-3 min"), (600, "3-10 min"), (None, "10 min+"))
 LEFT_SITE = "(left the site)"
+# Clicks on something that does nothing; a hint of what it was may follow
+DEAD_CLICK = "(not a link or button)"
 
 _ready_paths: set[str] = set()
 
@@ -182,7 +184,9 @@ class PageActivityRepository:
             labels = conn.execute(
                 f"""SELECT label, COUNT(*) AS n FROM page_clicks{where}
                     GROUP BY label ORDER BY n DESC, label LIMIT 25""", args).fetchall()
-            total_clicks, = conn.execute(f"SELECT COUNT(*) FROM page_clicks{where}", args).fetchone()
+            total_clicks, dead_clicks = conn.execute(
+                f"SELECT COUNT(*), COALESCE(SUM(label LIKE ?), 0) FROM page_clicks{where}",
+                (DEAD_CLICK + "%", *args)).fetchone()
         finally:
             conn.close()
 
@@ -207,6 +211,7 @@ class PageActivityRepository:
             "next_pages": [{"page": p, "visits": c} for p, c in nexts.most_common(10)],
             "top_clicked": [{"label": r["label"], "clicks": r["n"]} for r in labels],
             "total_clicks": total_clicks,
+            "dead_clicks": dead_clicks,
             "doc_h": round(statistics.median([c["doc_h"] for c in clicks])) if clicks else 0,
             "points": [[c["x"], c["y"]] for c in clicks],
         }

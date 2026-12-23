@@ -151,7 +151,7 @@ export default function ArticleDetail() {
             {article.external_url && (
               <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2">Note from {article.author_name}</h2>
             )}
-            <ArticleBody html={article.body_html} />
+            <ArticleBody html={article.body_html} cards={article.body_cards} />
           </div>
         )}
       </article>

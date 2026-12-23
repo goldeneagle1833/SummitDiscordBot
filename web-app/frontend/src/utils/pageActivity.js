@@ -36,13 +36,59 @@ export function deviceFor(width) {
 
 const squash = (text, max = 60) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, max)
 
-/** What was clicked, in a few words. Never a field's value. */
-export function clickLabel(target) {
-  const el = target?.closest?.(CLICKABLE)
-  if (!el || el.closest('[data-no-track]')) return ''
+export const DEAD_CLICK = '(not a link or button)'
+
+// A field's name: its aria-label, its <label>, a placeholder, or the text just
+// before it (e.g. "Event:" beside a dropdown). Never what is typed in it.
+function fieldName(el) {
+  const direct = el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.getAttribute('placeholder')
+  if (direct) return direct
+  const prev = el.previousElementSibling
+  if (prev && !prev.matches?.(CLICKABLE)) {
+    const text = squash(prev.textContent, 30)
+    if (text) return text.replace(/:$/, '')
+  }
+  return el.name || el.id || el.type || ''
+}
+
+// Something with a pointer cursor is clickable even when it is a plain div or
+// an SVG shape with its own click handler (map dots, card tiles, backdrops).
+// The cursor is inherited, so the outermost pointer element is the one meant.
+function pointerAncestor(target, doc) {
+  const view = doc?.defaultView
+  if (!view?.getComputedStyle) return null
+  let found = null
+  for (let el = target; el && el !== doc.body && el !== doc.documentElement; el = el.parentElement) {
+    try {
+      if (view.getComputedStyle(el).cursor === 'pointer') found = el
+      else if (found) break
+    } catch { return found }
+  }
+  return found
+}
+
+// For a click on something that does nothing: a hint of what was under it, so
+// Page Activity can rank which non-buttons people try to click.
+function deadHint(target) {
+  if (!target || target.nodeType !== 1) return ''
+  if (target.closest('[contenteditable=""],[contenteditable="true"]')) return 'text editor'
+  const tag = target.tagName.toLowerCase()
+  if (tag === 'img') {
+    const alt = squash(target.getAttribute('alt'), 30)
+    return alt ? `image "${alt}"` : 'image'
+  }
+  if (tag === 'html' || tag === 'body' || tag === 'main') return 'empty space'
+  const ownText = [...target.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
+  const text = squash(target.textContent, 30)
+  if (ownText || (text && target.querySelectorAll('*').length <= 3)) return `text "${text}"`
+  if (tag === 'svg' || target.closest('svg')) return 'chart'
+  return text ? 'empty space' : `(${tag})`
+}
+
+function labelFor(el) {
   const tag = el.tagName.toLowerCase()
   if (tag === 'input' || tag === 'select' || tag === 'textarea') {
-    const name = el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || el.type || ''
+    const name = squash(fieldName(el), 40)
     return squash(`${tag === 'input' ? el.type || 'input' : tag} field${name ? `: ${name}` : ''}`)
   }
   const text = squash(el.getAttribute('aria-label') || el.textContent)
@@ -51,6 +97,24 @@ export function clickLabel(target) {
     try { return squash(`link to ${new URL(el.href, window.location.origin).pathname}`) } catch { /* ignore */ }
   }
   return `(${tag})`
+}
+
+/** What was clicked, in a few words. Never a field's value. */
+export function clickLabel(target) {
+  if (!target?.closest || target.closest('[data-no-track]')) return ''
+  const el = target.closest(CLICKABLE)
+  // data-track-label names things the tags alone can't (e.g. a viewer's
+  // backdrop). A real button or link inside it still wins.
+  const named = target.closest('[data-track-label]')
+  if (named && (!el || !named.contains(el) || named === el)) return squash(named.getAttribute('data-track-label'))
+  if (el) return labelFor(el)
+  const pointer = pointerAncestor(target, target.ownerDocument)
+  if (pointer) {
+    const text = squash(pointer.getAttribute('aria-label') || pointer.textContent)
+    return text || `(clickable ${pointer.tagName.toLowerCase()})`
+  }
+  const hint = deadHint(target)
+  return squash(hint ? `${DEAD_CLICK} ${hint}` : DEAD_CLICK, 80)
 }
 
 function newId() {

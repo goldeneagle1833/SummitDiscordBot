@@ -97,10 +97,15 @@ export function Trophy({ label, size = 15, className }) {
  * hand has no event page, so it is plain text. A badges-only event (no deck
  * lists, not on the Top 8 page) opens its sorcerytcg.com page instead.
  */
-function FinishLink({ finish, children, ...props }) {
-  if (finish.manual) return <span {...props}>{children}</span>
+function FinishLink({ finish, children, onClick, ...props }) {
+  // No event page to open: onClick (the profile header's "open the Postseason
+  // tab") if given, else plain text.
+  const plain = onClick
+    ? <button type="button" onClick={onClick} {...props}>{children}</button>
+    : <span {...props}>{children}</span>
+  if (finish.manual) return plain
   if (finish.badge_only) {
-    if (!finish.event_url) return <span {...props}>{children}</span>
+    if (!finish.event_url) return plain
     return (
       <a href={finish.event_url} target="_blank" rel="noopener noreferrer" {...props}>
         {children}
@@ -120,10 +125,11 @@ function FinishLink({ finish, children, ...props }) {
  * chip; hovering shows the full title.
  */
 /** One paper finish as a hero card chip ("Winner · SCG Con Atlanta"). */
-export function PaperFinishChip({ finish: f }) {
+export function PaperFinishChip({ finish: f, onClick }) {
   return (
     <FinishLink
       finish={f}
+      onClick={onClick}
       title={[f.title, f.manual && f.event_date_display].filter(Boolean).join(' · ')}
       className="flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full bg-bg-raised border border-secondary/40 text-xs sm:text-sm hover:border-secondary"
     >

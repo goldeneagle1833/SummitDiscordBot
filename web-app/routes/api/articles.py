@@ -12,8 +12,10 @@ served only through ``/api/articles/<id>/pdf``.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -293,6 +295,32 @@ def _resolve_header_card(raw) -> tuple[tuple[str, str] | None, str | None]:
     return (name, image), None
 
 
+_BOLD_RE = re.compile(r"<(strong|b)\b[^>]*>(.*?)</\1>", re.IGNORECASE | re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
+MAX_BOLD_CARDS = 60
+
+
+def _bold_card_names(body_html: str) -> dict:
+    """Bold text in an article that is exactly a card's name -> {lowercased
+    name: {name, image}}, so the page can open the card when it is clicked."""
+    names = {n.lower(): n for n in _all_card_names()}
+    cards = {}
+    if not names:
+        return cards
+    from utils.card_images import resolve_card_image
+    for match in _BOLD_RE.finditer(body_html or ""):
+        text = " ".join(html.unescape(_TAG_RE.sub("", match.group(2))).split())
+        key = text.strip(" .,:;!?").replace("\u2019", "'").lower()
+        if key in cards or key not in names:
+            continue
+        image = resolve_card_image(names[key])
+        if image:
+            cards[key] = {"name": names[key], "image": image}
+        if len(cards) >= MAX_BOLD_CARDS:
+            break
+    return cards
+
+
 def _save_header_card(repo, article_id: int, header):
     if header:
         repo.set_header_card(article_id, header[0], header[1])
@@ -423,6 +451,7 @@ def get_article(article_id):
 
     out = repo.public_view(article)
     out["body_html"] = article["body_html"]
+    out["body_cards"] = _bold_card_names(article["body_html"])
     out["category"] = article["category"]
     out["guide"] = deck_guides.load_guide(article.get("guide_data"))
     if is_author or reviewer:

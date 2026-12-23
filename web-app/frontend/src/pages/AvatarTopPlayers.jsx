@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { getAvatarFilters, getAvatarTopPlayers } from '@/api/cards'
 import { getAvatarLeaderboards, getLifetimeAvatarLeaderboards } from '@/api/leaderboard'
 import Spinner from '@/components/ui/Spinner'
 import PageTabs from '@/components/ui/PageTabs'
 import { AVATAR_TABS } from '@/utils/pageTabs'
 import usePageTitle from '@/hooks/usePageTitle'
+import { rowLink } from '@/utils/rowClick'
 import { Rating } from '@/components/common/Provisional'
 
 // Elo reads a per-avatar ladder: the running season's (Avatar-mode seasons only)
@@ -41,6 +42,30 @@ function sortPlayers(players, sortBy) {
   }
 }
 
+/** A column heading that sorts the table by that column, best first. */
+function SortHeader({ label, active, onSort }) {
+  return (
+    <th aria-sort={active ? 'descending' : undefined} className="p-0 text-right text-xs uppercase tracking-wide">
+      <button
+        type="button"
+        onClick={onSort}
+        title={`Sort by ${label}`}
+        className={`w-full px-3 py-3 text-right uppercase tracking-wide font-bold hover:text-secondary transition-colors ${active ? 'text-secondary' : 'text-text-muted'}`}
+      >
+        {label} <span aria-hidden="true" className={active ? '' : 'opacity-40'}>{active ? '\u25BC' : '\u21C5'}</span>
+      </button>
+    </th>
+  )
+}
+
+// Rating table sorts. 'elo' keeps the ladder's own order (provisional last).
+const winRateOf = (p) => (p.games ? p.wins / p.games : 0)
+const RATED_SORTS = {
+  record: (a, b) => (b.wins - b.losses) - (a.wins - a.losses) || b.games - a.games,
+  winrate: (a, b) => winRateOf(b) - winRateOf(a) || b.games - a.games,
+  games: (a, b) => b.games - a.games,
+}
+
 function LadderSwitch({ ladder, available, onChange }) {
   return (
     <div role="group" aria-label="Rating ladder" className="flex justify-center gap-2 mb-4">
@@ -65,9 +90,12 @@ function LadderSwitch({ ladder, available, onChange }) {
 
 function EloTable({ avatar, entry, ladder = 'season' }) {
   const text = LADDERS[ladder]
+  const navigate = useNavigate()
+  const [column, setColumn] = useState('elo')
   if (!entry) {
     return <p className="text-center text-text-muted py-10">No rated games on {avatar || 'this avatar'} {text.empty}.</p>
   }
+  const rows = RATED_SORTS[column] ? [...entry.entries].sort(RATED_SORTS[column]) : entry.entries
   return (
     <section className="bg-bg-surface border border-border rounded-soft overflow-hidden">
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3 p-4 border-b border-border">
@@ -87,17 +115,22 @@ function EloTable({ avatar, entry, ladder = 'season' }) {
             <tr>
               <th className="px-3 py-3 text-left text-xs uppercase tracking-wide text-text-muted">Rank</th>
               <th className="px-3 py-3 text-left text-xs uppercase tracking-wide text-text-muted">Player</th>
-              <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">{text.column}</th>
-              <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">Record</th>
-              <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">Win Rate</th>
-              <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">Games</th>
+              <SortHeader label={text.column} active={column === 'elo'} onSort={() => setColumn('elo')} />
+              <SortHeader label="Record" active={column === 'record'} onSort={() => setColumn('record')} />
+              <SortHeader label="Win Rate" active={column === 'winrate'} onSort={() => setColumn('winrate')} />
+              <SortHeader label="Games" active={column === 'games'} onSort={() => setColumn('games')} />
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {entry.entries.map((player) => {
+            {rows.map((player) => {
               const winRate = player.games ? Math.round((player.wins / player.games) * 1000) / 10 : 0
               return (
-                <tr key={player.user_id} className="hover:bg-bg-elevated transition-colors">
+                <tr
+                  key={player.user_id}
+                  className="hover:bg-bg-elevated transition-colors cursor-pointer"
+                  onClick={rowLink(navigate, `/player/${player.user_id}`)}
+                  data-track-label="Leaderboard row"
+                >
                   <td className="px-3 py-3 font-semibold text-text-muted">{player.rank != null ? `#${player.rank}` : ''}</td>
                   <td className="px-3 py-3">
                     <Link to={`/player/${player.user_id}`} className="text-primary hover:underline font-semibold">
@@ -126,6 +159,7 @@ function getWinRateClass(winRate) {
 
 export default function AvatarTopPlayers() {
   usePageTitle('Top Avatar Players')
+  const navigate = useNavigate()
 
   // ?avatar=<name>&event=<season> opens the page on one avatar and season (the
   // home leaderboard links here). With no season given it shows the running
@@ -373,15 +407,20 @@ export default function AvatarTopPlayers() {
                 <tr>
                   <th className="px-3 py-3 text-left text-xs uppercase tracking-wide text-text-muted">Rank</th>
                   <th className="px-3 py-3 text-left text-xs uppercase tracking-wide text-text-muted">Player</th>
-                  <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">Avatar Score</th>
-                  <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">Record</th>
-                  <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">Win Rate</th>
-                  <th className="px-3 py-3 text-right text-xs uppercase tracking-wide text-text-muted">Games</th>
+                  <SortHeader label="Avatar Score" active={sortBy === 'avatar_score'} onSort={() => setSortBy('avatar_score')} />
+                  <SortHeader label="Record" active={sortBy === 'record'} onSort={() => setSortBy('record')} />
+                  <SortHeader label="Win Rate" active={sortBy === 'winrate'} onSort={() => setSortBy('winrate')} />
+                  <SortHeader label="Games" active={sortBy === 'games'} onSort={() => setSortBy('games')} />
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {players.map((player) => (
-                  <tr key={player.player_id} className="hover:bg-bg-elevated transition-colors">
+                  <tr
+                    key={player.player_id}
+                    className="hover:bg-bg-elevated transition-colors cursor-pointer"
+                    onClick={rowLink(navigate, `/player/${player.player_id}`)}
+                    data-track-label="Leaderboard row"
+                  >
                     <td className="px-3 py-3 font-semibold text-text-muted">#{player.displayRank}</td>
                     <td className="px-3 py-3">
                       <Link to={`/player/${player.player_id}`} className="text-primary hover:underline font-semibold">

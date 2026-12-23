@@ -4,6 +4,8 @@ import { editMatchComment, editMatchTime, requestMatchCorrection } from '@/api/g
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden, isNum } from '@/utils/provisional'
 import useMediaQuery from '@/hooks/useMediaQuery'
+import { rowClick } from '@/utils/rowClick'
+import MatchDetailsModal from './MatchDetailsModal'
 import RatingChangeExplainer, { OpponentRating, odds } from './RatingChangeExplainer'
 
 // Bot matches from this season can be corrected; archived ones show as rowid + this
@@ -50,6 +52,8 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
   const [correctionsSent, setCorrectionsSent] = useState({})
   // Rating explainer popup: a match, or 'general' from the Rating header
   const [explain, setExplain] = useState(null)
+  // Match details popup, opened by clicking anywhere on a row
+  const [detail, setDetail] = useState(null)
   // Below Tailwind's lg breakpoint (phones, small tablets) the table becomes a list of cards
   const isPhone = useMediaQuery('(max-width: 1023px)')
 
@@ -78,6 +82,12 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
     <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${m.result === 'Win' ? 'bg-accent-green/20 text-accent-green' : 'bg-accent-red/20 text-accent-red'}`}>
       {m.result}
     </span>
+  )
+  // The badge on a row is also the keyboard way into the details popup
+  const resultButton = (m) => (
+    <button type="button" onClick={() => setDetail(m)} title="Match details" aria-label={`${m.result}, match details`} className="hover:opacity-80">
+      {resultBadge(m)}
+    </button>
   )
   const matchId = (m) => (
     <span className="block max-w-[4.5rem] truncate text-[11px] text-text-muted" title={`#${m.match_id}`}>#{m.match_id}</span>
@@ -274,9 +284,14 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
             const snap = showSnapshots && snapshotLink(m)
             const change = isOwner && showChangeResult && changeResult(m)
             return (
-              <li key={rowKey(m)} className="py-2.5 space-y-1 text-sm">
+              <li
+                key={rowKey(m)}
+                className="py-2.5 space-y-1 text-sm cursor-pointer active:bg-bg-surface/50"
+                onClick={rowClick(() => setDetail(m))}
+                data-track-label="Match row"
+              >
                 <div className="flex items-center gap-2">
-                  {resultBadge(m)}
+                  {resultButton(m)}
                   {typeLabel(m)}
                   {voiceIcon(m)}
                   <span className="ml-auto font-medium text-right">{ratingChange(m)}{oddsTag(m)}</span>
@@ -346,9 +361,14 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
             </thead>
             <tbody>
               {matches.map((m) => (
-                <tr key={rowKey(m)} className="border-b border-border/50 hover:bg-bg-surface/50">
+                <tr
+                  key={rowKey(m)}
+                  className="border-b border-border/50 hover:bg-bg-surface/50 cursor-pointer"
+                  onClick={rowClick(() => setDetail(m))}
+                  data-track-label="Match row"
+                >
                   <td className={td}>
-                    {resultBadge(m)}
+                    {resultButton(m)}
                     {matchId(m)}
                   </td>
                   <td className={td}>
@@ -506,6 +526,24 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
             )}
           </div>
         </div>
+      )}
+      {detail && (
+        <MatchDetailsModal
+          match={detail}
+          onClose={() => setDetail(null)}
+          badge={resultBadge(detail)}
+          type={typeLabel(detail)}
+          // Same privacy rules as the row: Avatars and notes are the owner's
+          avatars={isOwner ? {
+            player: <>{avatarLink(detail.player_avatar)} <ElementIcons elements={detail.deck_elements} small /></>,
+            opponent: <>{avatarLink(detail.opponent_avatar)} <ElementIcons elements={detail.opponent_elements} small /></>,
+          } : null}
+          note={isOwner ? detail.match_comment : null}
+          deckUrl={showDeckUrls ? deckUrlOf(detail) : null}
+          snapshot={showSnapshots ? snapshotLink(detail) : null}
+          replayUrl={showReplay ? detail.replay_url : null}
+          onExplain={explainable(detail) ? () => { setExplain(detail); setDetail(null) } : null}
+        />
       )}
       {explain && (
         <RatingChangeExplainer match={explain === 'general' ? null : explain} onClose={() => setExplain(null)} />

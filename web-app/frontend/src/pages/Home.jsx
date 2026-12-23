@@ -6,6 +6,7 @@ import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, g
 import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
+import { rowLink } from '@/utils/rowClick'
 import { getUnderdogLeaderboard } from '@/api/brackets'
 import NameBadges from '@/components/player/NameBadges'
 import RingedPicture from '@/components/player/RingedPicture'
@@ -458,6 +459,7 @@ function RankCell({ rank, pinned }) {
 // championMode: the Dragonlord ladder. Same rows as an Avatar-mode season, but
 // the Avatar column holds each entry's champion dragon (no Avatar page link or art).
 function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0, championMode = false }) {
+  const navigate = useNavigate()
   if (!leaderboard.length) {
     return <p className="text-center text-text-muted py-8">No matches played yet</p>
   }
@@ -492,7 +494,9 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
     return (
       <tr
         key={`${isPinned ? 'pinned' : 'row'}-${player.entry_id || player.id}`}
-        className={`${rowClass} ${(rank != null && rank <= 3) || isPinned ? 'font-semibold' : ''}`}
+        className={`${rowClass} ${(rank != null && rank <= 3) || isPinned ? 'font-semibold' : ''} cursor-pointer`}
+        onClick={rowLink(navigate, `/player/${player.id}`)}
+        data-track-label="Leaderboard row"
       >
         <td className="py-2.5 px-4">
           {rank != null && <RankCell rank={isPinned ? `#${rank}` : rank} pinned={isPinned} />}

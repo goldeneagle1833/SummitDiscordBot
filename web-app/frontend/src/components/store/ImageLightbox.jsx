@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 
 // Full screen view of a product's images, uncropped. Steps through several
 // images with the arrows (buttons, keyboard or swipe). Closes with Esc, the X,
-// or a click anywhere outside the image.
+// or a click anywhere outside the image. closeOnImage closes it from the image
+// too (deck cards: the click heat map showed people clicking the big card).
 // alts (optional) gives each image its own alt text, e.g. card names.
-export default function ImageLightbox({ images, startIndex = 0, alt, alts = null, onClose }) {
+export default function ImageLightbox({ images, startIndex = 0, alt, alts = null, closeOnImage = false, onClose }) {
   const [index, setIndex] = useState(startIndex)
   const touchX = useRef(null)
   const closeRef = useRef(null)
@@ -50,14 +51,16 @@ export default function ImageLightbox({ images, startIndex = 0, alt, alts = null
       aria-modal="true"
       aria-label={`${alt} image viewer`}
       onClick={onClose}
+      data-track-label="Close image viewer (backdrop)"
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >
       <img
         src={images[index]}
         alt={alts?.[index] || alt}
-        onClick={stop}
-        className="max-w-[calc(100vw-2rem)] max-h-[calc(100vh-6rem)] sm:max-w-[calc(100vw-9rem)] object-contain select-none shadow-2xl"
+        onClick={(e) => { stop(e); if (closeOnImage) onClose() }}
+        data-track-label={closeOnImage ? 'Close image viewer (image)' : undefined}
+        className={`${closeOnImage ? 'cursor-zoom-out ' : ''}max-w-[calc(100vw-2rem)] max-h-[calc(100vh-6rem)] sm:max-w-[calc(100vw-9rem)] object-contain select-none shadow-2xl`}
         draggable={false}
       />
 
@@ -96,7 +99,7 @@ export default function ImageLightbox({ images, startIndex = 0, alt, alts = null
             </svg>
           </button>
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/60 text-sm text-white/90" onClick={stop}>
-            {index + 1} / {count}
+            {index + 1} / {count}<span className="hidden sm:inline text-white/60"> · ← → to browse</span><span className="sm:hidden text-white/60"> · swipe to browse</span>
           </div>
         </>
       )}

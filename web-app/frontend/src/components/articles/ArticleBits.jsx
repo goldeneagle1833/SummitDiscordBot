@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import NewTag from '@/components/common/NewTag'
 import { useIsNew } from '@/hooks/useNewContent'
-import { articleImage, articlePath, formatArticleDate, STATUS_LABELS } from '@/api/articles'
+import { articleImage, articlePath, cardImageUrl, formatArticleDate, STATUS_LABELS } from '@/api/articles'
 
 // One colour per category, used for the badge and the card's top stripe.
 const CATEGORY_COLORS = {
@@ -234,6 +234,68 @@ export function FeaturedArticle({ article }) {
 }
 
 /** Server-rendered, sanitised article HTML (see services/article_content.py). */
-export function ArticleBody({ html }) {
-  return <div className="article-body" dangerouslySetInnerHTML={{ __html: html || '' }} />
+const cardKey = (text) => text.replace(/\u2019/g, "'").replace(/\s+/g, ' ').replace(/^[ .,:;!?]+|[ .,:;!?]+$/g, '').toLowerCase()
+
+/** Marks bold card names (cards: {lowercase name: {name, image}}) as buttons. */
+export function markBoldCards(html, cards) {
+  if (!html || !cards || !Object.keys(cards).length) return html || ''
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('strong, b').forEach((el) => {
+    if (el.closest('a') || el.querySelector('a')) return
+    const card = cards[cardKey(el.textContent)]
+    if (!card) return
+    el.classList.add('card-name')
+    el.setAttribute('role', 'button')
+    el.setAttribute('tabindex', '0')
+    el.setAttribute('data-card', cardKey(el.textContent))
+  })
+  return doc.body.innerHTML
+}
+
+/** cards (optional): the article's bold card names; clicking one shows the card. */
+export function ArticleBody({ html, cards = null }) {
+  const [open, setOpen] = useState(null)
+  // Same object between renders, so opening a card leaves the text alone
+  const content = useMemo(() => ({ __html: markBoldCards(html, cards) }), [html, cards])
+  const pick = (e) => {
+    const key = e.target.closest?.('[data-card]')?.getAttribute('data-card')
+    const card = key && cards?.[key]
+    if (!card) return
+    e.preventDefault()
+    setOpen(card)
+  }
+  return (
+    <>
+      <div
+        className="article-body"
+        onClick={pick}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') pick(e) }}
+        dangerouslySetInnerHTML={content}
+      />
+      {open && <CardPreview card={open} onClose={() => setOpen(null)} />}
+    </>
+  )
+}
+
+function CardPreview({ card, onClose }) {
+  const closeRef = useRef(null)
+  useEffect(() => {
+    const before = document.activeElement
+    closeRef.current?.focus()
+    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey); before?.focus?.() }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/70 p-4" onClick={onClose} data-track-label="Close card preview (backdrop)">
+      <div role="dialog" aria-modal="true" aria-label={card.name} className="w-full max-w-xs rounded-2xl border border-border bg-bg-surface p-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h2 className="font-display text-xl text-secondary">{card.name}</h2>
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text-primary text-xl leading-none">&times;</button>
+        </div>
+        <img src={cardImageUrl(card.image)} alt={card.name} className="w-full max-h-[65vh] object-contain rounded-lg" />
+        <Link to={`/card/${encodeURIComponent(card.name)}`} className="mt-3 block text-center text-sm text-secondary hover:underline">See the card page</Link>
+      </div>
+    </div>
+  )
 }

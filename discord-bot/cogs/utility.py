@@ -1,12 +1,22 @@
 import datetime
 import discord
+from discord import app_commands
 from discord.ext import commands
 import logging
 import random
+import re
+from types import SimpleNamespace
 
-from utils.checks import is_bot_admin
+from utils.checks import check_is_admin, is_bot_admin
 
 logger = logging.getLogger("discord_bot")
+
+MESSAGE_LINK = re.compile(r"/channels/(\d+)/(\d+)/(\d+)")
+MESSAGE_ID = re.compile(r"\d{15,21}")
+
+
+class GiveawayError(Exception):
+    """A giveaway problem to show the person who ran the command."""
 
 
 class UtilityCog(commands.Cog):
@@ -299,6 +309,113 @@ class UtilityCog(commands.Cog):
         except Exception as e:
             await ctx.send(f"❌ An error occurred while running the giveaway: {e}")
             logger.error(f"Giveaway error: {e}")
+
+    @app_commands.command(
+        name="giveaway",
+        description="🔧 [ADMIN] Pick a random giveaway winner from a message's reactions",
+    )
+    @app_commands.describe(
+        message="Link to the giveaway message (or its ID, if you're in the same channel)",
+        emoji="Only count this reaction (leave empty to count them all)",
+    )
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.guild_only()
+    async def giveaway_slash(
+        self, interaction: discord.Interaction, message: str, emoji: str = None
+    ):
+        # Problems stay private; the winner is a normal channel message, because
+        # a mention in the answer to a deferred command doesn't notify anyone.
+        await interaction.response.defer(ephemeral=True)
+        if not check_is_admin(SimpleNamespace(author=interaction.user)):
+            await interaction.followup.send(
+                "You need administrator permissions to use this command.", ephemeral=True
+            )
+            return
+        try:
+            content, embed = await self._draw_from_reactions(
+                interaction.guild, interaction.channel, interaction.user, message, emoji
+            )
+            await interaction.channel.send(content=content, embed=embed)
+        except GiveawayError as e:
+            await interaction.followup.send(f"❌ {e}", ephemeral=True)
+        except discord.HTTPException as e:
+            logger.error(f"Reaction giveaway by {interaction.user} failed: {e}")
+            await interaction.followup.send(f"❌ Discord wouldn't let me do that: {e}", ephemeral=True)
+        else:
+            await interaction.followup.send("✅ Winner picked.", ephemeral=True)
+
+    async def _find_message(self, guild, channel, target):
+        """The message behind a link, or behind an ID in `channel`."""
+        link = MESSAGE_LINK.search(target)
+        if link:
+            guild_id, channel_id, message_id = map(int, link.groups())
+            if guild_id != guild.id:
+                raise GiveawayError("That message is from another server.")
+        elif MESSAGE_ID.fullmatch(target.strip()):
+            channel_id, message_id = channel.id, int(target)
+        else:
+            raise GiveawayError("Give me a message link or a message ID.")
+        try:
+            if channel_id != channel.id:
+                channel = guild.get_channel_or_thread(channel_id) or await guild.fetch_channel(channel_id)
+            return await channel.fetch_message(message_id)
+        except (discord.NotFound, discord.Forbidden, discord.InvalidData, AttributeError):
+            if link:
+                raise GiveawayError(
+                    "I couldn't open that message. Check the link, and that I can see that channel."
+                )
+            raise GiveawayError(
+                "I couldn't find that message in this channel. If it's in another channel, "
+                "use its link instead (right-click the message > Copy Message Link)."
+            )
+
+    async def _draw_from_reactions(self, guild, channel, runner, target, emoji=None):
+        """Pick a winner from the people who reacted; returns (content, embed).
+
+        Each person gets one entry however many reactions they left. Bots,
+        whoever posted the giveaway and whoever runs the draw are left out.
+        """
+        message = await self._find_message(guild, channel, target)
+        left_out = {message.author.id, runner.id}
+        entrants = set()
+        for reaction in message.reactions:
+            if emoji and str(reaction.emoji) != emoji.strip():
+                continue
+            async for user in reaction.users():
+                if not user.bot and user.id not in left_out:
+                    entrants.add(user.id)
+
+        # Draw in random order, skipping anyone who has left the server.
+        winner = None
+        for user_id in random.SystemRandom().sample(sorted(entrants), len(entrants)):
+            try:
+                winner = await guild.fetch_member(user_id)
+                break
+            except discord.NotFound:
+                continue
+        if winner is None:
+            which = f"{emoji} reactions" if emoji else "reactions"
+            raise GiveawayError(f"No one to pick from: I found no {which} from members on that message.")
+
+        embed = discord.Embed(
+            title="🎉 GIVEAWAY WINNER! 🎉",
+            description=f"Congratulations {winner.mention}!",
+            color=discord.Color.gold(),
+        )
+        embed.add_field(name="Entries", value=str(len(entrants)), inline=True)
+        embed.add_field(name="Giveaway", value=f"[Original message]({message.jump_url})", inline=True)
+        embed.add_field(
+            name="Next Steps",
+            value=f"{winner.mention}, please message {runner.mention} to claim your prize!",
+            inline=False,
+        )
+        embed.set_footer(text=f"Giveaway conducted by {runner.display_name}")
+        logger.info(
+            f"Reaction giveaway by {runner} on message {message.id}: "
+            f"winner {winner} ({winner.id}) from {len(entrants)} entrants"
+        )
+        # Mentions inside an embed don't notify, so name the winner in the text too.
+        return winner.mention, embed
 
 
 async def setup(bot):

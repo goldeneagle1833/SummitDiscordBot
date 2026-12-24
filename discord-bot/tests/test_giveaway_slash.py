@@ -102,3 +102,35 @@ async def test_problems_are_told_privately():
     assert "couldn't open" in await _error(_setup(), LINK.replace("/50/", "/51/"))
     assert "message link" in await _error(_setup(), "hello")
     assert "administrator" in await _error(_setup(_reaction("🎉", 10), admin=False), LINK)
+
+
+def _ctx(interaction, *posters):
+    """The same setup, run as !giveaway; `posters` have posted in the channel."""
+    async def history(after, limit):
+        for i in posters:
+            yield SimpleNamespace(author=SimpleNamespace(id=i, bot=False, display_name=str(i)))
+
+    interaction.channel.history = history
+    return SimpleNamespace(
+        guild=interaction.guild, channel=interaction.channel, author=interaction.user, send=AsyncMock()
+    )
+
+
+async def _prefix(ctx, *args):
+    await UtilityCog.giveaway.callback(UtilityCog(MagicMock()), ctx, *args)
+    return ctx.send.call_args
+
+
+async def test_prefix_command_draws_from_reactions():
+    for target in (LINK, str(MSG)):
+        ctx = _ctx(_setup(_reaction("🎉", 10), _reaction("🔥", 11)), 20)
+        assert (await _prefix(ctx, target, "🔥")).kwargs["content"] == "<@11>"
+    ctx = _ctx(_setup(_reaction("🎉", HOST)))
+    assert "No one to pick from" in (await _prefix(ctx, LINK)).args[0]
+
+
+async def test_prefix_command_still_draws_from_posters():
+    for args in ((), ("2",), ("0.5",)):
+        call = await _prefix(_ctx(_setup(_reaction("🎉", 10)), 20), *args)
+        assert call.kwargs["embed"].fields[0].value == "<@20>"
+    assert "Usage" in (await _prefix(_ctx(_setup(), 20), "hello")).args[0]

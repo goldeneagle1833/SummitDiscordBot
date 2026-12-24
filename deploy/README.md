@@ -23,6 +23,18 @@ themselves, so they can never restart the old systemd services by accident.
 | `deploy/write-git-facts.sh` | CI step: saves `git log` / `git ls-files` into the image (there is no `.git` inside). |
 | `.github/workflows/build-image.yml` | "Build Release Image": on every merge, push `ghcr.io/goldeneagle1833/summit-app:sha-<commit>`. |
 | `.github/workflows/deploy-release.yml` | "Deploy Release": manual button, runs `summit-deploy` over SSH. |
+| `.github/workflows/cleanup-images.yml` | Weekly: deletes registry images beyond the newest 20. |
+
+## Where images are stored
+
+- **GitHub container registry** (`ghcr.io/goldeneagle1833/summit-app`), one tag
+  per commit (`sha-xxxxxxx`) plus `main` for the newest. An image is ~1.2 GB
+  but built in layers: a code-only change adds just the small code layer; the
+  Python/Node package layers are reused. "Clean Up Old Release Images" runs
+  weekly and keeps the newest 20.
+- **The server** keeps the images of the last 5 releases it ran (instant
+  rollback, no download) and deletes older ones after each deploy, plus the
+  static files of those releases in `/srv/summit/releases`.
 
 ## Where things live on the server
 

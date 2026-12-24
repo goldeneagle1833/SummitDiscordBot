@@ -25,7 +25,7 @@ HOME_DIR="${SUMMIT_HOME:-/srv/summit}"                   # sockets, releases, ca
 IMAGE_REPO="${SUMMIT_IMAGE_REPO:-ghcr.io/goldeneagle1833/summit-app}"
 NGINX_SITE="${SUMMIT_NGINX_SITE:-/etc/nginx/sites-available/summit-web}"
 HEALTH_TIMEOUT="${SUMMIT_HEALTH_TIMEOUT:-240}"   # seconds for a new slot to get healthy
-KEEP_RELEASES=5
+KEEP_RELEASES="${SUMMIT_KEEP_RELEASES:-5}"
 RUN="$HOME_DIR/run"
 LOG="$HOME_DIR/deploy.log"
 
@@ -118,6 +118,26 @@ unpack_release() {
   rm -rf "$dir.part/static/uploads"
   ln -s "$STATE/web-app/static/uploads" "$dir.part/static/uploads"
   mv -T "$dir.part" "$dir"
+}
+
+# Remember each release that went live (newest last), for image clean-up
+note_release() {
+  echo "$1" >> "$HOME_DIR/release-history"
+  tail -n 50 "$HOME_DIR/release-history" > "$HOME_DIR/release-history.tmp" \
+    && mv "$HOME_DIR/release-history.tmp" "$HOME_DIR/release-history"
+}
+
+# Keep the images of the last $KEEP_RELEASES releases (so a rollback needs no
+# download) and anything a container still uses; delete the rest.
+prune_images() {
+  local keep img
+  keep="$(tac "$HOME_DIR/release-history" 2>/dev/null | awk '!seen[$0]++' | head -n "$KEEP_RELEASES" \
+          | while read -r t; do image "$t"; done)"
+  keep="$keep"$'\n'"$(docker ps -a --format '{{.Image}}')"
+  docker images --format '{{.Repository}}:{{.Tag}}' "${IMAGE_REPO}" | while read -r img; do
+    grep -qxF "$img" <<<"$keep" || docker rmi "$img" >/dev/null 2>&1 || true
+  done
+  docker image prune -f >/dev/null 2>&1 || true
 }
 
 prune_releases() {
@@ -254,7 +274,9 @@ deploy_web() {
     cp "$HOME_DIR/web.release" "$HOME_DIR/web.previous"
   fi
   echo "$tag" > "$HOME_DIR/web.release"
+  note_release "$tag"
   prune_releases
+  prune_images
   log "web: done ($tag)"
 }
 
@@ -280,6 +302,8 @@ deploy_bot() {
   [ "$(docker container inspect -f '{{.State.Running}} {{.RestartCount}}' summit-bot)" = "true 0" ] \
     || { docker logs --tail 40 summit-bot >&2; die "bot: $tag did not stay up; run: summit-deploy bot <previous tag>"; }
   echo "$tag" > "$HOME_DIR/bot.release"
+  note_release "$tag"
+  prune_images
   log "bot: running $tag"
 }
 

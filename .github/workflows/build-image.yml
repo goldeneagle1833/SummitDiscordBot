@@ -68,6 +68,10 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
             ${{ github.ref == 'refs/heads/main' && format('{0}:main', env.IMAGE) || format('{0}:pr-test', env.IMAGE) }}
+          # One registry entry per release (no separate attestation entries),
+          # so the weekly clean-up can count and delete whole releases
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

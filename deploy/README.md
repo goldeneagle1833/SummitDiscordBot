@@ -120,34 +120,29 @@ one back.
   `summit-deploy.sh`), so lock files next to them are shared by every
   container. A new web database setting should get one too.
 
-## One-time cutover (Bruce runs this; ~1-2 minutes of downtime)
+## One-time cutover (~1-2 minutes of downtime, all from GitHub)
 
-Pick a quiet time (early morning ET). Everything here can be undone with
-`summit-deploy uncutover`, which stops the containers and starts the systemd
-services again with the old nginx config.
+Nothing to type on the server. Pick a quiet time (early morning ET).
 
-1. Install Docker on the Linode (once):
-   ```bash
-   curl -fsSL https://get.docker.com | sh
-   ```
-2. Merge this PR, wait for "Build Release Image" to finish and note the tag
-   (`sha-xxxxxxx`) from its summary.
-3. On the server, log in to the registry with a GitHub token that can read
-   packages, pull, and run the cutover:
-   ```bash
-   docker login ghcr.io -u goldeneagle1833      # paste a token with read:packages
-   TAG=sha-xxxxxxx
-   docker pull ghcr.io/goldeneagle1833/summit-app:$TAG
-   docker run --rm --entrypoint cat ghcr.io/goldeneagle1833/summit-app:$TAG \
-     /app/deploy/summit-deploy.sh > /usr/local/bin/summit-deploy
-   chmod +x /usr/local/bin/summit-deploy
-   summit-deploy cutover $TAG
-   summit-deploy status
-   ```
-4. Check the site, a queue join, and the bot. If anything is wrong:
-   `summit-deploy uncutover`.
+1. Check there's room for images: the server needs ~5 GB free (`df -h /`).
+2. Merge this PR and wait for "Build Release Image" to finish; its summary
+   shows the version (e.g. `v1.20261228`).
+3. Actions > **Deploy Release** > Run workflow: target **cutover**, tag = that
+   version. It installs Docker if it isn't there, stops the systemd services,
+   starts the containers, writes the nginx config and disables the systemd
+   services. If the new site never gets healthy it puts the systemd services
+   back by itself.
+4. Check the site, a queue join, and the bot. If anything is wrong: Deploy
+   Release with target **uncutover** (back to the systemd services and the old
+   nginx config).
 5. After a good day, a follow-up PR removes "Deploy Web App" / "Deploy Discord
-   Bot" and makes "Deploy Release" run automatically after each build.
+   Bot" and makes Deploy Release run automatically after each build.
+
+Doing it by hand over SSH instead: install Docker
+(`curl -fsSL https://get.docker.com | sh`), `docker login ghcr.io` with a
+token that can read packages, copy the script out of the image
+(`docker run --rm --entrypoint cat ghcr.io/goldeneagle1833/summit-app:<version> /app/deploy/summit-deploy.sh > /usr/local/bin/summit-deploy && chmod +x /usr/local/bin/summit-deploy`),
+then `summit-deploy cutover <version>`.
 
 ### Things that change after the cutover
 

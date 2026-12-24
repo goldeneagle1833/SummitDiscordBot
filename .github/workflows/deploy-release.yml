@@ -10,7 +10,9 @@ on:
       target:
         description: "What to deploy"
         type: choice
-        options: [web, bot, all, rollback]
+        # cutover / uncutover: the one-time switch from the systemd services
+        # to release images, and its undo (deploy/README.md)
+        options: [web, bot, all, rollback, cutover, uncutover]
         default: web
       tag:
         description: "Version (v1.20261228 or v1.20261228.2) or sha-xxxxxxx. Blank = this branch's latest commit"
@@ -53,6 +55,11 @@ jobs:
           script: |
             set -euo pipefail
             IMG="ghcr.io/goldeneagle1833/summit-app:$TAG"
+            if ! command -v docker >/dev/null; then
+              if [ "$TARGET" != cutover ]; then echo "Docker isn't installed; run target cutover first"; exit 1; fi
+              echo "Installing Docker (one time)"
+              curl -fsSL https://get.docker.com | sh
+            fi
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
             trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
             docker pull -q "$IMG"
@@ -60,8 +67,8 @@ jobs:
             docker run --rm --entrypoint cat "$IMG" /app/deploy/summit-deploy.sh > /usr/local/bin/summit-deploy.new
             chmod +x /usr/local/bin/summit-deploy.new
             mv /usr/local/bin/summit-deploy.new /usr/local/bin/summit-deploy
-            if [ "$TARGET" = rollback ]; then
-              summit-deploy rollback
+            if [ "$TARGET" = rollback ] || [ "$TARGET" = uncutover ]; then
+              summit-deploy "$TARGET"
             else
               summit-deploy "$TARGET" "$TAG"
             fi

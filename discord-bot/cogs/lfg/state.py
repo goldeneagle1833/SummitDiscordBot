@@ -53,6 +53,30 @@ def mark_paired(*user_ids):
             last_paired_at[user_id] = now
 
 
+# A brand-new join this soon after a pairing is refused too. No game is over
+# this fast, so such a join is a leftover (Play Sorcery Online sending the join
+# again, or the player tapping Queue again while the match was being set up),
+# and queuing it paired the player into a second game at once (fefo, Unranked,
+# 2026-12-24).
+REPAIR_COOLDOWN_SECONDS = 120
+
+
+def seconds_until_can_pair_again(user_id, now=None):
+    """Seconds left before a player paired moments ago can join a queue again (0 if they can)."""
+    paired_at = last_paired_at.get(user_id)
+    if paired_at is None:
+        return 0
+    if now is None:
+        now = time.monotonic()
+    return max(0, int(round(paired_at + REPAIR_COOLDOWN_SECONDS - now)))
+
+
+def forget_paired(*user_ids):
+    """Undo mark_paired for a pairing that failed, so the players can join again at once."""
+    for user_id in user_ids:
+        last_paired_at.pop(user_id, None)
+
+
 def paired_since(user_id, since):
     """Whether this player was paired at or after ``since`` (a time.monotonic() value)."""
     paired_at = last_paired_at.get(user_id)

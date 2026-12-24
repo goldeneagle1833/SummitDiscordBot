@@ -12,7 +12,10 @@ from repositories.tag_me_repo import send_with_tag_me
 from cogs.lfg.state import (
     lfg_queue,
     lfg_queue_lock,
+    REPAIR_COOLDOWN_SECONDS,
+    forget_paired,
     mark_paired,
+    seconds_until_can_pair_again,
     matching_web_users,
     paired_since,
     pending_web_matches,
@@ -791,6 +794,22 @@ async def _process_queue_join(
             )
             return
 
+        # Paired moments ago: no game ends that fast, so this join is a leftover
+        # (a resent Play Sorcery Online join, or Queue tapped again while the match
+        # was being set up). Queuing it paired them into a second game at once.
+        wait_seconds = seconds_until_can_pair_again(interaction.user.id)
+        if wait_seconds:
+            logger.warning(
+                f"LFG join {interaction.user.id} for {queue_type} via {origin} dropped: "
+                f"paired under {REPAIR_COOLDOWN_SECONDS}s ago ({wait_seconds}s left)"
+            )
+            await interaction.followup.send(
+                "You were just paired for a game, so you weren't queued again. Check your match! "
+                f"If that game is over, you can join again in {wait_seconds} seconds.",
+                ephemeral=True,
+            )
+            return
+
         # Check if already in this specific queue type
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
@@ -945,6 +964,8 @@ async def _process_queue_join(
         except Exception as e:
             logger.error(f"Failed to fetch matched user {matched_user_id}: {e}")
             _clear_matching_web_users(interaction.user.id, matched_user_id)
+            # The pairing didn't happen: let both players join again straight away
+            forget_paired(interaction.user.id, matched_user_id)
             # Rollback ladder challenge so daily usage is not consumed
             if matched_ladder_info and matched_ladder_info.get("challenge_id"):
                 delete_ladder_challenge(matched_ladder_info["challenge_id"])
@@ -964,6 +985,8 @@ async def _process_queue_join(
                 f"Cannot save pairing: guild_id is None for users {interaction.user.id} and {matched_user_id}"
             )
             _clear_matching_web_users(interaction.user.id, matched_user_id)
+            # The pairing didn't happen: let both players join again straight away
+            forget_paired(interaction.user.id, matched_user_id)
             # Rollback ladder challenge so daily usage is not consumed
             if matched_ladder_info and matched_ladder_info.get("challenge_id"):
                 delete_ladder_challenge(matched_ladder_info["challenge_id"])
@@ -1020,6 +1043,8 @@ async def _process_queue_join(
                 exc_info=True,
             )
             _clear_matching_web_users(interaction.user.id, matched_user_id)
+            # The pairing didn't happen: let both players join again straight away
+            forget_paired(interaction.user.id, matched_user_id)
             # Rollback ladder challenge so daily usage is not consumed
             if matched_ladder_info and matched_ladder_info.get("challenge_id"):
                 delete_ladder_challenge(matched_ladder_info["challenge_id"])

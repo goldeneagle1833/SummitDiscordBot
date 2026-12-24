@@ -13,7 +13,7 @@ on:
         options: [web, bot, all, rollback]
         default: web
       tag:
-        description: "Release tag (sha-xxxxxxx). Blank = this branch's latest commit"
+        description: "Version (v1.20261228 or v1.20261228.2) or sha-xxxxxxx. Blank = this branch's latest commit"
         type: string
         default: ""
 

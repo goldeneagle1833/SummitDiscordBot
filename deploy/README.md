@@ -25,10 +25,19 @@ themselves, so they can never restart the old systemd services by accident.
 | `.github/workflows/deploy-release.yml` | "Deploy Release": manual button, runs `summit-deploy` over SSH. |
 | `.github/workflows/cleanup-images.yml` | Weekly: deletes registry images beyond the newest 20. |
 
+## Version numbers
+
+Every build on main gets a version like **v1.20261228**: `v` + major number
+(`deploy/MAJOR`, bump it by hand for a big change) + the date in Eastern time.
+A second release the same day is **v1.20261228.2**, then `.3`, and so on. The
+build tags the git commit with it (so GitHub shows which commit each version
+is) and tags the image with it as well as `sha-xxxxxxx`. Deploy Release and
+`summit-deploy` take either. The site's `/api/health` reports it as `version`.
+
 ## Where images are stored
 
-- **GitHub container registry** (`ghcr.io/goldeneagle1833/summit-app`), one tag
-  per commit (`sha-xxxxxxx`) plus `main` for the newest. An image is ~1.2 GB
+- **GitHub container registry** (`ghcr.io/goldeneagle1833/summit-app`), tags per
+  build: the version (`v1.20261228`), `sha-xxxxxxx` and `main` for the newest. An image is ~1.2 GB
   but built in layers: a code-only change adds just the small code layer; the
   Python/Node package layers are reused. "Clean Up Old Release Images" runs
   weekly and keeps the newest 20.

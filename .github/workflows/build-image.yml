@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: read
+  contents: write   # to tag the commit with its version (v1.YYYYMMDD)
   packages: write
 
 env:
@@ -44,9 +44,15 @@ jobs:
       - name: Save git facts into the build context
         run: ./deploy/write-git-facts.sh
 
-      - name: Release tag
+      - name: Release tag and version
         id: tag
-        run: echo "tag=sha-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "tag=sha-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "version=pr-${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(./deploy/next-version.sh)" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: docker/setup-buildx-action@v3
 
@@ -63,9 +69,10 @@ jobs:
         with:
           context: .
           file: deploy/Dockerfile
-          build-args: GIT_SHA=${{ steps.tag.outputs.tag }}
+          build-args: GIT_SHA=${{ steps.tag.outputs.version }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
+            ${{ env.IMAGE }}:${{ steps.tag.outputs.version }}
             ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
             ${{ github.ref == 'refs/heads/main' && format('{0}:main', env.IMAGE) || format('{0}:pr-test', env.IMAGE) }}
           # One registry entry per release (no separate attestation entries),
@@ -75,7 +82,17 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Tag the commit with its version
+        if: github.event_name != 'pull_request'
+        run: |
+          v="${{ steps.tag.outputs.version }}"
+          if ! git rev-parse -q --verify "refs/tags/$v" >/dev/null; then
+            git tag "$v" HEAD
+            git push origin "refs/tags/$v"
+          fi
+
       - name: Summary
         run: |
-          echo "Image: \`${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "Deploy it with Actions > Deploy Release, tag \`${{ steps.tag.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ${{ steps.tag.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: \`${{ env.IMAGE }}:${{ steps.tag.outputs.version }}\` (also \`${{ steps.tag.outputs.tag }}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy it with Actions > Deploy Release, tag \`${{ steps.tag.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"

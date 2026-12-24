@@ -226,11 +226,33 @@ class UtilityCog(commands.Cog):
 
     @commands.command()
     @is_bot_admin()
-    async def giveaway(self, ctx, hours: float = 24):
+    async def giveaway(self, ctx, target: str = "24", emoji: str = None):
         """
-        Admin-only: Pick a random winner from users who posted in this channel.
-        Usage: !giveaway [hours] - hours to look back (default 24)
+        Admin-only: Pick a random giveaway winner.
+        Usage: !giveaway <message link or ID> [emoji] - from a message's reactions
+               !giveaway [hours] - from users who posted in this channel (default 24)
         """
+        if MESSAGE_LINK.search(target) or MESSAGE_ID.fullmatch(target):
+            try:
+                content, embed = await self._draw_from_reactions(
+                    ctx.guild, ctx.channel, ctx.author, target, emoji
+                )
+                await ctx.send(content=content, embed=embed)
+            except GiveawayError as e:
+                await ctx.send(f"❌ {e}")
+            except discord.HTTPException as e:
+                logger.error(f"Reaction giveaway by {ctx.author} failed: {e}")
+                await ctx.send(f"❌ Discord wouldn't let me do that: {e}")
+            return
+        try:
+            hours = float(target)
+        except ValueError:
+            await ctx.send(
+                "Usage: `!giveaway <message link or ID> [emoji]` to draw from a message's "
+                "reactions, or `!giveaway [hours]` to draw from recent posters."
+            )
+            return
+
         cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
         await ctx.send(f"🎉 Searching for participants from the last {hours} hour(s)... This may take a moment.")
 

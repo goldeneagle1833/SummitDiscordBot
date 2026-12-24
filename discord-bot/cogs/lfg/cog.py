@@ -2480,7 +2480,7 @@ class LFGCog(commands.Cog):
             name="Utility",
             value=(
                 "`!giveaway [hours]` - Pick a random winner from recent posters (default 24h)\n"
-                "`!giveaway_react <message link> [emoji]` - Pick a random winner from a message's reactions"
+                "`/giveaway <message link or ID> [emoji]` - Pick a random winner from a message's reactions"
             ),
             inline=False,
         )

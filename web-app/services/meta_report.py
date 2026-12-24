@@ -938,7 +938,13 @@ SET_DRAFT_SHARE = 0.85   # share of a deck's known cards that must be printed in
 MIN_SET_CARDS = 10       # known cards needed before a deck gets a format
 NON_DRAFT_SETS = {"Promotional"}
 CUBE = "Cube"
-_card_sets_cache: dict = {"at": 0.0, "sets": None, "order": None}
+# Cube is split by set era ("Cube (Gothic)"): a new main set swaps many cards in
+# and out, so each era is its own format. An era starts on the release day of a
+# set with at least this many cards (skips precons, promos and tiny sets).
+ERA_MIN_CARDS = 200   # Gothic 447, Arthurian Legends 227; Frost Mage Vs. Lavamancer precon 120
+# A readable Limited deck with no Avatar saved played the default Avatar.
+DEFAULT_LIMITED_AVATAR = "Spellslinger"
+_card_sets_cache: dict = {"at": 0.0, "sets": None, "order": None, "eras": None}
 
 
 def _card_sets() -> tuple[dict[str, frozenset], dict[str, int]]:
@@ -980,15 +986,36 @@ def _card_sets() -> tuple[dict[str, frozenset], dict[str, int]]:
         pass
     frozen = {k: frozenset(v) for k, v in sets.items()}
     order = {name: i for i, name in enumerate(sorted(released, key=lambda n: released[n]))}
-    _card_sets_cache.update(at=now, sets=frozen, order=order)
+    size: dict[str, int] = {}
+    for card_sets in frozen.values():
+        for name in card_sets:
+            size[name] = size.get(name, 0) + 1
+    eras = sorted((released[name][:10], name) for name in released
+                  if size.get(name, 0) >= ERA_MIN_CARDS and released[name][:4] != "9999")
+    _card_sets_cache.update(at=now, sets=frozen, order=order, eras=eras)
     return frozen, order
 
 
-def deck_format(card_names) -> str | None:
+def cube_era(day: str | None) -> str | None:
+    """The newest main set out on that day (UTC date), which names its Cube era."""
+    _card_sets()
+    era = None
+    for released, name in _card_sets_cache["eras"] or []:
+        if day and released <= day:
+            era = name
+    return era
+
+
+def cube_label(day: str | None) -> str:
+    era = cube_era(day)
+    return f"{CUBE} ({era})" if era else CUBE
+
+
+def deck_format(card_names, min_cards: int = MIN_SET_CARDS) -> str | None:
     """The set a Limited deck was drafted from, "Cube" for a mix, None if unknown."""
     sets, order = _card_sets()
-    known = [sets[n.casefold()] for n in card_names if n and n.casefold() in sets]
-    if len(known) < MIN_SET_CARDS:
+    known = [sets[n.casefold()] for n in card_names if isinstance(n, str) and n and n.casefold() in sets]
+    if len(known) < min_cards:
         return None
     counts: dict[str, int] = {}
     for card_sets in known:
@@ -1010,6 +1037,210 @@ def game_format(winner_format: str | None, loser_format: str | None) -> str | No
     return found.pop()
 
 
+MIN_PLAYED_SET_CARDS = 8   # played cards needed before they name a format
+PLAYED_MATCH_HOURS = 12    # PSO's report and our saved game must be this close
+
+
+def _stamp(value) -> datetime | None:
+    """A timestamp as naive UTC (naive values are server-local, like _utc_day)."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None and " " in str(value):
+        return moment  # SQLite CURRENT_TIMESTAMP is already UTC
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _played_cards_index(conn, tables) -> dict:
+    """(winner id, loser id) -> [(time, {player id: played card names})] from PSO's Limited reports.
+
+    PSO's automatic result reports save the cards each player played. Most Limited
+    games have no saved deck, so these name the format for them.
+    """
+    if "sorcery_online_match_callbacks" not in tables:
+        return {}
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(sorcery_online_match_callbacks)")}
+    if not {"queue_type", "winner_id", "loser_id", "played_cards", "created_at"} <= cols:
+        return {}
+    fmt_col = "format" if "format" in cols else "NULL"
+    index: dict = {}
+    for w_id, l_id, played, created, reported in conn.execute(
+            f"""SELECT winner_id, loser_id, played_cards, created_at, {fmt_col}
+                FROM sorcery_online_match_callbacks
+                WHERE queue_type = 'limited' AND (played_cards IS NOT NULL OR {fmt_col} IS NOT NULL)"""):
+        moment = _stamp(created)
+        try:
+            cards = json.loads(played) if played else {}
+        except (TypeError, ValueError):
+            cards = {}
+        if moment is None or not isinstance(cards, dict):
+            continue
+        index.setdefault((str(w_id), str(l_id)), []).append((moment, cards, _clean_format(reported)))
+    return index
+
+
+def _pso_report(index: dict, w_id, l_id, stamp):
+    """(played cards by player, reported format) of PSO's report for a saved game."""
+    moment = _stamp(stamp)
+    reports = index.get((str(w_id), str(l_id))) if moment else None
+    if not reports:
+        return {}, None
+    gap, cards, reported = min(((abs((t - moment).total_seconds()), c, f) for t, c, f in reports),
+                               key=lambda r: r[0])
+    if gap > PLAYED_MATCH_HOURS * 3600:
+        return {}, None
+    return cards, reported
+
+
+def _played_format(index: dict, w_id, l_id, stamp) -> str | None:
+    """The format the cards PSO saw played point to, for one saved Limited game."""
+    cards, _ = _pso_report(index, w_id, l_id, stamp)
+    if not cards:
+        return None
+
+    def player(pid):
+        names = cards.get(str(pid)) or []
+        return deck_format(names, MIN_PLAYED_SET_CARDS) if isinstance(names, list) else None
+
+    return game_format(player(w_id), player(l_id))
+
+
+def _era_format(fmt: str | None, day: str) -> str | None:
+    """A cube gets the main set out that day: "Frogimago's Cube (Gothic)"."""
+    if fmt == CUBE:
+        return cube_label(day)
+    if fmt and "cube" in fmt.casefold() and "(" not in fmt:
+        era = cube_era(day)
+        return f"{fmt} ({era})" if era else fmt
+    return fmt
+
+
+# What each Limited season played, by when it started (UTC). Seasons before the
+# first entry weren't recorded and stay Unknown (Bruce, 2026-12-17). The
+# archive files a season's games under the NEXT season's name, so dates decide.
+# Seasons started after the last entry take the format saved on limited_events
+# (set with !start_limited_season ... format: <format>), else the cards decide.
+LIMITED_SEASON_FORMATS = [
+    ("2026-08-22T19:35:24", "Frogimago's Cube"),
+    ("2026-09-28T01:52:00", "Gothic"),   # includes Nov 13-20, between seasons
+    ("2026-11-20T20:38:20", "Frogimago's Cube"),
+]
+NOT_RECORDED = ""
+
+
+def _season_formats(elo_db_path=None) -> list[tuple[datetime, str | None]]:
+    """(season start, format) oldest first; format None = work it out from cards."""
+    seasons = [(datetime(2000, 1, 1), NOT_RECORDED)]
+    seasons += [(datetime.fromisoformat(start), fmt) for start, fmt in LIMITED_SEASON_FORMATS]
+    last = seasons[-1][0]
+    path = elo_db_path or webapp_config.ELO_DB_PATH
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(limited_events)")}
+            if {"start_date"} <= cols:
+                fmt_col = "format" if "format" in cols else "NULL"
+                for start, fmt in conn.execute(f"SELECT start_date, {fmt_col} FROM limited_events"):
+                    moment = _stamp(start)
+                    if moment and moment > last:
+                        seasons.append((moment, _clean_format(fmt)))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    return sorted(seasons, key=lambda s: s[0])
+
+
+LIMITED_SEASON_NAMES = ["Frogimago's Cube", "Gothic", "Frogimago's Cube"]
+
+
+def limited_seasons(elo_db_path=None, match_db_path=None) -> list[dict]:
+    """Each Limited season, newest first: key, name, format, start and end (UTC).
+
+    Seasons since Aug 22, 2026 come from LIMITED_SEASON_FORMATS and limited_events
+    (an ended season stops at its end date; the gap until the next one is
+    "Between seasons"). Older seasons only exist as archived games, grouped by
+    the archive's season number (their names were never kept)."""
+    starts = [[datetime.fromisoformat(start), name, fmt, None]
+              for (start, fmt), name in zip(LIMITED_SEASON_FORMATS, LIMITED_SEASON_NAMES)]
+    first = starts[0][0] if starts else None
+    path = elo_db_path or webapp_config.ELO_DB_PATH
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(limited_events)")}
+            if {"start_date", "event_name"} <= cols:
+                fmt_col = "format" if "format" in cols else "NULL"
+                end_col = "end_date" if "end_date" in cols else "NULL"
+                for begun, name, fmt, ended in conn.execute(
+                        f"SELECT start_date, event_name, {fmt_col}, {end_col} FROM limited_events"):
+                    moment, finish = _stamp(begun), _stamp(ended)
+                    if moment is None:
+                        continue
+                    known = next((x for x in starts if abs((x[0] - moment).total_seconds()) < 3600), None)
+                    if known is not None:
+                        known[3] = finish
+                    elif first is None or moment > first:
+                        clean = " ".join(str(name or "").split()).strip("<>").strip()
+                        starts.append([moment, clean or "Limited season", _clean_format(fmt), finish])
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    # Seasons before the first recorded one: archived games, by season number.
+    mpath = match_db_path or webapp_config.MATCH_RECORDS_DB_PATH
+    try:
+        conn = sqlite3.connect(f"file:{mpath}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(limited_match_records_archive)")}
+            if {"event_id", "timestamp"} <= cols:
+                spans: dict = {}
+                for event_id, stamp in conn.execute(
+                        "SELECT event_id, timestamp FROM limited_match_records_archive"):
+                    moment = _stamp(stamp)
+                    if moment is None or (first is not None and moment >= first):
+                        continue
+                    lo, hi = spans.get(event_id, (moment, moment))
+                    spans[event_id] = (min(lo, moment), max(hi, moment))
+                for lo, _ in spans.values():
+                    starts.append([lo, "Earlier season", NOT_RECORDED, None])
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    starts.sort(key=lambda x: x[0])
+    out = []
+    for i, (start, name, fmt, finish) in enumerate(starts):
+        nxt = starts[i + 1][0] if i + 1 < len(starts) else None
+        end = finish if finish is not None and (nxt is None or finish < nxt) else nxt
+        out.append({"key": f"season-{start:%Y-%m-%d}", "name": name, "format": fmt or None,
+                    "start": start, "end": end})
+        if end is not None and nxt is not None and end < nxt and (nxt - end).total_seconds() > 3600:
+            out.append({"key": f"season-{end:%Y-%m-%d}-gap", "name": "Between seasons", "format": None,
+                        "start": end, "end": nxt})
+    return list(reversed(out))
+
+
+def _season_label(season: dict) -> str:
+    def day(moment):
+        return f"{moment:%b} {moment.day}"
+    span = f"{day(season['start'])} – {day(season['end'])}" if season["end"] else f"since {day(season['start'])}"
+    return f"{season['name']} ({span})"
+
+
+def _season_format(seasons, stamp) -> str | None:
+    """The season's format for a game time: a name, NOT_RECORDED, or None (use the cards)."""
+    moment = _stamp(stamp)
+    if moment is None:
+        return None
+    found = None
+    for start, fmt in seasons:
+        if start <= moment:
+            found = fmt
+    return found
+
+
 def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | None]:
     """(Avatar, colour label, spellbook card names, format) for a Limited deck; None when unknown."""
     if not _has_deck(raw_json):
@@ -1027,6 +1258,9 @@ def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | No
     colours = deck.elements if deck.elements not in (None, "", "None") else None
     names = frozenset(c["name"] for c in (raw.get("spellbook") or [])
                       if isinstance(c, dict) and c.get("name"))
+    if avatar is None and names:
+        # Draft decks leave the Avatar out when the player kept the default one.
+        avatar = DEFAULT_LIMITED_AVATAR
     every = names | {c["name"] for c in (raw.get("atlas") or []) if isinstance(c, dict) and c.get("name")}
     return avatar, colours, names, deck_format(every)
 
@@ -1044,8 +1278,18 @@ def _clean_format(value) -> str | None:
     """A Limited format name tidied for grouping ("gothic " -> "Gothic"), blank as None."""
     if value is None:
         return None
-    cleaned = " ".join(str(value).split())[:40]
+    cleaned = " ".join(str(value).split())[:60]
     return cleaned[:1].upper() + cleaned[1:] if cleaned else None
+
+
+def _limited_game_format(saved, seasons, stamp, day, from_cards) -> str | None:
+    """Saved or PSO-reported format, else the season's, else the cards played or decks."""
+    if _clean_format(saved):
+        return _era_format(_clean_format(saved), day)
+    season = _season_format(seasons, stamp)
+    if season == NOT_RECORDED:
+        return None
+    return _era_format(season or from_cards(), day)
 
 
 def limited_games(period_from: str, period_through: str, db_path=None) -> list[dict]:
@@ -1068,6 +1312,8 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
             if {"run_id", "json_deck_data"} <= cols:
                 run_decks = {rid: js for rid, js in conn.execute(
                     "SELECT run_id, json_deck_data FROM limited_arena_runs") if _has_deck(js)}
+        played = _played_cards_index(conn, tables)
+        seasons = _season_formats()
         for table in ("limited_match_records", "limited_match_records_archive"):
             if table not in tables:
                 continue
@@ -1106,8 +1352,13 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                 except (TypeError, ValueError):
                     mins = None
                 games.append({
-                    "day": day, "minutes": mins, "winnerFirst": _limited_first(w_first, l_first),
-                    "format": _clean_format(fmt) or game_format(w_fmt, l_fmt),
+                    "day": day, "at": _stamp(stamp), "minutes": mins,
+                    "winnerFirst": _limited_first(w_first, l_first),
+                    # Saved format, else the cards played in this game (PSO's report),
+                    # else the decks saved for the game or the run.
+                    "format": _limited_game_format(
+                        fmt or _pso_report(played, w_id, l_id, stamp)[1], seasons, stamp, day, lambda: (
+                        _played_format(played, w_id, l_id, stamp) or game_format(w_fmt, l_fmt))),
                     # Shaped like ranked_games so the same helpers work: the
                     # "archetype" here is the colour pair, shown under its own label.
                     "winner": (_deck_type_label(w_col), w_col) if w_col else None,
@@ -1276,7 +1527,18 @@ def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
     in one format (None = every format). Raises ValueError for an unknown range."""
     released = limited_released_through(today)
     fmt = _clean_format(fmt)
-    if range_key == "all":
+    seasons = limited_seasons(match_db_path=db_path)
+    season = next((x for x in seasons if x["key"] == range_key), None)
+    if season is not None:
+        through = released.isoformat()
+        if season["end"] is not None:
+            through = min(through, season["end"].date().isoformat())
+        games = [g for g in limited_games(season["start"].date().isoformat(), through, db_path)
+                 if g.get("at") and season["start"] <= g["at"] and (season["end"] is None or g["at"] < season["end"])]
+        previous, period, label = None, None, _season_label(season)
+        span_from = min((g["day"] for g in games), default=None)
+        span_through = max((g["day"] for g in games), default=None)
+    elif range_key == "all":
         games = limited_games(ALL_TIME_START, released.isoformat(), db_path)
         previous, period, label = None, None, "All time"
         span_from = min((g["day"] for g in games), default=None)
@@ -1301,7 +1563,8 @@ def limited_stats(range_key: str = "all", fmt: str | None = None, db_path=None,
         previous = [g for g in previous if pick(g)] if previous is not None else None
     out = limited_section(games, previous, period)
     out.update({"range": range_key, "label": label, "format": fmt, "formats": formats,
-                "from": span_from, "through": span_through, "releasedThrough": released.isoformat()})
+                "from": span_from, "through": span_through, "releasedThrough": released.isoformat(),
+                "seasons": [{"key": x["key"], "label": _season_label(x)} for x in seasons]})
     return out
 
 

@@ -38,6 +38,7 @@ CALLBACK_TABLE = "sorcery_online_match_callbacks"
 _CALLBACK_COLUMNS = (
     "id", "guild_id", "pairing_id", "queue_type", "outcome", "reporter_id",
     "winner_id", "loser_id", "match_id", "played_cards", "raw_players", "created_at",
+    "format",
 )
 
 
@@ -75,9 +76,13 @@ def _ensure_callback_table():
                 match_id INTEGER,
                 played_cards TEXT,
                 raw_players TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                format TEXT
             )
         """)
+        # The set or cube PSO says a Limited game was drafted from.
+        if "format" not in {row[1] for row in conn.execute(f"PRAGMA table_info({CALLBACK_TABLE})")}:
+            conn.execute(f"ALTER TABLE {CALLBACK_TABLE} ADD COLUMN format TEXT")
         conn.commit()
     finally:
         conn.close()
@@ -85,7 +90,7 @@ def _ensure_callback_table():
 
 def _save_callback(guild_id, pairing_id, queue_type, outcome,
                    reporter_id, winner_id, loser_id, match_id,
-                   played_cards, raw_players):
+                   played_cards, raw_players, limited_format=None):
     """Append an audit row for a Play Sorcery Online callback.
 
     This is bookkeeping only. It must never turn an already-recorded match
@@ -108,12 +113,12 @@ def _save_callback(guild_id, pairing_id, queue_type, outcome,
                 f"""INSERT INTO {CALLBACK_TABLE}
                    (guild_id, pairing_id, queue_type, outcome,
                     reporter_id, winner_id, loser_id, match_id,
-                    played_cards, raw_players)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    played_cards, raw_players, format)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     guild_id, pairing_id, queue_type, outcome,
                     reporter_id, winner_id, loser_id, match_id,
-                    played_json, raw_json,
+                    played_json, raw_json, limited_format,
                 ),
             )
             conn.commit()
@@ -301,6 +306,7 @@ async def record_sorcery_online_result(
     loser_id=None,
     winner_went_first=None,
     players=None,
+    limited_format=None,
 ):
     """Record one authoritative pairing result, returning duplicate success on retries."""
     logger.info(
@@ -358,7 +364,7 @@ async def record_sorcery_online_result(
             _save_callback(
                 guild_id, pairing_id, queue_type, outcome,
                 reporter_id, winner_id, loser_id, None,
-                played_cards, players,
+                played_cards, players, limited_format if is_limited else None,
             )
             return {"recorded": False, "duplicate": False, "match_id": None, "outcome": outcome}
 
@@ -497,7 +503,7 @@ async def record_sorcery_online_result(
         _save_callback(
             guild_id, pairing_id, queue_type, outcome,
             reporter_id, winner_id, loser_id, match_id,
-            played_cards, players,
+            played_cards, players, limited_format if is_limited else None,
         )
         # Reply to Play Sorcery Online now; the players' DMs follow.
         run_followups_in_background(

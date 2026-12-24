@@ -1020,7 +1020,7 @@ def test_limited_all_time_has_avatar_tiers_and_format_filter(limited_db):
 
     alltime = meta_report.limited_stats("all", None, limited_db, today=today)
     assert alltime["summary"]["games"] == 12
-    assert {f["format"]: f["games"] for f in alltime["formats"]} == {"Gothic": 8, "Cube": 4}
+    assert {f["format"]: f["games"] for f in alltime["formats"]} == {"Gothic": 8, "Cube (Gothic)": 4}
     assert "elementTrend" not in alltime["ranked"]
     assert all("move" not in r for r in alltime["ranked"]["archetypes"])
     tiers = {r["avatar"]: r for r in alltime["avatarRanked"]["archetypes"]}
@@ -1065,7 +1065,13 @@ def test_deck_format_reads_the_set_from_the_cards():
     assert meta_report.game_format("Gothic", "Beta") == "Cube"
 
 
-def test_limited_games_get_a_format_from_their_decks(limited_db):
+@pytest.fixture()
+def no_season_formats(monkeypatch):
+    """Every game reads its format from the cards (no season format set)."""
+    monkeypatch.setattr(meta_report, "LIMITED_SEASON_FORMATS", [("2000-01-02T00:00:00", None)])
+
+
+def test_limited_games_get_a_format_from_their_decks(limited_db, no_season_formats):
     gothic = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
     cube = limited_deck("Sorcerer", ["Water"], GOTHIC_CARDS[:6] + AL_CARDS)
     for _ in range(3):
@@ -1073,5 +1079,152 @@ def test_limited_games_get_a_format_from_their_decks(limited_db):
     add_limited(limited_db, "2026-12-03", gothic, cube)
     add_limited(limited_db, "2026-12-03", "{}", "{}")
     stats = meta_report.limited_stats("all", None, limited_db, today=date(2026, 12, 15))
-    assert {f["format"]: f["games"] for f in stats["formats"]} == {"Gothic": 3, "Cube": 1, "Unknown": 1}
+    assert {f["format"]: f["games"] for f in stats["formats"]} == {"Gothic": 3, "Cube (Gothic)": 1, "Unknown": 1}
     assert meta_report.limited_stats("all", "Gothic", limited_db, today=date(2026, 12, 15))["summary"]["games"] == 3
+
+
+def test_cube_splits_by_the_main_set_out_on_the_game_day(monkeypatch):
+    monkeypatch.setitem(meta_report._card_sets_cache, "at", 1e18)
+    monkeypatch.setitem(meta_report._card_sets_cache, "sets", {})
+    monkeypatch.setitem(meta_report._card_sets_cache, "order", {})
+    monkeypatch.setitem(meta_report._card_sets_cache, "eras", [
+        ("2024-10-04", "Arthurian Legends"), ("2025-12-05", "Gothic"), ("2027-03-01", "Baldassare's Travels")])
+    assert meta_report.cube_label("2025-06-01") == "Cube (Arthurian Legends)"
+    assert meta_report.cube_label("2026-12-17") == "Cube (Gothic)"
+    assert meta_report.cube_label("2027-03-01") == "Cube (Baldassare's Travels)"
+    assert meta_report.cube_label("2020-01-01") == "Cube"
+
+
+def test_cube_eras_skip_small_sets(limited_db):
+    meta_report._card_sets_cache["sets"] = None
+    try:
+        eras = [name for _, name in (meta_report._card_sets() and meta_report._card_sets_cache["eras"])]
+    finally:
+        meta_report._card_sets_cache["sets"] = None
+    assert "Gothic" in eras and "Beta" in eras
+    assert "Dragonlord" not in eras  # 13 cards
+
+
+def test_limited_deck_without_an_avatar_is_spellslinger(limited_db):
+    no_avatar = json.dumps({"avatar": [], "spellbook": [{"name": "Fire card", "quantity": 20, "elements": "Fire"}]})
+    for _ in range(8):
+        add_limited(limited_db, "2026-12-03", no_avatar, limited_deck("Sorcerer", ["Water"]))
+    games = meta_report.limited_games("2026-12-01", "2026-12-14", limited_db)
+    assert {g["winnerAvatar"] for g in games} == {"Spellslinger"}
+    # No deck at all stays unknown.
+    add_limited(limited_db, "2026-12-04", "{}", "{}")
+    games = meta_report.limited_games("2026-12-04", "2026-12-04", limited_db)
+    assert games[0]["winnerAvatar"] is None
+
+
+PSO_CALLBACKS_DDL = """CREATE TABLE IF NOT EXISTS sorcery_online_match_callbacks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL, pairing_id INTEGER NOT NULL,
+    queue_type TEXT NOT NULL, outcome TEXT NOT NULL, reporter_id INTEGER, winner_id INTEGER,
+    loser_id INTEGER, match_id TEXT, played_cards TEXT, raw_players TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"""
+
+
+def add_pso_report(db, created, played, w_id=1, l_id=2, queue="limited"):
+    conn = sqlite3.connect(str(db))
+    conn.execute(PSO_CALLBACKS_DDL)
+    conn.execute(
+        """INSERT INTO sorcery_online_match_callbacks (guild_id, pairing_id, queue_type, outcome,
+               winner_id, loser_id, played_cards, created_at) VALUES (1, 1, ?, 'decided', ?, ?, ?, ?)""",
+        (queue, w_id, l_id, json.dumps(played), created))
+    conn.commit()
+    conn.close()
+
+
+def test_games_with_no_deck_get_their_format_from_cards_pso_saw_played(limited_db, no_season_formats):
+    add_limited(limited_db, "2026-12-03", "{}", "{}")
+    add_pso_report(limited_db, "2026-12-03 12:10:00", {"1": GOTHIC_CARDS, "2": GOTHIC_CARDS[2:]})
+    add_limited(limited_db, "2026-12-04", "{}", "{}", w_id=3, l_id=4)
+    add_pso_report(limited_db, "2026-12-04 12:05:00", {"3": GOTHIC_CARDS[:5] + AL_CARDS,
+                                                       "4": GOTHIC_CARDS}, w_id=3, l_id=4)
+    # A report for the same players days away, or from another queue, isn't used.
+    add_limited(limited_db, "2026-12-08", "{}", "{}", w_id=5, l_id=6)
+    add_pso_report(limited_db, "2026-12-01 12:00:00", {"5": GOTHIC_CARDS, "6": GOTHIC_CARDS}, w_id=5, l_id=6)
+    add_pso_report(limited_db, "2026-12-08 12:00:00", {"5": GOTHIC_CARDS, "6": GOTHIC_CARDS},
+                   w_id=5, l_id=6, queue="ranked")
+    games = {g["winnerId"]: g["format"] for g in meta_report.limited_games("2026-12-01", "2026-12-14", limited_db)}
+    assert games == {1: "Gothic", 3: "Cube (Gothic)", 5: None}
+
+
+def test_season_dates_decide_the_format(limited_db):
+    gothic_cards = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
+    add_limited(limited_db, "2026-07-01", gothic_cards, gothic_cards)   # before seasons were recorded
+    add_limited(limited_db, "2026-09-01", "{}", "{}")                   # first cube season
+    add_limited(limited_db, "2026-11-15", "{}", "{}")                   # between seasons, Gothic
+    add_limited(limited_db, "2026-12-03", gothic_cards, gothic_cards)   # cube season wins over cards
+    days = {g["day"]: g["format"] for g in meta_report.limited_games("2026-06-01", "2026-12-14", limited_db)}
+    assert days == {"2026-07-01": None, "2026-09-01": "Frogimago's Cube (Gothic)",
+                    "2026-11-15": "Gothic", "2026-12-03": "Frogimago's Cube (Gothic)"}
+
+
+def test_a_new_season_uses_the_format_saved_when_it_started(limited_db):
+    elo = sqlite3.connect(str(limited_db.parent / "elo.db"))
+    elo.execute("CREATE TABLE IF NOT EXISTS limited_events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "event_name TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT, is_active INTEGER, format TEXT)")
+    elo.execute("INSERT INTO limited_events (event_name, start_date, is_active, format) "
+                "VALUES ('BT launch', '2027-03-01T18:00:00', 1, 'Frogimago''s Cube')")
+    elo.execute("INSERT INTO limited_events (event_name, start_date, is_active, format) "
+                "VALUES ('No format', '2027-04-01T18:00:00', 1, NULL)")
+    elo.commit()
+    elo.close()
+    add_limited(limited_db, "2027-03-05", "{}", "{}")
+    add_limited(limited_db, "2027-04-05", "{}", "{}")
+    days = {g["day"]: g["format"] for g in meta_report.limited_games("2027-03-01", "2027-04-30", limited_db)}
+    # No BT cards in the test catalog yet, so the era is still Gothic here.
+    assert days == {"2027-03-05": "Frogimago's Cube (Gothic)", "2027-04-05": None}
+
+
+def test_a_format_pso_reports_beats_season_dates(limited_db):
+    add_limited(limited_db, "2026-12-03", "{}", "{}")
+    add_pso_report(limited_db, "2026-12-03 12:05:00", {})
+    conn = sqlite3.connect(str(limited_db))
+    conn.execute("ALTER TABLE sorcery_online_match_callbacks ADD COLUMN format TEXT")
+    conn.execute("UPDATE sorcery_online_match_callbacks SET format = 'Gothic'")
+    conn.commit()
+    conn.close()
+    add_limited(limited_db, "2026-12-04", "{}", "{}", w_id=3, l_id=4)
+    add_pso_report(limited_db, "2026-12-04 12:05:00", {}, w_id=3, l_id=4)
+    conn = sqlite3.connect(str(limited_db))
+    conn.execute("UPDATE sorcery_online_match_callbacks SET format = 'Frogimago''s Cube' WHERE winner_id = 3")
+    conn.commit()
+    conn.close()
+    games = {g["winnerId"]: g["format"] for g in meta_report.limited_games("2026-12-01", "2026-12-14", limited_db)}
+    assert games == {1: "Gothic", 3: "Frogimago's Cube (Gothic)"}
+
+
+def test_limited_tab_can_show_one_season(limited_db):
+    elo = sqlite3.connect(str(limited_db.parent / "elo.db"))
+    elo.execute("INSERT INTO limited_events (event_name, start_date, end_date, is_active) VALUES "
+                "('<Gothic>', '2026-09-28T01:52:00', '2026-11-13T18:00:00', 0)")
+    elo.commit()
+    elo.close()
+    deck = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
+    add_limited(limited_db, "2026-05-02", deck, deck, table="limited_match_records_archive")  # older season
+    add_limited(limited_db, "2026-09-01", deck, deck)   # first cube season
+    add_limited(limited_db, "2026-10-01", deck, deck)   # Gothic season
+    add_limited(limited_db, "2026-10-02", deck, deck)
+    add_limited(limited_db, "2026-11-15", deck, deck)   # between seasons
+    add_limited(limited_db, "2026-12-03", deck, deck)   # current cube season
+    today = date(2026, 12, 15)
+    stats = meta_report.limited_stats("all", None, limited_db, today=today)
+    labels = [s["label"] for s in stats["seasons"]]
+    assert labels == ["Frogimago's Cube (since Nov 20)", "Between seasons (Nov 13 – Nov 20)",
+                      "Gothic (Sep 28 – Nov 13)", "Frogimago's Cube (Aug 22 – Sep 28)",
+                      "Earlier season (May 2 – Aug 22)"]
+    keys = [s["key"] for s in stats["seasons"]]
+    gothic = meta_report.limited_stats(keys[2], None, limited_db, today=today)
+    assert gothic["summary"]["games"] == 2 and gothic["label"] == "Gothic (Sep 28 – Nov 13)"
+    assert meta_report.limited_stats(keys[1], None, limited_db, today=today)["summary"]["games"] == 1
+    assert meta_report.limited_stats(keys[4], None, limited_db, today=today)["summary"]["games"] == 1
+    assert meta_report.limited_stats(keys[0], None, limited_db, today=today)["summary"]["games"] == 1
+
+
+def test_limited_endpoint_takes_a_season(client, monkeypatch):
+    monkeypatch.setattr(meta_report, "cached_limited_stats", lambda r, f: {"range": r})
+    assert client.get("/api/meta-reports/limited?range=season-2026-09-28").get_json()["range"] == "season-2026-09-28"
+    assert client.get("/api/meta-reports/limited?range=season-2026-11-13-gap").status_code == 200
+    assert client.get("/api/meta-reports/limited?range=season-x").status_code == 400

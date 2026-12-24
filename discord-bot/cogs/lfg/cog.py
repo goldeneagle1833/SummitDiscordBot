@@ -129,6 +129,17 @@ from repositories.limited_repo import get_active_arena_run, get_limited_elo, ups
 logger = logging.getLogger("discord_bot")
 
 
+def split_season_format(text):
+    """("Season 5", "Frogimago's Cube") from "Season 5 format: Frogimago's Cube"."""
+    import re
+    if not text:
+        return text, None
+    parts = re.split(r"\s*\bformat\s*[:=]\s*", text, maxsplit=1, flags=re.IGNORECASE)
+    name = parts[0].strip()
+    fmt = " ".join(parts[1].split())[:40] if len(parts) > 1 else ""
+    return name, fmt or None
+
+
 def _active_limited_run_id(user_id):
     """The player's active Limited run id, or None (never raises)."""
     try:
@@ -2382,7 +2393,8 @@ class LFGCog(commands.Cog):
                 "`!correct_limited_match <match_id>` - Flip winner/loser & recalculate limited ELO\n"
                 "`!remove_limited_match <match_id>` - Remove a limited match & revert ELO\n"
                 "`!spot_limited_elo @user <elo>` - Set a player's limited ELO\n"
-                "`!start_limited_season <name>` - Archive limited data, reset limited ELO & start a new limited season\n"
+                "`!start_limited_season <name> format: <format>` - Archive limited data, reset limited ELO & start a new limited season (format e.g. Frogimago's Cube, Gothic)\n"
+                "`!limited_season_format <format>` - Set or fix the active limited season's format\n"
                 "`!end_limited_season` - End & archive the active limited season without starting a new one\n"
                 "`!reset_limited_elo` - **DANGER:** Reset ALL limited data"
             ),
@@ -4819,19 +4831,45 @@ class LFGCog(commands.Cog):
 
     @commands.command()
     @is_bot_admin()
+    async def limited_season_format(self, ctx, *, season_format: str = None):
+        """
+        Set (or clear with no text) the active limited season's format.
+        Usage: !limited_season_format Frogimago's Cube
+        """
+        from repositories.limited_repo import set_limited_event_format
+
+        season_format = " ".join((season_format or "").split())[:40] or None
+        event = set_limited_event_format(season_format)
+        if event is None:
+            await ctx.send("No limited season is active.")
+            return
+        await ctx.send(
+            f"Limited season **{event['event_name']}** format: **{season_format}**"
+            if season_format else f"Cleared the format for limited season **{event['event_name']}**."
+        )
+        log_admin_action(
+            ctx.author.id, ctx.author.display_name, "limited_season_format",
+            new_state={"event_id": event["event_id"], "format": season_format},
+            details=f"Limited season format set to {season_format!r}",
+        )
+
+    @commands.command()
+    @is_bot_admin()
     async def start_limited_season(self, ctx, *, season_name: str = None):
         """
         Start a new limited season. Archives current limited data and resets limited ELO.
         Does NOT affect the constructed season/event.
-        Usage: !start_limited_season [season name]
-        If no name is given, a name is required.
+        Usage: !start_limited_season <season name> format: <format>
+        If no name is given, a name is required. The format (e.g. "Frogimago's Cube",
+        "Gothic") labels the season's games on the Meta Report's Limited tab.
         """
         from services.limited_service import archive_limited_for_event, reset_limited_for_new_event
         from repositories.limited_repo import get_active_limited_event
 
         try:
+            season_name, season_format = split_season_format(season_name)
             if not season_name:
-                await ctx.send("Please provide a season name: `!start_limited_season <name>`")
+                await ctx.send("Please provide a season name: `!start_limited_season <name> format: <format>`")
                 return
 
             # Use active limited event ID for archiving, or generate a synthetic one
@@ -4855,7 +4893,7 @@ class LFGCog(commands.Cog):
                 )
 
             # Reset limited ELO and start a new limited event
-            reset_limited_for_new_event(season_name)
+            reset_limited_for_new_event(season_name, season_format)
 
             embed = discord.Embed(
                 title="New Limited Season Started!",
@@ -4889,7 +4927,11 @@ class LFGCog(commands.Cog):
 
             embed.add_field(
                 name="New Season",
-                value="All limited ELO ratings have been reset to 1500.\nConstructed season is unaffected.",
+                value=(
+                    "All limited ELO ratings have been reset to 1500.\nConstructed season is unaffected.\n"
+                    + (f"**Format:** {season_format}" if season_format
+                       else "**Format:** not set (use `!limited_season_format <format>`)")
+                ),
                 inline=False,
             )
 

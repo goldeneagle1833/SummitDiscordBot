@@ -685,7 +685,7 @@ function ElementShare({ share }) {
 function LimitedReport({ limited, loading, failed }) {
   if (failed) return <div className={`${panel} mt-6 text-text-muted`}>Couldn&apos;t load Limited stats. Try again in a moment.</div>
   if (loading || !limited) return <Spinner className="py-20" />
-  const allTime = limited.range === 'all'
+  const allTime = limited.range === 'all' || String(limited.range || '').startsWith('season-')
   if (!limited.available) {
     return (
       <div className={`${panel} mt-6 text-text-muted`}>
@@ -784,7 +784,7 @@ export default function MetaReport() {
   const format = searchParams.get('format') === 'limited' ? 'limited' : 'constructed'
   const isLimited = format === 'limited'
   const mapView = wantsView
-  const limitedRange = /^\d{4}-\d{2}-[ab]$/.test(searchParams.get('range') || '') ? searchParams.get('range') : 'all'
+  const limitedRange = /^(\d{4}-\d{2}-[ab]|season-\d{4}-\d{2}-\d{2}(-gap)?)$/.test(searchParams.get('range') || '') ? searchParams.get('range') : 'all'
   const limitedFormat = (searchParams.get('fmt') || '').slice(0, 40)
   const [limited, setLimited] = useState(null)
   const [limitedFailed, setLimitedFailed] = useState(false)
@@ -879,6 +879,7 @@ export default function MetaReport() {
   }
   const limitedSummary = limited?.summary
   const limitedFormats = limited?.formats || []
+  const limitedSeasons = limited?.seasons || []
   const loading = reports === null || (current && !report && !error)
 
   return (
@@ -901,7 +902,15 @@ export default function MetaReport() {
                   <select id="limited-range" value={limitedRange} onChange={(e) => setLimitedParam('range', e.target.value)}
                           className="bg-bg-surface border border-border rounded px-3 py-2 text-sm max-w-full">
                     <option value="all">All time</option>
-                    {reports.map((r) => <option key={r.slug} value={r.slug}>{r.label}</option>)}
+                    {limitedRange.startsWith('season-') && !limitedSeasons.some((x) => x.key === limitedRange) && <option value={limitedRange}>{limited?.label || 'Season'}</option>}
+                    {limitedSeasons.length > 0 && (
+                      <optgroup label="Limited seasons">
+                        {limitedSeasons.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+                      </optgroup>
+                    )}
+                    <optgroup label="Two-week reports">
+                      {reports.map((r) => <option key={r.slug} value={r.slug}>{r.label}</option>)}
+                    </optgroup>
                   </select>
                 </div>
                 <div>
@@ -1038,7 +1047,7 @@ export default function MetaReport() {
               <li>Small samples are hidden: an Avatar needs 20 games (or 1% of decks) for the tiers, matchups and counter picks need 10, and card win rates need 20. In Your deck&apos;s matchups, a deck type (or deck type and Avatar) needs as many games as an Avatar does for the tiers, and each opponent needs 10.</li>
               <li>The Top players view uses each Avatar&apos;s 10 highest rated players on its season ladder (8+ games on it) at the end of the period, from the rating saved with every ranked game. It only exists for seasons with Avatar ladders, needs 5 different top players and 40 games per Avatar, never names players and drops card names from counter picks.</li>
               <li>The Evenly matched view uses only games where both players&apos; ratings before the game were within 100 points (the same ratings as the Avatar pages; a rating still provisional then doesn&apos;t count). An Avatar needs 40 evenly matched games, and card names are dropped from counter picks.</li>
-              <li>The Limited tab uses only Limited games (league runs, Limited brackets and Play Sorcery Online event tables), All time or any two weeks, in one format or all of them, with Avatar and colour pair tiers. An Avatar or colour pair needs 8 decks, a matchup 6 games and a card win rate 8 decks. It stops at the latest data release, like the rest of the report. The format comes from the cards: a deck with nearly every card from one set is that set&apos;s draft, a mix is Cube, and a game with no deck saved is Unknown.</li>
+              <li>The Limited tab uses only Limited games (league runs, Limited brackets and Play Sorcery Online event tables), All time or any two weeks, in one format or all of them, with Avatar and colour pair tiers. An Avatar or colour pair needs 8 decks, a matchup 6 games and a card win rate 8 decks. It stops at the latest data release, like the rest of the report. The format is the Limited season&apos;s (games before Aug 22, 2026 weren&apos;t recorded and show as Unknown); a season with no format set falls back to the cards played. A cube is split by the newest main set out that day, e.g. Frogimago&apos;s Cube (Gothic), so each new set starts fresh data. A deck saved with no Avatar is counted as Spellslinger, the default.</li>
               <li>Counter pick explanations use game length, who went first, mana curve, element pairs and how often winning decks ran a card. A card is only named when 10 or more winning decks ran it.</li>
             </ul>
           </Section>

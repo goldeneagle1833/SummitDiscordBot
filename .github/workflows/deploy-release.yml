@@ -12,8 +12,10 @@ on:
         type: choice
         # cutover / uncutover: the one-time switch from the systemd services
         # to release images, and its undo (deploy/README.md)
-        options: [web, bot, all, rollback, cutover, uncutover]
-        default: web
+        # stage: start the release on staging.sorcererssummit.com only (not live)
+        # promote: make the staged release live; discard: throw it away
+        options: [stage, promote, discard, web, bot, all, rollback, cutover, uncutover]
+        default: stage
       tag:
         description: "Version (v1.20261228 or v1.20261228.2) or sha-xxxxxxx. Blank = this branch's latest commit"
         type: string
@@ -46,11 +48,12 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET: ${{ inputs.target }}
           TAG: ${{ steps.tag.outputs.tag }}
+          SUMMIT_STAGING_PASSWORD: ${{ secrets.STAGING_PASSWORD }}
         with:
           host: ${{ secrets.LINODE_HOST }}
           username: ${{ secrets.LINODE_USERNAME }}
           key: ${{ secrets.LINODE_SSH_KEY }}
-          envs: GHCR_USER,GHCR_TOKEN,TARGET,TAG
+          envs: GHCR_USER,GHCR_TOKEN,TARGET,TAG,SUMMIT_STAGING_PASSWORD
           command_timeout: 20m
           script: |
             set -euo pipefail
@@ -67,7 +70,7 @@ jobs:
             docker run --rm --entrypoint cat "$IMG" /app/deploy/summit-deploy.sh > /usr/local/bin/summit-deploy.new
             chmod +x /usr/local/bin/summit-deploy.new
             mv /usr/local/bin/summit-deploy.new /usr/local/bin/summit-deploy
-            if [ "$TARGET" = rollback ] || [ "$TARGET" = uncutover ]; then
+            if [ "$TARGET" = rollback ] || [ "$TARGET" = uncutover ] || [ "$TARGET" = promote ] || [ "$TARGET" = discard ]; then
               summit-deploy "$TARGET"
             else
               summit-deploy "$TARGET" "$TAG"

@@ -6,6 +6,9 @@
 #   summit-deploy bot <tag>     new bot release (save queue, stop old, start new)
 #   summit-deploy all <tag>     web, then bot
 #   summit-deploy rollback      put the previous site release back
+#   summit-deploy stage <tag>   start a release on staging.sorcererssummit.com only
+#   summit-deploy promote       make the staged release live
+#   summit-deploy discard       throw the staged release away
 #   summit-deploy status        what is running
 #   summit-deploy cutover <tag> one time: stop the systemd services, start containers
 #   summit-deploy uncutover     undo the cutover: back to the systemd services
@@ -27,6 +30,8 @@ NGINX_SITE="${SUMMIT_NGINX_SITE:-/etc/nginx/sites-available/summit-web}"
 HEALTH_TIMEOUT="${SUMMIT_HEALTH_TIMEOUT:-240}"   # seconds for a new slot to get healthy
 KEEP_RELEASES="${SUMMIT_KEEP_RELEASES:-5}"
 RUN="$HOME_DIR/run"
+STAGING_HOST="${SUMMIT_STAGING_HOST:-staging.sorcererssummit.com}"
+STAGING_HTPASSWD="${SUMMIT_STAGING_HTPASSWD:-/etc/nginx/summit-staging.htpasswd}"
 LOG="$HOME_DIR/deploy.log"
 
 log() { echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG" >&2; }
@@ -150,10 +155,8 @@ prune_releases() {
 }
 
 # nginx config = the repo's config with paths moved to the slot symlinks
-write_nginx() {
-  local tag="$1" tmp
-  tmp="$(mktemp)"
-  docker run --rm --entrypoint cat "$(image "$tag")" /app/web-app/nginx/summit-web-cloudflare.conf \
+nginx_from_image() {
+  docker run --rm --entrypoint cat "$(image "$1")" /app/web-app/nginx/summit-web-cloudflare.conf \
     | sed -e "s#unix:/tmp/summit-web.sock#unix:$RUN/active/web.sock#g" \
           -e "s#unix:/tmp/summit-web-priority.sock#unix:$RUN/active/priority.sock#g" \
           -e "s#unix:/tmp/summit-web-search.sock#unix:$RUN/search/search.sock#g" \
@@ -161,19 +164,33 @@ write_nginx() {
           -e "s#/root/Summit/SummitDiscordBot/web-app/static/#$HOME_DIR/current/static/#g" \
           -e "s#/root/Summit/SummitDiscordBot/web-app/templates/avatar_imgs/#$HOME_DIR/current/avatar_imgs/#g" \
           -e "s#/root/Summit/SummitDiscordBot/web-app/card_images/#$STATE/web-app/card_images/#g" \
-          -e "${SUMMIT_NGINX_SED:-}" \
-    > "$tmp"
+          -e "${SUMMIT_NGINX_SED:-}"
+}
+
+# install_nginx_file <new> <dest>: copy if changed (keeps <dest>.bak)
+install_nginx_file() {
+  if ! cmp -s "$1" "$2" 2>/dev/null; then
+    [ -f "$2" ] && cp "$2" "$2.bak"
+    cp "$1" "$2"
+  fi
+}
+
+reload_nginx_or_restore() {
+  if nginx -t 2>/dev/null; then
+    nginx -s reload
+  else
+    [ -f "$1.bak" ] && cp "$1.bak" "$1"
+    die "new nginx config $1 failed nginx -t; kept the old one"
+  fi
+}
+
+write_nginx() {
+  local tmp; tmp="$(mktemp)"
+  nginx_from_image "$1" > "$tmp"
   if ! cmp -s "$tmp" "$NGINX_SITE" 2>/dev/null; then
-    [ -f "$NGINX_SITE" ] && cp "$NGINX_SITE" "$NGINX_SITE.bak"
-    cp "$tmp" "$NGINX_SITE"
-    if nginx -t 2>/dev/null; then
-      nginx -s reload
-      log "nginx config updated and reloaded"
-    else
-      [ -f "$NGINX_SITE.bak" ] && cp "$NGINX_SITE.bak" "$NGINX_SITE"
-      rm -f "$tmp"
-      die "new nginx config failed nginx -t; kept the old one"
-    fi
+    install_nginx_file "$tmp" "$NGINX_SITE"
+    reload_nginx_or_restore "$NGINX_SITE"
+    log "nginx config updated and reloaded"
   fi
   rm -f "$tmp"
 }
@@ -238,7 +255,11 @@ restart_side_services() {
     "$img" /opt/venv/mcp/bin/python -m mcp_server.server >/dev/null
 }
 
-deploy_web() {
+staged_color() { readlink "$RUN/staged" 2>/dev/null || true; }
+
+# Start <tag> in the idle slot and wait until it is healthy. Leaves it running
+# (not live). Prints the slot color.
+start_new_slot() {
   local tag="$1" live new
   ensure_dirs
   pull "$tag"
@@ -247,22 +268,28 @@ deploy_web() {
   new="$(other "$live")"
   exists "summit-web-$live" || new="$live"   # first deploy: nothing live yet
   log "web: starting $tag in $new (live: $(exists "summit-web-$live" && echo "$live" || echo none))"
-
   start_web_slot "$new" "$tag"
   if ! wait_healthy "$RUN/$new/web.sock" "summit-web-$new"; then
     docker rm -f "summit-web-$new" >/dev/null 2>&1 || true
     die "web: $tag never got healthy; the live site was not touched"
   fi
+  echo "$new"
+}
 
+# Make the healthy slot <color> running <tag> the live site.
+switch_live() {
+  local new="$1" tag="$2" live
+  live="$(active_color)"
   # Remember where we were, for rollback
   [ -L "$HOME_DIR/current" ] && flip "$HOME_DIR/previous" "$(readlink "$HOME_DIR/current")"
   flip "$HOME_DIR/current" "releases/$(rel "$tag")"
   flip "$RUN/active" "$new"
+  clear_staged
   write_nginx "$tag"
   touch "$STATE/.last-deploy"
   log "web: switched to $new ($tag)"
 
-  if [ "$new" != "$live" ]; then
+  if [ -n "$live" ] && [ "$new" != "$live" ]; then
     # In-flight requests finish (gunicorn graceful_timeout), then it exits
     docker stop -t 45 "summit-priority-$live" "summit-web-$live" >/dev/null 2>&1 || true
     docker rm "summit-priority-$live" "summit-web-$live" >/dev/null 2>&1 || true
@@ -278,6 +305,82 @@ deploy_web() {
   prune_releases
   prune_images
   log "web: done ($tag)"
+}
+
+deploy_web() {
+  local tag="$1" new
+  new="$(start_new_slot "$tag")"
+  switch_live "$new" "$tag"
+}
+
+# --- Staging: preview the next release at staging.sorcererssummit.com -------
+# stage   starts the release in the idle slot (not live) and points the
+#         staging site at it
+# promote makes the staged slot live (same switch as a normal deploy)
+# discard stops the staged slot; the live site is untouched
+stage_web() {
+  local tag="$1" new
+  # Staging is password protected (user "summit"); the password comes from
+  # the STAGING_PASSWORD secret via Deploy Release.
+  if [ -n "${SUMMIT_STAGING_PASSWORD:-}" ]; then
+    printf 'summit:%s\n' "$(openssl passwd -apr1 "$SUMMIT_STAGING_PASSWORD")" > "$STAGING_HTPASSWD"
+    chmod 640 "$STAGING_HTPASSWD"; chgrp www-data "$STAGING_HTPASSWD" 2>/dev/null || true
+  fi
+  [ -f "$STAGING_HTPASSWD" ] || die "no staging password set: add the STAGING_PASSWORD secret in GitHub (Settings > Secrets > Actions)"
+  new="$(start_new_slot "$tag")"
+  flip "$RUN/staged" "$new"
+  flip "$HOME_DIR/staged" "releases/$(rel "$tag")"
+  echo "$tag" > "$HOME_DIR/staged.release"
+  write_staging_nginx "$tag"
+  log "stage: $tag is on staging ($new). Live is still $(cat "$HOME_DIR/web.release" 2>/dev/null || echo -)."
+}
+
+promote_web() {
+  local color tag
+  color="$(staged_color)"; tag="$(cat "$HOME_DIR/staged.release" 2>/dev/null || true)"
+  [ -n "$color" ] && [ -n "$tag" ] || die "nothing is staged"
+  exists "summit-web-$color" || die "the staged slot ($color) is not running; stage it again"
+  healthy "$RUN/$color/web.sock" || die "the staged slot ($color) is not healthy; not promoting"
+  log "promote: $tag ($color) goes live"
+  switch_live "$color" "$tag"
+}
+
+discard_web() {
+  local color
+  color="$(staged_color)"
+  [ -n "$color" ] || { log "discard: nothing staged"; return 0; }
+  [ "$color" = "$(active_color)" ] && { clear_staged; return 0; }
+  docker stop -t 45 "summit-web-$color" >/dev/null 2>&1 || true
+  docker rm "summit-web-$color" >/dev/null 2>&1 || true
+  log "discard: stopped staged $(cat "$HOME_DIR/staged.release" 2>/dev/null) ($color)"
+  clear_staged
+}
+
+clear_staged() {
+  rm -f "$RUN/staged" "$HOME_DIR/staged" "$HOME_DIR/staged.release"
+}
+
+# staging.sorcererssummit.com: the live config, renamed and pointed at the
+# staged slot, behind a password (htpasswd file) when one is set up.
+write_staging_nginx() {
+  local tag="$1" tmp site auth=""
+  site="$(dirname "$NGINX_SITE")/summit-web-staging"
+  [ -f "$STAGING_HTPASSWD" ] && auth="auth_basic \"Summit staging\"; auth_basic_user_file $STAGING_HTPASSWD;"
+  tmp="$(mktemp)"
+  nginx_from_image "$tag" \
+    | sed -e "s#$RUN/active/#$RUN/staged/#g" \
+          -e "s#$HOME_DIR/current/#$HOME_DIR/staged/#g" \
+          -e "s#upstream summit_matchmaking#upstream summit_staged_matchmaking#; s#http://summit_matchmaking#http://summit_staged_matchmaking#g" \
+          -e "s#upstream summit_search#upstream summit_staged_search#; s#http://summit_search#http://summit_staged_search#g" \
+          -e "s#server_name .*;#server_name $STAGING_HOST;\n    $auth\n    add_header X-Robots-Tag \"noindex, nofollow\" always;#" \
+          -e "s#access_log /var/log/nginx/summit-web-access.log#access_log /var/log/nginx/summit-staging-access.log#" \
+          -e "s#error_log /var/log/nginx/summit-web-error.log#error_log /var/log/nginx/summit-staging-error.log#" \
+    > "$tmp"
+  install_nginx_file "$tmp" "$site"
+  mkdir -p "$(dirname "$site")/../sites-enabled"
+  ln -sfn "$site" "$(dirname "$site")/../sites-enabled/summit-web-staging"
+  reload_nginx_or_restore "$site"
+  rm -f "$tmp"
 }
 
 deploy_bot() {
@@ -319,6 +422,7 @@ status() {
   echo "live web slot: $(active_color || echo none)  release: $(cat "$HOME_DIR/web.release" 2>/dev/null || echo -)"
   echo "bot release:   $(cat "$HOME_DIR/bot.release" 2>/dev/null || echo -)"
   echo "previous web:  $(cat "$HOME_DIR/web.previous" 2>/dev/null || echo -)"
+  echo "staged web:    $(cat "$HOME_DIR/staged.release" 2>/dev/null || echo -) $(staged_color)"
   docker ps --filter name=summit- --format 'table {{.Names}}\t{{.Status}}\t{{.Label "summit.release"}}'
 }
 
@@ -359,8 +463,11 @@ case "$cmd" in
   bot)       deploy_bot "${1:?tag}" ;;
   all)       deploy_web "${1:?tag}"; deploy_bot "$1" ;;
   rollback)  rollback ;;
+  stage)     stage_web "${1:?tag}" ;;
+  promote)   promote_web ;;
+  discard)   discard_web ;;
   status)    status ;;
   cutover)   cutover "${1:?tag}" ;;
   uncutover) uncutover ;;
-  *) sed -n '2,12p' "$0"; exit 2 ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

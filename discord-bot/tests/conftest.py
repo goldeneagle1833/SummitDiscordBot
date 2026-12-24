@@ -265,8 +265,10 @@ def _forget_pairings():
     (cogs/lfg/state.py REPAIR_COOLDOWN_SECONDS), and many tests reuse the same
     user ids, so one test's pairing must not refuse the next test's join.
     """
-    from cogs.lfg.state import last_paired_at
+    from cogs.lfg.state import last_paired_at, open_tables
 
     last_paired_at.clear()
+    open_tables.clear()
     yield
     last_paired_at.clear()
+    open_tables.clear()

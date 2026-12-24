@@ -14,6 +14,9 @@ from cogs.lfg.state import (
     lfg_queue_lock,
     REPAIR_COOLDOWN_SECONDS,
     forget_paired,
+    note_open_table,
+    close_open_table,
+    open_table_for,
     mark_paired,
     seconds_until_can_pair_again,
     matching_web_users,
@@ -121,6 +124,9 @@ async def provision_match_and_publish_results(guild_id, pairing_id, queue_type, 
     ) or {}
     result_id_base = f"{guild_id}:{pairing_id}"
     matched_at = int(time.time() * 1000)
+    if provisioned_links:
+        # A table is open: neither player can queue again until PSO reports it
+        note_open_table(guild_id, pairing_id, queue_type, [p["discord_user_id"] for p in players])
     for player in players:
         user_id = player["discord_user_id"]
         if player.get("origin") == "sorcery_online":
@@ -693,6 +699,40 @@ class PreconQueueModal(discord.ui.Modal, title="Join Precon (LM/FM) Queue"):
         )
 
 
+OPEN_TABLE_MESSAGE = (
+    "You still have a Play Sorcery Online game open from your last pairing, so you "
+    "weren't queued again. Finish that game first: you can queue again as soon as "
+    "its result is in."
+)
+
+
+def _pairing_still_active(table):
+    """Whether the saved pairing behind an open table is still unreported (True if unknown)."""
+    if table["queue_type"] == "limited":
+        from repositories.limited_repo import get_limited_pairing_by_id as lookup
+    else:
+        from repositories.elo_repo import get_pairing_by_id as lookup
+    try:
+        pairing = lookup(table["guild_id"], int(table["pairing_id"]))
+    except Exception as e:
+        # Can't tell: don't hold the player up over a database hiccup
+        logger.warning(f"Could not check pairing {table['pairing_id']} for an open table: {e}")
+        return False
+    return bool(pairing) and pairing.get("status") == "active"
+
+
+async def _still_in_open_table(user_id):
+    """True while the player's last PSO table is open and its pairing unreported."""
+    table = open_table_for(user_id)
+    if table is None:
+        return False
+    if await asyncio.to_thread(_pairing_still_active, table):
+        return True
+    # Reported some other way (Discord buttons, an admin): the table is done
+    close_open_table(table["pairing_id"])
+    return False
+
+
 async def _process_queue_join(
     bot, interaction, queue_type, timeframe_value, deck_url, run_id=None, origin="discord",
     voice=DEFAULT_VOICE, alert_avatar=False, deck_avatar=None, voice_flexible=False, voice_hold=True,
@@ -779,6 +819,15 @@ async def _process_queue_join(
         if deck_error:
             await interaction.followup.send(deck_error, ephemeral=True)
             return
+
+    # Still has a Play Sorcery Online game open from an earlier pairing: no second game
+    if await _still_in_open_table(interaction.user.id):
+        logger.warning(
+            f"LFG join {interaction.user.id} for {queue_type} via {origin} dropped: "
+            f"Play Sorcery Online table still open"
+        )
+        await interaction.followup.send(OPEN_TABLE_MESSAGE, ephemeral=True)
+        return
 
     async with lfg_queue_lock:
         # Paired while this join was on its way (a doubled join request, or a bot

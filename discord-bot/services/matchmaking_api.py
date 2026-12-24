@@ -27,6 +27,7 @@ from cogs.lfg.voice import (
     willing_voice_choices,
 )
 from cogs.lfg.state import (
+    close_open_table,
     lfg_queue,
     lfg_queue_lock,
     matching_web_users,
@@ -487,6 +488,8 @@ async def start_matchmaking_api(bot):
             request.match_info.get("pairing_id"),
             json.dumps(payload, default=str),
         )
+        # PSO has closed this table (whatever the outcome): its players can queue again
+        close_open_table(request.match_info.get("pairing_id"))
         fields = _result_fields(payload)
         logger.info("SO report_result normalized fields: %s", fields)
         if fields["queue_type"] == "precon" and precon_service.test_mode_active():

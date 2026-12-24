@@ -71,6 +71,47 @@ def seconds_until_can_pair_again(user_id, now=None):
     return max(0, int(round(paired_at + REPAIR_COOLDOWN_SECONDS - now)))
 
 
+# Players with a Play Sorcery Online table still open from a pairing:
+# user_id -> {"guild_id", "pairing_id", "queue_type", "opened_at" (time.monotonic())}.
+# A join is refused until PSO reports that table (any outcome, even "unknown"),
+# the pairing is reported another way, or an hour has passed (an abandoned
+# table PSO never reports). fefo re-queued 72 s into his game on 2026-12-24
+# because the status reply showed him idle.
+open_tables = {}
+OPEN_TABLE_MAX_SECONDS = 3600
+
+
+def note_open_table(guild_id, pairing_id, queue_type, user_ids):
+    """Remember that these players have a PSO table open for this pairing."""
+    now = time.monotonic()
+    for user_id in user_ids:
+        if user_id is not None:
+            open_tables[user_id] = {
+                "guild_id": guild_id, "pairing_id": pairing_id,
+                "queue_type": queue_type, "opened_at": now,
+            }
+
+
+def close_open_table(pairing_id):
+    """PSO reported this pairing's table (or it was reported another way)."""
+    for user_id, table in list(open_tables.items()):
+        if str(table["pairing_id"]) == str(pairing_id):
+            open_tables.pop(user_id, None)
+
+
+def open_table_for(user_id, now=None):
+    """The player's open PSO table, or None (tables older than an hour are dropped)."""
+    table = open_tables.get(user_id)
+    if table is None:
+        return None
+    if now is None:
+        now = time.monotonic()
+    if now - table["opened_at"] > OPEN_TABLE_MAX_SECONDS:
+        open_tables.pop(user_id, None)
+        return None
+    return table
+
+
 def forget_paired(*user_ids):
     """Undo mark_paired for a pairing that failed, so the players can join again at once."""
     for user_id in user_ids:

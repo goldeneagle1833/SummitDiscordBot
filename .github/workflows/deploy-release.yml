@@ -14,12 +14,22 @@ on:
         # to release images, and its undo (deploy/README.md)
         # stage: start the release on staging.sorcererssummit.com only (not live)
         # promote: make the staged release live; discard: throw it away
-        options: [stage, promote, discard, web, bot, all, rollback, cutover, uncutover]
+        # canary: give the release to a growing share of visitors (steps below),
+        #   checking errors and speed against the live one after each step
+        options: [stage, promote, discard, canary, web, bot, all, rollback, cutover, uncutover]
         default: stage
       tag:
         description: "Version (v1.20261228 or v1.20261228.2) or sha-xxxxxxx. Blank = this branch's latest commit"
         type: string
         default: ""
+      canary_steps:
+        description: "Canary only: percent of visitors at each step (then everyone)"
+        type: string
+        default: "5 20 50"
+      canary_minutes:
+        description: "Canary only: minutes to watch each step"
+        type: string
+        default: "10"
 
 # One deploy at a time, never cancelled half way
 concurrency:
@@ -49,12 +59,14 @@ jobs:
           TARGET: ${{ inputs.target }}
           TAG: ${{ steps.tag.outputs.tag }}
           SUMMIT_STAGING_PASSWORD: ${{ secrets.STAGING_PASSWORD }}
+          CANARY_STEPS: ${{ inputs.canary_steps }}
+          CANARY_MINUTES: ${{ inputs.canary_minutes }}
         with:
           host: ${{ secrets.LINODE_HOST }}
           username: ${{ secrets.LINODE_USERNAME }}
           key: ${{ secrets.LINODE_SSH_KEY }}
-          envs: GHCR_USER,GHCR_TOKEN,TARGET,TAG,SUMMIT_STAGING_PASSWORD
-          command_timeout: 20m
+          envs: GHCR_USER,GHCR_TOKEN,TARGET,TAG,SUMMIT_STAGING_PASSWORD,CANARY_STEPS,CANARY_MINUTES
+          command_timeout: 120m
           script: |
             set -euo pipefail
             IMG="ghcr.io/goldeneagle1833/summit-app:$TAG"
@@ -72,6 +84,9 @@ jobs:
             mv /usr/local/bin/summit-deploy.new /usr/local/bin/summit-deploy
             if [ "$TARGET" = rollback ] || [ "$TARGET" = uncutover ] || [ "$TARGET" = promote ] || [ "$TARGET" = discard ]; then
               summit-deploy "$TARGET"
+            elif [ "$TARGET" = canary ]; then
+              case "$CANARY_STEPS $CANARY_MINUTES" in *[!0-9\ ]*) echo "Steps and minutes must be numbers"; exit 1 ;; esac
+              summit-deploy canary "$TAG" "$CANARY_STEPS" "$CANARY_MINUTES"
             else
               summit-deploy "$TARGET" "$TAG"
             fi

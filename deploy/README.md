@@ -98,6 +98,55 @@ Every one returned 200.
 same switch back to the previous release. The image is already on the
 server, so it takes about 10 seconds.
 
+## Staging: look before it goes live
+
+`Deploy Release` → target **stage** starts a release next to the live one
+without giving it any visitors. It shows at
+**https://staging.sorcererssummit.com**, which asks for a password
+(user `summit`, password = the `STAGING_PASSWORD` repository secret) and tells
+search engines not to index it. Then:
+
+- **promote** makes the staged release live (the normal switchover).
+- **discard** stops it; the live site never changed.
+
+Staging uses the **live databases**, so anything you do there (save a deck,
+report a game) is real. Discord and Google sign-in don't work on staging
+(their cookies and return addresses belong to the main site), so test signed-in
+pages after promoting. Only the site is staged, not the bot.
+
+One-time setup: a Cloudflare DNS record `staging` → the server's IP
+(proxied, like the main site), and the `STAGING_PASSWORD` secret under
+Settings → Secrets and variables → Actions.
+
+## Canary: give the new release to a few visitors first
+
+`Deploy Release` → target **canary** starts the release next to the live one,
+then gives it a growing share of visitors: 5%, 20%, 50% (field
+`canary_steps`), watching each step for 10 minutes (`canary_minutes`), then
+everyone. Each visitor is placed by IP address + browser, so they stay on one
+version for the whole rollout.
+
+After each step it compares the new release with the live one, on the
+visitors each served (`/var/log/nginx/summit-slots.log`). It stops the rollout,
+puts everyone back on the live release and stops the new one when:
+
+- more than 2% of its requests fail with a server error and that's over twice the live rate,
+- or its slowest 5% of requests are over 3× slower than live (plus 1 s),
+- or most of its requests fail, however few there were,
+- or it stops answering its health check (checked every 5 s; visitors it
+  can't answer are passed to the live release meanwhile),
+- or the deploy is cancelled.
+
+**Database changes:** old and new code share the same databases during a
+canary. So canary first compares every `CREATE/ALTER/DROP/RENAME` statement in
+the live release's code with the new one and **refuses** if anything changed.
+Use stage + promote (or web) for those releases.
+
+Small traffic means 5% is only a few hundred requests an hour: enough to catch
+a crash or a broken page, not a rare bug. Staging and canary can't run at the
+same time (both use the spare slot), and nothing else can deploy the site while
+a canary runs. The bot can't be canaried (one Discord token).
+
 ## The bot
 
 Two bots can't run on one token, so the bot doesn't overlap: the image is

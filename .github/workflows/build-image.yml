@@ -1,0 +1,77 @@
+# Builds the release image (site + bot + MCP server in one) in the background
+# on every merge and stores it in GitHub's container registry. It does NOT
+# touch the server: "Deploy Release" does that (see deploy/README.md).
+name: Build Release Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "discord-bot/**"
+      - "web-app/**"
+      - "data/**"
+      - "deploy/**"
+      - ".dockerignore"
+      - ".github/workflows/build-image.yml"
+  # PRs that change the image build itself get a test build (not pushed)
+  pull_request:
+    paths:
+      - "deploy/**"
+      - ".dockerignore"
+      - ".github/workflows/build-image.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/goldeneagle1833/summit-app
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (with a month of history for /new-features)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 300
+
+      - name: Save git facts into the build context
+        run: ./deploy/write-git-facts.sh
+
+      - name: Release tag
+        id: tag
+        run: echo "tag=sha-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub container registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push on main)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          build-args: GIT_SHA=${{ steps.tag.outputs.tag }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}:main', env.IMAGE) || format('{0}:pr-test', env.IMAGE) }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        run: |
+          echo "Image: \`${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy it with Actions > Deploy Release, tag \`${{ steps.tag.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"

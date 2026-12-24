@@ -1,0 +1,30 @@
+# Image build context: code only. Live data (databases, uploads, secrets,
+# logs) is never baked into an image; it is mounted from the server at run
+# time (see deploy/state-paths.txt).
+.git
+.github
+.claude
+**/venv
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.env
+**/.env.*
+discord-bot/config.py
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.log
+**/*.cache
+**/*.lock
+web-app/frontend/dist
+web-app/frontend/coverage
+web-app/card_images
+web-app/private_uploads
+web-app/.spotlight_desc_cache.json
+**/tests
+discord-bot/test_data
+*.mkv

@@ -18,6 +18,13 @@ jobs:
           username: ${{ secrets.LINODE_USERNAME }}
           key: ${{ secrets.LINODE_SSH_KEY }}
           script: |
+            # After the cutover to release images (deploy/README.md) this old
+            # path must not restart the systemd services or rewrite nginx.
+            if [ -L /srv/summit/run/active ]; then
+              echo "Server runs release images; use the Deploy Release workflow. Skipping."
+              exit 0
+            fi
+
             cd /root/Summit/SummitDiscordBot
 
             # Force-sync to latest origin/main (deploy target should always match remote)

@@ -1,0 +1,143 @@
+# Release images and blue/green deploys
+
+Plain-English version: every merge builds one **release image** in GitHub
+(the site, the bot and the MCP server, all from the same commit). Deploying
+starts the new release **next to** the live one, waits until it passes its
+health check, then switches traffic over. Requests already in progress finish
+on the old copy, so nobody sees an error. A release that never gets healthy is
+thrown away and the live site is never touched.
+
+Nothing here changes production until the one-time cutover below. Until then
+the old "Deploy Web App" / "Deploy Discord Bot" workflows keep working as
+before. After the cutover they see `/srv/summit/run/active` and skip
+themselves, so they can never restart the old systemd services by accident.
+
+## Pieces
+
+| File | What it does |
+|---|---|
+| `deploy/Dockerfile` | Builds the image: React site (Node 20), then Python 3.11 with three venvs (`/opt/venv/web`, `bot`, `mcp`). Runs `selftest.sh` so a broken image never gets pushed. |
+| `deploy/state-paths.txt` | Every path the app **writes** at run time (databases, `.env`, `config.py`, uploads, imported Top 8 files, logs). |
+| `deploy/link-state.sh` | Container entrypoint: links those paths from the image into the server's state folder. |
+| `deploy/summit-deploy.sh` | Runs on the server: `web`, `bot`, `all`, `rollback`, `status`, `cutover`, `uncutover`. |
+| `deploy/write-git-facts.sh` | CI step: saves `git log` / `git ls-files` into the image (there is no `.git` inside). |
+| `.github/workflows/build-image.yml` | "Build Release Image": on every merge, push `ghcr.io/goldeneagle1833/summit-app:sha-<commit>`. |
+| `.github/workflows/deploy-release.yml` | "Deploy Release": manual button, runs `summit-deploy` over SSH. |
+
+## Where things live on the server
+
+```
+/root/Summit/SummitDiscordBot   state folder (unchanged!) - databases, .env, config.py,
+                                uploads, Top 8 files. Mounted at /state in every container.
+/srv/summit/run/blue|green      gunicorn sockets for each slot
+/srv/summit/run/active          symlink -> blue or green (nginx + bot + MCP use this)
+/srv/summit/run/search          search pool socket
+/srv/summit/releases/<tag>      React build + static files copied out of each image
+/srv/summit/current             symlink -> releases/<live tag> (nginx serves from here)
+/srv/summit/cache/web           shared /tmp/summit-web-cache for every web container
+/srv/summit/deploy.log          every deploy step, with times
+```
+
+Because the state folder stays where it is, nothing is copied or moved at the
+cutover, and the read-only scripts Bruce runs against the databases keep
+working with the same paths.
+
+## Containers
+
+| Container | Command | Notes |
+|---|---|---|
+| `summit-web-blue` / `-green` | gunicorn `gunicorn_config.py` | Main site pool. Two slots for the switch. |
+| `summit-priority-blue` / `-green` | gunicorn `gunicorn_priority_config.py` | LFG/PSO pool. nginx falls back to the main pool while it restarts. |
+| `summit-search` | gunicorn `gunicorn_search_config.py` | Capped at 400 MB / half a CPU, lowest priority, like the systemd unit. |
+| `summit-mcp` | `python -m mcp_server.server` | 300 MB / half a CPU, like the systemd unit. |
+| `summit-bot` | `python main.py` | Only one at a time (one Discord token). |
+
+All use host networking (same addresses as today), `--restart unless-stopped`
+(they come back after a reboot) and `--init` (so `docker stop` is graceful).
+Logs go to journald: `journalctl CONTAINER_NAME=summit-bot -n 50`, or
+`docker logs summit-bot`.
+
+## What a site deploy does
+
+1. Pull the image (the live site keeps running).
+2. Copy its React build and static files to `/srv/summit/releases/<tag>`.
+3. Start the main pool in the idle slot (say green) and call `/api/health` on
+   its socket until it passes three times in a row (up to 4 minutes).
+   - Never healthy: green is removed, the deploy fails, blue was never touched.
+4. Flip `/srv/summit/current` and `/srv/summit/run/active` to the new release.
+   nginx follows the links on every new connection; no reload is needed.
+5. Stop blue gracefully (in-flight requests finish), start green's LFG pool,
+   restart the search pool and MCP server.
+
+Tested in a sandbox with six loops hammering nginx: 8,433 requests during a
+switch, 16,806 during a deploy of a broken release, 5,445 during a rollback.
+Every one returned 200.
+
+**Rollback** (`summit-deploy rollback` or Deploy Release > rollback) is the
+same switch back to the previous release. The image is already on the
+server, so it takes about 10 seconds.
+
+## The bot
+
+Two bots can't run on one token, so the bot doesn't overlap: the image is
+pulled first, then the old bot is stopped and the new one started (a few
+seconds plus Discord login). The LFG queue is saved on stop and loaded on
+start so players stay queued (separate PR). If the new bot doesn't stay up for
+15 seconds the deploy says so; `summit-deploy bot <previous tag>` puts the old
+one back.
+
+## Rules for new code
+
+- **A new database, upload folder or other file the app writes must be added
+  to `deploy/state-paths.txt`.** Otherwise each container gets its own copy
+  and it is lost on the next deploy. `web-app/tests/test_state_paths.py`
+  fails the PR for a `*.db` name that isn't listed.
+- Database migrations must work while the previous release is still running
+  for a minute (add columns/tables; don't rename or drop in the same release).
+- The site's web database paths are passed as `*_DB_PATH` environment
+  variables pointing straight at `/state/...` (see `WEB_ENV` in
+  `summit-deploy.sh`), so lock files next to them are shared by every
+  container. A new web database setting should get one too.
+
+## One-time cutover (Bruce runs this; ~1-2 minutes of downtime)
+
+Pick a quiet time (early morning ET). Everything here can be undone with
+`summit-deploy uncutover`, which stops the containers and starts the systemd
+services again with the old nginx config.
+
+1. Install Docker on the Linode (once):
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   ```
+2. Merge this PR, wait for "Build Release Image" to finish and note the tag
+   (`sha-xxxxxxx`) from its summary.
+3. On the server, log in to the registry with a GitHub token that can read
+   packages, pull, and run the cutover:
+   ```bash
+   docker login ghcr.io -u goldeneagle1833      # paste a token with read:packages
+   TAG=sha-xxxxxxx
+   docker pull ghcr.io/goldeneagle1833/summit-app:$TAG
+   docker run --rm --entrypoint cat ghcr.io/goldeneagle1833/summit-app:$TAG \
+     /app/deploy/summit-deploy.sh > /usr/local/bin/summit-deploy
+   chmod +x /usr/local/bin/summit-deploy
+   summit-deploy cutover $TAG
+   summit-deploy status
+   ```
+4. Check the site, a queue join, and the bot. If anything is wrong:
+   `summit-deploy uncutover`.
+5. After a good day, a follow-up PR removes "Deploy Web App" / "Deploy Discord
+   Bot" and makes "Deploy Release" run automatically after each build.
+
+### Things that change after the cutover
+
+- Host cron jobs and scripts that use the old venvs in
+  `/root/Summit/SummitDiscordBot/*/venv` would run the **old** code. Run app
+  scripts through the image instead, e.g.
+  `docker exec summit-web-$(readlink /srv/summit/run/active) /opt/venv/web/bin/python scripts/<script>.py`.
+- An Event import running when a site deploy stops the old slot is stopped,
+  as it is today on every deploy. Its job files are shared between slots, so
+  re-running it picks up the decks already fetched.
+- Memory: during the ~1 minute overlap, two main pools run at once. Watch
+  `free -m` on the first few deploys; the 2 GB extra swap from Dec 8 covers
+  the peak. If it gets tight, the switch can be done with the LFG pool
+  stopped first.

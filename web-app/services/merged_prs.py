@@ -1,7 +1,9 @@
 """Recently merged pull requests, for the "Recent updates" list on /new-features.
 
 Read from the server's own git checkout (each deploy resets it to the latest
-main), never from GitHub per visitor. Squash merges look like
+main), never from GitHub per visitor. A release image has no .git folder, so
+its build writes the same `git log` output to GIT_LOG.txt and that is read
+instead. Squash merges look like
 "Add Share button to Deck Rec deck pages (#343)"; only commits with a PR
 number count. Worked out at most once every CACHE_SECONDS per worker.
 """
@@ -13,6 +15,7 @@ import re
 import subprocess
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -54,7 +57,30 @@ def parse_log(output: str) -> list[dict]:
     return prs
 
 
+# Written by the image build (deploy/write-git-facts.sh); same format as below
+GIT_LOG_FILE = "GIT_LOG.txt"
+
+
+def _within(prs: list[dict], hours: int) -> list[dict]:
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    kept = []
+    for pr in prs:
+        try:
+            if datetime.fromisoformat(pr["merged_at"]) >= cutoff:
+                kept.append(pr)
+        except ValueError:
+            continue
+    return kept
+
+
 def compute_merged_prs(hours: int = WINDOW_HOURS, repo_root: Path = REPO_ROOT) -> list[dict]:
+    if not (repo_root / ".git").exists() and (repo_root / GIT_LOG_FILE).is_file():
+        try:
+            out = (repo_root / GIT_LOG_FILE).read_text(encoding="utf-8")
+        except OSError:
+            logger.warning("merged PR lookup failed", exc_info=True)
+            return []
+        return _within(parse_log(out), hours)
     try:
         out = subprocess.run(
             ["git", "-C", str(repo_root), "log", "HEAD", "--first-parent",

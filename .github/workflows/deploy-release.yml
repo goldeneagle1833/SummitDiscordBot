@@ -1,0 +1,68 @@
+# Puts a release image live on the Linode with summit-deploy (blue/green for
+# the site: the new release starts next to the live one and only takes
+# traffic once healthy). Manual for now; see deploy/README.md for the
+# one-time cutover from the systemd services.
+name: Deploy Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to deploy"
+        type: choice
+        options: [web, bot, all, rollback]
+        default: web
+      tag:
+        description: "Release tag (sha-xxxxxxx). Blank = this branch's latest commit"
+        type: string
+        default: ""
+
+# One deploy at a time, never cancelled half way
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pick the tag
+        id: tag
+        run: |
+          tag="${{ inputs.tag }}"
+          [ -n "$tag" ] || tag="sha-${GITHUB_SHA::7}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy on the server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ inputs.target }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        with:
+          host: ${{ secrets.LINODE_HOST }}
+          username: ${{ secrets.LINODE_USERNAME }}
+          key: ${{ secrets.LINODE_SSH_KEY }}
+          envs: GHCR_USER,GHCR_TOKEN,TARGET,TAG
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            IMG="ghcr.io/goldeneagle1833/summit-app:$TAG"
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            docker pull -q "$IMG"
+            # The deploy script ships inside the release it deploys
+            docker run --rm --entrypoint cat "$IMG" /app/deploy/summit-deploy.sh > /usr/local/bin/summit-deploy.new
+            chmod +x /usr/local/bin/summit-deploy.new
+            mv /usr/local/bin/summit-deploy.new /usr/local/bin/summit-deploy
+            if [ "$TARGET" = rollback ]; then
+              summit-deploy rollback
+            else
+              summit-deploy "$TARGET" "$TAG"
+            fi
+            summit-deploy status

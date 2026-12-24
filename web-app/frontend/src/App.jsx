@@ -129,6 +129,7 @@ const ViewCounts = lazyPage(() => import('@/pages/admin/ViewCounts'))
 const PageActivity = lazyPage(() => import('@/pages/admin/PageActivity'))
 const DeckBuilderUsage = lazyPage(() => import('@/pages/admin/DeckBuilderUsage'))
 const YearReviewStats = lazyPage(() => import('@/pages/admin/YearReviewStats'))
+const Deploys = lazyPage(() => import('@/pages/admin/Deploys'))
 const NewFeaturesAdmin = lazyPage(() => import('@/pages/admin/NewFeaturesAdmin'))
 const NewFeatures = lazyPage(() => import('@/pages/NewFeatures'))
 const SavedSearches = lazyPage(() => import('@/pages/admin/SavedSearches'))
@@ -401,6 +402,7 @@ const router = createBrowserRouter([
       { path: '/admin/page-activity', element: <AdminGuard><PageActivity /></AdminGuard> },
       { path: '/admin/deck-builder-usage', element: <AdminGuard><DeckBuilderUsage /></AdminGuard> },
       { path: '/admin/year-review-stats', element: <AdminGuard><YearReviewStats /></AdminGuard> },
+      { path: '/admin/deploys', element: <AdminGuard><Deploys /></AdminGuard> },
       { path: '/admin/new-features', element: <AdminGuard><NewFeaturesAdmin /></AdminGuard> },
       { path: '/admin/searches', element: <AdminGuard><SavedSearches /></AdminGuard> },
       { path: '/admin/search-styles', element: <AdminGuard><SearchStyles /></AdminGuard> },

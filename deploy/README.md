@@ -106,6 +106,16 @@ then gives it a growing share of visitors: 5%, 20%, 50% (field
 everyone. Each visitor is placed by IP address + browser, so they stay on one
 version for the whole rollout.
 
+**Admins and owners go first:** the web app gives a signed-in admin (the
+`ADMIN_IDS` list) the cookie `summit_early`, and nginx sends that browser to the
+new release from the first step. The cookie grants no access. The first release
+with this code has to be live, and you have to have loaded the site once while
+signed in, before it works on that browser.
+
+**Watching it:** Admin > Deploys shows the step, the share of visitors, requests,
+errors and speed for new vs live, and the last 30 deploys. It reads
+`/srv/summit/status/`, written by summit-deploy.
+
 After each step it compares the new release with the live one, on the
 visitors each served (`/var/log/nginx/summit-slots.log`). It stops the rollout,
 puts everyone back on the live release and stops the new one when:

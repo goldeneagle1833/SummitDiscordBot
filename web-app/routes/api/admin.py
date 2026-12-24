@@ -52,6 +52,14 @@ def _get_admin_info():
     return admin_id, admin_name
 
 
+@admin_bp.route("/admin/deploys", methods=["GET"])
+@require_admin
+def deploys():
+    """Site deploys and the canary rollout in progress (Admin > Deploys)."""
+    from services.deploy_status import deploy_status
+    return jsonify(deploy_status())
+
+
 @admin_bp.route("/admin/audit-log", methods=["GET"])
 @require_admin
 def audit_log():

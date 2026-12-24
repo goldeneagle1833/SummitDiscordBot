@@ -32,7 +32,56 @@ SLOT_LOG="${SUMMIT_SLOT_LOG:-/var/log/nginx/summit-slots.log}"   # per-visitor-b
 LOG="$HOME_DIR/deploy.log"
 
 log() { echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG" >&2; }
-die() { log "ERROR: $*"; exit 1; }
+die() { LAST_ERROR="$*"; log "ERROR: $*"; exit 1; }
+
+# --- Deploy status for Admin > Deploys -----------------------------------
+# $STATUS_DIR is mounted read-only into the web containers. rollout.json is
+# the current (or last) site deploy, updated while it runs; history.jsonl keeps
+# the last 50 site deploys, one JSON object per line.
+STATUS_DIR="$HOME_DIR/status"
+DEPLOY_KIND=""; DEPLOY_TAG=""; DEPLOY_FROM=""; DEPLOY_STARTED=0; LAST_ERROR=""
+STEPS_JSON=""; CANARY_PLAN=""; CANARY_MINUTES=""; CANARY_PCT=0; STEP_STARTED=0
+jstr() { printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+stats_json() {  # stats_json "requests errors p95"
+  local n e p; read -r n e p <<<"$1"
+  printf '{"requests":%d,"errors":%d,"p95":%s}' "${n:-0}" "${e:-0}" "${p:-0}"
+}
+deploy_json() {  # deploy_json <state> [reason]
+  local now cur=""
+  now="$(date +%s)"
+  if [ "$DEPLOY_KIND" = canary ] && [ "$STEP_STARTED" -gt 0 ] && [ "$1" = running ]; then
+    cur="$(printf ',"current":{"percent":%d,"since":%d,"new":%s,"live":%s}' "$CANARY_PCT" "$STEP_STARTED" \
+      "$(stats_json "$(slot_stats "$STEP_STARTED" canary)")" "$(stats_json "$(slot_stats "$STEP_STARTED" live)")")"
+  fi
+  printf '{"kind":%s,"tag":%s,"from":%s,"state":%s,"reason":%s,"started":%d,"updated":%d,"plan":%s,"minutes":%s,"percent":%d,"steps":[%s]%s}' \
+    "$(jstr "$DEPLOY_KIND")" "$(jstr "$DEPLOY_TAG")" "$(jstr "$DEPLOY_FROM")" "$(jstr "$1")" "$(jstr "${2:-}")" \
+    "$DEPLOY_STARTED" "$now" "$(jstr "$CANARY_PLAN")" "${CANARY_MINUTES:-null}" "$CANARY_PCT" "$STEPS_JSON" "$cur"
+}
+deploy_status() {  # deploy_status <state> [reason]: rewrite rollout.json
+  mkdir -p "$STATUS_DIR" && chmod 755 "$STATUS_DIR"
+  deploy_json "$@" > "$STATUS_DIR/rollout.json.tmp" && chmod 644 "$STATUS_DIR/rollout.json.tmp" \
+    && mv "$STATUS_DIR/rollout.json.tmp" "$STATUS_DIR/rollout.json"
+}
+deploy_begin() {  # deploy_begin <kind> <tag>
+  DEPLOY_KIND="$1"; DEPLOY_TAG="$2"; DEPLOY_STARTED="$(date +%s)"
+  DEPLOY_FROM="$(cat "$HOME_DIR/web.release" 2>/dev/null || true)"
+  deploy_status running
+  trap deploy_end EXIT
+}
+deploy_end() {
+  local rc=$? state=done
+  [ "$rc" -eq 0 ] || state=failed
+  if [ "$rc" -ne 0 ] && [ -z "$LAST_ERROR" ]; then   # died in a subshell
+    LAST_ERROR="$(awk -v t="[$(date -u -d "@$DEPLOY_STARTED" +%FT%TZ)]" '$1 >= t && /ERROR: /' "$LOG" 2>/dev/null \
+      | tail -n 1 | sed 's/.*ERROR: //')"
+    [ -n "$LAST_ERROR" ] || LAST_ERROR="stopped with an error (see $LOG)"
+  fi
+  deploy_status "$state" "$LAST_ERROR" || true
+  { deploy_json "$state" "$LAST_ERROR"; echo; } >> "$STATUS_DIR/history.jsonl" 2>/dev/null || true
+  tail -n 50 "$STATUS_DIR/history.jsonl" > "$STATUS_DIR/history.jsonl.tmp" 2>/dev/null \
+    && chmod 644 "$STATUS_DIR/history.jsonl.tmp" && mv "$STATUS_DIR/history.jsonl.tmp" "$STATUS_DIR/history.jsonl"
+  exit "$rc"
+}
 
 image() { case "$1" in *:*) echo "$1" ;; *) echo "$IMAGE_REPO:$1" ;; esac; }
 rel() { echo "${1##*:}"; }   # release folder name for a tag
@@ -54,7 +103,9 @@ set_common() {
     -v "$HOME_DIR/cache/web:/tmp/summit-web-cache"
     -v "$HOME_DIR/cache/event-jobs:/tmp/summit_event_jobs"
     -v /var/log/summit-web:/var/log/summit-web
+    -v "$HOME_DIR/status:$HOME_DIR/status:ro"
     -e SUMMIT_STATE_DIR=/state
+    -e "SUMMIT_DEPLOY_STATUS_DIR=$HOME_DIR/status"
     -e "WEB_APP_SOCKET=$RUN/active/web.sock"
     -e "SUMMIT_MCP_SITE_SOCKET=$RUN/active/web.sock"
     --label "summit.release=$1")
@@ -92,8 +143,8 @@ gunicorn_cmd() {  # sets GUNICORN to the command for <config file> <socket>
 
 ensure_dirs() {
   mkdir -p "$RUN/blue" "$RUN/green" "$RUN/search" "$HOME_DIR/releases" \
-    "$HOME_DIR/cache/web" "$HOME_DIR/cache/event-jobs" /var/log/summit-web
-  chmod 755 "$HOME_DIR" "$RUN" "$RUN/blue" "$RUN/green" "$RUN/search"
+    "$HOME_DIR/cache/web" "$HOME_DIR/cache/event-jobs" "$HOME_DIR/status" /var/log/summit-web
+  chmod 755 "$HOME_DIR" "$RUN" "$RUN/blue" "$RUN/green" "$RUN/search" "$HOME_DIR/status"
 }
 
 pull() {
@@ -105,6 +156,20 @@ pull() {
 }
 
 # Copy the release's static files out of the image for nginx
+# Visitors can move between two releases (a canary step, the switch itself, an
+# open tab), so each release folder also gets the other's hashed build files.
+share_assets() {  # share_assets <tag> <tag>
+  local a b from to f
+  a="$HOME_DIR/releases/$(rel "$1")"; b="$HOME_DIR/releases/$(rel "$2")"
+  for from in "$a" "$b"; do
+    if [ "$from" = "$a" ]; then to="$b"; else to="$a"; fi
+    [ -f "$from/own-assets" ] && [ -d "$to/dist/assets" ] || continue
+    while IFS= read -r f; do
+      [ -e "$to/dist/assets/$f" ] || cp -a "$from/dist/assets/$f" "$to/dist/assets/$f" 2>/dev/null || true
+    done < "$from/own-assets"
+  done
+}
+
 unpack_release() {
   local tag="$1" dir tmp
   dir="$HOME_DIR/releases/$(rel "$1")"
@@ -116,6 +181,7 @@ unpack_release() {
   docker cp -q "$tmp:/app/web-app/static" "$dir.part/static"
   docker cp -q "$tmp:/app/web-app/templates/avatar_imgs" "$dir.part/avatar_imgs"
   docker rm -f "$tmp" >/dev/null
+  ls "$dir.part/dist/assets" > "$dir.part/own-assets" 2>/dev/null || true
   # Uploads are live data: serve them from the state folder
   rm -rf "$dir.part/static/uploads"
   ln -s "$STATE/web-app/static/uploads" "$dir.part/static/uploads"
@@ -184,7 +250,8 @@ reload_nginx_or_restore() {
 # Main site config: the base config with the main pool and the React build
 # picked per visitor, so a canary release can serve a share of visitors.
 # $HOME_DIR/canary-percent says how many (0 or missing = everyone on live).
-# Each visitor is hashed by IP + browser, so they stay on one version.
+# Each visitor is hashed by IP + browser, so they stay on one version;
+# admins (cookie summit_early) are on the new version from the first step.
 main_nginx() {
   cat <<NGINX
 # --- generated by summit-deploy: canary split --------------------------------
@@ -194,9 +261,14 @@ split_clients "\${remote_addr}\${http_user_agent}" \$summit_bucket {
 $(pct="$(canary_percent)"; [ "$pct" -gt 0 ] && echo "    $pct% canary;")
     * live;
 }
-map \$summit_bucket \$summit_web_upstream { canary summit_canary_web; default summit_live_web; }
-map \$summit_bucket \$summit_root { canary $HOME_DIR/canary/dist; default $HOME_DIR/current/dist; }
-log_format summit_slots '\$msec \$summit_bucket \$status \$upstream_response_time "\$upstream_addr"';
+# Admins (cookie summit_early=1, set by the web app) get the canary from step one
+map \$cookie_summit_early \$summit_slot {
+$(pct="$(canary_percent)"; [ "$pct" -gt 0 ] && echo '    "1" canary;')
+    default \$summit_bucket;
+}
+map \$summit_slot \$summit_web_upstream { canary summit_canary_web; default summit_live_web; }
+map \$summit_slot \$summit_root { canary $HOME_DIR/canary/dist; default $HOME_DIR/current/dist; }
+log_format summit_slots '\$msec \$summit_slot \$status \$upstream_response_time "\$upstream_addr"';
 # -----------------------------------------------------------------------------
 NGINX
   nginx_from_image "$1" \
@@ -288,6 +360,7 @@ start_new_slot() {
   ensure_dirs
   pull "$tag"
   unpack_release "$tag"
+  [ ! -f "$HOME_DIR/web.release" ] || share_assets "$(cat "$HOME_DIR/web.release")" "$tag"
   live="$(active_color)"; live="${live:-blue}"
   new="$(other "$live")"
   exists "summit-web-$live" || new="$live"   # first deploy: nothing live yet
@@ -448,6 +521,13 @@ canary_schema_check() {
   log "canary: no database statement changes since $live"
 }
 
+step_record() {  # step_record <pct> <since> <verdict>: add a finished step to STEPS_JSON
+  local one
+  one="$(printf '{"percent":%d,"since":%d,"ended":%d,"verdict":%s,"new":%s,"live":%s}' "$1" "$2" "$(date +%s)" "$(jstr "$3")" \
+    "$(stats_json "$(slot_stats "$2" canary)")" "$(stats_json "$(slot_stats "$2" live)")")"
+  STEPS_JSON="${STEPS_JSON:+$STEPS_JSON,}$one"
+}
+
 canary_web() {
   local tag="$1" steps="${2:-5 20 50}" minutes="${3:-10}" color pct since waited step_secs
   [ -n "$(active_color)" ] && exists "summit-web-$(active_color)" || die "no live release to compare with; use: summit-deploy web $tag"
@@ -461,15 +541,19 @@ canary_web() {
   for pct in $steps; do
     set_split "$pct"
     ( write_nginx "$(cat "$HOME_DIR/web.release")" ) || canary_abort "$color" "nginx refused the split"
-    since="$(date +%s)"
+    since="$(date +%s)"; CANARY_PCT="$pct"; STEP_STARTED="$since"
+    deploy_status running
     log "canary: $pct% of visitors on $tag for $minutes min"
     waited=0; step_secs="${SUMMIT_CANARY_STEP_SECONDS:-$((minutes * 60))}"
     while [ "$waited" -lt "$step_secs" ]; do
       sleep 5; waited=$((waited + 5))
-      healthy "$RUN/$color/web.sock" || canary_abort "$color" "new release stopped answering its health check"
+      [ $((waited % 30)) -ne 0 ] || deploy_status running
+      healthy "$RUN/$color/web.sock" || { step_record "$pct" "$since" failed; canary_abort "$color" "new release stopped answering its health check"; }
     done
-    canary_ok "$since" || canary_abort "$color" "worse than live at $pct%"
+    if canary_ok "$since"; then step_record "$pct" "$since" passed; else
+      step_record "$pct" "$since" failed; canary_abort "$color" "worse than live at $pct%"; fi
   done
+  CANARY_PCT=100
   trap - INT TERM HUP
   log "canary: all steps passed; $tag goes live for everyone"
   switch_live "$color" "$tag"   # flips live, resets the split to everyone-live
@@ -517,11 +601,12 @@ uncutover() {
 mkdir -p "$HOME_DIR"
 cmd="${1:-status}"; shift || true
 case "$cmd" in
-  web)       deploy_web "${1:?tag}" ;;
+  web)       deploy_begin web "${1:?tag}"; deploy_web "$1" ;;
   bot)       deploy_bot "${1:?tag}" ;;
-  all)       deploy_web "${1:?tag}"; deploy_bot "$1" ;;
-  rollback)  rollback ;;
-  canary)    canary_web "${1:?tag}" "${2:-5 20 50}" "${3:-10}" ;;
+  all)       deploy_begin web "${1:?tag}"; deploy_web "$1"; deploy_bot "$1" ;;
+  rollback)  deploy_begin rollback "$(cat "$HOME_DIR/web.previous" 2>/dev/null || echo -)"; rollback ;;
+  canary)    CANARY_PLAN="${2:-5 20 50}"; CANARY_MINUTES="${3:-10}"
+             deploy_begin canary "${1:?tag}"; canary_web "$1" "$CANARY_PLAN" "$CANARY_MINUTES" ;;
   status)    status ;;
   cutover)   cutover "${1:?tag}" ;;
   uncutover) uncutover ;;

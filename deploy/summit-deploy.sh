@@ -6,9 +6,6 @@
 #   summit-deploy bot <tag>     new bot release (save queue, stop old, start new)
 #   summit-deploy all <tag>     web, then bot
 #   summit-deploy rollback      put the previous site release back
-#   summit-deploy stage <tag>   start a release on staging.sorcererssummit.com only
-#   summit-deploy promote       make the staged release live
-#   summit-deploy discard       throw the staged release away
 #   summit-deploy canary <tag> ["5 20 50"] [minutes]  roll out to 5%, 20%, 50%, then all
 #   summit-deploy status        what is running
 #   summit-deploy cutover <tag> one time: stop the systemd services, start containers
@@ -31,9 +28,7 @@ NGINX_SITE="${SUMMIT_NGINX_SITE:-/etc/nginx/sites-available/summit-web}"
 HEALTH_TIMEOUT="${SUMMIT_HEALTH_TIMEOUT:-240}"   # seconds for a new slot to get healthy
 KEEP_RELEASES="${SUMMIT_KEEP_RELEASES:-5}"
 RUN="$HOME_DIR/run"
-STAGING_HOST="${SUMMIT_STAGING_HOST:-staging.sorcererssummit.com}"
 SLOT_LOG="${SUMMIT_SLOT_LOG:-/var/log/nginx/summit-slots.log}"   # per-visitor-bucket results
-STAGING_HTPASSWD="${SUMMIT_STAGING_HTPASSWD:-/etc/nginx/summit-staging.htpasswd}"
 LOG="$HOME_DIR/deploy.log"
 
 log() { echo "[$(date -u +%FT%TZ)] $*" | tee -a "$LOG" >&2; }
@@ -285,8 +280,6 @@ restart_side_services() {
     "$img" /opt/venv/mcp/bin/python -m mcp_server.server >/dev/null
 }
 
-staged_color() { readlink "$RUN/staged" 2>/dev/null || true; }
-
 # Start <tag> in the idle slot and wait until it is healthy. Leaves it running
 # (not live). Prints the slot color.
 start_new_slot() {
@@ -315,7 +308,6 @@ switch_live() {
   [ -L "$HOME_DIR/current" ] && flip "$HOME_DIR/previous" "$(readlink "$HOME_DIR/current")"
   flip "$HOME_DIR/current" "releases/$(rel "$tag")"
   flip "$RUN/active" "$new"
-  clear_staged
   set_split 0
   write_nginx "$tag"
   touch "$STATE/.last-deploy"
@@ -345,47 +337,39 @@ deploy_web() {
   switch_live "$new" "$tag"
 }
 
-# --- Staging: preview the next release at staging.sorcererssummit.com -------
-# stage   starts the release in the idle slot (not live) and points the
-#         staging site at it
-# promote makes the staged slot live (same switch as a normal deploy)
-# discard stops the staged slot; the live site is untouched
-stage_web() {
-  local tag="$1" new
-  # Staging is password protected (user "summit"); the password comes from
-  # the STAGING_PASSWORD secret via Deploy Release.
-  if [ -n "${SUMMIT_STAGING_PASSWORD:-}" ]; then
-    printf 'summit:%s\n' "$(openssl passwd -apr1 "$SUMMIT_STAGING_PASSWORD")" > "$STAGING_HTPASSWD"
-    chmod 640 "$STAGING_HTPASSWD"; chgrp www-data "$STAGING_HTPASSWD" 2>/dev/null || true
+deploy_bot() {
+  local tag="$1" img
+  ensure_dirs
+  pull "$tag"
+  img="$(image "$tag")"
+  touch "$STATE/.last-deploy"
+  # One Discord token = one running bot, so the bot cannot overlap. The image
+  # is already pulled, so the gap is the bot's own start-up time. The old bot
+  # saves the LFG queue when it is stopped and the new one loads it.
+  if exists summit-bot; then
+    log "bot: stopping $(docker inspect -f '{{index .Config.Labels "summit.release"}}' summit-bot)"
+    docker stop -t 60 summit-bot >/dev/null || true
+    docker rm summit-bot >/dev/null || true
   fi
-  [ -f "$STAGING_HTPASSWD" ] || die "no staging password set: add the STAGING_PASSWORD secret in GitHub (Settings > Secrets > Actions)"
-  new="$(start_new_slot "$tag")"
-  flip "$RUN/staged" "$new"
-  flip "$HOME_DIR/staged" "releases/$(rel "$tag")"
-  echo "$tag" > "$HOME_DIR/staged.release"
-  write_staging_nginx "$tag"
-  log "stage: $tag is on staging ($new). Live is still $(cat "$HOME_DIR/web.release" 2>/dev/null || echo -)."
+  set_common "$tag"
+  docker run -d --name summit-bot "${COMMON[@]}" -w /app/discord-bot \
+    "$img" /opt/venv/bot/bin/python main.py >/dev/null
+  # Still up, and not crash-looping, 15 s later
+  sleep 15
+  [ "$(docker container inspect -f '{{.State.Running}} {{.RestartCount}}' summit-bot)" = "true 0" ] \
+    || { docker logs --tail 40 summit-bot >&2; die "bot: $tag did not stay up; run: summit-deploy bot <previous tag>"; }
+  echo "$tag" > "$HOME_DIR/bot.release"
+  note_release "$tag"
+  prune_images
+  log "bot: running $tag"
 }
 
-promote_web() {
-  local color tag
-  color="$(staged_color)"; tag="$(cat "$HOME_DIR/staged.release" 2>/dev/null || true)"
-  [ -n "$color" ] && [ -n "$tag" ] || die "nothing is staged"
-  exists "summit-web-$color" || die "the staged slot ($color) is not running; stage it again"
-  healthy "$RUN/$color/web.sock" || die "the staged slot ($color) is not healthy; not promoting"
-  log "promote: $tag ($color) goes live"
-  switch_live "$color" "$tag"
-}
-
-discard_web() {
-  local color
-  color="$(staged_color)"
-  [ -n "$color" ] || { log "discard: nothing staged"; return 0; }
-  [ "$color" = "$(active_color)" ] && { clear_staged; return 0; }
-  docker stop -t 45 "summit-web-$color" >/dev/null 2>&1 || true
-  docker rm "summit-web-$color" >/dev/null 2>&1 || true
-  log "discard: stopped staged $(cat "$HOME_DIR/staged.release" 2>/dev/null) ($color)"
-  clear_staged
+rollback() {
+  local prev
+  prev="$(cat "$HOME_DIR/web.previous" 2>/dev/null || true)"
+  [ -n "$prev" ] || die "no previous release recorded"
+  log "rollback: web back to $prev"
+  deploy_web "$prev"
 }
 
 # --- Canary: give a share of visitors the new release, step by step --------
@@ -448,7 +432,7 @@ schema_lines() {
 }
 
 # A canary runs old and new code on the same databases at once, so it is only
-# safe when the release changes no database statement. Otherwise: stage + promote.
+# safe when the release changes no database statement. Otherwise: web.
 canary_schema_check() {
   local live="$1" new="$2" changed
   docker pull -q "$(image "$new")" >/dev/null 2>&1 || true
@@ -459,7 +443,7 @@ canary_schema_check() {
   if [ -n "$changed" ]; then
     log "canary: $new changes database statements compared with $live:"
     echo "$changed" | head -20 | sed 's/^/    /' >&2
-    die "canary refused: old and new code would share a changed database. Use stage + promote (or web) for this release"
+    die "canary refused: old and new code would share a changed database. Use the web target (all at once) for this release"
   fi
   log "canary: no database statement changes since $live"
 }
@@ -467,7 +451,6 @@ canary_schema_check() {
 canary_web() {
   local tag="$1" steps="${2:-5 20 50}" minutes="${3:-10}" color pct since waited step_secs
   [ -n "$(active_color)" ] && exists "summit-web-$(active_color)" || die "no live release to compare with; use: summit-deploy web $tag"
-  [ -z "$(staged_color)" ] || die "a release is on staging ($(cat "$HOME_DIR/staged.release" 2>/dev/null)); promote or discard it first"
   [ ! -e "$RUN/canary" ] || die "a canary is already running ($(cat "$HOME_DIR/canary.release" 2>/dev/null))"
   [ "${SUMMIT_CANARY_SKIP_SCHEMA_CHECK:-0}" = 1 ] || canary_schema_check "$(cat "$HOME_DIR/web.release")" "$tag"
   color="$(start_new_slot "$tag")"
@@ -493,73 +476,10 @@ canary_web() {
   rm -f "$RUN/canary" "$HOME_DIR/canary" "$HOME_DIR/canary.release"
 }
 
-clear_staged() {
-  rm -f "$RUN/staged" "$HOME_DIR/staged" "$HOME_DIR/staged.release"
-}
-
-# staging.sorcererssummit.com: the live config, renamed and pointed at the
-# staged slot, behind a password (htpasswd file) when one is set up.
-write_staging_nginx() {
-  local tag="$1" tmp site auth=""
-  site="$(dirname "$NGINX_SITE")/summit-web-staging"
-  [ -f "$STAGING_HTPASSWD" ] && auth="auth_basic \"Summit staging\"; auth_basic_user_file $STAGING_HTPASSWD;"
-  tmp="$(mktemp)"
-  nginx_from_image "$tag" \
-    | sed -e "s#$RUN/active/#$RUN/staged/#g" \
-          -e "s#$HOME_DIR/current/#$HOME_DIR/staged/#g" \
-          -e "s#upstream summit_matchmaking#upstream summit_staged_matchmaking#; s#http://summit_matchmaking#http://summit_staged_matchmaking#g" \
-          -e "s#upstream summit_search#upstream summit_staged_search#; s#http://summit_search#http://summit_staged_search#g" \
-          -e "s#server_name .*;#server_name $STAGING_HOST;\n    $auth\n    add_header X-Robots-Tag \"noindex, nofollow\" always;#" \
-          -e "s#access_log /var/log/nginx/summit-web-access.log#access_log /var/log/nginx/summit-staging-access.log#" \
-          -e "s#error_log /var/log/nginx/summit-web-error.log#error_log /var/log/nginx/summit-staging-error.log#" \
-    > "$tmp"
-  install_nginx_file "$tmp" "$site"
-  mkdir -p "$(dirname "$site")/../sites-enabled"
-  ln -sfn "$site" "$(dirname "$site")/../sites-enabled/summit-web-staging"
-  reload_nginx_or_restore "$site"
-  rm -f "$tmp"
-}
-
-deploy_bot() {
-  local tag="$1" img
-  ensure_dirs
-  pull "$tag"
-  img="$(image "$tag")"
-  touch "$STATE/.last-deploy"
-  # One Discord token = one running bot, so the bot cannot overlap. The image
-  # is already pulled, so the gap is the bot's own start-up time. The old bot
-  # saves the LFG queue when it is stopped and the new one loads it.
-  if exists summit-bot; then
-    log "bot: stopping $(docker inspect -f '{{index .Config.Labels "summit.release"}}' summit-bot)"
-    docker stop -t 60 summit-bot >/dev/null || true
-    docker rm summit-bot >/dev/null || true
-  fi
-  set_common "$tag"
-  docker run -d --name summit-bot "${COMMON[@]}" -w /app/discord-bot \
-    "$img" /opt/venv/bot/bin/python main.py >/dev/null
-  # Still up, and not crash-looping, 15 s later
-  sleep 15
-  [ "$(docker container inspect -f '{{.State.Running}} {{.RestartCount}}' summit-bot)" = "true 0" ] \
-    || { docker logs --tail 40 summit-bot >&2; die "bot: $tag did not stay up; run: summit-deploy bot <previous tag>"; }
-  echo "$tag" > "$HOME_DIR/bot.release"
-  note_release "$tag"
-  prune_images
-  log "bot: running $tag"
-}
-
-rollback() {
-  local prev
-  prev="$(cat "$HOME_DIR/web.previous" 2>/dev/null || true)"
-  [ -n "$prev" ] || die "no previous release recorded"
-  log "rollback: web back to $prev"
-  deploy_web "$prev"
-}
-
 status() {
   echo "live web slot: $(active_color || echo none)  release: $(cat "$HOME_DIR/web.release" 2>/dev/null || echo -)"
   echo "bot release:   $(cat "$HOME_DIR/bot.release" 2>/dev/null || echo -)"
   echo "previous web:  $(cat "$HOME_DIR/web.previous" 2>/dev/null || echo -)"
-  echo "staged web:    $(cat "$HOME_DIR/staged.release" 2>/dev/null || echo -) $(staged_color)"
   echo "canary:        $(cat "$HOME_DIR/canary.release" 2>/dev/null || echo -) $(canary_percent)%"
   docker ps --filter name=summit- --format 'table {{.Names}}\t{{.Status}}\t{{.Label "summit.release"}}'
 }
@@ -601,12 +521,9 @@ case "$cmd" in
   bot)       deploy_bot "${1:?tag}" ;;
   all)       deploy_web "${1:?tag}"; deploy_bot "$1" ;;
   rollback)  rollback ;;
-  stage)     stage_web "${1:?tag}" ;;
-  promote)   promote_web ;;
   canary)    canary_web "${1:?tag}" "${2:-5 20 50}" "${3:-10}" ;;
-  discard)   discard_web ;;
   status)    status ;;
   cutover)   cutover "${1:?tag}" ;;
   uncutover) uncutover ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,12p' "$0"; exit 2 ;;
 esac

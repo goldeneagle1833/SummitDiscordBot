@@ -98,26 +98,6 @@ Every one returned 200.
 same switch back to the previous release. The image is already on the
 server, so it takes about 10 seconds.
 
-## Staging: look before it goes live
-
-`Deploy Release` → target **stage** starts a release next to the live one
-without giving it any visitors. It shows at
-**https://staging.sorcererssummit.com**, which asks for a password
-(user `summit`, password = the `STAGING_PASSWORD` repository secret) and tells
-search engines not to index it. Then:
-
-- **promote** makes the staged release live (the normal switchover).
-- **discard** stops it; the live site never changed.
-
-Staging uses the **live databases**, so anything you do there (save a deck,
-report a game) is real. Discord and Google sign-in don't work on staging
-(their cookies and return addresses belong to the main site), so test signed-in
-pages after promoting. Only the site is staged, not the bot.
-
-One-time setup: a Cloudflare DNS record `staging` → the server's IP
-(proxied, like the main site), and the `STAGING_PASSWORD` secret under
-Settings → Secrets and variables → Actions.
-
 ## Canary: give the new release to a few visitors first
 
 `Deploy Release` → target **canary** starts the release next to the live one,
@@ -140,12 +120,11 @@ puts everyone back on the live release and stops the new one when:
 **Database changes:** old and new code share the same databases during a
 canary. So canary first compares every `CREATE/ALTER/DROP/RENAME` statement in
 the live release's code with the new one and **refuses** if anything changed.
-Use stage + promote (or web) for those releases.
+Use **web** (the normal all-at-once switchover) for those releases.
 
 Small traffic means 5% is only a few hundred requests an hour: enough to catch
-a crash or a broken page, not a rare bug. Staging and canary can't run at the
-same time (both use the spare slot), and nothing else can deploy the site while
-a canary runs. The bot can't be canaried (one Discord token).
+a crash or a broken page, not a rare bug. Nothing else can deploy the site while a
+canary runs. The bot can't be canaried (one Discord token).
 
 ## The bot
 

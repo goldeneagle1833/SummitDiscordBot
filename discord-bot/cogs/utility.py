@@ -300,6 +300,89 @@ class UtilityCog(commands.Cog):
             await ctx.send(f"❌ An error occurred while running the giveaway: {e}")
             logger.error(f"Giveaway error: {e}")
 
+    @commands.command(name="giveaway_react")
+    @is_bot_admin()
+    async def giveaway_react(self, ctx, message: discord.Message = None, emoji: str = None):
+        """
+        Admin-only: Pick a random winner from the people who reacted to a message.
+        Usage: !giveaway_react <message link> [emoji] - or reply to the message
+        Each person gets one entry however many reactions they left. Bots and
+        whoever posted the giveaway or ran the command are left out.
+        """
+        if message is None and ctx.message.reference and ctx.message.reference.message_id:
+            try:
+                message = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+            except discord.HTTPException:
+                pass  # deleted or unreadable: show the usage below
+        if message is None:
+            await ctx.send(
+                "Usage: `!giveaway_react <message link> [emoji]`, or reply to the "
+                "giveaway message with `!giveaway_react`."
+            )
+            return
+        if message.guild != ctx.guild:
+            await ctx.send("❌ That message is from another server.")
+            return
+
+        reactions = [r for r in message.reactions if emoji is None or str(r.emoji) == emoji]
+        left_out = {message.author.id, ctx.author.id}
+        entrants = {}
+        try:
+            for reaction in reactions:
+                async for user in reaction.users():
+                    if not user.bot and user.id not in left_out:
+                        entrants[user.id] = user
+
+            # Draw in random order, skipping anyone who has left the server.
+            winner = None
+            for user_id in random.SystemRandom().sample(list(entrants), len(entrants)):
+                try:
+                    winner = await ctx.guild.fetch_member(user_id)
+                    break
+                except discord.NotFound:
+                    continue
+        except discord.HTTPException as e:
+            await ctx.send(f"❌ Discord wouldn't let me read those reactions: {e}")
+            logger.error(f"Reaction giveaway by {ctx.author} failed: {e}")
+            return
+
+        if winner is None:
+            which = f"{emoji} reactions" if emoji else "reactions"
+            await ctx.send(f"❌ No one to pick from: I found no {which} from members on that message.")
+            return
+
+        embed = discord.Embed(
+            title="🎉 GIVEAWAY WINNER! 🎉",
+            description=f"Congratulations {winner.mention}!",
+            color=discord.Color.gold(),
+        )
+        embed.add_field(name="Entries", value=f"{len(entrants)} people", inline=True)
+        embed.add_field(name="Giveaway", value=f"[Original message]({message.jump_url})", inline=True)
+        embed.add_field(
+            name="Next Steps",
+            value=f"{winner.mention}, please message {ctx.author.mention} to claim your prize!",
+            inline=False,
+        )
+        embed.set_footer(text=f"Giveaway conducted by {ctx.author.display_name}")
+        # Mentions inside an embed don't notify, so name the winner in the text too.
+        await ctx.send(content=winner.mention, embed=embed)
+        logger.info(
+            f"Reaction giveaway by {ctx.author} on message {message.id}: "
+            f"winner {winner} ({winner.id}) from {len(entrants)} entrants"
+        )
+
+    @giveaway_react.error
+    async def giveaway_react_error(self, ctx, error):
+        if isinstance(error, commands.MissingPermissions):
+            await ctx.send("You need administrator permissions to use this command.")
+        elif isinstance(error, commands.BadArgument):
+            await ctx.send(
+                "❌ I couldn't open that message. Check the link, and that I can see that channel."
+            )
+        else:
+            logger.error(f"giveaway_react error: {error}")
+            await ctx.send(f"❌ An error occurred while running the giveaway: {error}")
+
 
 async def setup(bot):
     await bot.add_cog(UtilityCog(bot))

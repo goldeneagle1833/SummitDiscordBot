@@ -579,10 +579,16 @@ cutover() {
   [ -f "$NGINX_SITE" ] && cp -n "$NGINX_SITE" "$NGINX_SITE.systemd"
   log "cutover: stopping systemd services"
   for u in $SYSTEMD_UNITS; do systemctl stop "$u" 2>/dev/null || true; done
-  if ! deploy_web "$tag"; then
+  # A subshell with its own "set -e": inside "if ! ..." bash ignores set -e,
+  # so a failed start would carry on and never reach the fallback.
+  local rc=0
+  set +e
+  ( set -e; deploy_web "$tag"; deploy_bot "$tag" )
+  rc=$?
+  set -e
+  if [ "$rc" -ne 0 ]; then
     log "cutover failed; going back to systemd"; uncutover; exit 1
   fi
-  deploy_bot "$tag"
   for u in $SYSTEMD_UNITS; do systemctl disable "$u" 2>/dev/null || true; done
   log "cutover: done. Undo with: summit-deploy uncutover"
 }

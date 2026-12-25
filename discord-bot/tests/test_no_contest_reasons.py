@@ -76,7 +76,9 @@ def test_options_include_decoy_before_other():
 
 
 @pytest.mark.asyncio
-async def test_reason_is_saved_with_the_no_contest(mock_bot):
+async def test_reason_is_saved_with_the_no_contest(mock_bot, monkeypatch):
+    # Reported right after pairing: skip the 2-minute grace (test_no_contest_grace.py)
+    monkeypatch.setattr("services.summit_result_reporting.NO_CONTEST_GRACE_SECONDS", 0)
     pairing_id = save_pairing(1, 10, 20, "deck-a", "deck-b", "ranked")
     with patch("services.summit_result_reporting._execute_match_confirmation", new=AsyncMock()):
         await record_sorcery_online_result(

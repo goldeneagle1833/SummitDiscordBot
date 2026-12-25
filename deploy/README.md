@@ -168,8 +168,8 @@ Nothing to type on the server. Pick a quiet time (early morning ET).
 3. Actions > **Deploy Release** > Run workflow: target **cutover**, tag = that
    version. It installs Docker if it isn't there, stops the systemd services,
    starts the containers, writes the nginx config and disables the systemd
-   services. If the new site never gets healthy it puts the systemd services
-   back by itself.
+   services. If the new site never gets healthy, or the bot doesn't stay up,
+   it puts the systemd services back by itself.
 4. Check the site, a queue join, and the bot. If anything is wrong: Deploy
    Release with target **uncutover** (back to the systemd services and the old
    nginx config).

@@ -15,12 +15,36 @@
 
 const WATCH_KEY = 'summit_queue_watch'
 const ALERTED_KEY = 'summit_queue_alerted'
+const TAB_KEY = 'summit_queue_tab'
 export const QUEUE_WATCH_EVENT = 'summit-queue-watch'
 
 // Extra time after the chosen wait, so a pairing made at the last second still alerts
 const GRACE_MS = 5 * 60 * 1000
 
 export const PSO_HOME = 'https://playsorceryonline.com/'
+// PSO serves games from both domains (PSO, 2026-12-25)
+const PSO_HOSTS = ['playsorceryonline.com', 'playsorcery.online']
+
+/** True for an https link on Play Sorcery Online (either domain). */
+export function isPsoGameUrl(url) {
+  try {
+    const { protocol, hostname } = new URL(url)
+    const host = hostname.toLowerCase()
+    return protocol === 'https:' && PSO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The name of the tab opened at Join. Each join gets its own name, so joining
+ * again never takes over a tab that still has a game in it (PSO's test). Kept
+ * in localStorage so the "Open your game" link still reuses that tab after a
+ * reload, when the page no longer has its handle.
+ */
+export function queueTabName() {
+  return localStorage.getItem(TAB_KEY) || 'summit_match'
+}
 
 let waitingTab = null
 let audioContext = null
@@ -50,8 +74,12 @@ function announce() {
 export function prepareQueueAlerts() {
   if (!waitingTab || waitingTab.closed) {
     // No "noopener": the site keeps the tab's handle to send it to the game.
-    const tab = window.open(PSO_HOME, 'summit_match')
-    if (tab) waitingTab = tab
+    const name = `summit_match_${Date.now()}`
+    const tab = window.open(PSO_HOME, name)
+    if (tab) {
+      waitingTab = tab
+      localStorage.setItem(TAB_KEY, name)
+    }
   }
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -146,7 +174,8 @@ export function alertMatch(result) {
   localStorage.removeItem(WATCH_KEY)
 
   let opened = false
-  if (waitingTab && !waitingTab.closed) {
+  const safe = isPsoGameUrl(result.game_url)
+  if (safe && waitingTab && !waitingTab.closed) {
     try {
       waitingTab.location.replace(result.game_url)
       waitingTab.focus?.()
@@ -155,8 +184,9 @@ export function alertMatch(result) {
       opened = false
     }
   }
-  if (!opened) {
-    const tab = window.open(result.game_url, 'summit_match')
+  if (safe && !opened) {
+    // After a reload the page has no handle; the tab's name still finds it
+    const tab = window.open(result.game_url, queueTabName())
     opened = Boolean(tab)
   }
   waitingTab = null
@@ -171,7 +201,7 @@ export function alertMatch(result) {
         tag: 'summit-match',
       })
       note.onclick = () => {
-        if (!opened) window.open(result.game_url, 'summit_match')
+        if (!opened && safe) window.open(result.game_url, queueTabName())
         window.focus()
         note.close()
       }
@@ -181,4 +211,30 @@ export function alertMatch(result) {
   }
   announce()
   return opened
+}
+
+/**
+ * Calls `onTick` every `ms`, also while the page is in a background tab.
+ * Chrome slows repeating timers in background tabs to once a minute, and the
+ * Join tab puts this page in the background. Timers inside a Web Worker are
+ * not slowed that way, so a tiny worker sends the ticks. Falls back to a
+ * normal timer where workers aren't available. Returns a stop function.
+ */
+export function startTicker(onTick, ms) {
+  if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL?.createObjectURL === 'function') {
+    try {
+      const source = `setInterval(function () { postMessage(0) }, ${Number(ms)})`
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
+      const worker = new Worker(url)
+      worker.onmessage = () => onTick()
+      return () => {
+        worker.terminate()
+        URL.revokeObjectURL(url)
+      }
+    } catch {
+      // Blocked by the browser: fall back to a normal timer
+    }
+  }
+  const timer = setInterval(onTick, ms)
+  return () => clearInterval(timer)
 }

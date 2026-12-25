@@ -15,6 +15,7 @@ vi.mock('@/utils/queueWatch', () => ({
   prepareQueueAlerts: vi.fn(),
   startQueueWatch: vi.fn(),
   stopQueueWatch: vi.fn(),
+  queueTabName: () => 'summit_match_1',
 }))
 let mockAuth = null
 const DISCORD_USER = { user_id: '111222333444555666', auth_provider: 'discord' }
@@ -240,5 +241,24 @@ describe('TryDeckButton queue', () => {
     getQueueStatus.mockResolvedValue({ membership: 'not_member', summit_invite_url: 'https://discord.gg/x', queues: [] })
     await openBox()
     expect(await screen.findByRole('link', { name: /Join the Summit Discord/i })).toHaveAttribute('href', 'https://discord.gg/x')
+  })
+
+  it('hides Join while a game is still open', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue({ ...STATUS, game_open: true })
+    await openBox()
+    expect(await screen.findByText(/still have a game open/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Join/ })).not.toBeInTheDocument()
+  })
+
+  it('treats a join the bot quietly turned down as failed', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue(STATUS)
+    joinQueue.mockResolvedValue({ ...STATUS, game_open: true })
+    await openBox()
+    await userEvent.click(await screen.findByRole('button', { name: 'Join Ranked' }))
+    expect(await screen.findByText(/still have a game open/)).toBeInTheDocument()
+    expect(startQueueWatch).not.toHaveBeenCalled()
+    expect(stopQueueWatch).toHaveBeenCalledWith({ closeTab: true })
   })
 })

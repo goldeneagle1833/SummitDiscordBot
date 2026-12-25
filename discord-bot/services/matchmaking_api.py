@@ -11,7 +11,7 @@ from aiohttp import web
 import discord
 
 import config
-from cogs.lfg.queue import LIMITED_RUN_REQUIRED_MESSAGE, _process_queue_join, remember_voice_answers
+from cogs.lfg.queue import LIMITED_RUN_REQUIRED_MESSAGE, _process_queue_join, _still_in_open_table, remember_voice_answers
 from cogs.lfg.queue_definitions import enabled_queue_definitions, queue_definition, queue_is_enabled
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
@@ -226,6 +226,13 @@ async def _status(bot, user_id):
     result = pending_web_matches.get(user_id)
     if result:
         result = {key: value for key, value in result.items() if key != "expires_at"}
+    # A Play Sorcery Online table from an earlier pairing is still open (not
+    # reported): joins are refused until it is (the website hides Join then)
+    try:
+        game_open = await _still_in_open_table(user_id)
+    except Exception:
+        logger.exception("Open table check failed for %s", user_id)
+        game_open = False
     return {
         "membership": "member",
         # "website": an email/Google player with no Discord (no pings or DMs; PSO shows their match)
@@ -235,6 +242,7 @@ async def _status(bot, user_id):
         "elo_mode": elo_mode,
         "queues": queues,
         "result": result,
+        "game_open": game_open,
     }
 
 

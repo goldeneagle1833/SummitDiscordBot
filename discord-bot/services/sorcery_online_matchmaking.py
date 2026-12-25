@@ -20,6 +20,8 @@ BOT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 PROVISION_ATTEMPTS = 3
 PROVISION_RETRY_DELAYS = (0.25, 0.75)
 PSO_HOST = "playsorceryonline.com"
+# PSO also serves the game from playsorcery.online; links from either are kept
+PSO_HOSTS = (PSO_HOST, "playsorcery.online")
 # Table names look like "glowing-lantern-citadel"
 _TABLE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -29,7 +31,7 @@ _SEAT_PARAMS = {"m", "seat", "token"}
 
 
 def _table_link(value) -> str | None:
-    """A playsorceryonline.com link carrying ``table=<name>``, kept as PSO sent it.
+    """A playsorceryonline.com (or playsorcery.online) link carrying ``table=<name>``, kept as PSO sent it.
 
     PSO's link (e.g. ``/?table=K7QF&join=spectator``) is kept with its path and
     query, so ``join=spectator`` survives; only seat parameters are stripped.
@@ -45,7 +47,7 @@ def _table_link(value) -> str | None:
         value = f"https://{PSO_HOST}/?{value.lstrip('&')}"
     parsed = urllib.parse.urlparse(value)
     host = (parsed.hostname or "").lower().removeprefix("www.")
-    if host != PSO_HOST and not host.endswith("." + PSO_HOST):
+    if not any(host == h or host.endswith("." + h) for h in PSO_HOSTS):
         return None
     params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
     name = next((v.strip() for k, v in params if k == "table"), "")

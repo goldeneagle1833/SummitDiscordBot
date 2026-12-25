@@ -8,7 +8,9 @@ vi.mock('@/context/AuthContext', () => ({
 }))
 
 import { getQueueStatus } from '@/api/queue'
-import { startQueueWatch, queueWatch, prepareQueueAlerts, stopQueueWatch, PSO_HOME } from '@/utils/queueWatch'
+import {
+  startQueueWatch, queueWatch, prepareQueueAlerts, stopQueueWatch, PSO_HOME, isPsoGameUrl, startTicker,
+} from '@/utils/queueWatch'
 
 const MATCH = { id: 'r1', game_url: 'https://playsorceryonline.com/?m=seat', opponent_name: 'Sky' }
 
@@ -74,7 +76,7 @@ describe('QueueMatchWatcher', () => {
     const tab = { closed: false, location: { replace: vi.fn() }, focus: vi.fn(), close: vi.fn() }
     const open = vi.spyOn(window, 'open').mockReturnValue(tab)
     prepareQueueAlerts()
-    expect(open).toHaveBeenCalledWith(PSO_HOME, 'summit_match')
+    expect(open).toHaveBeenCalledWith(PSO_HOME, expect.stringMatching(/^summit_match_\d+$/))
     getQueueStatus.mockResolvedValue({ membership: 'member', queues: [], result: MATCH })
     startQueueWatch(30)
     render(<QueueMatchWatcher />)
@@ -88,5 +90,52 @@ describe('QueueMatchWatcher', () => {
     prepareQueueAlerts()
     stopQueueWatch({ closeTab: true })
     expect(tab.close).toHaveBeenCalled()
+  })
+
+  it('accepts game links on both Play Sorcery Online domains only', () => {
+    expect(isPsoGameUrl('https://playsorceryonline.com/?m=x')).toBe(true)
+    expect(isPsoGameUrl('https://playsorcery.online/?m=x')).toBe(true)
+    expect(isPsoGameUrl('https://www.playsorcery.online/?m=x')).toBe(true)
+    expect(isPsoGameUrl('http://playsorceryonline.com/?m=x')).toBe(false)
+    expect(isPsoGameUrl('https://evil.example/?m=x')).toBe(false)
+    expect(isPsoGameUrl('javascript:alert(1)')).toBe(false)
+  })
+
+  it('opens a playsorcery.online game link too', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue({ closed: false })
+    const result = { id: 'r9', game_url: 'https://playsorcery.online/?m=seat', opponent_name: 'Sky' }
+    getQueueStatus.mockResolvedValue({ membership: 'member', queues: [], result })
+    startQueueWatch(30)
+    render(<QueueMatchWatcher />)
+    await waitFor(() => expect(open).toHaveBeenCalledWith(result.game_url, expect.any(String)))
+  })
+
+  it('after a reload, finds the Join tab by name and the banner link targets it', async () => {
+    localStorage.setItem('summit_queue_tab', 'summit_match_42')
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    getQueueStatus.mockResolvedValue({ membership: 'member', queues: [], result: MATCH })
+    startQueueWatch(30)
+    render(<QueueMatchWatcher />)
+    const link = await screen.findByRole('link', { name: /Open your game/i })
+    expect(open).toHaveBeenCalledWith(MATCH.game_url, 'summit_match_42')
+    expect(link).toHaveAttribute('target', 'summit_match_42')
+  })
+
+  it('each join opens its own tab, so an open game is never taken over', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => ({ closed: false, close: vi.fn() }))
+    prepareQueueAlerts()
+    const first = open.mock.calls[0][1]
+    stopQueueWatch()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000)
+    prepareQueueAlerts()
+    expect(open.mock.calls[1][1]).not.toBe(first)
+    stopQueueWatch({ closeTab: true })
+  })
+
+  it('ticks with a normal timer where workers are missing', async () => {
+    const onTick = vi.fn()
+    const stop = startTicker(onTick, 10)
+    await waitFor(() => expect(onTick).toHaveBeenCalled())
+    stop()
   })
 })

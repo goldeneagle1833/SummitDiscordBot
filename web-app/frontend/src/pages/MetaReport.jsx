@@ -507,7 +507,7 @@ function DeckToTry({ deck }) {
         {ordinal(deck.placement)} place{deck.player ? ` by ${deck.player}` : ''}, {deck.event}
       </p>
       <div className="flex gap-2 flex-wrap">
-        <TryDeckButton deckId={deck.deckId} />
+        <TryDeckButton deckId={deck.deckId} avatarName={deck.avatar} />
         <Link to={`/deck-rec/${encodeURIComponent(deck.deckId)}`}
               className="text-sm px-4 py-2 rounded border border-border hover:border-secondary">
           View list

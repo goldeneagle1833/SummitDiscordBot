@@ -3520,6 +3520,92 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/queue/status:
+    get:
+      tags:
+      - matchmaking
+      summary: The logged-in player's LFG queues (joined, waiting counts, voice choices) and any match.
+      operationId: website_queue_status
+      description: Relays the bot's /users/{id}/status for the session's player
+        (Discord id or Summit player number). Each queue also has uses_page_deck
+        (false for Limited and precon, whose deck does not come from the page).
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Same shape as /api/matchmaking/users/{user_id}/status
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Not logged in
+        '503':
+          description: Bot unavailable (membership "unavailable")
+  /api/queue/join:
+    post:
+      tags:
+      - matchmaking
+      summary: Join one LFG queue with a Deck Rec deck (Try this Deck > Join a queue).
+      operationId: website_queue_join
+      description: The deck link is resolved on the server from deck_id (same link
+        Try this Deck loads into Play Sorcery Online). The bot's own checks apply
+        (bans, new-player gate, one-Avatar queues); its refusals come back as error.
+      security:
+      - SessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - queue_type
+              - deck_id
+              properties:
+                queue_type:
+                  type: string
+                deck_id:
+                  type: string
+                voice:
+                  type: string
+                  enum:
+                  - voice
+                  - no_voice
+                voice_flexible:
+                  type: boolean
+                duration_minutes:
+                  type: integer
+                  minimum: 5
+                  maximum: 240
+      responses:
+        '200':
+          description: Queue status after joining
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Bad input or the bot refused the join
+        '403':
+          description: Banned, not allowed in this queue yet, or not a member
+        '404':
+          description: Deck has no loadable link
+  /api/queue:
+    delete:
+      tags:
+      - matchmaking
+      summary: Leave every LFG queue (same as Leave in Discord).
+      operationId: website_queue_leave
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Queue status after leaving
+          content:
+            application/json:
+              schema:
+                type: object
   /api/internal/meta-deck-check:
     post:
       tags:

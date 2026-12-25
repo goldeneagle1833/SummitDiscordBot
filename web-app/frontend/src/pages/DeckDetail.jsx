@@ -263,7 +263,7 @@ export default function DeckDetail() {
             </div>
             <div className="flex flex-wrap items-start lg:justify-end gap-2 shrink-0">
               {/* Decks kept from an event's frozen lists have no deck page to load */}
-              {seed.curiosa_url && <TryDeckButton deckId={seed.deck_id} />}
+              {seed.curiosa_url && <TryDeckButton deckId={seed.deck_id} avatarName={seed.avatar_name} />}
               {tcgUrl && (
                 <a
                   href={tcgUrl}

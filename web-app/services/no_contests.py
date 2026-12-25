@@ -26,6 +26,24 @@ QUEUE_LABELS = {
 }
 
 
+# Same keys as the bot's services/no_contest_reasons.py (what PSO sends)
+REASON_LABELS = {
+    "opponent_no_show": "Opponent didn't show up",
+    "opponent_left": "Opponent left or stopped responding",
+    "game_broken": "Game broke (ruling or bug)",
+    "technical": "Technical problem",
+    "not_playing": "Didn't want to play this opponent",
+    "other": "Other",
+}
+NO_REASON_LABEL = "No reason given"
+
+
+def reason_label(key):
+    if not key:
+        return NO_REASON_LABEL
+    return REASON_LABELS.get(key, str(key).replace("_", " ").capitalize())
+
+
 def queue_label(queue_type):
     return QUEUE_LABELS.get(queue_type or "", (queue_type or "Ranked").capitalize())
 
@@ -192,10 +210,21 @@ def admin_summary(days=30):
                 if reported_at and paired_at and reported_at >= paired_at else None
             ),
             "reporter_known": bool(row["reporter_id"]),
+            "reason": row.get("reason"),
+            "reason_label": reason_label(row.get("reason")),
+            "reason_note": row.get("reason_note"),
             "players": players,
             "winner_pick": _award_view(awards.get(row["id"]), names),
             "replay_url": _safe_link(replays.get(row["pairing_id"])) if row["queue_type"] != "limited" else None,
         })
+
+    reason_counts = {}
+    for g in games:
+        reason_counts[g["reason_label"]] = reason_counts.get(g["reason_label"], 0) + 1
+    reasons = [
+        {"label": label, "count": n}
+        for label, n in sorted(reason_counts.items(), key=lambda x: (-x[1], x[0]))
+    ]
 
     players = []
     for t in totals.values():
@@ -210,6 +239,7 @@ def admin_summary(days=30):
         "quick_requeue_games": sum(1 for g in games if any(p["quick_requeue"] for p in g["players"])),
         "games": games,
         "players": players,
+        "reasons": reasons,
     }
 
 

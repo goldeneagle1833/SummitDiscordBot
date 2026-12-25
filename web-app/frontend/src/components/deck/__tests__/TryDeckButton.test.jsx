@@ -6,8 +6,37 @@ import TryDeckButton from '../TryDeckButton'
 vi.mock('@/api/decks', () => ({
   createPsoTable: vi.fn(),
 }))
+vi.mock('@/api/queue', () => ({
+  getQueueStatus: vi.fn(),
+  joinQueue: vi.fn(),
+  leaveQueues: vi.fn(),
+}))
+vi.mock('@/utils/queueWatch', () => ({
+  prepareQueueAlerts: vi.fn(),
+  startQueueWatch: vi.fn(),
+  stopQueueWatch: vi.fn(),
+}))
+let mockAuth = null
+const DISCORD_USER = { user_id: '111222333444555666', auth_provider: 'discord' }
+vi.mock('@/context/AuthContext', () => ({
+  useOptionalAuth: () => mockAuth,
+}))
 
 import { createPsoTable } from '@/api/decks'
+import { getQueueStatus, joinQueue, leaveQueues } from '@/api/queue'
+import { prepareQueueAlerts, startQueueWatch, stopQueueWatch } from '@/utils/queueWatch'
+
+// Opens the Try this Deck box; the practice table button is inside it
+async function openBox(props = {}) {
+  render(<TryDeckButton deckId="deck123" {...props} />)
+  await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+  return screen.findByRole('dialog')
+}
+
+async function practiceButton() {
+  await openBox()
+  return screen.getByRole('button', { name: /practice table/i })
+}
 
 const GAME_URL = 'https://playsorceryonline.com/?m=seat-token'
 const INVITE_URL = 'https://playsorceryonline.com/?m=open-seat-token'
@@ -18,6 +47,7 @@ function mockTab() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockAuth = null
 })
 
 afterEach(() => {
@@ -30,13 +60,21 @@ describe('TryDeckButton', () => {
     expect(screen.getByRole('button', { name: /Try this Deck/i })).toBeInTheDocument()
   })
 
+  it('opens the box with a queue and a practice table, and closes it', async () => {
+    await openBox()
+    expect(screen.getByText('Join a queue')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /practice table/i })).toBeInTheDocument()
+    expect(createPsoTable).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('opens a new tab and sends it to the provisioned table', async () => {
     const tab = mockTab()
     vi.spyOn(window, 'open').mockReturnValue(tab)
     createPsoTable.mockResolvedValue({ game_url: GAME_URL, invite_url: INVITE_URL })
 
-    render(<TryDeckButton deckId="deck123" />)
-    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    await userEvent.click(await practiceButton())
 
     expect(window.open).toHaveBeenCalledWith('', '_blank')
     await waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith(GAME_URL))
@@ -47,8 +85,7 @@ describe('TryDeckButton', () => {
     vi.spyOn(window, 'open').mockReturnValue(null)
     createPsoTable.mockResolvedValue({ game_url: GAME_URL, invite_url: INVITE_URL })
 
-    render(<TryDeckButton deckId="deck123" />)
-    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    await userEvent.click(await practiceButton())
 
     const link = await screen.findByRole('link', { name: /Open your table/i })
     expect(link).toHaveAttribute('href', GAME_URL)
@@ -60,8 +97,7 @@ describe('TryDeckButton', () => {
     vi.spyOn(window, 'open').mockReturnValue(tab)
     createPsoTable.mockRejectedValue(new Error('Play Sorcery Online is not connected right now.'))
 
-    render(<TryDeckButton deckId="deck123" />)
-    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    await userEvent.click(await practiceButton())
 
     expect(await screen.findByText(/not connected right now/i)).toBeInTheDocument()
     expect(tab.close).toHaveBeenCalled()
@@ -74,8 +110,7 @@ describe('TryDeckButton', () => {
     Object.assign(navigator, { clipboard: { writeText } })
     createPsoTable.mockResolvedValue({ game_url: GAME_URL, invite_url: INVITE_URL })
 
-    render(<TryDeckButton deckId="deck123" />)
-    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    await userEvent.click(await practiceButton())
 
     const copyButton = await screen.findByRole('button', { name: /Copy invite link/i })
     await userEvent.click(copyButton)
@@ -88,8 +123,7 @@ describe('TryDeckButton', () => {
     vi.spyOn(window, 'open').mockReturnValue(mockTab())
     createPsoTable.mockResolvedValue({ game_url: GAME_URL, invite_url: null })
 
-    render(<TryDeckButton deckId="deck123" />)
-    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    await userEvent.click(await practiceButton())
 
     await waitFor(() => expect(createPsoTable).toHaveBeenCalled())
     expect(screen.queryByRole('button', { name: /invite link/i })).not.toBeInTheDocument()
@@ -99,15 +133,112 @@ describe('TryDeckButton', () => {
     vi.spyOn(window, 'open').mockReturnValue(mockTab())
     createPsoTable.mockReturnValue(new Promise(() => {}))
 
-    render(<TryDeckButton deckId="deck123" />)
-    const button = screen.getByRole('button', { name: /Try this Deck/i })
+    const button = await practiceButton()
     await userEvent.click(button)
 
-    // The accessible name stays "Try this Deck" (aria-label); only the visible
+    // The accessible name stays (aria-label); only the visible
     // text switches while the request is in flight.
     await waitFor(() => expect(button).toBeDisabled())
     expect(button).toHaveTextContent(/Opening table/i)
     await userEvent.click(button, { pointerEventsCheck: 0 })
     expect(createPsoTable).toHaveBeenCalledTimes(1)
+  })
+})
+
+const STATUS = {
+  membership: 'member',
+  account: 'discord',
+  queues: [
+    {
+      type: 'ranked', label: 'Ranked', emoji: '', joined: false, waiting_count: 2, uses_page_deck: true,
+      voice_options: true, voice_choices: ['voice', 'no_voice'], default_voice: 'voice', voice_flexible_supported: true,
+    },
+    {
+      type: 'dragonlord', label: 'Dragonlord Only', joined: false, waiting_count: 0, uses_page_deck: true,
+      required_avatar: 'Dragonlord', voice_options: false, voice_choices: [],
+    },
+    { type: 'limited', label: 'Limited', joined: false, uses_page_deck: false },
+  ],
+  result: null,
+}
+
+describe('TryDeckButton queue', () => {
+  it('asks logged-out visitors to log in', async () => {
+    mockAuth = { user: null, loading: false }
+    await openBox()
+    expect(screen.getByRole('link', { name: /Log in with Discord to join a queue/i })).toBeInTheDocument()
+    expect(getQueueStatus).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ user_id: 'google_123456789012345678901', auth_provider: 'google' }],
+    [{ user_id: '4821937465019283', auth_provider: 'email' }],
+  ])('only offers queues to Discord accounts', async (user) => {
+    mockAuth = { user, loading: false }
+    await openBox()
+    expect(screen.getByText(/Queues are for Discord accounts/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Log in with Discord/i })).toHaveAttribute('href', expect.stringContaining('/auth/discord'))
+    expect(getQueueStatus).not.toHaveBeenCalled()
+  })
+
+  it('lists the queues this deck can join and joins with the picked options', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue(STATUS)
+    joinQueue.mockResolvedValue({
+      ...STATUS,
+      queues: STATUS.queues.map((q) => (q.type === 'ranked' ? { ...q, joined: true } : q)),
+    })
+    await openBox({ avatarName: 'Sparkmage' })
+
+    expect(await screen.findByRole('radio', { name: /Ranked/ })).toBeChecked()
+    // Limited plays the drafted deck, so it is not offered here
+    expect(screen.queryByRole('radio', { name: /Limited/ })).not.toBeInTheDocument()
+    // A Dragonlord-only queue is shut for another Avatar's deck
+    expect(screen.getByRole('radio', { name: /Dragonlord Only/ })).toBeDisabled()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'No voice' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /Also OK with voice/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Join Ranked' }))
+
+    expect(joinQueue).toHaveBeenCalledWith({
+      deckId: 'deck123', queueType: 'ranked', voice: 'no_voice', voiceFlexible: true, durationMinutes: 30,
+    })
+    // The click opens the waiting tab / asks for notifications, then the watch starts
+    expect(prepareQueueAlerts).toHaveBeenCalled()
+    expect(startQueueWatch).toHaveBeenCalledWith(30)
+    expect(await screen.findByText(/You're in the/)).toBeInTheDocument()
+    leaveQueues.mockResolvedValue(STATUS)
+    await userEvent.click(screen.getByRole('button', { name: /Leave queue/ }))
+    expect(leaveQueues).toHaveBeenCalled()
+    await waitFor(() => expect(stopQueueWatch).toHaveBeenCalledWith({ closeTab: true }))
+  })
+
+  it('shows the bot refusal when the join is turned down', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue(STATUS)
+    joinQueue.mockRejectedValue(new Error('Play 2 Casual or Unranked games first'))
+    await openBox()
+    await userEvent.click(await screen.findByRole('button', { name: 'Join Ranked' }))
+    expect(await screen.findByText(/Play 2 Casual/)).toBeInTheDocument()
+    expect(stopQueueWatch).toHaveBeenCalledWith({ closeTab: true })
+    expect(startQueueWatch).not.toHaveBeenCalled()
+  })
+
+  it('shows the game link once paired', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue({
+      ...STATUS, result: { game_url: 'https://playsorceryonline.com/?m=x', opponent_name: 'Sky' },
+    })
+    await openBox()
+    const link = await screen.findByRole('link', { name: /Open your game/i })
+    expect(link).toHaveAttribute('href', 'https://playsorceryonline.com/?m=x')
+    expect(screen.getByText(/vs Sky/)).toBeInTheDocument()
+  })
+
+  it('points non-members to the Discord invite', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue({ membership: 'not_member', summit_invite_url: 'https://discord.gg/x', queues: [] })
+    await openBox()
+    expect(await screen.findByRole('link', { name: /Join the Summit Discord/i })).toHaveAttribute('href', 'https://discord.gg/x')
   })
 })

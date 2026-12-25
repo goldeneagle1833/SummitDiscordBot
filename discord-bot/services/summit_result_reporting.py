@@ -166,10 +166,13 @@ def _save_callback(guild_id, pairing_id, queue_type, outcome,
         )
 
 
-def _log_no_contest(pairing, queue_type, reporter_id, guild_id):
+def _log_no_contest(pairing, queue_type, reporter_id, guild_id, reason=None, reason_note=None):
     """Save the no contest game; bookkeeping only, never fails the report."""
     try:
-        record_no_contest(pairing, queue_type, reporter_id=reporter_id, guild_id=guild_id)
+        record_no_contest(
+            pairing, queue_type, reporter_id=reporter_id, guild_id=guild_id,
+            reason=reason, reason_note=reason_note,
+        )
     except Exception:
         logger.error(
             "Could not log no contest game for pairing %s", pairing.get("pairing_id"),
@@ -341,6 +344,8 @@ async def record_sorcery_online_result(
     loser_id=None,
     winner_went_first=None,
     players=None,
+    no_contest_reason=None,
+    no_contest_note=None,
 ):
     """Record one authoritative pairing result, returning duplicate success on retries."""
     logger.info(
@@ -402,7 +407,10 @@ async def record_sorcery_online_result(
                 mark_reported(int(guild_id), p1, p2, pairing_id=int(pairing_id))
                 if pairing.get("status") == "active":
                     # Log it so it shows on both players' Match History (never rated)
-                    _log_no_contest(pairing, queue_type, reporter_id, guild_id)
+                    _log_no_contest(
+                        pairing, queue_type, reporter_id, guild_id,
+                        reason=no_contest_reason, reason_note=no_contest_note,
+                    )
 
             _save_callback(
                 guild_id, pairing_id, queue_type, outcome,

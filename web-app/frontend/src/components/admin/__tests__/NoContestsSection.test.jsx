@@ -80,4 +80,22 @@ describe('NoContestsSection', () => {
     expect(await screen.findByTestId('winner-picked')).toHaveTextContent('Winner: Strong Player · Match #77')
     expect(screen.queryByText('Pick winner')).not.toBeInTheDocument()
   })
+
+  it('shows the reason for each game and a count per reason', async () => {
+    get.mockResolvedValue({
+      ...body,
+      games: [{ ...body.games[0], reason: 'other', reason_label: 'Other', reason_note: 'power cut' }],
+      reasons: [{ label: 'Other', count: 1 }],
+    })
+    renderWithRouter(<NoContestsSection />)
+    await screen.findByText('Reason: Other')
+    expect(screen.getByText(/power cut/)).toBeInTheDocument()
+    expect(screen.getByTestId('by-reason')).toHaveTextContent('Other 1')
+  })
+
+  it('says when no reason was given', async () => {
+    get.mockResolvedValue(body)
+    renderWithRouter(<NoContestsSection />)
+    expect(await screen.findByText('Reason: No reason given')).toBeInTheDocument()
+  })
 })

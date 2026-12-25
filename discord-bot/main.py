@@ -281,13 +281,51 @@ async def main():
             PersistentGroupChatButton, PersistentCloseChatButton, PersistentNoteButton,
             PersistentKudosButton, PersistentReplayPostButton,
         )
+        _restore_lfg_queue()
         await setup_cogs()
         matchmaking_runner = await start_matchmaking_api(bot)
+        # A stop (deploy, systemctl/docker stop) sends SIGTERM. Close the bot
+        # cleanly instead of dying on the spot, so the queue below gets saved.
+        import asyncio
+        import signal
+        loop = asyncio.get_running_loop()
+        try:
+            loop.add_signal_handler(signal.SIGTERM, lambda: asyncio.ensure_future(bot.close()))
+        except (NotImplementedError, RuntimeError):  # Windows dev machines
+            pass
         try:
             await bot.start(TOKEN)
         finally:
+            _save_lfg_queue()
             if matchmaking_runner:
                 await matchmaking_runner.cleanup()
+
+
+def _lfg_snapshot_db():
+    return getattr(config, "MATCH_RECORDS_DB", "match_records.db")
+
+
+def _restore_lfg_queue():
+    """Put players queued before the last restart back in the queue."""
+    try:
+        from cogs.lfg import queue_snapshot
+        from cogs.lfg.state import lfg_queue
+        restored = queue_snapshot.restore_into(lfg_queue, queue_snapshot.load(_lfg_snapshot_db()))
+        if restored:
+            logger.info(f"LFG queue: {restored} player(s) restored from before the restart")
+    except Exception:
+        logger.exception("LFG queue restore failed; starting with an empty queue")
+
+
+def _save_lfg_queue():
+    """Save the LFG queue so the next start can put the players back."""
+    try:
+        from cogs.lfg import queue_snapshot
+        from cogs.lfg.state import lfg_queue
+        saved = queue_snapshot.save(_lfg_snapshot_db(), lfg_queue)
+        logger.info(f"LFG queue: saved {saved} player(s) for the next start")
+    except Exception:
+        logger.exception("LFG queue save failed")
 
 
 if __name__ == "__main__":

@@ -181,6 +181,34 @@ function groupByYear(events) {
   })
 }
 
+// "2026-08" from the event date, or null when only a year (or nothing) is known.
+export function getEventMonthKey(ev) {
+  const m = String(ev?.event_date || '').match(/^(20\d{2})-(\d{2})/)
+  return m ? `${m[1]}-${m[2]}` : null
+}
+
+function monthLabel(key) {
+  if (!key) return 'Date unknown'
+  const [y, m] = key.split('-').map(Number)
+  return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long' })
+}
+
+// Split one year's events into months, newest month first (unknown dates last).
+// Events keep the order they came in, so the Sort picker still applies inside a month.
+export function groupByMonth(events) {
+  const groups = new Map()
+  for (const ev of events) {
+    const key = getEventMonthKey(ev)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(ev)
+  }
+  return [...groups.entries()].sort(([a], [b]) => {
+    if (a === null) return 1
+    if (b === null) return -1
+    return b.localeCompare(a)
+  })
+}
+
 export default function Events() {
   usePageTitle('Top 8 Decks by Event')
   const [events, setEvents] = useState([])
@@ -434,7 +462,24 @@ export default function Events() {
     [selected, deckMatches],
   )
 
-  const yearGroups = useMemo(() => groupByYear(visibleEvents), [visibleEvents])
+  const yearGroups = useMemo(
+    () => groupByYear(visibleEvents).map(([year, yearEvents]) => [year, yearEvents, groupByMonth(yearEvents)]),
+    [visibleEvents],
+  )
+
+  // Month drop downs: only the newest month is open to start (plus the month of
+  // the featured/selected event so it is never hidden). With a search or filter
+  // on, every month opens so no match is tucked away. A tap on a month header
+  // overrides all of that for that month.
+  const [monthOverrides, setMonthOverrides] = useState({})
+  const newestMonthId = yearGroups[0] ? `${yearGroups[0][0]}:${yearGroups[0][2][0]?.[0] ?? 'unknown'}` : null
+  const selectedMonthId = selected ? `${getEventYear(selected)}:${getEventMonthKey(selected) ?? 'unknown'}` : null
+  const isMonthOpen = (id) => {
+    if (id in monthOverrides) return monthOverrides[id]
+    const openAll = Boolean(deckFiltersOn || query.trim() || starFilter || tagFilter || formatFilter || compareMode)
+    return openAll || id === newestMonthId || id === selectedMonthId
+  }
+  const toggleMonth = (id) => setMonthOverrides((prev) => ({ ...prev, [id]: !isMonthOpen(id) }))
 
   const saveMetadata = useCallback(async () => {
     if (!editModal) return
@@ -1051,15 +1096,33 @@ export default function Events() {
                 {deckDataPending || cardPending ? 'Finding decks…' : 'No events match your filters.'}
               </p>
             )}
-            {yearGroups.map(([year, yearEvents]) => (
+            {yearGroups.map(([year, yearEvents, monthGroups]) => (
               <div key={year}>
                 <div className="flex items-center gap-3 mb-2">
                   <h3 className="text-sm font-semibold text-text-muted uppercase tracking-wider">{year}</h3>
                   <div className="flex-1 h-px bg-border" />
                   <span className="text-xs text-text-muted">{yearEvents.length}</span>
                 </div>
-                <div className="space-y-1">
-                  {yearEvents.map((event) => {
+                <div className="space-y-2">
+                {monthGroups.map(([monthKey, monthEvents]) => {
+                  const monthId = `${year}:${monthKey ?? 'unknown'}`
+                  const monthOpen = isMonthOpen(monthId)
+                  const monthName = monthLabel(monthKey)
+                  return (
+                <section key={monthId} aria-label={`${monthName} ${year}`}>
+                  <button
+                    type="button"
+                    onClick={() => toggleMonth(monthId)}
+                    aria-expanded={monthOpen}
+                    className="w-full flex items-center gap-2 py-1 text-left"
+                  >
+                    <span className={`text-xs text-text-muted transition-transform ${monthOpen ? 'rotate-90' : ''}`} aria-hidden="true">▶</span>
+                    <span className="text-sm font-semibold text-secondary">{monthName}</span>
+                    <span className="text-xs text-text-muted">{monthEvents.length}</span>
+                  </button>
+                {monthOpen && (
+                <div className="space-y-1 mt-1">
+                  {monthEvents.map((event) => {
                     const isSelected = selected?.folder === event.folder
                     const isLatest = event.folder === (featuredFolder || filtered[0]?.folder)
                     const isCompareChecked = compareSelection.has(event.folder)
@@ -1269,6 +1332,11 @@ export default function Events() {
                       </div>
                     )
                   })}
+                </div>
+                )}
+                </section>
+                  )
+                })}
                 </div>
               </div>
             ))}

@@ -142,3 +142,7 @@ web-app/static/uploads/profile-pictures/
 web-app/data/deck_finder_embeddings.cache.db
 web-app/data/search_history.db
 .last-deploy
+
+# Written by deploy/write-git-facts.sh for image builds
+/GIT_LOG.txt
+/GIT_FILES.txt

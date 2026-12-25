@@ -1,0 +1,59 @@
+# Live data the app writes at run time. It never goes in an image: it lives in
+# the server's state folder (today /root/Summit/SummitDiscordBot, mounted at
+# /state in every container) and deploy/link-state.sh links each path below
+# from the image's /app into /state when a container starts.
+#
+#   file  <path>   one file (databases, secrets, logs). Linked even before it
+#                  exists, so the first write creates it in /state.
+#   dir   <path>   a folder that only holds run-time files.
+#   mixed <path>   a folder with files in git AND files written at run time.
+#                  The image's files are copied over the state copy when the
+#                  main web container starts (what `git reset --hard` did).
+#
+# A new database or upload folder MUST be added here, or each container gets
+# its own private copy that is thrown away on the next deploy.
+# web-app/tests/test_state_paths.py fails the PR when a *.db name in the code
+# is missing from this list.
+
+# Secrets and config (never in git, never in an image)
+file discord-bot/config.py
+file discord-bot/.env
+file .last-deploy
+
+# Logs and small caches
+file discord-bot/bot.log
+file discord-bot/deck_data_test.json
+file web-app/.spotlight_desc_cache.json
+
+# Bot-side databases (the bot opens most of these by name from discord-bot/)
+file discord-bot/match_records.db
+file discord-bot/elo.db
+file discord-bot/fart_scores.db
+file discord-bot/community.db
+file discord-bot/decks.db
+file discord-bot/discord_purchases.db
+file discord-bot/reddit_bridge.db
+
+# Web-side databases
+file web-app/analytics.db
+file web-app/articles.db
+file web-app/card_snapshots.db
+file web-app/deck_builder.db
+file web-app/explorer.db
+file web-app/feedback.db
+file web-app/mcp_auth.db
+file web-app/mcp_usage.db
+file web-app/meta_reports.db
+file web-app/monitoring.db
+file web-app/rumble.db
+file web-app/skill_wait_estimates.db
+file web-app/store.db
+file web-app/year_review.db
+
+# Folders
+dir   web-app/card_images
+dir   web-app/private_uploads
+mixed web-app/static/uploads
+mixed web-app/top-8-decks-by-event
+mixed web-app/data
+mixed data

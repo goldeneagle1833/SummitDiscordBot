@@ -104,3 +104,6 @@ export const getNoContestSummary = (days = 30) => get(`/api/mod-tools/no-contest
 // Admins: record a no contest game with this winner (bot rates it within ~30 s)
 export const pickNoContestWinner = (noContestId, winnerId) =>
   post(`/api/mod-tools/no-contests/${noContestId}/winner`, { winner_id: winnerId, confirm: true })
+
+// Site deploys: { available, release, rollout, history, now } (Admin > Deploys)
+export const getDeploys = () => get('/api/admin/deploys')

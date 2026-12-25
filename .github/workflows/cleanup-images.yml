@@ -1,0 +1,22 @@
+# Weekly: delete old release images from GitHub's container registry so
+# storage doesn't grow forever. Keeps the newest 20 releases (months of
+# rollback room); the server keeps its own copies of the last 5.
+name: Clean Up Old Release Images
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"   # Mondays 09:17 UTC (4:17 AM ET)
+  workflow_dispatch: {}
+
+permissions:
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/delete-package-versions@v5
+        with:
+          package-name: summit-app
+          package-type: container
+          min-versions-to-keep: 20

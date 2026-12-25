@@ -143,6 +143,40 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/admin/deploys:
+    get:
+      tags:
+      - admin
+      summary: Site deploys and the canary rollout in progress (admin only).
+      operationId: admin_deploys
+      description: Admin access required (admin session or API key). Read from the files deploy/summit-deploy.sh writes on the server; available is false before the cutover to release images. rollout is the current or last deploy (kind web, rollback or canary; state running, done or failed; for a canary the finished steps with requests, errors and p95 seconds for the new and the live release, and current for the step in progress). history is the last 30 deploys, newest first.
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Deploy status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                  release:
+                    type: string
+                    nullable: true
+                  rollout:
+                    type: object
+                    nullable: true
+                  history:
+                    type: array
+                    items:
+                      type: object
+                  now:
+                    type: integer
+        '403':
+          description: Not an admin
   /api/admin/deck-builder-usage:
     get:
       tags:

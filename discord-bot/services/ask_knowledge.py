@@ -105,9 +105,14 @@ def visible_files() -> tuple[str, ...]:
             capture_output=True, text=True, timeout=20, check=True,
         ).stdout
         files = [line.strip() for line in out.splitlines() if line.strip()]
-    except Exception as exc:  # git missing: answer from the curated pack only
-        logger.warning(f"ask_knowledge: git ls-files failed ({exc}); pack only")
-        files = list(PACK_FILES)
+    except Exception as exc:
+        # Release images have no .git folder; their build saves the list
+        listed = REPO_ROOT / "GIT_FILES.txt"
+        if listed.is_file():
+            files = [line.strip() for line in listed.read_text(encoding="utf-8").splitlines() if line.strip()]
+        else:  # git missing: answer from the curated pack only
+            logger.warning(f"ask_knowledge: git ls-files failed ({exc}); pack only")
+            files = list(PACK_FILES)
     return tuple(sorted(f for f in files if _is_allowed(f) and (REPO_ROOT / f).is_file()))
 
 

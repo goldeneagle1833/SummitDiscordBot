@@ -26,6 +26,7 @@ from utils.version import APP_VERSION
 from utils.auth import get_current_user, is_admin, is_curio_editor
 from utils.monitoring import init_monitoring
 from utils.site_gate import init_site_gate
+from utils.early_release import init_early_release
 from routes import register_blueprints
 from migrations.enable_wal_mode import enable_wal_mode
 from migrations.create_match_reports_web import create_match_reports_web_table
@@ -201,6 +202,9 @@ def create_app() -> Flask:
 
     # API gate: /api/* needs an API key or a same-site token (utils/site_gate.py)
     init_site_gate(app)
+
+    # Admins get a canary release from its first step (cookie read by nginx)
+    init_early_release(app)
 
     # Register all blueprints
     register_blueprints(app)

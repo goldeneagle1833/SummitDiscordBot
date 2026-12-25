@@ -46,6 +46,13 @@ def get_app_version() -> str:
 
     mtime_suffix = str(int(latest_mtime))[-6:] if latest_mtime else "0"
 
+    if not git_hash:
+        # Release images have no .git folder; the build sets SUMMIT_RELEASE to
+        # the release version (v1.20261228 or v1.20261228.2)
+        git_hash = (os.environ.get("SUMMIT_RELEASE") or "").strip() or None
+        if git_hash == "dev":
+            git_hash = None
+
     if git_hash:
         return f"{git_hash}-{mtime_suffix}"
 

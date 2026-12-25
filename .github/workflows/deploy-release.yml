@@ -1,0 +1,90 @@
+# Puts a release image live on the Linode with summit-deploy (blue/green for
+# the site: the new release starts next to the live one and only takes
+# traffic once healthy). Manual for now; see deploy/README.md for the
+# one-time cutover from the systemd services.
+name: Deploy Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to deploy"
+        type: choice
+        # cutover / uncutover: the one-time switch from the systemd services
+        # to release images, and its undo (deploy/README.md)
+        # canary: give the release to a growing share of visitors (steps below),
+        #   checking errors and speed against the live one after each step
+        options: [canary, web, bot, all, rollback, cutover, uncutover]
+        default: canary
+      tag:
+        description: "Version (v1.20261228 or v1.20261228.2) or sha-xxxxxxx. Blank = this branch's latest commit"
+        type: string
+        default: ""
+      canary_steps:
+        description: "Canary only: percent of visitors at each step (then everyone)"
+        type: string
+        default: "5 20 50"
+      canary_minutes:
+        description: "Canary only: minutes to watch each step"
+        type: string
+        default: "10"
+
+# One deploy at a time, never cancelled half way
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pick the tag
+        id: tag
+        run: |
+          tag="${{ inputs.tag }}"
+          [ -n "$tag" ] || tag="sha-${GITHUB_SHA::7}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy on the server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ inputs.target }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          CANARY_STEPS: ${{ inputs.canary_steps }}
+          CANARY_MINUTES: ${{ inputs.canary_minutes }}
+        with:
+          host: ${{ secrets.LINODE_HOST }}
+          username: ${{ secrets.LINODE_USERNAME }}
+          key: ${{ secrets.LINODE_SSH_KEY }}
+          envs: GHCR_USER,GHCR_TOKEN,TARGET,TAG,CANARY_STEPS,CANARY_MINUTES
+          command_timeout: 120m
+          script: |
+            set -euo pipefail
+            IMG="ghcr.io/goldeneagle1833/summit-app:$TAG"
+            if ! command -v docker >/dev/null; then
+              if [ "$TARGET" != cutover ]; then echo "Docker isn't installed; run target cutover first"; exit 1; fi
+              echo "Installing Docker (one time)"
+              curl -fsSL https://get.docker.com | sh
+            fi
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            docker pull -q "$IMG"
+            # The deploy script ships inside the release it deploys
+            docker run --rm --entrypoint cat "$IMG" /app/deploy/summit-deploy.sh > /usr/local/bin/summit-deploy.new
+            chmod +x /usr/local/bin/summit-deploy.new
+            mv /usr/local/bin/summit-deploy.new /usr/local/bin/summit-deploy
+            if [ "$TARGET" = rollback ] || [ "$TARGET" = uncutover ]; then
+              summit-deploy "$TARGET"
+            elif [ "$TARGET" = canary ]; then
+              case "$CANARY_STEPS $CANARY_MINUTES" in *[!0-9\ ]*) echo "Steps and minutes must be numbers"; exit 1 ;; esac
+              summit-deploy canary "$TAG" "$CANARY_STEPS" "$CANARY_MINUTES"
+            else
+              summit-deploy "$TARGET" "$TAG"
+            fi
+            summit-deploy status

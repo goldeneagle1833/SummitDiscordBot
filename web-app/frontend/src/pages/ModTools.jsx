@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { get, post, del } from '@/api/client'
 import { useAuth } from '@/context/AuthContext'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -549,8 +549,17 @@ function ModeratorsTab() {
 export default function ModTools() {
   usePageTitle('Mod Tools')
   const { user } = useAuth()
-  const [tab, setTab] = useState('reports')
+  // ?tab=no_contests (the bot's daily no contest report links here)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [tab, setTabState] = useState(() => searchParams.get('tab') || 'reports')
   const [focus, setFocus] = useState(null)
+  const setTab = (key) => {
+    setTabState(key)
+    const next = new URLSearchParams(searchParams)
+    if (key === 'reports') next.delete('tab')
+    else next.set('tab', key)
+    setSearchParams(next, { replace: true })
+  }
 
   const tabs = [
     { key: 'reports', label: 'Reports' },

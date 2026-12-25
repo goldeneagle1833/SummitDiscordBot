@@ -37,6 +37,8 @@ CREATE_TABLE = """
         paired_at TEXT,
         reported_at TEXT NOT NULL,
         source TEXT NOT NULL DEFAULT 'pso',
+        reason TEXT,
+        reason_note TEXT,
         UNIQUE (queue_type, pairing_id)
     )
 """
@@ -50,6 +52,11 @@ def ensure_table(conn):
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'no_contest_games'"
     ).fetchone()
     conn.execute(CREATE_TABLE)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(no_contest_games)")}
+    for col in ("reason", "reason_note"):
+        if col not in cols:
+            # Tables made before players gave a reason
+            conn.execute(f"ALTER TABLE no_contest_games ADD COLUMN {col} TEXT")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_no_contest_p1 ON no_contest_games (player1_id, reported_at)"
     )
@@ -124,7 +131,7 @@ def _backfill_from_callbacks(conn):
 
 
 def record_no_contest(pairing, queue_type, reporter_id=None, guild_id=None,
-                      source="pso", reported_at=None):
+                      source="pso", reported_at=None, reason=None, reason_note=None):
     """Save one no contest game for a pairing. Returns True when a new row was written.
 
     ``reporter_id`` is kept only when it is one of the two players. A repeat
@@ -142,8 +149,9 @@ def record_no_contest(pairing, queue_type, reporter_id=None, guild_id=None,
         cur = conn.execute(
             """INSERT OR IGNORE INTO no_contest_games
                    (guild_id, pairing_id, queue_type, player1_id, player2_id,
-                    player1_avatar, player2_avatar, reporter_id, paired_at, reported_at, source)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    player1_avatar, player2_avatar, reporter_id, paired_at, reported_at, source,
+                    reason, reason_note)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 guild_id if guild_id is not None else pairing.get("guild_id"),
                 int(pairing["pairing_id"]),
@@ -154,10 +162,33 @@ def record_no_contest(pairing, queue_type, reporter_id=None, guild_id=None,
                 pairing.get("created_at"),
                 reported_at.isoformat(timespec="seconds"),
                 source,
+                reason, reason_note,
             ),
         )
         conn.commit()
         return (cur.rowcount or 0) > 0
+    finally:
+        conn.close()
+
+
+def games_between(start_iso, end_iso):
+    """No contest games reported in [start_iso, end_iso) (server-local ISO), oldest first."""
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        if not _table_exists(conn, "no_contest_games"):
+            return []
+        ensure_table(conn)
+        conn.commit()
+        rows = conn.execute(
+            """SELECT id, pairing_id, queue_type, player1_id, player2_id, reporter_id,
+                      paired_at, reported_at, reason, reason_note
+               FROM no_contest_games
+               WHERE reported_at >= ? AND reported_at < ?
+               ORDER BY reported_at, id""",
+            (start_iso, end_iso),
+        ).fetchall()
+        return [dict(r) for r in rows]
     finally:
         conn.close()
 

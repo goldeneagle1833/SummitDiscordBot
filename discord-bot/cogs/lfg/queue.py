@@ -17,6 +17,7 @@ from cogs.lfg.state import (
     note_open_table,
     close_open_table,
     open_table_for,
+    seconds_left_on_hold,
     mark_paired,
     seconds_until_can_pair_again,
     matching_web_users,
@@ -706,6 +707,16 @@ OPEN_TABLE_MESSAGE = (
 )
 
 
+def no_contest_hold_message(seconds):
+    """Why a player who reported "game not played" too early can't queue yet."""
+    minutes, secs = divmod(max(1, int(seconds)), 60)
+    left = f"{minutes}:{secs:02d}"
+    return (
+        "Your opponent gets 3 minutes after pairing to join the game, so \"game not "
+        f"played\" can't be reported yet and you weren't queued again. Try again in {left}."
+    )
+
+
 def _pairing_still_active(table):
     """Whether the saved pairing behind an open table is still unreported (True if unknown)."""
     if table["queue_type"] == "limited":
@@ -822,11 +833,16 @@ async def _process_queue_join(
 
     # Still has a Play Sorcery Online game open from an earlier pairing: no second game
     if await _still_in_open_table(interaction.user.id):
+        hold_seconds = seconds_left_on_hold(interaction.user.id)
         logger.warning(
             f"LFG join {interaction.user.id} for {queue_type} via {origin} dropped: "
             f"Play Sorcery Online table still open"
+            + (f" (early 'game not played' hold, {hold_seconds}s left)" if hold_seconds else "")
         )
-        await interaction.followup.send(OPEN_TABLE_MESSAGE, ephemeral=True)
+        await interaction.followup.send(
+            no_contest_hold_message(hold_seconds) if hold_seconds else OPEN_TABLE_MESSAGE,
+            ephemeral=True,
+        )
         return
 
     async with lfg_queue_lock:

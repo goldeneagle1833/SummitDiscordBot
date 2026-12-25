@@ -16,6 +16,13 @@ from utils.match_tables import live_matches
 from cogs.lfg.persistent_confirm import wait_for_followups
 
 
+@pytest.fixture(autouse=True)
+def _past_no_contest_grace(monkeypatch):
+    # These tests report "game not played" right after pairing; the 3-minute
+    # grace has its own tests (test_no_contest_grace.py).
+    monkeypatch.setattr("services.summit_result_reporting.NO_CONTEST_GRACE_SECONDS", 0)
+
+
 async def _no_contest_game(bot, queue_type="ranked"):
     from cogs.lfg.persistent_confirm import ensure_match_cards_table, ensure_pending_confirmations_table
     ensure_pending_confirmations_table()  # created at bot start-up in production

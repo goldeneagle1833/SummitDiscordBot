@@ -41,6 +41,46 @@ _CALLBACK_COLUMNS = (
 )
 
 
+# "Game not played" (no_contest) is refused this soon after a pairing. Players
+# reported it ~30 s in when their opponent hadn't joined the room yet and
+# re-queued, so someone who stepped away for a glass of water lost the game
+# (Bagar'N, up to 30% of his games some days, 2026-12-25).
+NO_CONTEST_GRACE_SECONDS = 180
+
+
+class NoContestTooEarly(Exception):
+    """A "game not played" report arrived inside the grace after pairing."""
+
+    def __init__(self, seconds_left, pairing):
+        self.seconds_left = seconds_left
+        self.pairing = pairing
+        super().__init__(
+            f"Game not played can't be reported until 3 minutes after pairing "
+            f"({seconds_left}s left)"
+        )
+
+
+def no_contest_seconds_left(pairing, now=None):
+    """Seconds until "game not played" can be reported for this pairing (0 once allowed).
+
+    ``created_at`` is the bot's local time (datetime.now().isoformat()); an
+    unreadable value never blocks the report.
+    """
+    created = pairing.get("created_at") if pairing else None
+    if not created:
+        return 0
+    try:
+        paired_at = datetime.datetime.fromisoformat(str(created))
+    except ValueError:
+        return 0
+    if paired_at.tzinfo is not None:
+        paired_at = paired_at.astimezone().replace(tzinfo=None)
+    if now is None:
+        now = datetime.datetime.now()
+    elapsed = (now - paired_at).total_seconds()
+    return max(0, int(-(-(NO_CONTEST_GRACE_SECONDS - elapsed) // 1)))
+
+
 def _get_match_records_db():
     return MATCH_RECORDS_DB
 
@@ -345,6 +385,15 @@ async def record_sorcery_online_result(
             # Leave unknown/conflict pairings active so players can still report
             # via the Discord Report button or a later decided callback.
             if outcome == "no_contest":
+                if pairing.get("status") == "active":
+                    seconds_left = no_contest_seconds_left(pairing)
+                    if seconds_left > 0:
+                        logger.info(
+                            "SO no_contest for pairing %s refused: %ss left of the "
+                            "%ss grace (reporter %s)",
+                            pairing_id, seconds_left, NO_CONTEST_GRACE_SECONDS, reporter_id,
+                        )
+                        raise NoContestTooEarly(seconds_left, pairing)
                 p1 = int(pairing["player1_id"])
                 p2 = int(pairing["player2_id"])
                 mark_reported = (

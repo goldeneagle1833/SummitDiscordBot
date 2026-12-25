@@ -100,7 +100,11 @@ def close_open_table(pairing_id):
 
 
 def open_table_for(user_id, now=None):
-    """The player's open PSO table, or None (tables older than an hour are dropped)."""
+    """The player's open PSO table, or None (tables older than an hour are dropped).
+
+    A table held by an early "game not played" report (see hold_open_table)
+    ends when its hold does.
+    """
     table = open_tables.get(user_id)
     if table is None:
         return None
@@ -109,7 +113,40 @@ def open_table_for(user_id, now=None):
     if now - table["opened_at"] > OPEN_TABLE_MAX_SECONDS:
         open_tables.pop(user_id, None)
         return None
+    held_until = table.get("held_until")
+    if held_until is not None and now >= held_until:
+        open_tables.pop(user_id, None)
+        return None
     return table
+
+
+def hold_open_table(guild_id, pairing_id, queue_type, user_ids, seconds, now=None):
+    """Keep these players out of the queue for ``seconds`` more.
+
+    Used when Play Sorcery Online reports "game not played" before the
+    3-minute grace is up: the report is refused, and the player who sent it
+    can't re-queue until the grace ends, so their opponent still has time to
+    join the room (Bagar'N, 2026-12-25).
+    """
+    if now is None:
+        now = time.monotonic()
+    for user_id in user_ids:
+        if user_id is not None:
+            open_tables[user_id] = {
+                "guild_id": guild_id, "pairing_id": pairing_id,
+                "queue_type": queue_type, "opened_at": now,
+                "held_until": now + max(0, seconds),
+            }
+
+
+def seconds_left_on_hold(user_id, now=None):
+    """Seconds left on an early "game not played" hold (0 if none)."""
+    table = open_table_for(user_id, now)
+    if not table or table.get("held_until") is None:
+        return 0
+    if now is None:
+        now = time.monotonic()
+    return max(0, int(round(table["held_until"] - now)))
 
 
 def forget_paired(*user_ids):

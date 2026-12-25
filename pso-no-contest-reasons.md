@@ -4,7 +4,7 @@ Summit now wants a reason with every "game not played" (`outcome: "no_contest"`)
 
 ## What to change on PSO
 
-When a player presses **Game not played**, show a required pick list (in this order) and send the key back:
+When a player presses **Game not played**, show a pick list (in this order) plus a free-form text box, and send both back:
 
 | Key (`no_contest_reason`) | Show this label |
 |---|---|
@@ -14,7 +14,9 @@ When a player presses **Game not played**, show a required pick list (in this or
 | `technical` | Technical problem (couldn't connect, crash) |
 | `not_playing` | I didn't want to play this opponent |
 | `draw` | The game was a draw |
-| `other` | Other (please explain) – show a short text box, required, max 200 characters |
+| `other` | Other (please explain) |
+
+**Free-form reason (`no_contest_note`)**: show a text box under the list for every option, labelled "Tell us more (optional)". PSO decides what's required on its screen (we suggest: a reason must be picked, and the box is required for **Other**). Summit never refuses a report for a missing reason or note. Max 200 characters (longer text is cut). Moderators see it next to the reason on Summit's Mod Tools and in the nightly mod report.
 
 Send it on the existing result call, next to `outcome` and `reporter_id`:
 
@@ -24,8 +26,8 @@ POST /matches/{guild_id}/{pairing_id}/results
   "queue_type": "ranked",
   "outcome": "no_contest",
   "reporter_id": "123456789012345678",
-  "no_contest_reason": "other",
-  "no_contest_note": "my power went out"
+  "no_contest_reason": "opponent_no_show",
+  "no_contest_note": "waited 5 minutes, they never joined"
 }
 ```
 
@@ -34,21 +36,13 @@ camelCase also works: `noContestReason`, `noContestNote`.
 ## What Summit sends back
 
 - Accepted: the same 200 response as today.
-- Refused: HTTP 400, nothing is recorded and the table stays open. Show `error` to the player and keep the room open:
-
-| `code` | When | `error` (show to player) |
-|---|---|---|
-| `NO_CONTEST_REASON_NOT_VALID` | `draw` was picked | A draw isn't a no contest. Please finish the game and report the result. |
-| `NO_CONTEST_NOTE_REQUIRED` | `other` with no note | Please say briefly why the game wasn't played. |
-| `NO_CONTEST_REASON_UNKNOWN` | key not in the list | That reason isn't one of the options. Pick one from the list. |
-| `NO_CONTEST_REASON_REQUIRED` | no reason sent (only once Summit switches "required" on) | Pick a reason for reporting this game as not played. |
-
-Every 400 also includes `reasons`: the list above as `[{"key", "label"}]`, so you can build the menu from it.
+- Refused: only the decoy. If `no_contest_reason` is `draw`, Summit returns HTTP 400 with `code: "NO_CONTEST_REASON_NOT_VALID"` and `error: "A draw isn't a no contest. Please finish the game and report the result."`. Nothing is recorded and the table stays open: show `error` to the player and keep the room open. The 400 also includes `reasons`, the option list as `[{"key", "label"}]`.
+- A missing reason, a missing note, or a key that isn't in the list is still accepted and saved as sent.
 
 "The game was a draw" is on purpose: it is never accepted and sends the players back to finish the game.
 
 ## Timing
 
-Reports without a reason are still accepted until PSO ships this. Once it's live on PSO, Summit will switch reasons to required, and after that a report with no reason gets `NO_CONTEST_REASON_REQUIRED`.
+Summit accepts these fields now. Reports without them keep working, so PSO can ship this whenever it's ready.
 
 This works alongside the grace period after pairing: a report during the grace period is still refused with `NO_CONTEST_TOO_EARLY`.

@@ -56,9 +56,6 @@ SUMMIT_GUILD_ID = 000000000000000000  # Same as GUILD_ID for testing
 # Moderator channel that also gets every block/report alert (0 turns it off;
 # defaults to the Summit mod channel)
 # MODERATION_ALERT_CHANNEL_ID = 000000000000000000
-# Refuse Play Sorcery Online "game not played" reports that have no reason
-# (turn on once PSO sends no_contest_reason; see pso-no-contest-reasons.md)
-# NO_CONTEST_REASON_REQUIRED = True
 # Private category for "Group chat" channels (defaults to the Summit one, else finds/makes "Mod Chats")
 # MODERATION_CHAT_CATEGORY_ID = 000000000000000000
 # Heads-up in the mod channel at this many reports+blocks within this many days

@@ -38,32 +38,23 @@ def test_draw_decoy_is_refused_with_keep_playing_message():
     assert "finish the game" in exc.value.message
 
 
-def test_unknown_reason_is_refused():
-    with pytest.raises(NoContestReasonError) as exc:
-        normalize_reason("my_cat_sat_on_keyboard")
-    assert exc.value.code == "NO_CONTEST_REASON_UNKNOWN"
+def test_unknown_reason_is_saved_as_sent():
+    assert normalize_reason("New PSO Option") == ("new_pso_option", None)
 
 
-def test_other_needs_a_note_and_note_is_trimmed():
-    with pytest.raises(NoContestReasonError) as exc:
-        normalize_reason("other", "   ")
-    assert exc.value.code == "NO_CONTEST_NOTE_REQUIRED"
+def test_note_is_optional_even_for_other_and_trimmed():
+    assert normalize_reason("other", "   ") == ("other", None)
     key, note = normalize_reason("other", "  power   went out " + "x" * 300)
     assert key == "other" and note.startswith("power went out") and len(note) == reasons.NOTE_MAX_LENGTH
 
 
-def test_missing_reason_allowed_until_required():
-    assert normalize_reason(None, required=False) == (None, None)
-    with pytest.raises(NoContestReasonError) as exc:
-        normalize_reason(None, required=True)
-    assert exc.value.code == "NO_CONTEST_REASON_REQUIRED"
+def test_note_kept_with_any_reason():
+    assert normalize_reason("opponent_no_show", "waited 5 min") == ("opponent_no_show", "waited 5 min")
 
 
-def test_required_follows_config():
-    with patch.object(reasons.config, "NO_CONTEST_REASON_REQUIRED", True, create=True):
-        assert reasons.reason_required()
-    with patch.object(reasons.config, "NO_CONTEST_REASON_REQUIRED", False, create=True):
-        assert not reasons.reason_required()
+def test_missing_reason_is_never_refused():
+    assert normalize_reason(None) == (None, None)
+    assert normalize_reason("", "just a note") == (None, "just a note")
 
 
 def test_options_include_decoy_before_other():
@@ -145,18 +136,14 @@ async def test_draw_decoy_is_refused_and_table_stays_open():
 
 
 @pytest.mark.asyncio
-async def test_missing_reason_refused_only_when_required():
+async def test_missing_reason_is_accepted():
     handler = await _handler()
     record = AsyncMock(return_value={"ok": True})
     payload = {"queue_type": "ranked", "outcome": "no_contest", "reporter_id": "10"}
     with patch("services.matchmaking_api.record_sorcery_online_result", record), \
             patch("services.matchmaking_api.close_open_table"):
-        with patch.object(reasons.config, "NO_CONTEST_REASON_REQUIRED", True, create=True):
-            resp = await handler(_request(payload))
-            assert resp.status == 400 and json.loads(resp.body)["code"] == "NO_CONTEST_REASON_REQUIRED"
-        with patch.object(reasons.config, "NO_CONTEST_REASON_REQUIRED", False, create=True):
-            resp = await handler(_request(payload))
-            assert resp.status == 200
+        resp = await handler(_request(payload))
+    assert resp.status == 200
     assert record.await_args.kwargs["no_contest_reason"] is None
 
 

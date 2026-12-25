@@ -133,3 +133,34 @@ async def test_pso_result_report_closes_the_table_whatever_the_outcome():
     with patch("services.matchmaking_api.record_sorcery_online_result", AsyncMock(return_value={"ok": True})):
         await handler(request)
     assert open_table_for(FEFO) is None and open_table_for(503) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pairing_status,expected", [("active", True), ("completed", False)])
+async def test_status_says_when_a_game_is_still_open(pairing_status, expected):
+    """The website hides Join while the player's PSO table is open (status game_open)."""
+    from services.matchmaking_api import _status
+
+    open_tables.clear()
+    note_open_table(GUILD, PAIRING, "unranked", [FEFO, STEALTHCAT])
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    with patch("services.matchmaking_api._summit_member", return_value=(None, object())), \
+            patch("services.matchmaking_api.enabled_queue_definitions", return_value=[]), \
+            patch("repositories.elo_repo.get_pairing_by_id", return_value={"status": pairing_status}):
+        status = await _status(bot, FEFO)
+    assert status["game_open"] is expected
+    open_tables.clear()
+
+
+@pytest.mark.asyncio
+async def test_status_game_open_is_false_without_a_table():
+    from services.matchmaking_api import _status
+
+    open_tables.clear()
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    with patch("services.matchmaking_api._summit_member", return_value=(None, object())), \
+            patch("services.matchmaking_api.enabled_queue_definitions", return_value=[]):
+        status = await _status(bot, FEFO)
+    assert status["game_open"] is False

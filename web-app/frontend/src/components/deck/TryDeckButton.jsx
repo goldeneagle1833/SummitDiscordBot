@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { createPsoTable } from '@/api/decks'
 import { getQueueStatus, joinQueue, leaveQueues } from '@/api/queue'
 import { useOptionalAuth } from '@/context/AuthContext'
-import { prepareQueueAlerts, startQueueWatch, stopQueueWatch } from '@/utils/queueWatch'
+import { prepareQueueAlerts, queueTabName, startQueueWatch, stopQueueWatch } from '@/utils/queueWatch'
 
 const sizeClassesFor = (size) => (size === 'sm' ? 'text-xs px-2.5 py-1' : 'text-sm px-4 py-2')
 const baseClassesFor = (size) =>
@@ -196,9 +196,22 @@ function QueuePanel({ deckId, avatarName }) {
           Match found{match.opponent_name ? ` vs ${match.opponent_name}` : ''}!
         </p>
         {match.meta_warning && <p className="text-xs text-text-muted">{match.meta_warning}</p>}
-        <a href={match.game_url} target="_blank" rel="noopener noreferrer" className={primaryClassesFor('md')}>
+        <a href={match.game_url} target={queueTabName()} rel="noopener noreferrer" className={primaryClassesFor('md')}>
           Open your game ↗
         </a>
+      </div>
+    )
+  }
+
+  if (status.game_open) {
+    // The bot refuses joins until the open game is reported (PSO: joining again
+    // mid-game took the tab away from the open table)
+    return (
+      <div role="status" className="rounded p-3 border bg-secondary/10 border-secondary/30">
+        <p className="text-sm text-text-primary">
+          You still have a game open on Play Sorcery Online. Finish it, and you can join again
+          once the result is in.
+        </p>
       </div>
     )
   }
@@ -211,13 +224,21 @@ function QueuePanel({ deckId, avatarName }) {
     // game once paired), asks to allow notifications and unlocks the match sound.
     prepareQueueAlerts()
     try {
-      setStatus(await joinQueue({
+      const next = await joinQueue({
         deckId,
         queueType: selected.type,
         voice: voiceChoices.length ? voice : undefined,
         voiceFlexible: selected.voice_flexible_supported && voiceFlexible,
         durationMinutes: duration,
-      }))
+      })
+      setStatus(next)
+      const nowJoined = (next?.queues || []).some((q) => q.type === selected.type && q.joined)
+      if (!nowJoined && !next?.result?.game_url) {
+        // The bot turned the join down without an error (a game still open, ...)
+        throw new Error(next?.game_open
+          ? 'You still have a game open on Play Sorcery Online. Finish it first.'
+          : "Couldn't join the queue. Try again in a minute.")
+      }
       startQueueWatch(duration)
       navigator.sendBeacon?.(
         '/api/analytics/banner-click',

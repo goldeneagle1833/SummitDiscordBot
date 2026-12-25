@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getQueueStatus } from '@/api/queue'
 import { useOptionalAuth } from '@/context/AuthContext'
 import {
-  QUEUE_WATCH_EVENT, alertMatch, alreadyAlerted, queueWatch, stopQueueWatch,
+  QUEUE_WATCH_EVENT, alertMatch, alreadyAlerted, isPsoGameUrl, queueTabName, queueWatch, startTicker, stopQueueWatch,
 } from '@/utils/queueWatch'
 
 const POLL_MS = 5000
@@ -11,8 +11,9 @@ const POLL_MS = 5000
  * Mounted once in the site layout. While the player is in a queue they joined
  * from the website, checks for a match on every page (the "Play this deck" box
  * can be closed) and alerts them when paired: opens the game tab, plays a
- * sound, sends a browser notification and flashes the tab title. If the
- * browser blocked the game tab, a banner with the game link stays on screen.
+ * sound, sends a browser notification and flashes the tab title. If the page
+ * couldn't send a tab to the game (blocked, or reloaded so it lost the tab), a
+ * banner with the game link stays on screen; it opens in the Join tab.
  */
 export default function QueueMatchWatcher() {
   const auth = useOptionalAuth()
@@ -45,7 +46,7 @@ export default function QueueMatchWatcher() {
       return // try again next time
     }
     const result = status?.result
-    if (result?.game_url) {
+    if (result?.game_url && isPsoGameUrl(result.game_url)) {
       if (!alreadyAlerted(result.id || result.game_url)) {
         const opened = alertMatch(result)
         if (!opened) setBlockedMatch(result)
@@ -64,8 +65,8 @@ export default function QueueMatchWatcher() {
   useEffect(() => {
     if (!watching || !user) return undefined
     check()
-    const timer = setInterval(check, POLL_MS)
-    return () => clearInterval(timer)
+    // Keeps full speed in a background tab (the Join tab puts this page there)
+    return startTicker(check, POLL_MS)
   }, [watching, user, check])
 
   if (!blockedMatch) return null
@@ -77,11 +78,11 @@ export default function QueueMatchWatcher() {
       <p className="font-semibold text-accent-green">
         Match found{blockedMatch.opponent_name ? ` vs ${blockedMatch.opponent_name}` : ''}!
       </p>
-      <p className="text-sm text-text-muted">Your browser blocked the new tab. Tap to open your game.</p>
+      <p className="text-sm text-text-muted">Tap to open your Play Sorcery Online game.</p>
       <div className="flex gap-2">
         <a
           href={blockedMatch.game_url}
-          target="_blank"
+          target={queueTabName()}
           rel="noopener noreferrer"
           onClick={() => setBlockedMatch(null)}
           className="inline-flex items-center gap-1 rounded text-sm px-4 py-2 bg-secondary hover:bg-secondary/80 text-black font-medium"

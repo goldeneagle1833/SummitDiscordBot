@@ -501,15 +501,29 @@ async def start_matchmaking_api(bot):
             int(request.match_info["guild_id"]), pairing_id, fields["queue_type"],
             held, exc.seconds_left,
         )
+        opponent = None
+        if reporter in players:
+            opponent = players[1] if reporter == players[0] else players[0]
+        # Website-only players (email/Google login) have no Discord account to message
+        opponent_discord_url = (
+            f"https://discord.com/users/{opponent}"
+            if opponent is not None and not is_summit_player_number(opponent)
+            else None
+        )
+        error = (
+            "Give your opponent a chance to join: \"game not played\" can't be "
+            "reported until 2 minutes after pairing."
+        )
+        if opponent_discord_url:
+            error += f" Try messaging them on Discord: {opponent_discord_url}"
         return web.json_response(
             {
-                "error": (
-                    "Game not played can't be reported until 2 minutes after pairing. "
-                    "Your opponent may still be joining."
-                ),
+                "error": error,
                 "code": "NO_CONTEST_TOO_EARLY",
                 "retry_after_seconds": exc.seconds_left,
                 "grace_seconds": NO_CONTEST_GRACE_SECONDS,
+                "opponent_id": str(opponent) if opponent is not None else None,
+                "opponent_discord_url": opponent_discord_url,
             },
             status=409,
             headers={"Retry-After": str(exc.seconds_left)},

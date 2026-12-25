@@ -210,3 +210,45 @@ async def test_endpoint_refuses_early_no_contest_with_409(mock_bot, reporter, he
         assert 85 <= seconds_left_on_hold(user_id) <= 90
     for user_id in free:
         assert open_table_for(user_id) is None
+
+
+async def _early_report(bot, player1, player2, reporter):
+    pairing_id = save_pairing(GUILD, player1, player2, "a", "b", "ranked")
+    _paired_seconds_ago(pairing_id, 30)
+    body = {"queue_type": "ranked", "outcome": "no_contest"}
+    if reporter:
+        body["reporter_id"] = str(reporter)
+    client = await _client(bot)
+    try:
+        response = await client.post(f"/matches/{GUILD}/{pairing_id}/results", json=body)
+        return response.status, await response.json()
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_early_error_links_the_discord_opponent(mock_bot):
+    status, data = await _early_report(mock_bot, EARLY_LEAVER, LATE_JOINER, EARLY_LEAVER)
+    assert status == 409
+    assert data["error"].startswith("Give your opponent a chance to join")
+    assert data["opponent_id"] == str(LATE_JOINER)
+    assert data["opponent_discord_url"] == f"https://discord.com/users/{LATE_JOINER}"
+    assert data["opponent_discord_url"] in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_no_discord_link_for_a_website_only_opponent(mock_bot):
+    website_player = 1000123456789012  # Summit player number (email/Google login)
+    status, data = await _early_report(mock_bot, EARLY_LEAVER, website_player, EARLY_LEAVER)
+    assert status == 409
+    assert data["opponent_id"] == str(website_player)
+    assert data["opponent_discord_url"] is None
+    assert "discord.com" not in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_no_link_when_pso_does_not_say_who_reported(mock_bot):
+    status, data = await _early_report(mock_bot, EARLY_LEAVER, LATE_JOINER, None)
+    assert status == 409
+    assert data["opponent_id"] is None and data["opponent_discord_url"] is None
+    assert data["error"].startswith("Give your opponent a chance to join")

@@ -268,3 +268,36 @@ def test_games_carry_the_pso_replay_link(admin_session, db, monkeypatch):
     assert games[(8, "ranked")]["replay_url"] is None
     assert games[(9, "ranked")]["replay_url"] is None
     assert games[(7, "limited")]["replay_url"] is None
+
+
+def test_summary_shows_reasons_and_counts(admin_session, db):
+    now = datetime.now()
+    pairing = _pairing(1, 10, 20, now - timedelta(minutes=2))
+    bot_no_contest.record_no_contest(pairing, "ranked", reporter_id=10, reported_at=now,
+                                     reason="other", reason_note="power cut")
+    bot_no_contest.record_no_contest(_pairing(2, 10, 30, now), "ranked", reporter_id=10,
+                                     reported_at=now, reason="opponent_no_show")
+    _no_contest(3, 20, 30, now)  # no reason sent
+    data = admin_session.get("/api/mod-tools/no-contests").get_json()
+    by_pairing = {g["pairing_id"]: g for g in data["games"]}
+    assert by_pairing[1]["reason_label"] == "Other" and by_pairing[1]["reason_note"] == "power cut"
+    assert by_pairing[2]["reason_label"] == "Opponent didn't show up"
+    assert by_pairing[3]["reason"] is None and by_pairing[3]["reason_label"] == "No reason given"
+    assert {r["label"]: r["count"] for r in data["reasons"]} == {
+        "Other": 1, "Opponent didn't show up": 1, "No reason given": 1,
+    }
+
+
+def test_summary_works_on_a_table_without_reason_columns(admin_session, db):
+    conn = sqlite3.connect(str(db))
+    conn.execute("""CREATE TABLE no_contest_games (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER, pairing_id INTEGER NOT NULL,
+        queue_type TEXT NOT NULL, player1_id TEXT NOT NULL, player2_id TEXT NOT NULL,
+        player1_avatar TEXT, player2_avatar TEXT, reporter_id TEXT, paired_at TEXT,
+        reported_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'pso', UNIQUE (queue_type, pairing_id))""")
+    conn.execute("INSERT INTO no_contest_games (pairing_id, queue_type, player1_id, player2_id, reported_at)"
+                 " VALUES (1, 'ranked', '10', '20', ?)", (datetime.now().isoformat(),))
+    conn.commit()
+    conn.close()
+    data = admin_session.get("/api/mod-tools/no-contests").get_json()
+    assert data["total"] == 1 and data["games"][0]["reason_label"] == "No reason given"

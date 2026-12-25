@@ -2,9 +2,7 @@
 
 import pytest
 
-import webapp_config
 from routes.api import website_queue
-from services import summit_player_numbers
 
 
 @pytest.fixture()
@@ -97,15 +95,27 @@ def test_bot_refusal_is_passed_through(client, monkeypatch, deck_url):
     assert "Casual" in res.get_json()["error"]
 
 
-def test_google_login_queues_under_its_player_number(client, relay, tmp_path, monkeypatch):
-    monkeypatch.setattr(webapp_config, "MATCH_RECORDS_DB_PATH", tmp_path / "match_records.db")
-    summit_player_numbers.clear_cache()
-    _login(client, "google_123456789012345678901")
+@pytest.mark.parametrize("user_id,provider", [
+    ("google_123456789012345678901", "google"),
+    ("4821937465019283", "email"),  # email-only account = Summit player number
+    ("4821937465019283", None),
+])
+def test_non_discord_logins_are_refused(client, relay, deck_url, user_id, provider):
+    with client.session_transaction() as sess:
+        sess["user_id"] = user_id
+        sess["auth_provider"] = provider
+    assert client.get("/api/queue/status").status_code == 403
+    res = client.post("/api/queue/join", json={"queue_type": "ranked", "deck_id": "abc123"})
+    assert res.status_code == 403
+    assert "Discord" in res.get_json()["error"]
+    assert relay == []
+
+
+def test_email_code_login_to_discord_account_can_queue(client, relay):
+    with client.session_transaction() as sess:
+        sess["user_id"] = 111222333444555666
+        sess["auth_provider"] = "discord"
     assert client.get("/api/queue/status").status_code == 200
-    number = summit_player_numbers.number_for_google("google_123456789012345678901")
-    assert number is not None
-    assert relay[0][1] == f"/users/{number}/status"
-    summit_player_numbers.clear_cache()
 
 
 def test_leave_relays_delete(client, relay):

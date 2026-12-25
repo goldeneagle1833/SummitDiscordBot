@@ -11,13 +11,20 @@ vi.mock('@/api/queue', () => ({
   joinQueue: vi.fn(),
   leaveQueues: vi.fn(),
 }))
+vi.mock('@/utils/queueWatch', () => ({
+  prepareQueueAlerts: vi.fn(),
+  startQueueWatch: vi.fn(),
+  stopQueueWatch: vi.fn(),
+}))
 let mockAuth = null
+const DISCORD_USER = { user_id: '111222333444555666', auth_provider: 'discord' }
 vi.mock('@/context/AuthContext', () => ({
   useOptionalAuth: () => mockAuth,
 }))
 
 import { createPsoTable } from '@/api/decks'
 import { getQueueStatus, joinQueue, leaveQueues } from '@/api/queue'
+import { prepareQueueAlerts, startQueueWatch, stopQueueWatch } from '@/utils/queueWatch'
 
 // Opens the Try this Deck box; the practice table button is inside it
 async function openBox(props = {}) {
@@ -159,12 +166,23 @@ describe('TryDeckButton queue', () => {
   it('asks logged-out visitors to log in', async () => {
     mockAuth = { user: null, loading: false }
     await openBox()
-    expect(screen.getByRole('link', { name: /Log in to join a queue/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Log in with Discord to join a queue/i })).toBeInTheDocument()
+    expect(getQueueStatus).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ user_id: 'google_123456789012345678901', auth_provider: 'google' }],
+    [{ user_id: '4821937465019283', auth_provider: 'email' }],
+  ])('only offers queues to Discord accounts', async (user) => {
+    mockAuth = { user, loading: false }
+    await openBox()
+    expect(screen.getByText(/Queues are for Discord accounts/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Log in with Discord/i })).toHaveAttribute('href', expect.stringContaining('/auth/discord'))
     expect(getQueueStatus).not.toHaveBeenCalled()
   })
 
   it('lists the queues this deck can join and joins with the picked options', async () => {
-    mockAuth = { user: { id: '1' }, loading: false }
+    mockAuth = { user: DISCORD_USER, loading: false }
     getQueueStatus.mockResolvedValue(STATUS)
     joinQueue.mockResolvedValue({
       ...STATUS,
@@ -185,23 +203,29 @@ describe('TryDeckButton queue', () => {
     expect(joinQueue).toHaveBeenCalledWith({
       deckId: 'deck123', queueType: 'ranked', voice: 'no_voice', voiceFlexible: true, durationMinutes: 30,
     })
+    // The click opens the waiting tab / asks for notifications, then the watch starts
+    expect(prepareQueueAlerts).toHaveBeenCalled()
+    expect(startQueueWatch).toHaveBeenCalledWith(30)
     expect(await screen.findByText(/You're in the/)).toBeInTheDocument()
     leaveQueues.mockResolvedValue(STATUS)
     await userEvent.click(screen.getByRole('button', { name: /Leave queue/ }))
     expect(leaveQueues).toHaveBeenCalled()
+    await waitFor(() => expect(stopQueueWatch).toHaveBeenCalledWith({ closeTab: true }))
   })
 
   it('shows the bot refusal when the join is turned down', async () => {
-    mockAuth = { user: { id: '1' }, loading: false }
+    mockAuth = { user: DISCORD_USER, loading: false }
     getQueueStatus.mockResolvedValue(STATUS)
     joinQueue.mockRejectedValue(new Error('Play 2 Casual or Unranked games first'))
     await openBox()
     await userEvent.click(await screen.findByRole('button', { name: 'Join Ranked' }))
     expect(await screen.findByText(/Play 2 Casual/)).toBeInTheDocument()
+    expect(stopQueueWatch).toHaveBeenCalledWith({ closeTab: true })
+    expect(startQueueWatch).not.toHaveBeenCalled()
   })
 
   it('shows the game link once paired', async () => {
-    mockAuth = { user: { id: '1' }, loading: false }
+    mockAuth = { user: DISCORD_USER, loading: false }
     getQueueStatus.mockResolvedValue({
       ...STATUS, result: { game_url: 'https://playsorceryonline.com/?m=x', opponent_name: 'Sky' },
     })
@@ -212,7 +236,7 @@ describe('TryDeckButton queue', () => {
   })
 
   it('points non-members to the Discord invite', async () => {
-    mockAuth = { user: { id: '1' }, loading: false }
+    mockAuth = { user: DISCORD_USER, loading: false }
     getQueueStatus.mockResolvedValue({ membership: 'not_member', summit_invite_url: 'https://discord.gg/x', queues: [] })
     await openBox()
     expect(await screen.findByRole('link', { name: /Join the Summit Discord/i })).toHaveAttribute('href', 'https://discord.gg/x')

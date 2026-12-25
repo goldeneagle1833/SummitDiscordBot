@@ -3,7 +3,7 @@
 The bot keeps the queues in memory, so these routes relay to the same
 loopback bot API that Play Sorcery Online uses (routes/api/matchmaking.py),
 but for the logged-in player only: the player id always comes from the
-session, never from the request.
+session, never from the request. Discord accounts only.
 
   GET    /api/queue/status   — the player's queues (joined, waiting counts, voice choices) and any match
   POST   /api/queue/join     — join one queue with a Deck Rec deck
@@ -20,8 +20,8 @@ import re
 from flask import Blueprint, jsonify, request, session
 
 from routes.api.matchmaking import relay_to_bot
-from services.summit_player_numbers import number_for_google
 from utils.auth import require_auth
+from utils.player_ids import is_summit_player_number
 
 website_queue_bp = Blueprint("website_queue", __name__)
 logger = logging.getLogger(__name__)
@@ -32,20 +32,23 @@ _DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 DECKLESS_QUEUES = {"limited", "precon"}
 
 
-def _queue_player_id():
-    """The id the bot queues this login under, or None when it has none.
+DISCORD_ONLY_MESSAGE = "Log in with Discord to join a queue."
 
-    Discord logins and email-code logins (whose id is their Summit player
-    number) are numeric already; a Google login gets its Summit player
-    number, made on first use like its first reported game.
+
+def _queue_player_id():
+    """The Discord id the bot queues this login under, or None.
+
+    Website queue joins are for Discord accounts only (Bruce, 2026-12-25):
+    a Discord login, or an email-code login to a Discord account. Google and
+    email-only accounts (Summit player numbers) are refused.
     """
     user_id = str(session.get("user_id") or "").strip()
-    if user_id.isdigit():
-        return user_id
-    if user_id.startswith("google_"):
-        number = number_for_google(user_id, create=True)
-        return str(number) if number is not None else None
-    return None
+    provider = session.get("auth_provider")
+    if provider not in (None, "discord"):
+        return None
+    if not user_id.isdigit() or is_summit_player_number(user_id):
+        return None
+    return user_id
 
 
 def _with_site_fields(body):
@@ -60,7 +63,7 @@ def _with_site_fields(body):
 def queue_status():
     player_id = _queue_player_id()
     if not player_id:
-        return jsonify({"error": "This login can't join queues yet."}), 403
+        return jsonify({"error": DISCORD_ONLY_MESSAGE}), 403
     body, status = relay_to_bot("GET", f"/users/{player_id}/status")
     return jsonify(_with_site_fields(body)), status
 
@@ -70,7 +73,7 @@ def queue_status():
 def join_queue():
     player_id = _queue_player_id()
     if not player_id:
-        return jsonify({"error": "This login can't join queues yet."}), 403
+        return jsonify({"error": DISCORD_ONLY_MESSAGE}), 403
     data = request.get_json(silent=True) or {}
     queue_type = str(data.get("queue_type") or "").strip()
     if not queue_type:
@@ -121,6 +124,6 @@ def join_queue():
 def leave_queues():
     player_id = _queue_player_id()
     if not player_id:
-        return jsonify({"error": "This login can't join queues yet."}), 403
+        return jsonify({"error": DISCORD_ONLY_MESSAGE}), 403
     body, status = relay_to_bot("DELETE", f"/users/{player_id}/queues")
     return jsonify(_with_site_fields(body)), status

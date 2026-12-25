@@ -3526,8 +3526,8 @@ paths:
       - matchmaking
       summary: The logged-in player's LFG queues (joined, waiting counts, voice choices) and any match.
       operationId: website_queue_status
-      description: Relays the bot's /users/{id}/status for the session's player
-        (Discord id or Summit player number). Each queue also has uses_page_deck
+      description: Relays the bot's /users/{id}/status for the session's player.
+        Discord accounts only (403 for Google / email-only logins). Each queue also has uses_page_deck
         (false for Limited and precon, whose deck does not come from the page).
       security:
       - SessionAuth: []
@@ -3551,6 +3551,7 @@ paths:
       description: The deck link is resolved on the server from deck_id (same link
         Try this Deck loads into Play Sorcery Online). The bot's own checks apply
         (bans, new-player gate, one-Avatar queues); its refusals come back as error.
+        Discord accounts only.
       security:
       - SessionAuth: []
       requestBody:
@@ -3588,7 +3589,7 @@ paths:
         '400':
           description: Bad input or the bot refused the join
         '403':
-          description: Banned, not allowed in this queue yet, or not a member
+          description: Not a Discord account, banned, not allowed in this queue yet, or not a member
         '404':
           description: Deck has no loadable link
   /api/queue:

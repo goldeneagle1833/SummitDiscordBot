@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { createPsoTable } from '@/api/decks'
 import { getQueueStatus, joinQueue, leaveQueues } from '@/api/queue'
 import { useOptionalAuth } from '@/context/AuthContext'
+import { prepareQueueAlerts, startQueueWatch, stopQueueWatch } from '@/utils/queueWatch'
 
 const sizeClassesFor = (size) => (size === 'sm' ? 'text-xs px-2.5 py-1' : 'text-sm px-4 py-2')
 const baseClassesFor = (size) =>
@@ -122,9 +123,10 @@ function QueuePanel({ deckId, avatarName }) {
     }
   }, [])
 
+  const discordUser = Boolean(user) && isDiscordLogin(user)
   useEffect(() => {
-    if (user) load()
-  }, [user, load])
+    if (discordUser) load()
+  }, [discordUser, load])
 
   const queues = (status?.queues || []).filter((q) => q.uses_page_deck !== false)
   const joined = queues.filter((q) => q.joined)
@@ -158,12 +160,15 @@ function QueuePanel({ deckId, avatarName }) {
 
   if (!auth) return null
   if (auth.loading) return <p className="text-sm text-text-muted">Loading...</p>
-  if (!user) {
+  if (!user || !isDiscordLogin(user)) {
     const next = encodeURIComponent(window.location.pathname + window.location.search)
     return (
-      <a href={`/login?next=${next}`} className={primaryClassesFor('md')}>
-        Log in to join a queue
-      </a>
+      <div className="space-y-2">
+        {user && <p className="text-sm text-text-muted">Queues are for Discord accounts.</p>}
+        <a href={`/auth/discord?next=${next}`} className={primaryClassesFor('md')}>
+          Log in with Discord to join a queue
+        </a>
+      </div>
     )
   }
   if (loadError && !status) {
@@ -202,6 +207,9 @@ function QueuePanel({ deckId, avatarName }) {
     if (!selected || busy) return
     setBusy(true)
     setError(null)
+    // Needs this click: opens the "Waiting for your match" tab, asks to allow
+    // notifications and unlocks the match sound.
+    prepareQueueAlerts()
     try {
       setStatus(await joinQueue({
         deckId,
@@ -210,11 +218,13 @@ function QueuePanel({ deckId, avatarName }) {
         voiceFlexible: selected.voice_flexible_supported && voiceFlexible,
         durationMinutes: duration,
       }))
+      startQueueWatch(duration)
       navigator.sendBeacon?.(
         '/api/analytics/banner-click',
         new Blob([JSON.stringify({ banner_type: 'site_queue_join' })], { type: 'application/json' }),
       )
     } catch (err) {
+      if (!joined.length) stopQueueWatch({ closeTab: true })
       setError(err.message || 'Could not join the queue.')
     } finally {
       setBusy(false)
@@ -226,6 +236,7 @@ function QueuePanel({ deckId, avatarName }) {
     setError(null)
     try {
       setStatus(await leaveQueues())
+      stopQueueWatch({ closeTab: true })
     } catch (err) {
       setError(err.message || 'Could not leave the queues.')
     } finally {
@@ -239,8 +250,8 @@ function QueuePanel({ deckId, avatarName }) {
         <div role="status" className="rounded p-3 border bg-secondary/10 border-secondary/30 space-y-2">
           <p className="text-sm text-text-primary">
             You're in the <strong>{joined.map((q) => q.label).join(', ')}</strong> queue
-            {joined.length > 1 ? 's' : ''}. Your game link shows up here when you're paired
-            {status.account === 'website' ? '.' : ', and Summit Bot DMs you on Discord.'}
+            {joined.length > 1 ? 's' : ''}. When you're paired, your game opens in the waiting tab
+            with a sound and a notification, even if you close this box. Summit Bot DMs you on Discord too.
           </p>
           <button
             type="button"
@@ -342,6 +353,15 @@ function QueuePanel({ deckId, avatarName }) {
       {error && <p className="text-sm text-accent-red">{error}</p>}
     </div>
   )
+}
+
+// Discord accounts only: a Discord login, or an email-code login to a Discord account
+function isDiscordLogin(user) {
+  const provider = user.auth_provider
+  if (provider && provider !== 'discord') return false
+  const id = String(user.user_id ?? user.id ?? '')
+  // 16-digit Summit player numbers belong to Google/email accounts
+  return /^\d{17,20}$/.test(id)
 }
 
 function wrongAvatar(queue, avatarName) {

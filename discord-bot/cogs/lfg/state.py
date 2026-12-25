@@ -124,7 +124,7 @@ def hold_open_table(guild_id, pairing_id, queue_type, user_ids, seconds, now=Non
     """Keep these players out of the queue for ``seconds`` more.
 
     Used when Play Sorcery Online reports "game not played" before the
-    3-minute grace is up: the report is refused, and the player who sent it
+    2-minute grace is up: the report is refused, and the player who sent it
     can't re-queue until the grace ends, so their opponent still has time to
     join the room (Bagar'N, 2026-12-25).
     """

@@ -45,7 +45,7 @@ _CALLBACK_COLUMNS = (
 # reported it ~30 s in when their opponent hadn't joined the room yet and
 # re-queued, so someone who stepped away for a glass of water lost the game
 # (Bagar'N, up to 30% of his games some days, 2026-12-25).
-NO_CONTEST_GRACE_SECONDS = 180
+NO_CONTEST_GRACE_SECONDS = 120  # Bruce, 2026-12-25 (was 3 min in the first draft)
 
 
 class NoContestTooEarly(Exception):
@@ -55,7 +55,7 @@ class NoContestTooEarly(Exception):
         self.seconds_left = seconds_left
         self.pairing = pairing
         super().__init__(
-            f"Game not played can't be reported until 3 minutes after pairing "
+            f"Game not played can't be reported until 2 minutes after pairing "
             f"({seconds_left}s left)"
         )
 

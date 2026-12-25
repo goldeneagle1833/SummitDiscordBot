@@ -504,7 +504,7 @@ async def start_matchmaking_api(bot):
         return web.json_response(
             {
                 "error": (
-                    "Game not played can't be reported until 3 minutes after pairing. "
+                    "Game not played can't be reported until 2 minutes after pairing. "
                     "Your opponent may still be joining."
                 ),
                 "code": "NO_CONTEST_TOO_EARLY",

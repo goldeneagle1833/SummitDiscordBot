@@ -18,7 +18,7 @@ from cogs.lfg.persistent_confirm import wait_for_followups
 
 @pytest.fixture(autouse=True)
 def _past_no_contest_grace(monkeypatch):
-    # These tests report "game not played" right after pairing; the 3-minute
+    # These tests report "game not played" right after pairing; the 2-minute
     # grace has its own tests (test_no_contest_grace.py).
     monkeypatch.setattr("services.summit_result_reporting.NO_CONTEST_GRACE_SECONDS", 0)
 

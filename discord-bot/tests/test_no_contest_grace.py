@@ -1,10 +1,10 @@
-"""Game not played" (no_contest) can't be reported in the first 3 minutes after pairing.
+"""Game not played" (no_contest) can't be reported in the first 2 minutes after pairing (first drafted as 3).
 
 Bagar'N, 2026-12-25: if he stepped away for a glass of water when his game
 was found, his opponent waited ~30 s, reported "game not played" on Play
 Sorcery Online and re-queued, in up to 30% of his games some days. Now an
 early report is refused (the pairing stays open) and the player who sent it
-can't re-queue until the 3 minutes are up.
+can't re-queue until the 2 minutes are up.
 """
 
 import datetime
@@ -68,15 +68,15 @@ def _no_contest_logged(pairing_id):
         conn.close()
 
 
-def test_grace_is_three_minutes():
-    assert NO_CONTEST_GRACE_SECONDS == 180
+def test_grace_is_two_minutes():
+    assert NO_CONTEST_GRACE_SECONDS == 120
 
 
 def test_seconds_left_counts_down_from_pairing_time():
     now = datetime.datetime(2026, 12, 25, 9, 0, 0)
     paired = {"created_at": (now - datetime.timedelta(seconds=30)).isoformat()}
-    assert no_contest_seconds_left(paired, now) == 150
-    paired = {"created_at": (now - datetime.timedelta(seconds=180)).isoformat()}
+    assert no_contest_seconds_left(paired, now) == 90
+    paired = {"created_at": (now - datetime.timedelta(seconds=120)).isoformat()}
     assert no_contest_seconds_left(paired, now) == 0
     paired = {"created_at": (now - datetime.timedelta(minutes=20)).isoformat()}
     assert no_contest_seconds_left(paired, now) == 0
@@ -99,15 +99,15 @@ async def test_no_contest_30_seconds_in_is_refused_and_pairing_stays_open(mock_b
             outcome="no_contest", reporter_id=str(EARLY_LEAVER),
         )
 
-    assert 145 <= refused.value.seconds_left <= 150
+    assert 85 <= refused.value.seconds_left <= 90
     assert get_pairing_by_id(GUILD, pairing_id)["status"] == "active"
     assert not _no_contest_logged(pairing_id)
 
 
 @pytest.mark.asyncio
-async def test_no_contest_after_three_minutes_is_accepted(mock_bot):
+async def test_no_contest_after_two_minutes_is_accepted(mock_bot):
     pairing_id = save_pairing(GUILD, EARLY_LEAVER, LATE_JOINER, "a", "b", "unranked")
-    _paired_seconds_ago(pairing_id, 181)
+    _paired_seconds_ago(pairing_id, 121)
 
     result = await record_sorcery_online_result(
         mock_bot, guild_id=GUILD, pairing_id=pairing_id, queue_type="unranked",
@@ -143,7 +143,7 @@ def test_hold_ends_when_the_grace_does():
 
 def test_hold_message_shows_time_left():
     msg = queue_mod.no_contest_hold_message(150)
-    assert "3 minutes" in msg and "2:30" in msg
+    assert "2 minutes" in msg and "2:30" in msg
 
 
 @pytest.mark.asyncio
@@ -202,11 +202,11 @@ async def test_endpoint_refuses_early_no_contest_with_409(mock_bot, reporter, he
 
     assert response.status == 409
     assert data["code"] == "NO_CONTEST_TOO_EARLY"
-    assert 145 <= data["retry_after_seconds"] <= 150
-    assert data["grace_seconds"] == 180
+    assert 85 <= data["retry_after_seconds"] <= 90
+    assert data["grace_seconds"] == 120
     assert response.headers["Retry-After"] == str(data["retry_after_seconds"])
     assert get_pairing_by_id(GUILD, pairing_id)["status"] == "active"
     for user_id in held:
-        assert 145 <= seconds_left_on_hold(user_id) <= 150
+        assert 85 <= seconds_left_on_hold(user_id) <= 90
     for user_id in free:
         assert open_table_for(user_id) is None

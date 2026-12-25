@@ -712,7 +712,7 @@ def no_contest_hold_message(seconds):
     minutes, secs = divmod(max(1, int(seconds)), 60)
     left = f"{minutes}:{secs:02d}"
     return (
-        "Your opponent gets 3 minutes after pairing to join the game, so \"game not "
+        "Your opponent gets 2 minutes after pairing to join the game, so \"game not "
         f"played\" can't be reported yet and you weren't queued again. Try again in {left}."
     )
 

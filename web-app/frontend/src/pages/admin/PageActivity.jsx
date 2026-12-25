@@ -48,6 +48,9 @@ function Pills({ items, value, onChange, label, keyOf = (i) => i.key, small }) {
   )
 }
 
+// "(not a link or button) text "Druid"" is too long for the side panel
+const clickName = (label) => label.replace(/^\(not a link or button\) (?=.)/, 'Not a button: ')
+
 function Tile({ label, value, sub }) {
   return (
     <div className={`${card} p-3`}>
@@ -65,7 +68,7 @@ function Bars({ rows, value, label, right }) {
       {rows.map((r) => (
         <li key={label(r)}>
           <div className="flex items-baseline justify-between gap-2 text-sm">
-            <span className="truncate text-text-primary">{label(r)}</span>
+            <span className="truncate text-text-primary" title={label(r)}>{label(r)}</span>
             <span className="shrink-0 text-text-muted tabular-nums">{right(r)}</span>
           </div>
           <div className="mt-1 h-1.5 rounded bg-bg-raised overflow-hidden">
@@ -144,9 +147,9 @@ function PageDetail({ page, days, device }) {
             <div>
               <h4 className="text-sm font-semibold text-text-primary mb-2">Most clicked</h4>
               {heat.top_clicked.length === 0 ? <p className="text-sm text-text-muted">No clicks yet.</p> : (
-                <Bars rows={heat.top_clicked} value={(c) => c.clicks} label={(c) => c.label} right={(c) => fmt(c.clicks)} />
+                <Bars rows={heat.top_clicked} value={(c) => c.clicks} label={(c) => clickName(c.label)} right={(c) => fmt(c.clicks)} />
               )}
-              <p className="text-[11px] text-text-muted mt-3">&quot;(not a link or button)&quot; is a click on something that does nothing, often a sign people expected it to.</p>
+              <p className="text-[11px] text-text-muted mt-3">{heat.dead_clicks > 0 && <>{fmt(heat.dead_clicks)} of {fmt(heat.total_clicks)} clicks were not on a link or button. </>}&quot;Not a button&quot; is a click on something that does nothing, often a sign people expected it to. The words after it say what was under the click. Older clicks only say &quot;(not a link or button)&quot;.</p>
             </div>
           </div>
         )}

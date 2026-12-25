@@ -603,6 +603,7 @@ def get_deck_info(deck_id: str):
             "seed_cards": seed_cards,
             "seed_spellbook": seed_spellbook,
             "seed_sideboard": seed_sideboard,
+            "event_decks": _event_top_decks(seed.event_name),
         })
     except Exception as e:
         logger.exception("Error in get_deck_info for %s: %s", deck_id, e)
@@ -636,6 +637,23 @@ def _event_deck_url(curiosa_url: str, event_folder: str, deck_id: str) -> str:
         return ""
     base = event_url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     return f"{base}?{urllib.parse.urlencode({'player': deck_id})}"
+
+
+def _event_top_decks(event_folder: str) -> list[dict]:
+    """The event's public Top 8 in finishing order, so a deck page can link on
+    to the next deck. Empty for decks that don't come from an event."""
+    if not event_folder:
+        return []
+    try:
+        decks = EventRepository().get_event_decks(event_folder)
+    except Exception:
+        logger.warning("Could not list decks for event %s", event_folder, exc_info=True)
+        return []
+    return [
+        {"deck_id": d["deck_id"], "avatar_name": d["avatar"], "player_name": d["player"], "place": place}
+        for place, d in enumerate((decks or {}).get("top8_decks", []), start=1)
+        if d["deck_id"]
+    ]
 
 
 def _fetch_curiosa_deck_info(deck_id: str):
@@ -705,6 +723,7 @@ def _fetch_curiosa_deck_info(deck_id: str):
             "seed_cards": seed_cards,
             "seed_spellbook": seed_spellbook,
             "seed_sideboard": seed_sideboard,
+            "event_decks": _event_top_decks(event_name),
         })
     except Exception as e:
         logger.warning("Could not fetch Curiosa deck %s: %s", deck_id, e)

@@ -1137,3 +1137,56 @@ async def test_report_and_block_alerts_link_both_profiles():
         "user_id": str(a), "blocked_user_id": "g:abc/1", "reason": "", "created_at": "2026-12-01"})
     assert "[View profile](https://sorcererssummit.com/player/g%3Aabc%2F1)" in _field(embed, "Blocked player")
     assert f"[View profile](https://sorcererssummit.com/player/{a})" in _field(embed, "Blocked by")
+
+
+# ── daily no contest report ──────────────────────────────────────────
+
+
+def _no_contest(pairing_id, reporter, reason=None, note=None, paired="2026-12-25T20:00:00",
+                reported="2026-12-25T20:01:30"):
+    from repositories import no_contest_repo
+    no_contest_repo.record_no_contest(
+        {"pairing_id": pairing_id, "player1_id": REPORTER, "player2_id": REPORTED, "created_at": paired},
+        "ranked", reporter_id=reporter, reason=reason, reason_note=note,
+        reported_at=_dt.datetime.fromisoformat(reported),
+    )
+
+
+@pytest.mark.asyncio
+async def test_daily_no_contest_report_posts_once_with_reasons_and_link():
+    create_moderation_tables()
+    _no_contest(1, REPORTER, "opponent_no_show")
+    _no_contest(2, REPORTER, "other", "power cut", reported="2026-12-25T20:10:00")
+    _no_contest(3, REPORTED, None, reported="2026-12-24T12:00:00")  # another day
+    bot, _owner = _bot()
+    cog = _cog(bot)
+    with patch.object(mod, "eastern_day_window",
+                      return_value=("2026-12-25T05:00:00", "2026-12-26T05:00:00")):
+        assert await cog.post_no_contest_report(day=_dt.date(2026, 12, 25))
+        assert not await cog.post_no_contest_report(day=_dt.date(2026, 12, 25))
+    kwargs = bot.mod_channel.send.await_args.kwargs
+    embed = kwargs["embed"]
+    fields = {f.name: f.value for f in embed.fields}
+    assert embed.title.startswith("No contests today")
+    assert fields["Games"] == "2"
+    assert fields["Within 2 min of pairing"] == "1"
+    assert "Opponent didn't show up: 1" in fields["Reasons"]
+    assert "Reported 2 or more today" in fields
+    assert "power cut" in fields["Games today"]
+    button = kwargs["view"].children[0]
+    assert button.url == mod.NO_CONTESTS_URL and "tab=no_contests" in button.url
+
+
+@pytest.mark.asyncio
+async def test_daily_no_contest_report_with_none_still_posts():
+    create_moderation_tables()
+    bot, _owner = _bot()
+    cog = _cog(bot)
+    assert await cog.post_no_contest_report(day=_dt.date(2026, 12, 20))
+    assert "No games" in bot.mod_channel.send.await_args.kwargs["embed"].description
+
+
+def test_eastern_day_window_covers_one_day():
+    start, end = mod.eastern_day_window(_dt.date(2026, 12, 25))
+    a, b = _dt.datetime.fromisoformat(start), _dt.datetime.fromisoformat(end)
+    assert b - a == _dt.timedelta(days=1)

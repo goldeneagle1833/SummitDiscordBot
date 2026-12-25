@@ -21,7 +21,11 @@ DECK = {
     ("https://sorcererssummit.com/decks/AbC123xyz_-9", "AbC123xyz_-9"),
     ("https://www.sorcererssummit.com/decks/AbC123xyz_-9/", "AbC123xyz_-9"),
     ("https://sorcererssummit.com/decks/AbC123xyz_-9?x=1", "AbC123xyz_-9"),
-    ("https://sorcererssummit.com/decks/123456", None),  # row numbers never find a deck
+    ("https://sorcererssummit.com/decks/123456", None),
+    ("https://sorcererssummit.com/deck-builder/build?deck=uiv_TkBDeGaw", "uiv_TkBDeGaw"),
+    ("https://sorcererssummit.com/deck-builder?deck=uiv_TkBDeGaw", "uiv_TkBDeGaw"),
+    ("https://sorcererssummit.com/deck-builder/build?deck=36", None),
+    ("https://sorcererssummit.com/deck-builder/build", None),  # row numbers never find a deck
     ("https://sorcererssummit.com/player/1", None),
     ("https://evil.example/decks/AbC123xyz_-9", None),
     ("https://sorcerytcg.com/decks/abc", None),

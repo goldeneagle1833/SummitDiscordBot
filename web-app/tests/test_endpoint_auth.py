@@ -350,6 +350,11 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.articles_subpage",
     "og_preview.article_share_image",  # public share banner for published articles
     "og_preview.spa_subpage",
+    "og_preview.og_saved_deck",  # Public deck builder decks only
+    "og_preview.og_deck_builder_build",
+    "og_preview.og_deck_builder",
+    "og_preview.deck_builder_subpage",
+    "og_preview.deck_share_image",  # share banner, Public decks only
 
     # -- Sign-in for AI apps (OAuth 2.1; each endpoint checks its own client/code/token) --
     "mcp_wellknown.authorization_server_metadata",

@@ -184,7 +184,8 @@ export default function NoContestsSection() {
       <p className="text-xs text-text-muted">
         Games Play Sorcery Online reported as a no contest. They are never rated. A player who reports a
         no contest and queues again within {quick} minutes is shown in red, which can mean they are dodging
-        an opponent. &quot;Reported it&quot; shows only when Play Sorcery Online said who reported.
+        an opponent. &quot;Reported it&quot; shows only when Play Sorcery Online said who reported, and the reason is
+        the option the reporter picked on Play Sorcery Online. A summary is posted in the mod channel every night.
         {data?.can_pick_winner && ' If you know who really won, use Pick winner to record the game as a normal result.'}
       </p>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Time range">
@@ -215,6 +216,19 @@ export default function NoContestsSection() {
             <Tile label={`With a requeue within ${quick} min`} value={data.quick_requeue_games} color="text-accent-red" />
             <Tile label="Players involved" value={data.players.length} color="text-text-primary" />
           </div>
+
+          {data.reasons?.length > 0 && (
+            <div className="space-y-1.5" data-testid="by-reason">
+              <h3 className="text-sm font-semibold text-text-primary">Why they were reported</h3>
+              <div className="flex flex-wrap gap-2">
+                {data.reasons.map((r) => (
+                  <span key={r.label} className="text-xs px-2.5 py-1 rounded-full border border-border bg-bg-raised text-text-muted">
+                    {r.label} <span className="font-semibold text-text-primary">{r.count}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           <details className="group space-y-2" data-testid="by-player">
             <summary className="cursor-pointer select-none list-none flex items-center gap-2 text-sm font-semibold text-text-primary hover:text-secondary">
@@ -269,6 +283,12 @@ export default function NoContestsSection() {
                     ) : (
                       <span>no replay</span>
                     )}
+                  </div>
+                  <div className="text-xs" data-testid="no-contest-reason">
+                    <span className={g.reason ? 'text-text-primary font-medium' : 'text-text-muted'}>
+                      Reason: {g.reason_label || 'No reason given'}
+                    </span>
+                    {g.reason_note && <span className="text-text-muted"> &ldquo;{g.reason_note}&rdquo;</span>}
                   </div>
                   {g.players.map((p) => <PlayerSide key={p.id} p={p} />)}
                   <WinnerPick game={g} canPick={!!data.can_pick_winner} onPicked={onPicked} />

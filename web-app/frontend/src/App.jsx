@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from '@/context/AuthContext'
 import WelcomeSetupModal from '@/components/layout/WelcomeSetupModal'
 import Nav from '@/components/layout/Nav'
 import Footer from '@/components/layout/Footer'
+import QueueMatchWatcher from '@/components/deck/QueueMatchWatcher'
 import AdminGuard from '@/components/layout/AdminGuard'
 import StoreAdminGuard from '@/components/layout/StoreAdminGuard'
 import ModeratorGuard from '@/components/layout/ModeratorGuard'
@@ -263,6 +264,7 @@ function Layout() {
         <div className="min-h-screen flex flex-col">
           <Nav />
           <WelcomeSetupModal />
+          <QueueMatchWatcher />
           <main className="flex-1 max-w-content mx-auto w-full px-4 py-6">
             {/* Pages load on demand, so a visit only downloads the page it opens */}
             <Suspense fallback={<Spinner className="py-20" />}>

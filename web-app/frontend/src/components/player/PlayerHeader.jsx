@@ -6,6 +6,7 @@ import { AvatarHonourBadge, useAvatarHonours } from '@/components/player/AvatarH
 import { PaperFinishChip, usePaperFinishes } from '@/components/player/PaperFinishes'
 import { EventAvatarBadgeChip, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
 import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
+import { topPlayersLink } from '@/components/leaderboard/AvatarBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { provisionalOf } from '@/utils/provisional'
 import { ELEMENT_FOIL_CLASS, ELEMENT_IMG, ELEMENT_THEMES, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
@@ -238,11 +239,11 @@ export default function PlayerHeader({
     if (b.kind === 'honour') return <AvatarHonourBadge honours={honours} onClick={onPostseason} />
     if (b.kind === 'event') {
       const badge = allEventBadges.find((e) => eventBadgeKey(e) === b.key)
-      return badge ? <EventAvatarBadgeChip badge={badge} /> : null
+      return badge ? <EventAvatarBadgeChip badge={badge} onClick={onPostseason} /> : null
     }
     if (b.kind === 'paper') {
       const finish = allPaperFinishes.find((f) => paperBadgeKey(f) === b.key)
-      return finish ? <PaperFinishChip finish={finish} /> : null
+      return finish ? <PaperFinishChip finish={finish} onClick={onPostseason} /> : null
     }
     return null
   }
@@ -294,8 +295,13 @@ export default function PlayerHeader({
           {avatarEntries.map((entry) => (
             <li
               key={entry.avatar}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-bg-raised border border-border text-xs sm:text-sm"
+              className="inline-flex"
             >
+              <Link
+                to={topPlayersLink(entry.avatar)}
+                title={`See the ${entry.avatar} standings`}
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-bg-raised border border-border text-xs sm:text-sm hover:border-secondary transition-colors"
+              >
               <strong className="text-text-primary">{entry.avatar}</strong>
               {provisionalOf(entry) ? (
                 <ProvisionalTag games={provisionalOf(entry).games} />
@@ -305,6 +311,7 @@ export default function PlayerHeader({
                 </span>
               )}
               {!provisionalOf(entry) && <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />}
+              </Link>
             </li>
           ))}
         </ul>

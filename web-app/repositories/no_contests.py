@@ -17,6 +17,18 @@ _COLUMNS = (
 )
 
 
+def _columns(conn):
+    """Columns to read; reason columns only once the bot has added them."""
+    try:
+        have = {r[1] for r in conn.execute("PRAGMA table_info(no_contest_games)")}
+    except sqlite3.Error:
+        have = set()
+    extra = ", ".join(
+        col if col in have else f"NULL AS {col}" for col in ("reason", "reason_note")
+    )
+    return f"{_COLUMNS}, {extra}"
+
+
 def _connect():
     conn = sqlite3.connect(str(webapp_config.MATCH_RECORDS_DB_PATH), timeout=5)
     conn.row_factory = sqlite3.Row
@@ -33,7 +45,7 @@ def for_player(player_id, limit=25, offset=0):
             (pid, pid),
         ).fetchone()[0]
         rows = conn.execute(
-            f"SELECT {_COLUMNS} FROM no_contest_games"
+            f"SELECT {_columns(conn)} FROM no_contest_games"
             " WHERE player1_id = ? OR player2_id = ?"
             " ORDER BY reported_at DESC, id DESC LIMIT ? OFFSET ?",
             (pid, pid, int(limit), int(offset)),
@@ -50,7 +62,7 @@ def since(since_iso="", limit=500):
     conn = _connect()
     try:
         rows = conn.execute(
-            f"SELECT {_COLUMNS} FROM no_contest_games WHERE reported_at >= ?"
+            f"SELECT {_columns(conn)} FROM no_contest_games WHERE reported_at >= ?"
             " ORDER BY reported_at DESC, id DESC LIMIT ?",
             (since_iso, int(limit)),
         ).fetchall()
@@ -157,7 +169,7 @@ def get_game(no_contest_id):
     conn = _connect()
     try:
         row = conn.execute(
-            f"SELECT {_COLUMNS} FROM no_contest_games WHERE id = ?", (int(no_contest_id),)
+            f"SELECT {_columns(conn)} FROM no_contest_games WHERE id = ?", (int(no_contest_id),)
         ).fetchone()
     except sqlite3.OperationalError:
         return None

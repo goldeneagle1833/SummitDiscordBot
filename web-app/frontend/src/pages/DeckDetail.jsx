@@ -8,6 +8,7 @@ import ViewCount from '@/components/ui/ViewCount'
 import Spinner from '@/components/ui/Spinner'
 import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckDisplay from '@/components/deck/DeckDisplay'
+import MoreFromEvent from '@/components/deck/MoreFromEvent'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
@@ -262,7 +263,7 @@ export default function DeckDetail() {
             </div>
             <div className="flex flex-wrap items-start lg:justify-end gap-2 shrink-0">
               {/* Decks kept from an event's frozen lists have no deck page to load */}
-              {seed.curiosa_url && <TryDeckButton deckId={seed.deck_id} />}
+              {seed.curiosa_url && <TryDeckButton deckId={seed.deck_id} avatarName={seed.avatar_name} />}
               {tcgUrl && (
                 <a
                   href={tcgUrl}
@@ -318,6 +319,13 @@ export default function DeckDetail() {
           )}
         />
       )}
+
+      <MoreFromEvent
+        decks={data.event_decks}
+        eventName={seed.event_name}
+        currentId={seed.deck_id || deckId}
+        imageFiles={imageFiles}
+      />
 
       {/* Community Recommendations — lazy loaded */}
       {recsLoading ? (

@@ -20,6 +20,9 @@ describe('Full stats pop-out', () => {
     expect(win).toHaveTextContent('Threshold Demand')
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByTestId('full-stats-window')).toBeNull()
+    // Clicking the Deck Stats box itself opens the same window
+    fireEvent.click(screen.getByTestId('deck-stats'))
+    expect(screen.getByTestId('full-stats-window')).toBeInTheDocument()
   })
 
   it('bare hides the number row and the Hide Details toggle', () => {

@@ -135,3 +135,20 @@ def test_event_link_only_for_sorcerytcg_event_pages(client, events_dir, monkeypa
     body = client.get(f"/api/deck-rec/{SNAP['id']}/info").get_json()
     assert body["seed"]["event_url"] == ""
     assert body["seed"]["event_deck_url"] == ""
+
+
+def test_deck_page_lists_the_events_top_8_in_finishing_order(client, events_dir, monkeypatch):
+    from repositories.events import EventRepository
+
+    second = dict(SNAP, id="cmsecond000000001", username="ira", avatar=[{"name": "Sorcerer"}])
+    (events_dir / "Trials" / "Trialstop8.json").write_text(json.dumps([SNAP, second]))
+    monkeypatch.setattr(EventRepository, "__init__",
+                        lambda self, d=None, _root=events_dir: setattr(self, "_events_dir", _root))
+    monkeypatch.setattr(deck_rec_routes, "_fetch_live_deck", lambda url: None)
+
+    body = client.get(f"/api/deck-rec/{SNAP['id']}/info").get_json()
+
+    assert body["event_decks"] == [
+        {"deck_id": SNAP["id"], "avatar_name": "Avatar of Water", "player_name": "jams", "place": 1},
+        {"deck_id": "cmsecond000000001", "avatar_name": "Sorcerer", "player_name": "ira", "place": 2},
+    ]

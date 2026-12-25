@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import ShareLinkButton from '@/components/ui/ShareLinkButton'
 import DeckDisplay from '@/components/deck/DeckDisplay'
 import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { BUILDER_DECK_KEY } from '@/components/deck/CopyToBuilderButton'
+import TryBuilderDeckButton, { withChampion } from '@/components/deck/TryBuilderDeckButton'
+import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { getAvatarImageFiles } from '@/api/cards'
 import { fetchAllCards, saveNewDeck, updateSavedDeck, loadSavedDeck } from '@/api/deckBuilder'
 import usePageTitle from '@/hooks/usePageTitle'
@@ -80,6 +83,8 @@ export function fromSaved(saved) {
     sourceUrl: saved.source_url || '',
     savedId: saved.id,
     isPublic: Boolean(saved.is_public),
+    // Public as last saved: only then can other people open the share link
+    savedPublic: Boolean(saved.is_public),
   }
 }
 
@@ -183,9 +188,10 @@ export default function DeckBuilderBuild() {
     try {
       if (deck.savedId) {
         await updateSavedDeck(deck.savedId, payload)
+        setDeck((d) => ({ ...d, savedPublic: Boolean(payload.is_public) }))
       } else {
         const res = await saveNewDeck(payload)
-        setDeck((d) => ({ ...d, savedId: res.id }))
+        setDeck((d) => ({ ...d, savedId: res.id, savedPublic: Boolean(payload.is_public) }))
         justSavedId.current = String(res.id)
         setSearchParams({ deck: String(res.id) }, { replace: true })
       }
@@ -238,14 +244,15 @@ export default function DeckBuilderBuild() {
   // Behind the deck_builder_layout pilot (Admin > Pilots); admins always see it
   if (!allowed) {
     if (pilotOn === null || authLoading) return <Spinner className="py-20" />
+    // A builder link someone shared (?deck=<id>): show them the deck page instead
+    if (savedParam) return <Navigate to={`/decks/${encodeURIComponent(savedParam)}`} replace />
     return <Navigate to="/deck-builder" replace />
   }
 
   if (!deck && savedParam) {
-    if (!user) return <p className="text-center text-text-muted py-16">Log in to open your saved decks.</p>
-    return loadError
-      ? <p className="text-center text-accent-red py-16">{loadError}</p>
-      : <Spinner className="py-20" />
+    // Not logged in, or not their deck: open the deck page (Public decks show for anyone)
+    if ((!user && !authLoading) || loadError) return <Navigate to={`/decks/${encodeURIComponent(savedParam)}`} replace />
+    return <Spinner className="py-20" />
   }
 
   if (!deck) {
@@ -299,6 +306,16 @@ export default function DeckBuilderBuild() {
                   <> · Dragonlord&apos;s Dragon: <span className={deck.champion ? 'text-text-primary font-semibold' : 'text-secondary'}>{deck.champion || 'pick a Unique Dragon'}</span></>
                 )}
               </p>
+              {deck.avatarName && (
+                <div className="mt-2" data-testid="builder-open-elsewhere">
+                  <PsoDeckBuilderLink
+                    deckName={deck.name}
+                    avatarName={deck.avatarName}
+                    cards={deck.cards}
+                    collection={withChampion(deck.sideboard, deck.avatarName === CHAMPION_AVATAR ? deck.champion : null)}
+                  />
+                </div>
+              )}
             </div>
             <div className="shrink-0 flex flex-col items-start lg:items-end gap-1.5">
             <div className="flex flex-wrap gap-2">
@@ -321,6 +338,32 @@ export default function DeckBuilderBuild() {
               >
                 {copied ? 'Copied ✓' : 'Copy list'}
               </button>
+              {deck.savedId && (deck.savedPublic ? (
+                <ShareLinkButton
+                  path={`/decks/${deck.savedId}`}
+                  nativeShare
+                  shareTitle={deck.name}
+                  shareText={`${deck.name}${deck.avatarName ? ` (${deck.avatarName})` : ''} on Sorcerers Summit`}
+                  hint="Copy a link to this deck"
+                  className="text-sm px-3 py-1.5 border border-border bg-bg-raised/80 text-text-primary hover:text-secondary"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSaveMsg('Only you can open a Private deck. Switch to Public and save to share it.')}
+                  className="text-sm px-3 py-1.5 rounded border border-border bg-bg-raised/80 text-text-muted hover:text-secondary"
+                  title="Make this deck Public to share it"
+                >
+                  Share
+                </button>
+              ))}
+              <TryBuilderDeckButton
+                deckName={deck.name}
+                avatarName={deck.avatarName}
+                cards={deck.cards}
+                sideboard={deck.sideboard}
+                champion={deck.avatarName === CHAMPION_AVATAR ? deck.champion : null}
+              />
               <button
                 type="button"
                 onClick={save}

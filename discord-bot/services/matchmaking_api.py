@@ -11,7 +11,7 @@ from aiohttp import web
 import discord
 
 import config
-from cogs.lfg.queue import LIMITED_RUN_REQUIRED_MESSAGE, _process_queue_join, remember_voice_answers
+from cogs.lfg.queue import LIMITED_RUN_REQUIRED_MESSAGE, _process_queue_join, _still_in_open_table, remember_voice_answers
 from cogs.lfg.queue_definitions import enabled_queue_definitions, queue_definition, queue_is_enabled
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
@@ -27,6 +27,7 @@ from cogs.lfg.voice import (
     willing_voice_choices,
 )
 from cogs.lfg.state import (
+    close_open_table,
     lfg_queue,
     lfg_queue_lock,
     matching_web_users,
@@ -53,6 +54,7 @@ from utils.player_ids import is_summit_player_number
 from utils.website_player import is_website_player, website_player
 from services.summit_result_reporting import record_sorcery_online_result, record_standalone_result
 from services import precon_service, precon_test_mode
+from services.no_contest_reasons import NoContestReasonError, normalize_reason, reason_options
 from repositories.elo_repo import get_pairing_by_id
 from cogs.lfg.voice import SUMMIT_VOICE_URL
 from services.voice_presence import parse_user_ids, voice_session
@@ -224,6 +226,13 @@ async def _status(bot, user_id):
     result = pending_web_matches.get(user_id)
     if result:
         result = {key: value for key, value in result.items() if key != "expires_at"}
+    # A Play Sorcery Online table from an earlier pairing is still open (not
+    # reported): joins are refused until it is (the website hides Join then)
+    try:
+        game_open = await _still_in_open_table(user_id)
+    except Exception:
+        logger.exception("Open table check failed for %s", user_id)
+        game_open = False
     return {
         "membership": "member",
         # "website": an email/Google player with no Discord (no pings or DMs; PSO shows their match)
@@ -233,6 +242,7 @@ async def _status(bot, user_id):
         "elo_mode": elo_mode,
         "queues": queues,
         "result": result,
+        "game_open": game_open,
     }
 
 
@@ -487,6 +497,27 @@ async def start_matchmaking_api(bot):
             request.match_info.get("pairing_id"),
             json.dumps(payload, default=str),
         )
+        # "Game not played" needs a reason; checked before the table closes, so a
+        # refused report (no reason, or the "draw" decoy) leaves the game going
+        reason_fields = {}
+        if str(_pick(payload, "outcome", default="")).strip().lower() == "no_contest":
+            try:
+                reason, note = normalize_reason(
+                    _pick(payload, "no_contest_reason", "noContestReason", "reason"),
+                    _pick(payload, "no_contest_note", "noContestNote", "reason_note", "reasonNote"),
+                )
+            except NoContestReasonError as exc:
+                logger.info(
+                    "SO no contest refused for pairing %s: %s",
+                    request.match_info.get("pairing_id"), exc.code,
+                )
+                return web.json_response(
+                    {"error": exc.message, "code": exc.code, "reasons": reason_options()},
+                    status=400,
+                )
+            reason_fields = {"no_contest_reason": reason, "no_contest_note": note}
+        # PSO has closed this table (whatever the outcome): its players can queue again
+        close_open_table(request.match_info.get("pairing_id"))
         fields = _result_fields(payload)
         logger.info("SO report_result normalized fields: %s", fields)
         if fields["queue_type"] == "precon" and precon_service.test_mode_active():
@@ -525,6 +556,7 @@ async def start_matchmaking_api(bot):
                 guild_id=int(request.match_info["guild_id"]),
                 pairing_id=int(request.match_info["pairing_id"]),
                 **fields,
+                **reason_fields,
             )
         except (KeyError, TypeError, ValueError) as exc:
             return web.json_response(

@@ -2479,7 +2479,8 @@ class LFGCog(commands.Cog):
         embed.add_field(
             name="Utility",
             value=(
-                "`!giveaway [hours]` - Pick a random winner from recent posters (default 24h)"
+                "`!giveaway [hours]` - Pick a random winner from recent posters (default 24h)\n"
+                "`!giveaway <message link or ID> [emoji]` (or `/giveaway`) - Pick a random winner from a message's reactions"
             ),
             inline=False,
         )

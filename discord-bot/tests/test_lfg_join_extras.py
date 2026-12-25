@@ -348,6 +348,10 @@ PSO_REPLY = {
     ({"room": "https://playsorcery.online/?table=a-b-c"}, "https://playsorcery.online/?table=a-b-c"),
     ({"tableUrl": "javascript:alert(1)"}, None),
     ({"players": []}, None),
+    # PSO's second domain (2026-12-25)
+    ({"room": "https://playsorcery.online/?table=a-b-c&join=spectator"},
+     "https://playsorcery.online/?table=a-b-c&join=spectator"),
+    ({"room": "https://evil.example/?table=a-b-c"}, None),
     # Other shapes: nested, a different key, a relative link
     ({"match": {"links": {"watch": "https://playsorceryonline.com/play?table=a-b-c&x=1"}}},
      "https://playsorceryonline.com/play?table=a-b-c&x=1"),

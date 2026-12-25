@@ -13,14 +13,15 @@ describe('countNavPicks', () => {
       ['Help', 'Card Win Rates', 'Popular Cards', '__v2'],
       ['Avatars', 'Feedback', '__v2'],
       // old save from before the __v2 change: locked links are dropped
-      ['Top 8 Decks', 'Help'],
+      ['Deck Archetypes', 'Help'],
     ])
     const byLabel = Object.fromEntries(rows.map((r) => [r.label, r.count]))
     expect(people).toBe(4)
     expect(byLabel.Help).toBe(3)
     expect(byLabel.Feedback).toBeUndefined()
     expect(byLabel['Card Stats']).toBe(1)
-    expect(byLabel['Top 8 Decks']).toBe(0)
+    expect(byLabel['Deck Archetypes']).toBe(0)
+    expect(byLabel['Top 8 Decks']).toBeUndefined()
     expect(byLabel.Avatars).toBeUndefined()
     expect(onlyDefaults).toBe(1)
     expect(rows[0].label).toBe('Help')

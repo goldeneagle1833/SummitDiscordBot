@@ -51,6 +51,8 @@ def get_pso_deck_id(url: str) -> str | None:
 # that hands them back in the same avatar/spellbook/atlas/sideboard shape.
 _SUMMIT_HOSTS = ("sorcererssummit.com", "www.sorcererssummit.com")
 _SUMMIT_DECK_PATH_RE = re.compile(r"^/decks/([A-Za-z0-9_-]{6,})/?$")
+_SUMMIT_DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,}$")
+_SUMMIT_BUILDER_PATHS = ("/deck-builder/build", "/deck-builder")
 SUMMIT_LINK_DECK_PATH = "/api/deck-builder/link-deck/"
 
 
@@ -65,9 +67,16 @@ def get_summit_deck_id(url: str) -> str | None:
     if (parsed.hostname or "").lower() not in _SUMMIT_HOSTS:
         return None
     match = _SUMMIT_DECK_PATH_RE.match(parsed.path or "")
-    if not match or match.group(1).isdigit():
+    if match:
+        deck_id = match.group(1)
+    elif (parsed.path or "").rstrip("/").lower() in _SUMMIT_BUILDER_PATHS:
+        # The deck builder's own link: /deck-builder/build?deck=<link id>
+        deck_id = urllib.parse.parse_qs(parsed.query).get("deck", [""])[0].strip()
+    else:
         return None
-    return match.group(1)
+    if not _SUMMIT_DECK_ID_RE.match(deck_id) or deck_id.isdigit():
+        return None
+    return deck_id
 
 
 def _summit_get_json(path: str) -> dict | None:

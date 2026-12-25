@@ -7,8 +7,8 @@
  * them when they're paired.
  *
  * Browsers only let a page open a tab right after a click, so the game tab is
- * opened at the Join click as a "Waiting for your match" tab, and sent to the
- * Play Sorcery Online game once paired. If that tab was closed (or the page was
+ * opened at the Join click on Play Sorcery Online's home page, and sent to the
+ * player's game (already seated) once paired. If that tab was closed (or the page was
  * reloaded), the watcher tries to open one and falls back to a banner + browser
  * notification the player can click.
  */
@@ -19,6 +19,8 @@ export const QUEUE_WATCH_EVENT = 'summit-queue-watch'
 
 // Extra time after the chosen wait, so a pairing made at the last second still alerts
 const GRACE_MS = 5 * 60 * 1000
+
+export const PSO_HOME = 'https://playsorceryonline.com/'
 
 let waitingTab = null
 let audioContext = null
@@ -41,43 +43,15 @@ function announce() {
   window.dispatchEvent(new Event(QUEUE_WATCH_EVENT))
 }
 
-const WAITING_PAGE = `<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Waiting for your match · Sorcerers Summit</title></head>
-<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-background:#0D1117;color:#e6edf3;font-family:system-ui,sans-serif;text-align:center;padding:24px">
-<div><h1 style="color:#FFD700;font-size:22px;margin:0 0 12px">Waiting for your match</h1>
-<p style="margin:0;color:#9da7b3;max-width:340px;line-height:1.5">Keep this tab open.
-When you're paired it turns into your Play Sorcery Online game, already seated.</p></div>
-</body></html>`
-
-function writeWaitingPage(tab, heading, text) {
-  try {
-    tab.document.open()
-    tab.document.write(
-      heading
-        ? WAITING_PAGE.replace('Waiting for your match</h1>', `${heading}</h1>`)
-          .replace(/<p([^>]*)>[\s\S]*<\/p>/, `<p$1>${text}</p>`)
-        : WAITING_PAGE,
-    )
-    tab.document.close()
-  } catch {
-    // Some browsers don't allow writing to the new tab; it just stays blank.
-  }
-}
-
 /**
  * Call from the Join click (it needs the click to open a tab, ask for
  * notifications and allow sound).
  */
 export function prepareQueueAlerts() {
   if (!waitingTab || waitingTab.closed) {
-    const tab = window.open('', 'summit_match')
-    if (tab) {
-      writeWaitingPage(tab)
-      waitingTab = tab
-      window.focus()
-    }
+    // No "noopener": the site keeps the tab's handle to send it to the game.
+    const tab = window.open(PSO_HOME, 'summit_match')
+    if (tab) waitingTab = tab
   }
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -103,14 +77,16 @@ export function startQueueWatch(durationMinutes) {
   announce()
 }
 
-/** Left the queue, the join failed, or the wait ran out. */
-export function stopQueueWatch({ closeTab = false, reason = '' } = {}) {
+/**
+ * Left the queue or the join failed (closeTab: the Play Sorcery Online tab we
+ * opened is closed again), or the wait ran out (the tab is left as it is).
+ */
+export function stopQueueWatch({ closeTab = false } = {}) {
   localStorage.removeItem(WATCH_KEY)
-  if (waitingTab && !waitingTab.closed) {
-    if (closeTab) waitingTab.close()
-    else if (reason) writeWaitingPage(waitingTab, 'No match this time', reason)
+  if (closeTab && waitingTab && !waitingTab.closed) {
+    try { waitingTab.close() } catch { /* already gone */ }
   }
-  if (closeTab || reason) waitingTab = null
+  waitingTab = null
   announce()
 }
 

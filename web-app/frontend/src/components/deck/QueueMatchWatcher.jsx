@@ -33,7 +33,7 @@ export default function QueueMatchWatcher() {
   const check = useCallback(async () => {
     if (!queueWatch()) {
       if (localStorage.getItem('summit_queue_watch')) {
-        stopQueueWatch({ reason: 'Your queue time ran out. Join again from any deck page.' })
+        stopQueueWatch()
       }
       setWatching(false)
       return
@@ -56,7 +56,7 @@ export default function QueueMatchWatcher() {
     const stillQueued = (status?.queues || []).some((q) => q.joined)
     if (status?.membership === 'member' && !stillQueued) {
       // Left from Discord, or the queue time ran out
-      stopQueueWatch({ reason: "You're not in a queue any more. Join again from any deck page." })
+      stopQueueWatch()
       setWatching(false)
     }
   }, [])

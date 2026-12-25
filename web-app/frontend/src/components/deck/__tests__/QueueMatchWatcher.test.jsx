@@ -8,7 +8,7 @@ vi.mock('@/context/AuthContext', () => ({
 }))
 
 import { getQueueStatus } from '@/api/queue'
-import { startQueueWatch, queueWatch } from '@/utils/queueWatch'
+import { startQueueWatch, queueWatch, prepareQueueAlerts, stopQueueWatch, PSO_HOME } from '@/utils/queueWatch'
 
 const MATCH = { id: 'r1', game_url: 'https://playsorceryonline.com/?m=seat', opponent_name: 'Sky' }
 
@@ -68,5 +68,25 @@ describe('QueueMatchWatcher', () => {
     render(<QueueMatchWatcher />)
     await waitFor(() => expect(getQueueStatus).toHaveBeenCalled())
     expect(queueWatch()).not.toBeNull()
+  })
+
+  it('opens Play Sorcery Online at Join and sends that tab to the game when paired', async () => {
+    const tab = { closed: false, location: { replace: vi.fn() }, focus: vi.fn(), close: vi.fn() }
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab)
+    prepareQueueAlerts()
+    expect(open).toHaveBeenCalledWith(PSO_HOME, 'summit_match')
+    getQueueStatus.mockResolvedValue({ membership: 'member', queues: [], result: MATCH })
+    startQueueWatch(30)
+    render(<QueueMatchWatcher />)
+    await waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith(MATCH.game_url))
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the Play Sorcery Online tab when the player leaves', () => {
+    const tab = { closed: false, location: { replace: vi.fn() }, close: vi.fn() }
+    vi.spyOn(window, 'open').mockReturnValue(tab)
+    prepareQueueAlerts()
+    stopQueueWatch({ closeTab: true })
+    expect(tab.close).toHaveBeenCalled()
   })
 })

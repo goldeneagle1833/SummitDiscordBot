@@ -207,8 +207,8 @@ function QueuePanel({ deckId, avatarName }) {
     if (!selected || busy) return
     setBusy(true)
     setError(null)
-    // Needs this click: opens the "Waiting for your match" tab, asks to allow
-    // notifications and unlocks the match sound.
+    // Needs this click: opens Play Sorcery Online in a new tab (it becomes the
+    // game once paired), asks to allow notifications and unlocks the match sound.
     prepareQueueAlerts()
     try {
       setStatus(await joinQueue({
@@ -250,8 +250,8 @@ function QueuePanel({ deckId, avatarName }) {
         <div role="status" className="rounded p-3 border bg-secondary/10 border-secondary/30 space-y-2">
           <p className="text-sm text-text-primary">
             You're in the <strong>{joined.map((q) => q.label).join(', ')}</strong> queue
-            {joined.length > 1 ? 's' : ''}. When you're paired, your game opens in the waiting tab
-            with a sound and a notification, even if you close this box. Summit Bot DMs you on Discord too.
+            {joined.length > 1 ? 's' : ''}. When you're paired, the Play Sorcery Online tab switches
+            to your game with a sound and a notification, even if you close this box. Summit Bot DMs you on Discord too.
           </p>
           <button
             type="button"

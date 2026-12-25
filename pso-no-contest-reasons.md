@@ -4,7 +4,7 @@ Summit now wants a reason with every "game not played" (`outcome: "no_contest"`)
 
 ## What to change on PSO
 
-When a player presses **Game not played**, show a required pick list (in this order) and send the key back:
+When a player presses **Game not played**, show a required pick list (in this order) plus a free-form text box, and send both back:
 
 | Key (`no_contest_reason`) | Show this label |
 |---|---|
@@ -14,7 +14,9 @@ When a player presses **Game not played**, show a required pick list (in this or
 | `technical` | Technical problem (couldn't connect, crash) |
 | `not_playing` | I didn't want to play this opponent |
 | `draw` | The game was a draw |
-| `other` | Other (please explain) – show a short text box, required, max 200 characters |
+| `other` | Other (please explain) |
+
+**Free-form reason (`no_contest_note`)**: show a text box under the list for every option, labelled "Tell us more (optional)". It is optional for every reason except **Other**, where it is required. Max 200 characters (longer text is cut). Moderators see it next to the reason on Summit's Mod Tools and in the nightly mod report.
 
 Send it on the existing result call, next to `outcome` and `reporter_id`:
 
@@ -24,8 +26,8 @@ POST /matches/{guild_id}/{pairing_id}/results
   "queue_type": "ranked",
   "outcome": "no_contest",
   "reporter_id": "123456789012345678",
-  "no_contest_reason": "other",
-  "no_contest_note": "my power went out"
+  "no_contest_reason": "opponent_no_show",
+  "no_contest_note": "waited 5 minutes, they never joined"
 }
 ```
 

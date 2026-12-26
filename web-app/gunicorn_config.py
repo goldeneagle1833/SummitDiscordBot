@@ -12,8 +12,14 @@ bind = "unix:/tmp/summit-web.sock"
 backlog = 2048
 
 # Worker processes
+# Each worker runs 4 threads, so up to 8 requests are served at once. With
+# plain "sync" workers only 2 ran at a time: one slow page (Fun Stats took
+# 4.5 s) made half the site queue behind it, and the home page's ~27 small
+# calls waited in line. Threads share their worker's memory and caches, so
+# this costs little RAM; the search pool has run this way since it started.
 workers = 2
-worker_class = "sync"
+worker_class = "gthread"
+threads = 4
 worker_connections = 1000
 timeout = 120
 keepalive = 5

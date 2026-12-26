@@ -13,10 +13,21 @@ from utils.auth import is_admin
 from utils.deck_sql import avatar_only
 from services import provisional
 from services.activity_hours import utc_hour_counts
+from services.shared_stats_cache import SharedStatsCache, StatsBuilding
 
 logger = logging.getLogger(__name__)
 
 fun_stats_bp = Blueprint("fun_stats", __name__)
+
+# Reading every game of a season (and its decks' avatars) takes seconds and
+# held a whole web worker each visit, so the rows, the public tiles and the
+# source list are saved for a few minutes and shared by all workers. New games
+# show up within CACHE_TTL; stale copies keep being served while one refresh
+# runs in the background.
+CACHE_TTL = 5 * 60
+_rows_cache = SharedStatsCache("fun-stats-rows", version=1, ttl=CACHE_TTL, max_keys=8)
+_stats_cache = SharedStatsCache("fun-stats-public", version=1, ttl=CACHE_TTL, max_keys=16)
+_sources_cache = SharedStatsCache("fun-stats-sources", version=1, ttl=30 * 60, max_keys=1)
 
 
 # ── Filter endpoint ──────────────────────────────────────���──────────
@@ -56,15 +67,9 @@ def get_fun_stats_filters():
         logger.warning(f"Could not query events: {e}")
 
     try:
-        conn = sqlite3.connect(str(MATCH_RECORDS_DB_PATH))
-        cur = conn.cursor()
-        cur.execute(
-            f"SELECT DISTINCT source FROM {live_matches()} WHERE source IS NOT NULL ORDER BY source"
-        )
-        sources = [row[0] for row in cur.fetchall()]
-        conn.close()
-    except sqlite3.OperationalError as e:
-        logger.warning(f"Could not query sources: {e}")
+        sources = _sources_cache.get("sources", _read_sources) or []
+    except StatsBuilding:
+        sources = []
 
     for sf in SEASON_FILTERS:
         events.append({
@@ -76,6 +81,23 @@ def get_fun_stats_filters():
         })
 
     return jsonify({"events": events, "sources": sources})
+
+
+def _read_sources():
+    """Every match source in the live table (a full scan, so it is cached)."""
+    try:
+        conn = sqlite3.connect(str(MATCH_RECORDS_DB_PATH))
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                f"SELECT DISTINCT source FROM {live_matches()} WHERE source IS NOT NULL ORDER BY source"
+            )
+            return [row[0] for row in cur.fetchall()]
+        finally:
+            conn.close()
+    except sqlite3.OperationalError as e:
+        logger.warning(f"Could not query sources: {e}")
+        return None
 
 
 # ── Filter helpers ──────────────────────────────────────────────────
@@ -785,6 +807,26 @@ def _with_viewer(rows, viewer):
 # ── Main stats endpoint ─────────────────────────────────────────────
 
 
+def _cached_rows(event_filter, source_filter):
+    key = (event_filter, source_filter)
+    return _rows_cache.get(key, lambda: _collect_match_rows(event_filter, source_filter))
+
+
+def _public_stats(event_filter, source_filter):
+    """Every tile that is the same for all visitors, built from the rows."""
+    def build():
+        rows = _cached_rows(event_filter, source_filter) or []
+        return {
+            "season_snapshot": _compute_season_snapshot(rows),
+            "nemesis_pairs": _compute_nemesis_pairs(rows),
+            "match_duration": _compute_match_duration(rows),
+            "match_time_by_day": _compute_match_time_by_day(rows),
+            "activity_hours": _compute_activity_hours(rows),
+            **_with_viewer(rows, None),
+        }
+    return _stats_cache.get((event_filter, source_filter), build)
+
+
 @fun_stats_bp.route("/fun-stats")
 def get_fun_stats():
     """Return all fun stats, optionally filtered by event and source."""
@@ -792,23 +834,22 @@ def get_fun_stats():
         event_filter = request.args.get("event", "")
         source_filter = request.args.get("source", "")
 
-        rows = _collect_match_rows(event_filter, source_filter)
-
         viewer = str(session.get("user_id") or "") or None
-        stats = {
-            "season_snapshot": _compute_season_snapshot(rows),
-            "nemesis_pairs": _compute_nemesis_pairs(rows),
-            "match_duration": _compute_match_duration(rows),
-            "match_time_by_day": _compute_match_time_by_day(rows),
-            "activity_hours": _compute_activity_hours(rows),
-            **_with_viewer(rows, viewer),
-        }
+        stats = dict(_public_stats(event_filter, source_filter) or {})
+        if viewer:
+            # The viewer's own spots need the rows; the public tiles above
+            # stay the same, so only the "me" block is worked out here.
+            rows = _cached_rows(event_filter, source_filter) or []
+            stats["me"] = _with_viewer(rows, viewer)["me"]
 
         response = jsonify({"success": True, "stats": stats})
         if viewer:
             # Holds the viewer's own numbers, so never shared from a cache
             response.headers["Cache-Control"] = "private, no-store"
         return response
+    except StatsBuilding:
+        return jsonify({"success": False, "building": True,
+                        "error": "Fun stats are being worked out. Try again in a minute."}), 503
     except Exception as e:
         logger.error(f"Error computing fun stats: {e}")
         return jsonify({"success": False, "error": str(e)}), 500

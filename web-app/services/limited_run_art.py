@@ -71,14 +71,26 @@ def _elements(deck: dict) -> list[str]:
     return [e for e in _ELEMENTS if e in found]
 
 
+def _image_for(name):
+    if not name:
+        return None
+    try:
+        return get_card_image_map().get(card_image_key(name))
+    except Exception:  # image folder missing on a dev box
+        logger.debug("card image lookup failed", exc_info=True)
+        return None
+
+
 def run_art(deck_json) -> dict:
-    """{avatar, art_card, art_image, elements} for one run's deck JSON.
+    """{avatar, avatar_image, art_card, art_image, elements} for one run's deck JSON.
 
     ``art_card`` is set only when the background is a card rather than the
     Avatar (Spellslinger runs); ``art_image`` is its /card-images/ file.
+    ``avatar_image`` is the Avatar's own card picture, the fallback for
+    Avatars with no art in /avatar-images (Lavamancer, newer sets).
     Unreadable or missing decks give all-empty values.
     """
-    empty = {"avatar": None, "art_card": None, "art_image": None, "elements": []}
+    empty = {"avatar": None, "avatar_image": None, "art_card": None, "art_image": None, "elements": []}
     if not deck_json or deck_json in ("{}", ""):
         return empty
     try:
@@ -91,10 +103,10 @@ def run_art(deck_json) -> dict:
     art_card = None
     if not avatar or avatar.strip().lower() == DEFAULT_AVATAR:
         art_card = _costliest_spell(deck)
-    art_image = None
-    if art_card:
-        try:
-            art_image = get_card_image_map().get(card_image_key(art_card))
-        except Exception:  # image folder missing on a dev box
-            logger.debug("card image lookup failed", exc_info=True)
-    return {"avatar": avatar, "art_card": art_card, "art_image": art_image, "elements": _elements(deck)}
+    return {
+        "avatar": avatar,
+        "avatar_image": _image_for(avatar),
+        "art_card": art_card,
+        "art_image": _image_for(art_card),
+        "elements": _elements(deck),
+    }

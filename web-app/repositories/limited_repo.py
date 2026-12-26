@@ -537,7 +537,7 @@ def get_trophy_runs(limit=20):
     return [
         {
             "run_id": r[0],
-            "user_id": r[1],
+            "user_id": str(r[1]),
             "user_display_name": r[2],
             "deck_url": r[3],
             "wins": r[4],
@@ -578,24 +578,33 @@ def get_trophy_summary_by_user(include_archived=True):
                 counts[str(uid)] = counts.get(str(uid), 0) + n
         except sqlite3.OperationalError:
             pass
+    # Every run with a deck, newest first: the newest trophy run wins, and a
+    # player whose trophy runs kept no deck falls back to their newest run.
     cur.execute(
-        """SELECT r.user_id, r.json_deck_data FROM limited_arena_runs r
-           WHERE r.run_id = (
-               SELECT r2.run_id FROM limited_arena_runs r2
-               WHERE r2.user_id = r.user_id AND r2.status = 'completed' AND r2.wins = 4
-                 AND r2.json_deck_data IS NOT NULL AND r2.json_deck_data NOT IN ('', '{}')
-               ORDER BY r2.completed_at DESC, r2.run_id DESC LIMIT 1)"""
+        """SELECT user_id, json_deck_data, status = 'completed' AND wins = 4 FROM limited_arena_runs
+           WHERE json_deck_data IS NOT NULL AND json_deck_data NOT IN ('', '{}')
+           ORDER BY COALESCE(completed_at, created_at) DESC, run_id DESC"""
     )
-    newest = cur.fetchall()
+    runs = cur.fetchall()
     conn.close()
 
     from services.limited_run_art import run_art
 
     summary = {uid: {"trophies": n, "last_trophy": None} for uid, n in counts.items()}
-    for uid, deck_json in newest:
+    trophy_art, any_art = {}, {}
+    for uid, deck_json, is_trophy in runs:
+        uid = str(uid)
+        if uid in trophy_art or (not is_trophy and uid in any_art):
+            continue
         art = run_art(deck_json)
-        if art["avatar"] or art["art_card"]:
-            summary.setdefault(str(uid), {"trophies": 0, "last_trophy": None})["last_trophy"] = art
+        if not (art["avatar"] or art["art_card"]):
+            continue
+        if is_trophy:
+            trophy_art[uid] = art
+        any_art.setdefault(uid, art)
+    for uid, art in {**any_art, **trophy_art}.items():
+        entry = summary.setdefault(uid, {"trophies": 0, "last_trophy": None})
+        entry["last_trophy"] = {**art, "from_trophy": uid in trophy_art}
     return summary
 
 

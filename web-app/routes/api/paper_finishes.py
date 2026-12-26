@@ -324,6 +324,18 @@ def get_event_avatar_badges():
         return jsonify({"success": True, "badges": {}}), 200
 
 
+@paper_finishes_bp.route("/rainbow-foils", methods=["GET"])
+def get_rainbow_foils():
+    """Rainbow Foil Winners tab on the Top 8 page: every foil prize per event, linked to profiles."""
+    from services import rainbow_foils
+
+    try:
+        return jsonify({"success": True, **rainbow_foils.get_winners()}), 200
+    except Exception as e:
+        logger.error("Failed to load rainbow foil winners: %s", e, exc_info=True)
+        return jsonify({"success": False, "error": "Could not load rainbow foil winners"}), 500
+
+
 @paper_finishes_bp.route("/admin/event-avatar-badges-record-check", methods=["GET"])
 @require_admin
 def event_avatar_badges_record_check():

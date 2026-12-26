@@ -412,3 +412,58 @@ describe('Events page — required format on event creation', () => {
     expect(screen.getByLabelText('Format (required)')).toHaveValue('Sealed')
   })
 })
+
+describe('Events page — Rainbow Foil Winners tab', () => {
+  beforeEach(() => {
+    get.mockImplementation((url) => {
+      if (url === '/api/top-8-events') return Promise.resolve({ events: EVENTS, is_admin: false, featured_event: null })
+      if (url === '/api/avatar-image-files') return Promise.resolve([])
+      if (url === '/api/rainbow-foils') {
+        return Promise.resolve({
+          success: true,
+          total_foils: 3,
+          events: [
+            {
+              key: 'vegas', name: 'SGCCON Las Vegas Crossroads 2025', folder: 'vegas-2025', foils: 2, source: 'sheet',
+              winners: [
+                { avatar: 'Battlemage', player: null, user_id: null },
+                { avatar: 'Sorcerer', player: 'Pete', user_id: '42', profile_name: 'Pete' },
+              ],
+              extra_players: [{ player: 'FBB-Beast (Mike V)', user_id: null }],
+            },
+            {
+              key: 'realm', name: 'Avatar of the Realm 2026 (Boston)', folder: null, foils: 1, source: 'sheet',
+              winners: [{ avatar: 'Witch', player: 'Trouthammer (Nicholas M)', user_id: null }],
+              extra_players: [],
+            },
+          ],
+        })
+      }
+      if (url.startsWith('/api/events/')) return Promise.resolve({ top8_decks: [], all_decks: [], element_stats: null })
+      return Promise.resolve({})
+    })
+    setViewport({ desktop: true })
+  })
+
+  it('switches to the foil list and links known profiles', async () => {
+    renderWithRouter(<Events />)
+    await screen.findByText('SCG Portland 2026')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Rainbow Foil Winners' }))
+
+    expect(await screen.findByText('Trouthammer (Nicholas M)')).toBeInTheDocument()
+    expect(screen.queryByText('SCG Portland 2026')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Pete' })).toHaveAttribute('href', '/player/42')
+    expect(screen.getByText('Winner not recorded')).toBeInTheDocument()
+    expect(screen.getByText('FBB-Beast (Mike V)')).toBeInTheDocument()
+    // Newest event first
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(headings.indexOf('Avatar of the Realm 2026 (Boston)')).toBeLessThan(headings.indexOf('SGCCON Las Vegas Crossroads 2025'))
+
+    await userEvent.click(screen.getByRole('button', { name: 'By avatar' }))
+    expect(screen.getByRole('heading', { name: 'Sorcerer' })).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Search rainbow foil winners'), 'zzz')
+    expect(screen.getByText('No foils match that search.')).toBeInTheDocument()
+  })
+})

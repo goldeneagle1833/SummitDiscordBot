@@ -3941,8 +3941,9 @@ class LFGCog(commands.Cog):
             embed.add_field(
                 name="Glicko-2 Info",
                 value=(
-                    "Ratings start at 1500 and move fastest over your first games, "
-                    "then settle but never lock.\n"
+                    "A new Avatar starts at your lifetime rating (1500 until you have "
+                    "8 lifetime games) and moves fastest over its first games, "
+                    "then settles but never locks.\n"
                     f"**Top cut:** an entry needs {TOP_CUT_MIN_GAMES} ranked games to count\n"
                     f"**You:** {your_games} ranked game{'s' if your_games != 1 else ''} this season"
                     + (f" ({need} more to count for top cut)" if need else "")

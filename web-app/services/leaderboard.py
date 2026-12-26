@@ -1,5 +1,7 @@
 """Leaderboard service for ELO rankings and distribution."""
 
+import logging
+
 import webapp_config
 from repositories.elo import EloRepository
 from services import provisional
@@ -7,6 +9,8 @@ from services.decay_pause import pause_windows
 from services.glicko2_season import decay_status, is_glicko2
 from repositories.matches import MatchRepository
 from repositories.user_profiles import UserProfileRepository
+
+logger = logging.getLogger(__name__)
 
 
 def unique_players(entries) -> list:
@@ -536,10 +540,16 @@ class LeaderboardService:
             get_all_limited_standings,
             get_limited_wins_count,
             get_limited_losses_count,
+            get_trophy_summary_by_user,
         )
 
         use_lifetime = view == "lifetime"
         standings = get_all_limited_standings(use_lifetime=use_lifetime)
+        try:
+            trophies = get_trophy_summary_by_user(include_archived=use_lifetime)
+        except Exception:
+            logger.warning("Limited trophy summary failed", exc_info=True)
+            trophies = {}
         leaderboard_data = []
         for standing in standings:
             user_id = standing["user_id"]
@@ -554,6 +564,8 @@ class LeaderboardService:
                     "elo": standing["elo"],
                     "wins": wins,
                     "losses": losses,
+                    "trophies": trophies.get(str(user_id), {}).get("trophies", 0),
+                    "last_trophy": trophies.get(str(user_id), {}).get("last_trophy"),
                 }
             )
         return leaderboard_data

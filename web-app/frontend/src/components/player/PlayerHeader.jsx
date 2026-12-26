@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { DecayTag } from '@/components/common/DecayTag'
 import PostseasonName, { useBracketMarks } from '@/components/player/BracketMarks'
-import { AvatarHonourBadge, useAvatarHonours } from '@/components/player/AvatarHonours'
-import { PaperFinishChip, usePaperFinishes } from '@/components/player/PaperFinishes'
-import { EventAvatarBadgeChip, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
+import { HonourAvatar, useAvatarHonours } from '@/components/player/AvatarHonours'
+import { Trophy, usePaperFinishes } from '@/components/player/PaperFinishes'
+import { FoilAvatar, badgeEventPath, useAvatarImage, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
+import { cardImageUrl } from '@/api/articles'
 import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
 import { topPlayersLink } from '@/components/leaderboard/AvatarBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
+import { PROVISIONAL_GAMES } from '@/utils/provisional'
 import { provisionalOf } from '@/utils/provisional'
 import { ELEMENT_FOIL_CLASS, ELEMENT_IMG, ELEMENT_THEMES, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
 
@@ -151,28 +153,6 @@ function SettingsMenu({ items }) {
   )
 }
 
-/**
- * A best postseason finish, constructed or Limited ("Limited Champion").
- * Hovering names the brackets it was earned in. Opens the Postseason tab.
- */
-function PostseasonBadge({ label, entries = [], onClick }) {
-  const where = entries.filter((e) => e.label === label).map((e) => e.name)
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={where.length ? `${label}: ${where.join(', ')}` : undefined}
-      className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-bg-raised border border-secondary/40 text-sm hover:border-secondary"
-    >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" className="text-secondary" aria-hidden="true">
-        <path d="M2 19 L12 5 L22 19 Z" /><path d="M10 19 v-5 h4 v5" />
-      </svg>
-      <strong className="text-secondary">{label}</strong>
-      <span className="text-text-muted">Postseason</span>
-    </button>
-  )
-}
-
 /** How many visitors opened this profile; everyone can see it. */
 export function ProfileViews({ views, own = true }) {
   const total = views.total ?? 0
@@ -198,6 +178,117 @@ export function ProfileViews({ views, own = true }) {
   )
 }
 
+// Say which bracket a postseason badge is from, so two "Top 4" tiles never look alike
+const POSTSEASON_KIND = {
+  postseason: 'Postseason',
+  postseason_limited: 'Limited Postseason',
+  postseason_underdog: 'Underdog Bracket',
+}
+
+function SectionLabel({ children }) {
+  return <h2 className="text-[11px] font-bold uppercase tracking-wider text-text-muted mb-2.5">{children}</h2>
+}
+
+function StarIcon({ size = 20 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className="text-secondary shrink-0" aria-hidden="true">
+      <path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 20.9l1.6-7L2 9.2l7.1-.6z" />
+    </svg>
+  )
+}
+
+function PeakIcon({ size = 20 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" className="text-secondary shrink-0" aria-hidden="true">
+      <path d="M2 19 L12 5 L22 19 Z" /><path d="M10 19 v-5 h4 v5" />
+    </svg>
+  )
+}
+
+/**
+ * One tile on the trophy shelf: an icon and a big number or finish, what it
+ * is, and where it was earned. Opens its event page, or calls onClick.
+ */
+export function ShelfTile({ icon, big, word, sub, title, onClick, to, href, testId, artAvatar, artImage }) {
+  // Background: the Avatar played for it (or a Limited Spellslinger run's costliest spell)
+  const avatarSrc = useAvatarImage(artImage ? null : artAvatar, 600)
+  const art = artImage ? cardImageUrl(artImage) : avatarSrc
+  const className = 'relative overflow-hidden h-full w-full flex flex-col gap-1.5 min-w-0 text-left rounded-xl border border-secondary/25 bg-secondary/[0.06] p-3 sm:p-4 hover:border-secondary transition-colors'
+  const inner = (
+    <>
+      {art && (
+        <>
+          <img src={art} alt="" loading="lazy" data-testid="tile-art" className="absolute inset-0 w-full h-full object-cover object-[50%_25%] opacity-50" />
+          <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-bg-surface via-bg-surface/85 to-bg-surface/30" />
+        </>
+      )}
+      <span className="relative flex items-center gap-2 min-w-0">
+        {icon}
+        <span className="text-xl sm:text-2xl font-extrabold leading-none text-secondary tabular-nums truncate">{big}</span>
+      </span>
+      <span className="relative text-sm font-bold text-text-primary leading-snug">{word}</span>
+      {sub && <span className="relative text-xs text-text-muted leading-snug line-clamp-2">{sub}</span>}
+    </>
+  )
+  const common = { className, title, 'data-testid': testId }
+  if (to) return <Link to={to} {...common}>{inner}</Link>
+  if (href) return <a href={href} target="_blank" rel="noopener noreferrer" {...common}>{inner}</a>
+  if (onClick) return <button type="button" onClick={onClick} {...common}>{inner}</button>
+  return <span {...common}>{inner}</span>
+}
+
+/**
+ * Event Rating per avatar: rated avatars first (best rating first) with
+ * rating and rank, then provisional ones with a bar toward 8 games.
+ */
+function AvatarProgress({ entries }) {
+  const rated = entries.filter((e) => !provisionalOf(e))
+    .sort((a, b) => (b.event_elo ?? 0) - (a.event_elo ?? 0))
+  const provisional = entries.filter((e) => provisionalOf(e))
+    .sort((a, b) => (provisionalOf(b).games ?? 0) - (provisionalOf(a).games ?? 0))
+  const row = 'flex items-center gap-3 min-h-[36px] rounded-lg px-2 -mx-2 hover:bg-bg-raised transition-colors'
+  return (
+    <ul className="flex flex-col gap-0.5 text-sm max-w-2xl" aria-label="Event Rating per avatar">
+      {rated.map((entry) => (
+        <li key={entry.avatar}>
+          <Link to={topPlayersLink(entry.avatar)} title={`See the ${entry.avatar} standings`} className={row}>
+            <strong className="w-28 sm:w-36 shrink-0 truncate text-text-primary">{entry.avatar}</strong>
+            <span className="text-secondary font-bold tabular-nums">{entry.event_elo}</span>
+            {entry.rank != null && <span className="text-text-muted tabular-nums">#{entry.rank}</span>}
+            <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />
+          </Link>
+        </li>
+      ))}
+      {provisional.map((entry) => {
+        const games = provisionalOf(entry).games ?? 0
+        const pct = Math.min(100, Math.round((games / PROVISIONAL_GAMES) * 100))
+        return (
+          <li key={entry.avatar}>
+            <Link
+              to={topPlayersLink(entry.avatar)}
+              title={`${entry.avatar}: rating shows after ${PROVISIONAL_GAMES} games`}
+              className={row}
+            >
+              <span className="w-28 sm:w-36 shrink-0 truncate text-text-primary">{entry.avatar}</span>
+              <span
+                className="flex-1 h-1.5 rounded-full bg-bg-raised overflow-hidden"
+                role="progressbar"
+                aria-label={`${entry.avatar} games toward a rating`}
+                aria-valuemin={0}
+                aria-valuemax={PROVISIONAL_GAMES}
+                aria-valuenow={games}
+              >
+                <span className="block h-full rounded-full bg-text-muted" style={{ width: `${pct}%` }} />
+              </span>
+              <span className="shrink-0 text-xs text-text-muted tabular-nums">{games} of {PROVISIONAL_GAMES} games</span>
+            </Link>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /**
  * The profile's hero card: name, avatar ratings, postseason badge, the
  * headline ELO / rank / record, the period picker, the owner's actions and
@@ -207,6 +298,7 @@ export default function PlayerHeader({
   data, playerId, headline = {}, avatarEntries = [], eventFilter, pastEvents, onEventChange,
   canSeeLifetime, onReport, createDeckHref = null, settingsItems = [], onPostseason, featured = null, bio = null, hiddenBadges = [], shownBadges = null,
   onEditPicture, onResetPicture, elements = [], themePrompt = null, views = null, viewsAreOwn = true,
+  limitedRuns = null, onLimited,
 }) {
   const marks = useBracketMarks(playerId)
   const honours = useAvatarHonours(playerId)
@@ -219,34 +311,67 @@ export default function PlayerHeader({
   })
   const visible = heroBadgeKeys(allBadges, shownBadges, hiddenBadges)
   const moreCount = allBadges.length - visible.size
-  const moreButton = (
-    <button
-      type="button"
-      onClick={onPostseason}
-      className="inline-flex items-center px-3 py-1 rounded-full border border-border text-xs sm:text-sm text-text-muted hover:text-text-primary hover:border-secondary"
-      title="See every badge in the Postseason tab"
-    >
-      +{moreCount} more
-    </button>
-  )
-  // Best badge first, whatever kind it is: the best one sits next to the
-  // name, the rest follow on their own row in rank order.
-  const [topBadge, ...restBadges] = allBadges.filter((b) => visible.has(b.key))
-  const renderBadge = (b) => {
+  const shelfBadges = allBadges.filter((b) => visible.has(b.key))
+  const tileFor = (b) => {
     if (b.kind === 'postseason') {
-      return <PostseasonBadge label={b.label} entries={marks?.entries} onClick={onPostseason} />
+      const matching = (marks?.entries || []).filter((e) => e.label === b.label)
+      const where = matching.map((e) => e.name)
+      return {
+        artAvatar: matching.find((e) => e.avatar)?.avatar,
+        icon: <PeakIcon />, big: b.label, word: POSTSEASON_KIND[b.key] || 'Postseason', sub: where[0] || b.detail,
+        title: where.length ? `${b.label}: ${where.join(', ')}` : undefined, onClick: onPostseason,
+      }
     }
-    if (b.kind === 'honour') return <AvatarHonourBadge honours={honours} onClick={onPostseason} />
+    if (b.kind === 'honour') {
+      return {
+        icon: <HonourAvatar avatar={honours.find((h) => h.place === b.place)?.avatar} place={b.place} size={24} />,
+        artAvatar: honours.find((h) => h.place === b.place)?.avatar,
+        big: b.label, word: 'Season honour', sub: b.detail, title: b.title, onClick: onPostseason,
+      }
+    }
     if (b.kind === 'event') {
       const badge = allEventBadges.find((e) => eventBadgeKey(e) === b.key)
-      return badge ? <EventAvatarBadgeChip badge={badge} onClick={onPostseason} /> : null
+      if (!badge) return null
+      const to = badgeEventPath(badge)
+      return {
+        icon: <FoilAvatar avatar={badge.avatar} size={24} id={`tile-${badge.folder}-${badge.avatar}`} />,
+        artAvatar: badge.avatar,
+        big: b.label, word: 'Rainbow foil', sub: b.detail, title: badge.title, to, onClick: to ? undefined : onPostseason,
+      }
     }
     if (b.kind === 'paper') {
-      const finish = allPaperFinishes.find((f) => paperBadgeKey(f) === b.key)
-      return finish ? <PaperFinishChip finish={finish} onClick={onPostseason} /> : null
+      const f = allPaperFinishes.find((x) => paperBadgeKey(x) === b.key)
+      if (!f) return null
+      const link = f.manual ? {} : f.badge_only ? { href: f.event_url || undefined } : { to: `/top-8/${encodeURIComponent(f.folder)}` }
+      return {
+        icon: <Trophy label={f.label} size={20} className="text-secondary shrink-0" />,
+        artAvatar: f.avatar || undefined,
+        big: f.label, word: 'Paper event', sub: f.event, title: f.title, onClick: onPostseason, ...link,
+      }
     }
     return null
   }
+  const perfect = limitedRuns?.perfect_runs ?? 0
+  const trophies = limitedRuns?.trophy_runs ?? 0
+  const tiles = [
+    perfect > 0 && {
+      key: 'perfect', testId: 'perfect-runs', icon: <StarIcon />, big: perfect,
+      artAvatar: limitedRuns?.last_perfect?.avatar, artImage: limitedRuns?.last_perfect?.art_image,
+      word: `Perfect ${perfect === 1 ? 'run' : 'runs'}`, sub: 'Limited, finished 4-0', onClick: onLimited,
+      title: `${perfect} Limited ${perfect === 1 ? 'run' : 'runs'} finished 4-0`,
+    },
+    ...shelfBadges.map((b) => { const t = tileFor(b); return t && { key: b.key, ...t } }),
+    trophies > 0 && {
+      key: 'trophies', testId: 'trophy-runs',
+      artAvatar: limitedRuns?.last_trophy?.avatar, artImage: limitedRuns?.last_trophy?.art_image, icon: <Trophy label="Winner" size={20} className="text-secondary shrink-0" />, big: trophies,
+      word: `Trophy ${trophies === 1 ? 'run' : 'runs'}`, sub: 'Limited, 4 wins', onClick: onLimited,
+      title: `${trophies} Limited ${trophies === 1 ? 'run' : 'runs'} with 4 wins (perfect runs included)`,
+    },
+    moreCount > 0 && {
+      key: 'more', big: `+${moreCount}`, word: 'More badges', sub: 'See them all', onClick: onPostseason,
+      title: 'See every badge in the Postseason tab',
+    },
+  ].filter(Boolean)
   const wins = data.wins ?? 0
   const losses = data.losses ?? 0
 
@@ -272,52 +397,12 @@ export default function PlayerHeader({
             </PostseasonName>
           </h1>
           <ElementChips elements={elements} />
-          <div className="flex flex-wrap gap-2 empty:hidden">
-            {topBadge && <span className="min-w-0 max-w-full">{renderBadge(topBadge)}</span>}
-            {moreCount > 0 && restBadges.length === 0 && moreButton}
-          </div>
           {bio}
           {themePrompt}
         </div>
       </div>
 
-      {restBadges.length > 0 && (
-        <ul className="basis-full -mt-2 lg:order-last flex flex-wrap items-center gap-2" aria-label="More badges">
-          {restBadges.map((b) => (
-            <li key={b.key} className="min-w-0 max-w-full">{renderBadge(b)}</li>
-          ))}
-          {moreCount > 0 && <li>{moreButton}</li>}
-        </ul>
-      )}
-
-      {avatarEntries.length > 0 && (
-        <ul className="basis-full flex flex-wrap gap-2 -mt-2 lg:order-last" aria-label="Event Rating per avatar">
-          {avatarEntries.map((entry) => (
-            <li
-              key={entry.avatar}
-              className="inline-flex"
-            >
-              <Link
-                to={topPlayersLink(entry.avatar)}
-                title={`See the ${entry.avatar} standings`}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-bg-raised border border-border text-xs sm:text-sm hover:border-secondary transition-colors"
-              >
-              <strong className="text-text-primary">{entry.avatar}</strong>
-              {provisionalOf(entry) ? (
-                <ProvisionalTag games={provisionalOf(entry).games} />
-              ) : (
-                <span className="text-text-muted tabular-nums">
-                  {entry.event_elo}{entry.rank != null && ` · #${entry.rank}`}
-                </span>
-              )}
-              {!provisionalOf(entry) && <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex flex-wrap gap-8">
+      <div className="basis-full lg:basis-auto lg:flex-1 flex flex-wrap gap-x-8 gap-y-5 border-t border-border pt-5 lg:border-t-0 lg:pt-0 order-1">
         {headline.provisional ? (
           <div>
             <div className="h-10 flex items-end">
@@ -339,7 +424,7 @@ export default function PlayerHeader({
         {headline.note && <p className="text-sm text-text-muted self-center">{headline.note}</p>}
       </div>
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2.5 order-3 lg:order-2">
         <label className="flex flex-col gap-1 text-xs text-text-muted">
           Period
           <select
@@ -377,10 +462,28 @@ export default function PlayerHeader({
         {views && <ProfileViews views={views} own={viewsAreOwn} />}
       </div>
 
+      {tiles.length > 0 && (
+        <section className="basis-full order-2 lg:order-3 border-t border-border pt-5" aria-labelledby="trophy-shelf">
+          <SectionLabel><span id="trophy-shelf">Trophy shelf</span></SectionLabel>
+          <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" aria-label="Trophy shelf">
+            {tiles.map(({ key, ...t }) => (
+              <li key={key} className="min-w-0"><ShelfTile {...t} /></li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {avatarEntries.length > 0 && (
+        <section className="basis-full order-2 lg:order-3" aria-label="Avatars">
+          <SectionLabel>Avatars</SectionLabel>
+          <AvatarProgress entries={avatarEntries} />
+        </section>
+      )}
+
       {/* Featured deck, favorite card, home store: only the filled ones for
           visitors, so the row disappears when a player has none */}
       {featured && (
-        <div className="basis-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 empty:hidden">
+        <div className="basis-full order-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 empty:hidden">
           {featured}
         </div>
       )}

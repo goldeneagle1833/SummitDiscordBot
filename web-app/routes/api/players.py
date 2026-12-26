@@ -1165,6 +1165,48 @@ def _limited_deck_snapshot(match_id, player_id):
     }
 
 
+def _limited_career_runs(cur, player_id: str) -> dict:
+    """Perfect (4-0) and trophy (4 wins) Limited runs across every season.
+
+    ``last_perfect`` / ``last_trophy`` are the newest such run's art (its
+    Avatar, or for Spellslinger the costliest spell), from live runs that
+    still keep their deck; archived runs keep none.
+    """
+    counts = {"perfect_runs": 0, "trophy_runs": 0, "last_perfect": None, "last_trophy": None}
+    for table in ("limited_arena_runs", "limited_arena_runs_archive"):
+        try:
+            cur.execute(
+                f"""SELECT COALESCE(SUM(CASE WHEN losses = 0 THEN 1 ELSE 0 END), 0), COUNT(*)
+                    FROM {table}
+                    WHERE user_id = ? AND status = 'completed' AND wins = 4""",
+                (player_id,),
+            )
+            perfect, trophies = cur.fetchone()
+            counts["perfect_runs"] += perfect or 0
+            counts["trophy_runs"] += trophies or 0
+        except sqlite3.OperationalError:
+            pass
+    from services.limited_run_art import run_art
+
+    for key, extra in (("last_perfect", "AND losses = 0"), ("last_trophy", "")):
+        try:
+            cur.execute(
+                f"""SELECT json_deck_data FROM limited_arena_runs
+                    WHERE user_id = ? AND status = 'completed' AND wins = 4 {extra}
+                      AND json_deck_data IS NOT NULL AND json_deck_data NOT IN ('', '{{}}')
+                    ORDER BY completed_at DESC, run_id DESC LIMIT 1""",
+                (player_id,),
+            )
+            row = cur.fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        if row:
+            art = run_art(row[0])
+            if art["avatar"] or art["art_image"]:
+                counts[key] = art
+    return counts
+
+
 def _get_limited_stats(player_id: str, event_filter: str = "current", is_owner: bool = False,
                        visibility: dict | None = None) -> dict:
     """Fetch limited arena stats for a player from match_records.db and elo.db.
@@ -1182,6 +1224,12 @@ def _get_limited_stats(player_id: str, event_filter: str = "current", is_owner: 
         "total_losses": 0,
         "total_matches": 0,
         "win_rate": 0,
+        # Career run counts (every season, whatever the period picker says),
+        # shown on the profile hero: perfect = 4-0, trophy = 4 wins.
+        "perfect_runs": 0,
+        "trophy_runs": 0,
+        "last_perfect": None,
+        "last_trophy": None,
     }
 
     # Limited ELO from elo.db
@@ -1222,6 +1270,8 @@ def _get_limited_stats(player_id: str, event_filter: str = "current", is_owner: 
                 all_runs += list(cur.fetchall())
             except sqlite3.OperationalError:
                 pass
+
+        result.update(_limited_career_runs(cur, player_id))
 
         if all_runs:
             result["has_data"] = True

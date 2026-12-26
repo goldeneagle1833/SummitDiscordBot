@@ -136,3 +136,25 @@ def test_leaderboard_rows_carry_trophies(dbs):
     assert len(rows) == 1
     assert rows[0]["trophies"] == 2
     assert rows[0]["last_trophy"]["art_card"] == "Mountain Giant"
+
+
+def test_limited_endpoint_saved_copy_keeps_pilot_gate(admin_session, monkeypatch):
+    from services.leaderboard import LeaderboardService
+
+    calls = []
+
+    def fake(self, view="lifetime"):
+        calls.append(view)
+        return [{"user_id": "1", "trophies": 0}]
+
+    monkeypatch.setattr(LeaderboardService, "get_limited_leaderboard", fake)
+    first = admin_session.get("/api/leaderboard/limited")
+    assert first.status_code == 200
+    assert first.get_json()["leaderboard"] == [{"user_id": "1", "trophies": 0}]
+    assert admin_session.get("/api/leaderboard/limited").status_code == 200
+    assert calls == ["lifetime"]  # second call served from the saved copy
+    # A viewer outside the pilot is still turned away, saved copy or not
+    with admin_session.session_transaction() as sess:
+        sess.clear()
+    monkeypatch.setattr("services.pilots.is_pilot_active_for_viewer", lambda key: False)
+    assert admin_session.get("/api/leaderboard/limited").status_code == 403

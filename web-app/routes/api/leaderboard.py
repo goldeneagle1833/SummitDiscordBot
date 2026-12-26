@@ -169,6 +169,14 @@ def get_limited_leaderboard():
 
     if not is_admin() and not is_pilot_active_for_viewer("limited_leaderboard"):
         return jsonify({"error": "Limited leaderboard is not currently available."}), 403
+    return _limited_leaderboard_data()
+
+
+# The home page asks for this on every visit and building it reads every
+# Limited run (1-2 s on the server), so one saved copy per view is shared by
+# every worker. The pilot gate above stays outside the saved copy.
+@shared_json_response(_season_cache, {"view": r"lifetime|season"})
+def _limited_leaderboard_data():
     try:
         from repositories.limited_repo import get_trophy_runs, get_limited_leaderboard_stats
 

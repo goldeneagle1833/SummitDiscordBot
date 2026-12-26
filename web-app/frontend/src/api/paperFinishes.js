@@ -68,3 +68,6 @@ export const getPlayerPaperEvents = (playerId) =>
 // Admin: approve or turn down a player's name ({ action: 'approve' | 'reject', note })
 export const reviewSorceryName = (nameKey, userId, action, note = '') =>
   post('/api/admin/sorcery-accounts/review', { name_key: nameKey, user_id: userId, action, note })
+
+// Rainbow Foil Winners tab on the Top 8 page: { events: [{ name, folder, winners, extra_players }], total_foils }
+export const getRainbowFoils = () => get('/api/rainbow-foils')

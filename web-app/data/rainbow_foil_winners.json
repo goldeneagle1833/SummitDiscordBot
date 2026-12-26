@@ -1,0 +1,124 @@
+{
+  "_about": "Rainbow foil prize winners at big paper events, typed in from Bruce's spreadsheet (2026-12-26). Shown on the Top 8 page, Rainbow Foil Winners tab (services/rainbow_foils.py). winners: one entry per foil; player null = the foil was given but we don't know who won it. extra_players: players who won a foil at the event whose avatar is not known. A name can carry \"user_id\" to point it at a Summit profile by hand. match: groups of words that ALL appear in a Top 8 event's folder/name (or a stored foil badge's event name) to find the same event.",
+  "events": [
+    {
+      "key": "gencon-2025",
+      "name": "GenCon Crossroads 2025",
+      "year": 2025,
+      "match": [["gencon", "2025"]],
+      "winners": [
+        {"avatar": "Avatar of Air", "player": "Astarael"},
+        {"avatar": "Avatar of Air", "player": null},
+        {"avatar": "Druid", "player": "Duo"},
+        {"avatar": "Druid", "player": "CJ"},
+        {"avatar": "Druid", "player": "Fuenfrappe"},
+        {"avatar": "Pathfinder", "player": null},
+        {"avatar": "Sorcerer", "player": null}
+      ],
+      "extra_players": ["Roo2468 (Joey D)", "10BPosey (Brandon P)", "Francesco R"]
+    },
+    {
+      "key": "european-2025",
+      "name": "European Crossroads 2025",
+      "year": 2025,
+      "match": [["eu", "crossroads", "2025"], ["european", "crossroads", "2025"]],
+      "winners": [
+        {"avatar": "Archimago", "player": "Geoffrey"},
+        {"avatar": "Archimago", "player": "Felix"},
+        {"avatar": "Druid", "player": "BikBerry (Andreas S)"},
+        {"avatar": "Pathfinder", "player": "Hicham"}
+      ],
+      "extra_players": []
+    },
+    {
+      "key": "melbourne-2025",
+      "name": "Melbourne Crossroads 2025",
+      "year": 2025,
+      "match": [["melbourne", "2025"]],
+      "winners": [
+        {"avatar": "Archimago", "player": "Morgothian"},
+        {"avatar": "Druid", "player": null},
+        {"avatar": "Druid", "player": null},
+        {"avatar": "Enchantress", "player": null}
+      ],
+      "extra_players": ["Wyvern (Nick K)", "Rumple (Nick C)", "Scrivs (Jarrod S)"]
+    },
+    {
+      "key": "houston-2025",
+      "name": "SGCCON Houston Crossroads 2025",
+      "year": 2025,
+      "match": [["houston", "2025"]],
+      "winners": [
+        {"avatar": "Avatar of Air", "player": "Informant118 (James L)"},
+        {"avatar": "Avatar of Earth", "player": "Lucy"},
+        {"avatar": "Druid", "player": "Pete"},
+        {"avatar": "Druid", "player": "Duo"}
+      ],
+      "extra_players": []
+    },
+    {
+      "key": "baltimore-2025",
+      "name": "SGCCON Baltimore Crossroads 2025",
+      "year": 2025,
+      "match": [["baltimore", "2025"]],
+      "winners": [
+        {"avatar": "Druid", "player": "UnderSietch"},
+        {"avatar": "Druid", "player": "Paladin of Io"},
+        {"avatar": "Druid", "player": "CJ"},
+        {"avatar": "Druid", "player": null},
+        {"avatar": "Geomancer", "player": "Ira"},
+        {"avatar": "Sorcerer", "player": null}
+      ],
+      "extra_players": ["Lantz (Justin L)", "Dark Horse (Jake C)"]
+    },
+    {
+      "key": "las-vegas-2025",
+      "name": "SGCCON Las Vegas Crossroads 2025",
+      "year": 2025,
+      "match": [["vegas", "2025"]],
+      "winners": [
+        {"avatar": "Battlemage", "player": null},
+        {"avatar": "Druid", "player": null},
+        {"avatar": "Sorcerer", "player": "Pete"},
+        {"avatar": "Spellslinger", "player": "GoodLuckBad"}
+      ],
+      "extra_players": ["FBB-Beast (Mike V)", "Ed Honcho (Edward M)"]
+    },
+    {
+      "key": "aotr-2026",
+      "name": "Avatar of the Realm 2026 (Boston)",
+      "year": 2026,
+      "match": [["avataroftherealm", "2026"], ["aotr", "2026"]],
+      "winners": [
+        {"avatar": "Animist", "player": "Bev (Tyler L)"},
+        {"avatar": "Archimago", "player": "Akasz"},
+        {"avatar": "Avatar of Air", "player": "SammyGL"},
+        {"avatar": "Avatar of Earth", "player": "Moonside (Adam D)"},
+        {"avatar": "Avatar of Fire", "player": "BoosterDemon (Dan Y)"},
+        {"avatar": "Avatar of Water", "player": "Scrivs (Jarrod S)"},
+        {"avatar": "Battlemage", "player": "Count Tolstoy"},
+        {"avatar": "Deathspeaker", "player": "Beng (Ben G)"},
+        {"avatar": "Dragonlord", "player": "Quantum Sorcerer (John H)"},
+        {"avatar": "Druid", "player": "Cameron"},
+        {"avatar": "Elementalist", "player": "Swiftdeathxx (Asbjorn)"},
+        {"avatar": "Enchantress", "player": "DurdleMagus (Zac C)"},
+        {"avatar": "Geomancer", "player": "Frankestein"},
+        {"avatar": "Harbinger", "player": "CanCount210"},
+        {"avatar": "Imposter", "player": "Weisel"},
+        {"avatar": "Interrogator", "player": "Maximotor (Max C)"},
+        {"avatar": "Necromancer", "player": "CJ"},
+        {"avatar": "Pathfinder", "player": "Frogimago"},
+        {"avatar": "Persecutor", "player": "ankylosaurus (Dylan K)"},
+        {"avatar": "Realm-Eater", "player": "mtrjoseph"},
+        {"avatar": "Savior", "player": "Collision (Blake C)"},
+        {"avatar": "Seer", "player": "Will(minorexplosion)19"},
+        {"avatar": "Sorcerer", "player": "llamalick77 (Jackson P)"},
+        {"avatar": "Sparkmage", "player": "Redwolf (Daniel H)"},
+        {"avatar": "Spellslinger", "player": "GoodLuckBad"},
+        {"avatar": "Waveshaper", "player": "b_2_3_n (Brendan)"},
+        {"avatar": "Witch", "player": "Trouthammer (Nicholas M)"}
+      ],
+      "extra_players": []
+    }
+  ]
+}

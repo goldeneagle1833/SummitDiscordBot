@@ -5,6 +5,7 @@ import { getAvatarImageFiles } from '@/api/cards'
 import Spinner from '@/components/ui/Spinner'
 import { SubmitEventModal, ReviewSubmissionsModal } from '@/components/events/EventSubmissions'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
+import RainbowFoilWinners from '@/components/events/RainbowFoilWinners'
 import usePageTitle from '@/hooks/usePageTitle'
 import { useIsDesktop, usePrefersReducedMotion } from '@/hooks/useMediaQuery'
 import { sizedImage } from '../utils/sizedImage'
@@ -216,6 +217,16 @@ export default function Events() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [searchParams, setSearchParams] = useSearchParams()
+  // ?tab=foils opens the Rainbow Foil Winners tab
+  const pageTab = searchParams.get('tab') === 'foils' ? 'foils' : 'events'
+  const changePageTab = useCallback((key) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (key === 'foils') next.set('tab', 'foils')
+      else next.delete('tab')
+      return next
+    })
+  }, [setSearchParams])
   const [yearFilter, setYearFilter] = useState(() => searchParams.get('year') || '')
   const [tagFilter, setTagFilter] = useState(() => searchParams.get('type') || '')
   const [formatFilter, setFormatFilter] = useState(() => searchParams.get('format') || '')
@@ -755,6 +766,32 @@ export default function Events() {
         </p>
       </section>
 
+      {/* Page tabs: event results | rainbow foil winners */}
+      <div className="flex justify-center mb-5" role="tablist" aria-label="Top 8 page sections">
+        <div className="inline-flex gap-1 bg-bg-raised border border-border rounded-lg p-1">
+          {[['events', 'Events'], ['foils', 'Rainbow Foil Winners']].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={pageTab === key}
+              onClick={() => changePageTab(key)}
+              className={`text-sm px-4 py-1.5 rounded-md font-semibold transition-colors ${
+                pageTab === key
+                  ? (key === 'foils' ? 'foil-chip' : 'bg-secondary text-black')
+                  : 'text-text-muted hover:text-text'
+              }`}
+            >
+              {key === 'foils' && pageTab === key ? <span className="foil-text">{label}</span> : label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {pageTab === 'foils' ? (
+        <RainbowFoilWinners />
+      ) : (
+      <>
       {/* Split View */}
       <div className="flex flex-col lg:flex-row gap-4">
         {/* Left Panel — Featured/Selected Event Preview */}
@@ -1343,6 +1380,8 @@ export default function Events() {
           </div>
         </div>
       </div>
+      </>
+      )}
 
       {submitModal && (
         <SubmitEventModal

@@ -2443,6 +2443,50 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/rainbow-foils:
+    get:
+      tags:
+      - events
+      summary: Rainbow Foil Winners (Top 8 page tab). Every rainbow foil prize per paper event, with the Summit profile behind each winner when known.
+      operationId: paper_finishes_get_rainbow_foils
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  total_foils:
+                    type: integer
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: {type: string}
+                        name: {type: string}
+                        year: {type: integer, nullable: true}
+                        folder: {type: string, nullable: true, description: Top 8 event folder when the event is on the Top 8 page}
+                        source: {type: string, enum: [sheet, badges]}
+                        foils: {type: integer}
+                        winners:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              avatar: {type: string}
+                              player: {type: string, nullable: true, description: null when the winner is not recorded}
+                              user_id: {type: string, nullable: true}
+                              profile_name: {type: string, nullable: true}
+                              matched_by: {type: string, nullable: true}
+                        extra_players:
+                          type: array
+                          description: Players who won a foil at the event whose avatar is not recorded
+                          items:
+                            type: object
   /api/events:
     get:
       tags:

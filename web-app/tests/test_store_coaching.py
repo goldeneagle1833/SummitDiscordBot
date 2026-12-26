@@ -601,6 +601,25 @@ class TestCoachServicesApi:
         data = client.get(f"/api/store/coaching/{pid}").get_json()
         assert own not in [o["id"] for o in data["options"]]
 
+    def test_service_avatars_use_real_avatar_names(self, client, store_repo):
+        repo = CoachingRepository(store_repo)
+        store_repo.create_product(sku="COACH", name="Coaching", price_cents=0,
+                                  stock_quantity=100, product_type="coaching")
+        repo.add_coach(COACH_USER, "coachy", display_name="Coach Ana")
+        _login(client, COACH_USER)
+        assert client.post("/api/coaching/me/services",
+                           json={"name": "Review", "price_cents": 1000,
+                                 "avatars": ["Not An Avatar"]}).status_code == 400
+        r = client.post("/api/coaching/me/services",
+                        json={"name": "Review", "price_cents": 1000,
+                              "avatars": ["geomancer", "AVATAR OF AIR"]})
+        assert r.status_code == 201
+        me = client.get("/api/coaching/me").get_json()
+        assert me["services"][0]["avatars"] == ["Geomancer", "Avatar of Air"]
+        assert "Geomancer" in me["avatar_choices"]
+        client.patch(f"/api/coaching/me/services/{r.get_json()['id']}", json={"avatars": []})
+        assert client.get("/api/coaching/me").get_json()["services"][0]["avatars"] == []
+
     def test_coach_card_marks_coaches_taking_bookings(self, client, store_repo):
         repo = CoachingRepository(store_repo)
         assert client.get(f"/api/coaching/coach-card/{COACH_USER}").get_json()["coach"] is None
@@ -651,6 +670,35 @@ class TestServiceDetails:
         s = repo.get_session_for_order(order["id"])
         assert s["answers"] == [{"option": "Deck review", "question": "Deck link?",
                                  "answer": "curiosa.io/decks/abc"}]
+
+    def test_avatar_limit_is_a_hard_limit(self, tmp_path):
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        repo.update_option(opts["deck"], avatars=["Geomancer", "geomancer", "Pathfinder"])
+        assert repo.get_option(opts["deck"])["avatars"] == ["Geomancer", "Pathfinder"]
+        assert repo.get_option(opts["game"])["avatars"] == []
+
+        def book(keys, answers):
+            return store.create_order(
+                user_id=BUYER, username="Buyer", shipping_address={},
+                items=[{"product_id": pid, "quantity": 1, "coach_id": coach["id"],
+                        "option_ids": [opts[k] for k in keys], "answers": answers}])
+
+        with pytest.raises(ValueError, match="only takes Geomancer, Pathfinder"):
+            book(("deck",), {})
+        with pytest.raises(ValueError, match="only takes"):
+            book(("deck",), {"avatar": "Sparkmage"})
+        # A service with no limit takes any Avatar and asks for none
+        assert book(("game",), {})["id"]
+        order = book(("deck", "game"), {"avatar": "pathfinder"})
+        s = repo.get_session_for_order(order["id"])
+        assert s["answers"][0] == {"option": "Deck review", "question": "Avatar",
+                                   "answer": "Pathfinder"}
+        # Two limited services must share the buyer's Avatar
+        repo.update_option(opts["game"], avatars=["Sparkmage"])
+        with pytest.raises(ValueError, match="take different Avatars"):
+            book(("deck", "game"), {"avatar": "Sparkmage"})
+        repo.update_option(opts["game"], avatars=[])
+        assert repo.get_option(opts["game"])["avatars"] == []
 
     def test_paused_and_full_coaches_refuse_bookings(self, tmp_path):
         store, repo, pid, opts, coach = _setup(tmp_path)

@@ -23,12 +23,17 @@ def _deck(avatar, spells):
 
 @pytest.fixture(autouse=True)
 def images(monkeypatch):
-    monkeypatch.setattr(run_art_mod, "get_card_image_map", lambda: {"mountain_giant": "bet-mountain_giant-b-s.webp"})
+    monkeypatch.setattr(run_art_mod, "get_card_image_map", lambda: {"mountain_giant": "bet-mountain_giant-b-s.webp", "lavamancer": "pre-lavamancer-b-s.webp"})
 
 
 def test_real_avatar_is_the_background():
     art = run_art(_deck("Sparkmage", [("Mountain Giant", 7, 1, "Earth")]))
-    assert art == {"avatar": "Sparkmage", "art_card": None, "art_image": None, "elements": ["Earth", "Water"]}
+    assert art == {"avatar": "Sparkmage", "avatar_image": None, "art_card": None, "art_image": None,
+                   "elements": ["Earth", "Water"]}
+
+
+def test_avatar_card_picture_is_the_fallback_art():
+    assert run_art(_deck("Lavamancer", []))["avatar_image"] == "pre-lavamancer-b-s.webp"
 
 
 def test_spellslinger_uses_costliest_spell():
@@ -47,7 +52,7 @@ def test_cost_tie_takes_more_copies_and_missing_image_is_none():
 
 @pytest.mark.parametrize("bad", [None, "", "{}", "not json"])
 def test_unreadable_deck_is_empty(bad):
-    assert run_art(bad) == {"avatar": None, "art_card": None, "art_image": None, "elements": []}
+    assert run_art(bad) == {"avatar": None, "avatar_image": None, "art_card": None, "art_image": None, "elements": []}
 
 
 @pytest.fixture()
@@ -70,6 +75,8 @@ def dbs(tmp_path, monkeypatch):
         (2, 100, _deck("Spellslinger", [("Mountain Giant", 7, 1, "Earth")]), 4, 1, "completed", "2026-12-24T10:00"),
         (3, 100, _deck("Geomancer", []), 2, 3, "completed", "2026-12-25T10:00"),
         (4, 200, _deck("Deathspeaker", []), 3, 1, "active", None),
+        (5, 400, "", 4, 0, "completed", "2026-12-21T10:00"),
+        (6, 400, _deck("Lavamancer", []), 1, 3, "completed", "2026-12-23T10:00"),
     ]
     for r in runs:
         conn.execute(
@@ -89,9 +96,10 @@ def dbs(tmp_path, monkeypatch):
 
 def test_trophy_runs_carry_art(dbs):
     runs = limited_repo.get_trophy_runs()
-    assert [r["run_id"] for r in runs] == [2, 1]
+    assert [r["run_id"] for r in runs] == [2, 5, 1]
     assert runs[0]["art_card"] == "Mountain Giant"
-    assert runs[1]["avatar"] == "Sparkmage"
+    assert runs[0]["user_id"] == "100"  # strings: Discord ids overflow JS numbers
+    assert runs[2]["avatar"] == "Sparkmage"
 
 
 def test_trophy_summary_counts_and_newest_art(dbs):
@@ -99,8 +107,14 @@ def test_trophy_summary_counts_and_newest_art(dbs):
     assert s["100"]["trophies"] == 2
     assert s["100"]["last_trophy"]["avatar"] == "Spellslinger"
     assert s["100"]["last_trophy"]["art_image"] == "bet-mountain_giant-b-s.webp"
+    assert s["100"]["last_trophy"]["from_trophy"] is True
     assert s["300"] == {"trophies": 1, "last_trophy": None}
-    assert "200" not in s
+    # Trophy run kept no deck: newest run with one stands in
+    assert s["400"]["trophies"] == 1
+    assert s["400"]["last_trophy"]["avatar"] == "Lavamancer"
+    assert s["400"]["last_trophy"]["from_trophy"] is False
+    # No trophies, active run only: art but no trophies
+    assert s["200"]["trophies"] == 0
     assert "300" not in limited_repo.get_trophy_summary_by_user(include_archived=False)
 
 

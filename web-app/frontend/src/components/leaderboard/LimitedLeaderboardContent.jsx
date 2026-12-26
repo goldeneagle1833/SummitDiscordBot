@@ -33,7 +33,9 @@ export function runArtUrl(art, avatarFiles, width = 800) {
   if (!art) return null
   if (art.art_image) return cardImageUrl(art.art_image)
   const file = art.avatar ? getAvatarImagePath(art.avatar, avatarFiles) : null
-  return file ? sizedImage(`/avatar-images/${file}`, width) : null
+  if (file) return sizedImage(`/avatar-images/${file}`, width)
+  // Avatars with no art of their own (Lavamancer, newer sets): the Avatar card
+  return art.avatar_image ? cardImageUrl(art.avatar_image) : null
 }
 
 function TrophyIcon({ className = 'w-3.5 h-3.5' }) {
@@ -104,15 +106,14 @@ function PodiumCard({ entry, place, avatarFiles }) {
         <img
           src={art}
           alt=""
-          loading="lazy"
-          title={artName ? `Last trophy run: ${artName}` : undefined}
+          title={artName ? `${entry.last_trophy?.from_trophy === false ? 'Latest run' : 'Last trophy run'}: ${artName}` : undefined}
           className="absolute inset-0 w-full h-full object-cover object-[50%_25%] opacity-45"
         />
       )}
       <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-bg-base via-bg-base/80 to-bg-base/30" />
       <span className="relative flex flex-col items-center gap-2 px-4 pt-5 pb-5 text-center">
         <span className={`text-xs font-bold uppercase tracking-[0.14em] ${style.text}`}>{style.label}</span>
-        <RingedPicture playerId={entry.id} name={entry.name} className={style.ring} />
+        <RingedPicture playerId={entry.id} name={entry.name} className={style.ring} large eager />
         <span className="text-base sm:text-lg font-bold text-white break-all">{entry.name}</span>
         <span className={`font-display leading-none ${style.rating} ${style.text}`}>{entry.elo}</span>
         <span className="flex flex-wrap justify-center items-center gap-x-4 gap-y-1 text-sm text-text-muted">

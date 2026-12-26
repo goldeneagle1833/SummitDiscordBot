@@ -18,7 +18,7 @@ const DATA = [
 ]
 
 describe('Limited leaderboard', () => {
-  beforeEach(() => resetProfileLooks({ 1: { picture: 'https://cdn.example/p.png', elements: [] } }))
+  beforeEach(() => resetProfileLooks({ 1: { picture: 'https://cdn.discordapp.com/avatars/1/abc.png?size=64', elements: [] } }))
   afterEach(() => resetProfileLooks())
 
   it('puts the top 3 on the podium with their pictures and the rest in the table', async () => {
@@ -26,7 +26,9 @@ describe('Limited leaderboard', () => {
     const first = screen.getByTestId('podium-1')
     expect(within(first).getByText('Petrus')).toBeInTheDocument()
     expect(within(first).getByText('1st')).toBeInTheDocument()
-    expect(first.querySelector('img[src="https://cdn.example/p.png"]')).not.toBeNull()
+    const pic = first.querySelector('[data-testid="ringed-picture"] img')
+    expect(pic.getAttribute('src')).toBe('https://cdn.discordapp.com/avatars/1/abc.png?size=256')
+    expect(pic.getAttribute('loading')).toBe('eager')
     const rows = screen.getAllByRole('row').slice(1)
     expect(rows).toHaveLength(2)
     expect(within(rows[0]).getByText('4')).toBeInTheDocument()
@@ -44,6 +46,7 @@ describe('Limited leaderboard', () => {
     expect(runArtUrl({ avatar: 'Sparkmage' }, ['Sparkmage.png'])).toBe('/img/800/avatar/Sparkmage.png')
     expect(runArtUrl({ avatar: 'Spellslinger', art_image: 'giant.webp' }, [])).toContain('/card-images/giant.webp')
     expect(runArtUrl(null, [])).toBeNull()
+    expect(runArtUrl({ avatar: 'Lavamancer', avatar_image: 'pre-lavamancer-b-s.webp' }, ['Sparkmage.png'])).toContain('/card-images/pre-lavamancer-b-s.webp')
   })
 
   it('shows the totals in one strip', () => {

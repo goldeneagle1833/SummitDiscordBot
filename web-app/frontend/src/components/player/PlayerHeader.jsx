@@ -155,7 +155,7 @@ function SettingsMenu({ items }) {
  * A best postseason finish, constructed or Limited ("Limited Champion").
  * Hovering names the brackets it was earned in. Opens the Postseason tab.
  */
-function PostseasonBadge({ label, entries = [], onClick }) {
+function PostseasonBadge({ label, kind = 'Postseason', entries = [], onClick }) {
   const where = entries.filter((e) => e.label === label).map((e) => e.name)
   return (
     <button
@@ -168,7 +168,7 @@ function PostseasonBadge({ label, entries = [], onClick }) {
         <path d="M2 19 L12 5 L22 19 Z" /><path d="M10 19 v-5 h4 v5" />
       </svg>
       <strong className="text-secondary">{label}</strong>
-      <span className="text-text-muted">Postseason</span>
+      <span className="text-text-muted">{kind}</span>
     </button>
   )
 }
@@ -198,6 +198,87 @@ export function ProfileViews({ views, own = true }) {
   )
 }
 
+// Say which bracket a postseason badge is from, so two "Top 4" chips never look alike
+const POSTSEASON_KIND = {
+  postseason: 'Postseason',
+  postseason_limited: 'Limited Postseason',
+  postseason_underdog: 'Underdog Bracket',
+}
+
+/** A labelled group inside the hero card, so each kind of badge has its own home. */
+function HeroPanel({ title, children }) {
+  return (
+    <section className="rounded-xl border border-border bg-bg-raised/40 p-4 min-w-0">
+      <h2 className="text-[11px] font-bold uppercase tracking-wider text-text-muted mb-3">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+/** Limited runs finished 4-0 (every season). Opens the Limited tab. */
+export function PerfectRunsChip({ perfect, trophies = 0, onClick }) {
+  const title = `${perfect} Limited ${perfect === 1 ? 'run' : 'runs'} finished 4-0`
+    + (trophies > perfect ? ` (${trophies} trophy runs with 4 wins)` : '')
+  const Tag = onClick ? 'button' : 'span'
+  return (
+    <Tag
+      {...(onClick ? { type: 'button', onClick } : {})}
+      title={title}
+      data-testid="perfect-runs"
+      className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-bg-raised border border-secondary/40 text-xs sm:text-sm hover:border-secondary"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" className="text-secondary" aria-hidden="true">
+        <path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 20.9l1.6-7L2 9.2l7.1-.6z" />
+      </svg>
+      <strong className="text-secondary tabular-nums">{perfect}</strong>
+      <span className="text-text-primary">Perfect {perfect === 1 ? 'run' : 'runs'}</span>
+      <span className="text-text-muted">Limited 4-0</span>
+    </Tag>
+  )
+}
+
+/**
+ * Event Rating per avatar: rated avatars first (best rating first) as clear
+ * rating + rank chips, then the provisional ones, quieter, with games played.
+ */
+function AvatarRatings({ entries }) {
+  const rated = entries.filter((e) => !provisionalOf(e))
+    .sort((a, b) => (b.event_elo ?? 0) - (a.event_elo ?? 0))
+  const provisional = entries.filter((e) => provisionalOf(e))
+  return (
+    <ul className="flex flex-wrap gap-2" aria-label="Event Rating per avatar">
+      {rated.map((entry) => (
+        <li key={entry.avatar} className="inline-flex min-w-0">
+          <Link
+            to={topPlayersLink(entry.avatar)}
+            title={`See the ${entry.avatar} standings`}
+            className="inline-flex items-center gap-2 pl-3 pr-1 py-1 rounded-full bg-bg-raised border border-border text-xs sm:text-sm hover:border-secondary transition-colors"
+          >
+            <strong className="text-text-primary">{entry.avatar}</strong>
+            <span className="text-secondary font-semibold tabular-nums">{entry.event_elo}</span>
+            {entry.rank != null && (
+              <span className="px-2 py-0.5 rounded-full bg-bg-surface text-text-muted tabular-nums">#{entry.rank}</span>
+            )}
+            <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />
+          </Link>
+        </li>
+      ))}
+      {provisional.map((entry) => (
+        <li key={entry.avatar} className="inline-flex min-w-0">
+          <Link
+            to={topPlayersLink(entry.avatar)}
+            title={`${entry.avatar}: still provisional. See the standings`}
+            className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-dashed border-border text-xs sm:text-sm text-text-muted hover:border-secondary transition-colors"
+          >
+            <span className="text-text-primary">{entry.avatar}</span>
+            <ProvisionalTag games={provisionalOf(entry).games} />
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /**
  * The profile's hero card: name, avatar ratings, postseason badge, the
  * headline ELO / rank / record, the period picker, the owner's actions and
@@ -207,6 +288,7 @@ export default function PlayerHeader({
   data, playerId, headline = {}, avatarEntries = [], eventFilter, pastEvents, onEventChange,
   canSeeLifetime, onReport, createDeckHref = null, settingsItems = [], onPostseason, featured = null, bio = null, hiddenBadges = [], shownBadges = null,
   onEditPicture, onResetPicture, elements = [], themePrompt = null, views = null, viewsAreOwn = true,
+  limitedRuns = null, onLimited,
 }) {
   const marks = useBracketMarks(playerId)
   const honours = useAvatarHonours(playerId)
@@ -234,7 +316,7 @@ export default function PlayerHeader({
   const [topBadge, ...restBadges] = allBadges.filter((b) => visible.has(b.key))
   const renderBadge = (b) => {
     if (b.kind === 'postseason') {
-      return <PostseasonBadge label={b.label} entries={marks?.entries} onClick={onPostseason} />
+      return <PostseasonBadge label={b.label} kind={POSTSEASON_KIND[b.key]} entries={marks?.entries} onClick={onPostseason} />
     }
     if (b.kind === 'honour') return <AvatarHonourBadge honours={honours} onClick={onPostseason} />
     if (b.kind === 'event') {
@@ -247,6 +329,9 @@ export default function PlayerHeader({
     }
     return null
   }
+  const perfect = limitedRuns?.perfect_runs ?? 0
+  const trophies = limitedRuns?.trophy_runs ?? 0
+  const showAchievements = perfect > 0 || restBadges.length > 0 || moreCount > 0
   const wins = data.wins ?? 0
   const losses = data.losses ?? 0
 
@@ -274,50 +359,13 @@ export default function PlayerHeader({
           <ElementChips elements={elements} />
           <div className="flex flex-wrap gap-2 empty:hidden">
             {topBadge && <span className="min-w-0 max-w-full">{renderBadge(topBadge)}</span>}
-            {moreCount > 0 && restBadges.length === 0 && moreButton}
           </div>
           {bio}
           {themePrompt}
         </div>
       </div>
 
-      {restBadges.length > 0 && (
-        <ul className="basis-full -mt-2 lg:order-last flex flex-wrap items-center gap-2" aria-label="More badges">
-          {restBadges.map((b) => (
-            <li key={b.key} className="min-w-0 max-w-full">{renderBadge(b)}</li>
-          ))}
-          {moreCount > 0 && <li>{moreButton}</li>}
-        </ul>
-      )}
-
-      {avatarEntries.length > 0 && (
-        <ul className="basis-full flex flex-wrap gap-2 -mt-2 lg:order-last" aria-label="Event Rating per avatar">
-          {avatarEntries.map((entry) => (
-            <li
-              key={entry.avatar}
-              className="inline-flex"
-            >
-              <Link
-                to={topPlayersLink(entry.avatar)}
-                title={`See the ${entry.avatar} standings`}
-                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-bg-raised border border-border text-xs sm:text-sm hover:border-secondary transition-colors"
-              >
-              <strong className="text-text-primary">{entry.avatar}</strong>
-              {provisionalOf(entry) ? (
-                <ProvisionalTag games={provisionalOf(entry).games} />
-              ) : (
-                <span className="text-text-muted tabular-nums">
-                  {entry.event_elo}{entry.rank != null && ` · #${entry.rank}`}
-                </span>
-              )}
-              {!provisionalOf(entry) && <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex flex-wrap gap-8">
+      <div className="basis-full lg:basis-auto lg:flex-1 flex flex-wrap gap-x-8 gap-y-5 border-t border-border pt-5 lg:border-t-0 lg:pt-0 order-1">
         {headline.provisional ? (
           <div>
             <div className="h-10 flex items-end">
@@ -339,7 +387,7 @@ export default function PlayerHeader({
         {headline.note && <p className="text-sm text-text-muted self-center">{headline.note}</p>}
       </div>
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2.5 order-3 lg:order-2">
         <label className="flex flex-col gap-1 text-xs text-text-muted">
           Period
           <select
@@ -377,10 +425,35 @@ export default function PlayerHeader({
         {views && <ProfileViews views={views} own={viewsAreOwn} />}
       </div>
 
+      {(showAchievements || avatarEntries.length > 0) && (
+        <div className="basis-full order-2 lg:order-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {showAchievements && (
+            <HeroPanel title="Achievements">
+              <ul className="flex flex-wrap items-center gap-2" aria-label="More badges">
+                {perfect > 0 && (
+                  <li className="min-w-0 max-w-full">
+                    <PerfectRunsChip perfect={perfect} trophies={trophies} onClick={onLimited} />
+                  </li>
+                )}
+                {restBadges.map((b) => (
+                  <li key={b.key} className="min-w-0 max-w-full">{renderBadge(b)}</li>
+                ))}
+                {moreCount > 0 && <li>{moreButton}</li>}
+              </ul>
+            </HeroPanel>
+          )}
+          {avatarEntries.length > 0 && (
+            <HeroPanel title="Avatar ratings">
+              <AvatarRatings entries={avatarEntries} />
+            </HeroPanel>
+          )}
+        </div>
+      )}
+
       {/* Featured deck, favorite card, home store: only the filled ones for
           visitors, so the row disappears when a player has none */}
       {featured && (
-        <div className="basis-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 empty:hidden">
+        <div className="basis-full order-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 empty:hidden">
           {featured}
         </div>
       )}

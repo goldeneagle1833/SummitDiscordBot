@@ -67,7 +67,7 @@ describe('PlayerHeader provisional ratings', () => {
     )
     const list = screen.getByRole('list', { name: /event rating per avatar/i })
     const [imposter, witch] = within(list).getAllByRole('listitem')
-    expect(imposter).toHaveTextContent('1600 · #1')
+    expect(imposter).toHaveTextContent('1600#1')
     expect(witch).toHaveTextContent('Provisional (3/8)')
     expect(witch).not.toHaveTextContent('#')
     expect(witch).not.toHaveTextContent('null')

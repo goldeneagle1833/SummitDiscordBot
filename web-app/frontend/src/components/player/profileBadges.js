@@ -20,11 +20,11 @@ function seasonOf(name) {
 
 /**
  * A paper result for one of Summit's own seasons (an event on the Top 8 page
- * like "Summit Gothic Season 4") repeats the postseason bracket finish the
+ * like "Summit Gothic Season 4" or "Gothic Season 7 Postseason Bracket") repeats the postseason bracket finish the
  * player already has for that season, so the badges show it only once.
  */
 function repeatsPostseason(finish, marks) {
-  if (!/summit|tts/i.test(finish.event || '')) return false
+  if (!/summit|tts|postseason/i.test(finish.event || '')) return false
   const season = seasonOf(finish.event)
   if (!season) return false
   return (marks?.entries || []).some((e) => {

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import LeaderboardTable from '@/components/leaderboard/LeaderboardTable'
 import { DECAY_RULE } from '@/components/common/DecayTag'
-import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
+import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import Spinner from '@/components/ui/Spinner'
 import {
@@ -254,14 +254,7 @@ function LimitedBoard({ limitedData }) {
       <BoardHeader title="Limited Format Leaderboard" meta="Arena draft rankings - lifetime rating">
         <Link to="/elo/limited" className="text-sm text-primary hover:text-primary-light transition-colors">Full limited page</Link>
       </BoardHeader>
-      {stats.unique_players > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-          <StatBox label="Players" value={stats.unique_players} />
-          <StatBox label="Runs Completed" value={stats.total_runs} />
-          <StatBox label="Matches Played" value={stats.total_matches} />
-          <StatBox label="Trophy Runs (4-0)" value={stats.trophy_runs} />
-        </div>
-      )}
+      <LimitedStats stats={stats} className="mb-6" />
       <LimitedLeaderboardTable data={Array.isArray(leaderboard) ? leaderboard : []} />
       <TrophyRuns runs={trophyRuns} />
     </section>

@@ -3,7 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { get } from '@/api/client'
 import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
-import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
+import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
 import { rowLink } from '@/utils/rowClick'
@@ -934,14 +934,7 @@ export default function Home() {
             <PreconLadder data={eventData} />
           ) : isLimited ? (
             <>
-              {eventData.stats?.unique_players > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-                  <StatBox label="Players" value={eventData.stats.unique_players} />
-                  <StatBox label="Runs Completed" value={eventData.stats.total_runs} />
-                  <StatBox label="Matches Played" value={eventData.stats.total_matches} />
-                  <StatBox label="Trophy Runs (4-0)" value={eventData.stats.trophy_runs} />
-                </div>
-              )}
+              <LimitedStats stats={eventData.stats} className="mb-6" />
               <LimitedLeaderboardTable data={leaderboard} />
               <TrophyRuns runs={eventData.trophyRuns} />
             </>

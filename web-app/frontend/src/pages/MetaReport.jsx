@@ -664,6 +664,36 @@ function LimitedCardList({ title, cards, empty, detail }) {
   )
 }
 
+function PsoLimitedCards({ cards }) {
+  const pct = (part) => (part?.winRate == null ? '–' : `${Number(part.winRate).toFixed(1)}%`)
+  return (
+    <div className={`${panel} overflow-x-auto`}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-xs uppercase tracking-wider text-text-muted text-left">
+            <th className="py-1.5 pr-3 font-normal">Card</th>
+            <th className="py-1.5 px-2 font-normal text-right">In deck</th>
+            <th className="py-1.5 px-2 font-normal text-right">Drawn</th>
+            <th className="py-1.5 px-2 font-normal text-right">Played</th>
+            <th className="py-1.5 pl-2 font-normal text-right">Games</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cards.map((c) => (
+            <tr key={c.card} className="border-t border-border">
+              <td className="py-1.5 pr-3"><Link to={`/card/${encodeURIComponent(c.card)}`} className="hover:text-secondary">{c.card}</Link></td>
+              <td className="py-1.5 px-2 text-right font-mono tabular-nums">{pct(c.included)}</td>
+              <td className="py-1.5 px-2 text-right font-mono tabular-nums">{pct(c.drawn)}</td>
+              <td className="py-1.5 px-2 text-right font-mono tabular-nums">{pct(c.played)}</td>
+              <td className="py-1.5 pl-2 text-right font-mono tabular-nums text-text-muted">{c.included?.games ?? '–'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function ElementShare({ share }) {
   const rows = ELEMENT_ORDER.filter((e) => share?.[e] != null)
   if (!rows.length) return <div className={`${panel} text-sm text-text-muted`}>No Limited decks were saved.</div>
@@ -756,6 +786,13 @@ function LimitedReport({ limited, loading, failed }) {
                            detail={(c) => `${c.winRate}% wins · ${c.decks} decks`} />
         </div>
       </Section>
+
+      {limited.psoCards?.cards?.length > 0 && (
+        <Section title="Card win rates on Play Sorcery Online"
+                 sub={`All-time Limited card stats from Play Sorcery Online (${limited.psoCards.label}${limited.psoCards.games ? `, ${limited.psoCards.games} games` : ''}, through ${limited.psoCards.releasedThrough || 'the latest release'}), saved at each data release. Win rate when the card was in the deck, drawn, or played; blank under 20 player games.`}>
+          <PsoLimitedCards cards={limited.psoCards.cards} />
+        </Section>
+      )}
 
       <Section title="Avatars" sub={`Every Avatar with ${def.minGames || 8}+ Limited decks, most played first.`}>
         <LimitedAvatars avatars={limited.avatars} />

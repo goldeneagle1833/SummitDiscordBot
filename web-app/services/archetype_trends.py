@@ -27,6 +27,7 @@ from services.shared_stats_cache import SharedStatsCache
 from services.tournament_normalization import GOTHIC_START
 from webapp_config import MATCH_RECORDS_DB_PATH
 from utils.match_tables import DATA_MATCH_FILTER
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ def classify_deck(raw_json):
     if not raw_json or raw_json in ("", "{}"):
         return None
     try:
-        raw = json.loads(raw_json)
+        raw = deck_store.loads(raw_json)
     except (TypeError, ValueError):
         return None
     if not isinstance(raw, dict):

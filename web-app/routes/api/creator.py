@@ -18,6 +18,7 @@ from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS
 from services.data_release import cutoff_timestamp, released_connection
 from services.shared_stats_cache import SharedStatsCache, StatsBuilding
 from routes.api.cards import _build_card_image_lookup, _find_card_image, _get_event_date_range
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -226,13 +227,13 @@ def _build_popular_cards(event_filter, source_filter, date_range=None):
                 for deck_str in [row[0], row[1]]:
                     if deck_str and deck_str not in ("", "{}"):
                         try:
-                            _add_deck(json.loads(deck_str))
+                            _add_deck(deck_store.loads(deck_str))
                         except json.JSONDecodeError:
                             pass
             else:
                 if row[0]:
                     try:
-                        _add_deck(json.loads(row[0]))
+                        _add_deck(deck_store.loads(row[0]))
                     except json.JSONDecodeError:
                         pass
 
@@ -435,13 +436,13 @@ def _build_card_history(source_filter):
                 for deck_str in [row[0], row[1]]:
                     if deck_str and deck_str not in ("", "{}"):
                         try:
-                            deck_jsons.append(json.loads(deck_str))
+                            deck_jsons.append(deck_store.loads(deck_str))
                         except json.JSONDecodeError:
                             pass
             else:
                 if row[0] and row[0] not in ("", "{}"):
                     try:
-                        deck_jsons.append(json.loads(row[0]))
+                        deck_jsons.append(deck_store.loads(row[0]))
                     except json.JSONDecodeError:
                         pass
 

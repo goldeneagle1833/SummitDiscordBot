@@ -23,6 +23,7 @@ from repositories.matches import MatchRepository
 from repositories.user_profiles import UserProfileRepository
 from utils.auth import require_admin
 from webapp_config import ELO_DB_PATH, MATCH_RECORDS_DB_PATH, BOT_DIR
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -1183,7 +1184,7 @@ def omens_matches():
             if not deck_json_str or deck_json_str == "{}":
                 return info
             try:
-                deck = _json.loads(deck_json_str)
+                deck = deck_store.loads(deck_json_str)
                 avatar_list = deck.get("avatar", [])
                 if avatar_list:
                     info["avatar"] = avatar_list[0].get("name")

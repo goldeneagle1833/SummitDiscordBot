@@ -437,7 +437,7 @@ class ArchetypeDeckRepository:
                         if deck is None:
                             # Only parse a deck's JSON the first time it is seen.
                             try:
-                                raw = json.loads(raw_json)
+                                raw = _load_deck(raw_json)
                             except (TypeError, ValueError):
                                 continue
                             if not key:
@@ -454,3 +454,13 @@ class ArchetypeDeckRepository:
         finally:
             conn.close()
         return decks, games
+
+
+def _load_deck(text):
+    """json.loads for a game's deck column, stubs filled in from decks.db.
+
+    Imported here, not at the top: importing the services package from a
+    repository module would be circular.
+    """
+    from services import deck_store
+    return deck_store.loads(text)

@@ -21,6 +21,7 @@ import webapp_config
 from services import glicko2_season as g2
 from utils.match_tables import LEGACY_MATCH_TABLE, SEASON_MATCH_TABLE
 from utils.card_images import card_image_key, get_card_image_map
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,7 @@ def unique_dragon_names(conn_elo) -> set[str] | None:
 def deck_champion(deck_json, dragons: set[str] | None) -> str | None:
     """The one Unique Dragon in the deck's collection (None: none or several)."""
     try:
-        deck = json.loads(deck_json) if isinstance(deck_json, str) else (deck_json or {})
+        deck = deck_store.loads(deck_json) if isinstance(deck_json, str) else (deck_json or {})
     except (TypeError, ValueError):
         return None
     if not isinstance(deck, dict):

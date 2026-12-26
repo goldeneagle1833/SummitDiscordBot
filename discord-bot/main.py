@@ -253,6 +253,10 @@ async def main():
         from utils.db_keepalive import hold_open
         hold_open(getattr(config, "MATCH_RECORDS_DB", "match_records.db"),
                   getattr(config, "ELO_DB", "elo.db"))
+        # Deck stubs on game rows are filled in from decks.db (services/deck_store.py)
+        from services import deck_store
+        deck_store.configure(lambda: deck_store.decks_db_path(
+            getattr(config, "MATCH_RECORDS_DB", "match_records.db")))
         # Run DB schema migrations before handling any interactions
         migrate_to_dual_elo_system()
         ensure_pending_confirmations_table()

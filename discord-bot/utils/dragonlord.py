@@ -13,6 +13,7 @@ the collection counts, so a fresh install still works.
 import json
 import logging
 import sqlite3
+from services import deck_store
 
 logger = logging.getLogger("discord_bot")
 
@@ -26,7 +27,7 @@ _COLLECTION_SECTIONS = ("sideboard", "collection", "maybeboard")
 def _deck_dict(deck):
     if isinstance(deck, str):
         try:
-            deck = json.loads(deck) if deck else {}
+            deck = deck_store.loads(deck) if deck else {}
         except (TypeError, ValueError):
             return {}
     return deck if isinstance(deck, dict) else {}

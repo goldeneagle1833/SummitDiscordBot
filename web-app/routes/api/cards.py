@@ -22,6 +22,7 @@ from utils.card_images import card_image_key, get_card_image_map
 from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS
 from utils.auth import is_admin
 from services.shared_stats_cache import SharedStatsCache, StatsBuilding
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def get_cards():
         if not deck_str or deck_str in ("", "{}"):
             return
         try:
-            deck_data = json.loads(deck_str)
+            deck_data = deck_store.loads(deck_str)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             names = set()
             for sec in sections:
@@ -205,7 +206,7 @@ def get_live_popular_cards():
         if not deck_str or deck_str in ("", "{}"):
             return
         try:
-            deck = json.loads(deck_str)
+            deck = deck_store.loads(deck_str)
         except json.JSONDecodeError:
             return
         total_decks += 1
@@ -545,7 +546,7 @@ def _deck_element_profile(deck_json, card_elements):
     if not deck_json or deck_json in ("", "{}"):
         return elements, element_counts, None, None, None
     try:
-        deck_data = json.loads(deck_json) if isinstance(deck_json, str) else deck_json
+        deck_data = deck_store.loads(deck_json) if isinstance(deck_json, str) else deck_json
         deck = deck_data[0] if isinstance(deck_data, list) else deck_data
         for sec in _PRESENCE_SECTIONS:
             for card in deck.get(sec, []) or []:
@@ -834,7 +835,7 @@ def _build_card_match_tally():
             return
         names = set()
         try:
-            deck_data = json.loads(deck_str)
+            deck_data = deck_store.loads(deck_str)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             for sec in _CARD_TALLY_SECTIONS:
                 for card in deck.get(sec, []) or []:
@@ -979,7 +980,7 @@ def get_card_popularity(card_name):
         if not deck_str or deck_str in ("", "{}"):
             return False
         try:
-            deck_data = json.loads(deck_str)
+            deck_data = deck_store.loads(deck_str)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             for sec in sections:
                 for card in deck.get(sec, []) or []:
@@ -1155,7 +1156,7 @@ def get_all_cards_popularity():
         if not deck_str or deck_str in ("", "{}"):
             return set()
         try:
-            deck_data = json.loads(deck_str)
+            deck_data = deck_store.loads(deck_str)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             names = set()
             for sec in sections:
@@ -1239,7 +1240,7 @@ def _deck_avatar_name(deck_str):
     if not deck_str or deck_str in ("", "{}"):
         return None
     try:
-        deck_data = json.loads(deck_str) if isinstance(deck_str, str) else deck_str
+        deck_data = deck_store.loads(deck_str) if isinstance(deck_str, str) else deck_str
         deck = deck_data[0] if isinstance(deck_data, list) else deck_data
         avatar = deck.get("avatar") or [{}]
         name = (avatar[0].get("name") or "").strip()
@@ -1298,7 +1299,7 @@ def _timeline_decks(event_filter):
             if not deck_json or deck_json in ("", "{}"):
                 return None
             try:
-                return json.loads(deck_json)
+                return deck_store.loads(deck_json)
             except (TypeError, ValueError):
                 return None
 
@@ -1595,7 +1596,7 @@ def get_deck_composition():
         if not deck_json or deck_json in ("", "{}"):
             return elements
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = deck_store.loads(deck_json)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             for sec in sections:
                 for card in deck.get(sec, []) or []:

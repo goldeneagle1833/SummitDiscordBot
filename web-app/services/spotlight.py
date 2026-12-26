@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, COMMUNITY_DB_PATH, OPENAI_API_KEY, AVATAR_IMAGES_DIR
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -671,7 +672,7 @@ def _extract_avatar_and_elements(deck_json: str | None) -> tuple[str | None, lis
     if not deck_json or deck_json in ("{}", ""):
         return None, []
     try:
-        deck_data = json.loads(deck_json)
+        deck_data = deck_store.loads(deck_json)
         # Avatar
         avatar_name = None
         avatar_list = deck_data.get("avatar", [])

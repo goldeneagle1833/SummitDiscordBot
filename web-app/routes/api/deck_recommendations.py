@@ -50,6 +50,7 @@ from repositories.item_views import ItemViewsRepository
 from utils.formatting import normalize_card_name
 from repositories.card_catalog import CardCatalogRepository
 from repositories.events import EventRepository
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -389,7 +390,7 @@ def _fetch_live_deck(curiosa_url: str) -> dict | None:
     try:
         fresh_json = CuriosaService().fetch_deck_data(curiosa_url)
         if fresh_json and fresh_json not in ("{}", ""):
-            data = json.loads(fresh_json)
+            data = deck_store.loads(fresh_json)
     except Exception as e:
         logger.warning("Could not fetch live Curiosa data for %s: %s", curiosa_url, e)
 
@@ -1069,7 +1070,7 @@ def admin_add_deck():
             return jsonify({"error": "Could not extract deck ID from URL"}), 400
 
         json_deck_data = svc.fetch_deck_data(curiosa_url)
-        deck_data = json.loads(json_deck_data) if json_deck_data not in ("{}", "") else {}
+        deck_data = deck_store.loads(json_deck_data) if json_deck_data not in ("{}", "") else {}
 
         deck_name = deck_data.get("name", "") or ""
         avatar_name = (deck_data.get("avatar") or [{}])[0].get("name", "") or ""

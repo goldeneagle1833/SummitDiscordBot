@@ -78,6 +78,13 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
            )"""
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_decks_avatar ON decks (avatar_name)")
+    # Switches stored with the decks (e.g. "stubs": game rows keep only stubs)
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS deck_settings (
+               name TEXT PRIMARY KEY,
+               value TEXT
+           )"""
+    )
     # How far index_new has read each match table (by rowid)
     conn.execute(
         """CREATE TABLE IF NOT EXISTS index_progress (
@@ -313,6 +320,26 @@ def get_decks(decks_path, ids) -> dict:
         conn.close()
 
 
+def stubs_on(decks_conn) -> bool:
+    """Whether game rows keep only stubs (switched on by shrink_deck_copies.py --write)."""
+    row = decks_conn.execute("SELECT value FROM deck_settings WHERE name = 'stubs'").fetchone()
+    return bool(row and row[0] == "on")
+
+
+def set_stubs_on(decks_conn, on=True) -> None:
+    """Does not commit."""
+    decks_conn.execute(
+        "INSERT INTO deck_settings (name, value) VALUES ('stubs', ?)"
+        " ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+        ("on" if on else "off",),
+    )
+
+
+def _saved_fingerprint(decks_conn, deck_id):
+    row = decks_conn.execute("SELECT fingerprint FROM decks WHERE deck_id = ?", (deck_id,)).fetchone()
+    return row[0] if row else None
+
+
 # --- deck id columns on the match tables ----------------------------------------
 
 def _table_exists(conn, table) -> bool:
@@ -366,7 +393,8 @@ def _set_progress(decks_conn, table, rowid) -> None:
 
 
 def index_table(match_conn, decks_conn, table, after_rowid=0, batch=200,
-                max_batches=None, write=True, pause=0.0, stats=None, seen=None) -> int:
+                max_batches=None, write=True, pause=0.0, stats=None, seen=None,
+                stub=False) -> int:
     """Fill the deck ids of one table's rows above ``after_rowid``; returns the last rowid read.
 
     Works in batches of ``batch`` rows. Each batch first saves its decks in
@@ -375,6 +403,11 @@ def index_table(match_conn, decks_conn, table, after_rowid=0, batch=200,
     match table is never locked for long. Rows that already have ids, and
     empty decks, are left alone. With ``write=False`` nothing is written;
     ``stats`` still counts what would happen.
+
+    With ``stub=True`` each full deck on a row is also swapped for its stub
+    (after checking that the id points at that exact deck; a game whose deck
+    was edited after it was indexed gets the right id first). ``stubbed`` and
+    ``stub_bytes_saved`` count what that frees.
     """
     stats = stats if stats is not None else {}
     seen = seen if seen is not None else set()
@@ -400,11 +433,13 @@ def index_table(match_conn, decks_conn, table, after_rowid=0, batch=200,
         if not rows:
             break
         updates = []
+        stub_updates = []
         n = len(pairs)
         for row in rows:
             rowid, texts, ids = row[0], row[1:1 + n], row[1 + n:1 + 2 * n]
             stats["rows"] = stats.get("rows", 0) + 1
             new_ids = []
+            new_texts = [None] * n  # stub replacing a full deck, per column
             for text, current in zip(texts, ids):
                 if _is_empty(text):
                     new_ids.append(current)
@@ -426,19 +461,40 @@ def index_table(match_conn, decks_conn, table, after_rowid=0, batch=200,
                     seen.add(fp)
                     stats["unique_decks"] = stats.get("unique_decks", 0) + 1
                     stats["unique_bytes"] = stats.get("unique_bytes", 0) + len(canon.encode("utf-8"))
+                if current is not None and stub and _saved_fingerprint(decks_conn, current) != fp:
+                    stats["ids_fixed"] = stats.get("ids_fixed", 0) + 1
+                    current = None  # the id is stale: point the game at the deck it holds
                 if current is not None:
                     new_ids.append(current)
-                    continue
-                new_ids.append(save_deck(decks_conn, canon) if write else None)
-                stats["ids_set"] = stats.get("ids_set", 0) + 1
+                else:
+                    new_ids.append(save_deck(decks_conn, canon) if write else None)
+                    stats["ids_set"] = stats.get("ids_set", 0) + 1
+                if stub:
+                    short = make_stub(canon, new_ids[-1] if write else 0)
+                    stats["stubbed"] = stats.get("stubbed", 0) + 1
+                    stats["stub_bytes_saved"] = stats.get("stub_bytes_saved", 0) + size - len(short.encode("utf-8"))
+                    new_texts[len(new_ids) - 1] = short
             if write and list(new_ids) != list(ids):
                 updates.append((*new_ids, rowid))
+            if write and any(t is not None for t in new_texts):
+                stub_updates.append((new_ids, new_texts, texts, rowid))
             last = rowid
         if write:
             decks_conn.commit()
             if updates and id_cols:
                 sets = ", ".join(f"{c} = ?" for _, c in pairs)
                 match_conn.executemany(f"UPDATE {table} SET {sets} WHERE rowid = ?", updates)
+            if stub_updates and id_cols:
+                for new_ids, new_texts, texts, rowid in stub_updates:
+                    for (json_col, id_col), deck_id, short, old_text in zip(pairs, new_ids, new_texts, texts):
+                        if short is None:
+                            continue
+                        # Only if the deck wasn't changed (e.g. a deck link edit) since it was read
+                        match_conn.execute(
+                            f"UPDATE {table} SET {json_col} = ?, {id_col} = ? WHERE rowid = ? AND {json_col} IS ?",
+                            (short, deck_id, rowid, old_text),
+                        )
+            if (updates or stub_updates) and id_cols:
                 match_conn.commit()
         batches += 1
         if pause:
@@ -469,7 +525,8 @@ def index_new(match_db_path, decks_path=None, batch=200, max_batches=20) -> dict
                 decks_conn.commit()
                 continue
             last = index_table(match_conn, decks_conn, table, start, batch=batch,
-                               max_batches=max_batches, stats=stats)
+                               max_batches=max_batches, stats=stats,
+                               stub=stubs_on(decks_conn))
             if last != start:
                 _set_progress(decks_conn, table, last)
                 decks_conn.commit()

@@ -580,10 +580,23 @@ def get_trophy_summary_by_user(include_archived=True):
             pass
     # Every run with a deck, newest first: the newest trophy run wins, and a
     # player whose trophy runs kept no deck falls back to their newest run.
+    # Only two decks per player are read: the newest trophy run and the
+    # newest run of any kind. The run ids are picked first so the sort never
+    # carries the deck JSON (sorting every deck made this take seconds).
     cur.execute(
-        """SELECT user_id, json_deck_data, status = 'completed' AND wins = 4 FROM limited_arena_runs
-           WHERE json_deck_data IS NOT NULL AND json_deck_data NOT IN ('', '{}')
-           ORDER BY COALESCE(completed_at, created_at) DESC, run_id DESC"""
+        """SELECT r.user_id, r.json_deck_data, t.is_trophy
+           FROM limited_arena_runs r JOIN (
+               SELECT run_id, is_trophy, sort_at FROM (
+                   SELECT run_id, (status = 'completed' AND wins = 4) AS is_trophy,
+                          COALESCE(completed_at, created_at) AS sort_at,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY user_id, (status = 'completed' AND wins = 4)
+                              ORDER BY COALESCE(completed_at, created_at) DESC, run_id DESC
+                          ) AS rn
+                   FROM limited_arena_runs
+                   WHERE json_deck_data IS NOT NULL AND json_deck_data NOT IN ('', '{}'))
+               WHERE rn = 1) t ON t.run_id = r.run_id
+           ORDER BY t.sort_at DESC, r.run_id DESC"""
     )
     runs = cur.fetchall()
     conn.close()

@@ -35,58 +35,66 @@ afterEach(() => {
 })
 
 describe('hero card badges', () => {
-  it('puts the best badge next to the name, whatever kind it is', () => {
+  it('lines badges up on the trophy shelf, best first', () => {
     preload({
       honours: [{ place: 2, label: 'Top Ironclad', season: 'Gothic Season 8', avatar: 'Ironclad', title: 'x' }],
       finishes: [finish('Hex', 1, 'Winner'), finish('Cornerstone', 8, 'Top 8')],
     })
     renderWithRouter(<PlayerHeader {...base} />)
-    const rest = screen.getByRole('list', { name: 'More badges' })
-    // Winner beats a 2nd place honour, so it moves up; the honour drops to the row below
-    expect(within(rest).queryByText('Winner')).toBeNull()
-    expect(screen.getByText('Winner')).toBeInTheDocument()
-    const order = within(rest).getAllByRole('listitem').map((li) => li.textContent)
-    expect(order[0]).toMatch(/Top Ironclad/)
-    expect(order[1]).toMatch(/Top 8/)
+    const shelf = screen.getByRole('list', { name: 'Trophy shelf' })
+    const order = within(shelf).getAllByRole('listitem').map((li) => li.textContent)
+    // Winner beats a 2nd place honour
+    expect(order[0]).toMatch(/Winner/)
+    expect(order[1]).toMatch(/Top Ironclad/)
+    expect(order[2]).toMatch(/Top 8/)
+    expect(within(shelf).getByText('Winner').closest('a')).toHaveAttribute('href', '/top-8/Hex')
   })
 
-  it('keeps a 1st place honour on top of a Finalist', () => {
+  it('keeps a 1st place honour ahead of a Finalist', () => {
     preload({
       honours: [{ place: 1, label: 'Top Ironclad', season: 'Gothic Season 8', avatar: 'Ironclad', title: 'x' }],
       finishes: [finish('Hex', 2, 'Finalist')],
     })
     renderWithRouter(<PlayerHeader {...base} />)
-    const rest = screen.getByRole('list', { name: 'More badges' })
-    expect(within(rest).getByText('Finalist')).toBeInTheDocument()
-    expect(within(rest).queryByText('Top Ironclad')).toBeNull()
+    const order = within(screen.getByRole('list', { name: 'Trophy shelf' })).getAllByRole('listitem').map((li) => li.textContent)
+    expect(order[0]).toMatch(/Top Ironclad/)
+    expect(order[1]).toMatch(/Finalist/)
   })
 
-  it('shows a lone badge with no second row', () => {
-    preload({ finishes: [finish('Hex', 4, 'Top 4')] })
-    renderWithRouter(<PlayerHeader {...base} />)
-    expect(screen.getByText('Top 4')).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'More badges' })).toBeNull()
-  })
-
-  it('shows perfect Limited runs under Achievements and opens the Limited tab', async () => {
+  it('shows no shelf when there is nothing to put on it', () => {
     preload()
+    renderWithRouter(<PlayerHeader {...base} limitedRuns={{ perfect_runs: 0, trophy_runs: 0 }} />)
+    expect(screen.queryByRole('list', { name: 'Trophy shelf' })).toBeNull()
+  })
+
+  it('puts perfect Limited runs first on the shelf and opens the Limited tab', () => {
+    preload({ finishes: [finish('Hex', 4, 'Top 4')] })
     let opened = false
     renderWithRouter(
       <PlayerHeader {...base} limitedRuns={{ perfect_runs: 3, trophy_runs: 7 }} onLimited={() => { opened = true }} />,
     )
-    const chip = screen.getByTestId('perfect-runs')
-    expect(chip).toHaveTextContent('3Perfect runsLimited 4-0')
-    expect(chip).toHaveAttribute('title', '3 Limited runs finished 4-0 (7 trophy runs with 4 wins)')
-    expect(screen.getByText('Achievements')).toBeInTheDocument()
-    chip.click()
+    const order = within(screen.getByRole('list', { name: 'Trophy shelf' })).getAllByRole('listitem').map((li) => li.textContent)
+    expect(order[0]).toBe('3Perfect runsLimited, finished 4-0')
+    expect(order[1]).toMatch(/Top 4/)
+    expect(order[2]).toBe('7Trophy runsLimited, 4 wins')
+    screen.getByTestId('perfect-runs').click()
     expect(opened).toBe(true)
   })
 
-  it('hides the perfect runs chip with none', () => {
+  it('leaves out the perfect runs tile with none', () => {
     preload()
     renderWithRouter(<PlayerHeader {...base} limitedRuns={{ perfect_runs: 0, trophy_runs: 2 }} />)
     expect(screen.queryByTestId('perfect-runs')).toBeNull()
-    expect(screen.queryByText('Achievements')).toBeNull()
+    expect(screen.getByTestId('trophy-runs')).toHaveTextContent('2Trophy runs')
+  })
+
+  it('says which bracket a postseason tile is from', () => {
+    preload({
+      marks: { best_label: 'Top 8', limited_best_label: 'Top 4', entries: [{ label: 'Top 8', name: 'Gothic Season 7 Postseason Bracket' }] },
+    })
+    renderWithRouter(<PlayerHeader {...base} />)
+    expect(screen.getByText('Limited Postseason')).toBeInTheDocument()
+    expect(screen.getByText('Gothic Season 7 Postseason Bracket')).toBeInTheDocument()
   })
 
   it('does not repeat a postseason finish imported as a paper event', () => {
@@ -95,7 +103,8 @@ describe('hero card badges', () => {
       finishes: [finish('Gothic Season 7 Postseason Bracket', 5, 'Top 8')],
     })
     renderWithRouter(<PlayerHeader {...base} />)
-    expect(screen.getAllByText('Top 8')).toHaveLength(1)
-    expect(screen.queryByText('Gothic Season 7 Postseason Bracket')).toBeNull()
+    const shelf = screen.getByRole('list', { name: 'Trophy shelf' })
+    expect(within(shelf).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(shelf).getByText('Postseason')).toBeInTheDocument()
   })
 })

@@ -166,7 +166,7 @@ export function FoilAvatar({ avatar, size = 22, id = 'fa' }) {
 const eventPath = (folder) => `/top-8/${encodeURIComponent(folder)}`
 // Where a badge's event opens: its event, the Top 8 event a hand-given foil
 // was tied to, or nowhere.
-const badgeEventPath = (b) => {
+export const badgeEventPath = (b) => {
   if (!b.manual) return eventPath(b.folder)
   return b.event_folder ? eventPath(b.event_folder) : null
 }

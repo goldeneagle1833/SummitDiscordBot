@@ -200,6 +200,10 @@ def create_app() -> Flask:
     from utils.db_keepalive import hold_open
     hold_open(webapp_config.MATCH_RECORDS_DB_PATH, webapp_config.ELO_DB_PATH)
 
+    # Deck stubs on game rows are filled in from decks.db (services/deck_store.py)
+    from services import deck_store
+    deck_store.configure(lambda: deck_store.decks_db_path(webapp_config.MATCH_RECORDS_DB_PATH))
+
     # API gate: /api/* needs an API key or a same-site token (utils/site_gate.py)
     init_site_gate(app)
 

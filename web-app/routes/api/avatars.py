@@ -25,6 +25,7 @@ from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, SEASON_FILTERS, AV
 from utils.formatting import generate_pseudonym
 from utils.auth import is_admin
 from utils.deck_sql import AVATAR_DECKS, avatar_name as _avatar_name_sql
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -358,7 +359,7 @@ def _extract_avatar_from_deck(deck_str):
     if not deck_str or deck_str in ("", "{}"):
         return None
     try:
-        deck_data = json.loads(deck_str)
+        deck_data = json.loads(deck_str)  # the avatar is on the stub too
         avatar = deck_data.get("avatar", [{}])
         name = avatar[0].get("name", "Unknown") if avatar else "Unknown"
         return name if name and name != "Unknown" else None
@@ -832,7 +833,7 @@ def _tally_avatar_stats(rows, use_new_columns=True):
             if not deck_data_str:
                 continue
             try:
-                deck_data = json.loads(deck_data_str)
+                deck_data = deck_store.loads(deck_data_str)
                 avatar = deck_data.get("avatar", [{}])
                 avatar_name = avatar[0].get("name", "Unknown") if avatar else "Unknown"
                 if not avatar_name or avatar_name == "Unknown":
@@ -1412,7 +1413,7 @@ def get_avatar(avatar_name):
             avatar_in_winner = False
             if winner_json and winner_json not in ("", "{}"):
                 try:
-                    deck_data = json.loads(winner_json)
+                    deck_data = deck_store.loads(winner_json)
                     if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                         if deck_data["avatar"][0].get("name") == avatar_name:
                             avatar_in_winner = True
@@ -1422,7 +1423,7 @@ def get_avatar(avatar_name):
             avatar_in_loser = False
             if loser_json and loser_json not in ("", "{}"):
                 try:
-                    deck_data = json.loads(loser_json)
+                    deck_data = deck_store.loads(loser_json)
                     if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                         if deck_data["avatar"][0].get("name") == avatar_name:
                             avatar_in_loser = True
@@ -1530,7 +1531,7 @@ def get_avatar(avatar_name):
                 continue
 
             try:
-                deck_data = json.loads(deck_json)
+                deck_data = deck_store.loads(deck_json)
                 if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                     if deck_data["avatar"][0].get("name") == avatar_name:
                         match_obj = {
@@ -1698,7 +1699,7 @@ def get_avatar_popularity(avatar_name):
         if not deck_str or deck_str in ("", "{}"):
             return False
         try:
-            deck_data = json.loads(deck_str)
+            deck_data = deck_store.loads(deck_str)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             avatar = deck.get("avatar", [{}])
             name = avatar[0].get("name", "") if avatar else ""
@@ -1833,7 +1834,7 @@ def get_all_avatars_popularity():
         if not deck_str or deck_str in ("", "{}"):
             return None
         try:
-            deck_data = json.loads(deck_str)
+            deck_data = deck_store.loads(deck_str)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             avatar = deck.get("avatar", [{}])
             name = avatar[0].get("name", "") if avatar else ""
@@ -2498,7 +2499,7 @@ def get_avatar_deck_composition(avatar_name):
         if not deck_json or deck_json in ("", "{}"):
             return elements
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = deck_store.loads(deck_json)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             for sec in sections:
                 for card in deck.get(sec, []) or []:
@@ -2513,7 +2514,7 @@ def get_avatar_deck_composition(avatar_name):
         if not deck_json or deck_json in ("", "{}"):
             return None
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = deck_store.loads(deck_json)
             deck = deck_data[0] if isinstance(deck_data, list) else deck_data
             if deck.get("avatar") and len(deck["avatar"]) > 0:
                 return deck["avatar"][0].get("name")
@@ -2776,7 +2777,7 @@ def get_avatar_matchups(avatar_name):
         if not deck_json or deck_json in ("", "{}"):
             return None
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = deck_store.loads(deck_json)
             if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                 return deck_data["avatar"][0].get("name")
         except (json.JSONDecodeError, KeyError, IndexError, TypeError):
@@ -2900,7 +2901,7 @@ def list_all_avatars():
         if not deck_json or deck_json in ("", "{}"):
             return None
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = deck_store.loads(deck_json)
             if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                 return deck_data["avatar"][0].get("name")
         except (json.JSONDecodeError, KeyError, IndexError, TypeError):

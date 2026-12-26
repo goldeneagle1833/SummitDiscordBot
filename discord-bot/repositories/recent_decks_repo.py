@@ -11,6 +11,7 @@ import sqlite3
 
 from utils.avatars import avatar_from_deck
 from utils.deck_checker import clean_deck_url, get_deck_id, get_pso_deck_id, get_summit_deck_id
+from services import deck_store
 
 RECENT_DECKS_LIMIT = 10
 # Enough history to find ten distinct decks without reading every match
@@ -27,7 +28,7 @@ def _is_deck_link(url: str) -> bool:
 
 def _deck_name(deck_json) -> str | None:
     try:
-        data = json.loads(deck_json) if deck_json else {}
+        data = deck_store.loads(deck_json) if deck_json else {}
     except (TypeError, ValueError):
         return None
     name = data.get("name") if isinstance(data, dict) else None

@@ -33,7 +33,9 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
+from collections import OrderedDict
 
 DECKS_DB_NAME = "decks.db"
 
@@ -99,6 +101,127 @@ def _is_empty(text) -> bool:
     return text is None or (isinstance(text, str) and text.strip() in ("", "{}", "null"))
 
 
+# --- short deck stubs on game rows ----------------------------------------------
+#
+# Once every game points at its decks, the full deck JSON on a game row is
+# swapped for a stub that keeps only the deck id and the avatar:
+#
+#     {"_deck_id":123,"avatar":[...]}
+#
+# Stats that only need the avatar (most of them, many in SQL with
+# json_extract('$.avatar')) keep working on the stub unchanged. Code that
+# needs the whole list reads the column through ``loads`` / ``full_text``,
+# which fetch the saved deck from decks.db when the value is a stub and
+# return anything else as it is. Until stubs are written these are the same
+# as json.loads / the plain value.
+
+STUB_KEY = "_deck_id"
+_STUB_PREFIX = '{"' + STUB_KEY + '":'
+
+_decks_path = None  # set by configure(); a callable or a path
+_full_cache: "OrderedDict[int, str]" = OrderedDict()  # deck_id -> deck JSON (decks never change)
+_FULL_CACHE_MAX = 2000
+_cache_lock = threading.Lock()
+
+
+def configure(decks_path) -> None:
+    """Where ``full_text`` finds decks.db: a path, or a callable returning one."""
+    global _decks_path
+    _decks_path = decks_path
+    with _cache_lock:
+        _full_cache.clear()
+
+
+def _configured_path():
+    path = _decks_path() if callable(_decks_path) else _decks_path
+    return str(path) if path else None
+
+
+def is_stub(text) -> bool:
+    return isinstance(text, str) and text.startswith(_STUB_PREFIX)
+
+
+def stub_id(text) -> int | None:
+    """The deck id in a stub, or None for anything else."""
+    if not is_stub(text):
+        return None
+    try:
+        value = json.loads(text).get(STUB_KEY)
+        return int(value) if value is not None else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def make_stub(text, deck_id) -> str | None:
+    """The short stub for a deck (its id + avatar), or None for an empty deck."""
+    canon = canonical(text)
+    if canon is None or deck_id is None:
+        return None
+    avatar = json.loads(canon).get("avatar")
+    stub = {STUB_KEY: int(deck_id)}
+    if avatar is not None:
+        stub["avatar"] = avatar
+    return json.dumps(stub, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _fetch_full(ids, decks_path) -> dict:
+    found = {}
+    missing = []
+    with _cache_lock:
+        for i in ids:
+            if i in _full_cache:
+                _full_cache.move_to_end(i)
+                found[i] = _full_cache[i]
+            else:
+                missing.append(i)
+    if missing and decks_path:
+        fetched = get_decks(decks_path, missing)
+        with _cache_lock:
+            for i, data in fetched.items():
+                _full_cache[i] = data
+                _full_cache.move_to_end(i)
+            while len(_full_cache) > _FULL_CACHE_MAX:
+                _full_cache.popitem(last=False)
+        found.update(fetched)
+    return found
+
+
+def full_text(text, decks_path=None):
+    """The whole deck JSON for a game-row deck value.
+
+    A stub comes back as the saved deck from decks.db (or the stub itself if
+    that deck can't be found, so the avatar still shows); any other value,
+    including None, '' and '{}', comes back unchanged.
+    """
+    deck_id = stub_id(text)
+    if deck_id is None:
+        return text
+    found = _fetch_full([deck_id], decks_path or _configured_path())
+    return found.get(deck_id, text)
+
+
+def full_texts(texts, decks_path=None) -> list:
+    """``full_text`` for many values, reading decks.db once."""
+    texts = list(texts)
+    ids = {stub_id(t) for t in texts}
+    ids.discard(None)
+    if not ids:
+        return texts
+    found = _fetch_full(sorted(ids), decks_path or _configured_path())
+    return [found.get(stub_id(t), t) if is_stub(t) else t for t in texts]
+
+
+def loads(text, decks_path=None):
+    """json.loads for a game-row deck value, stubs filled in from decks.db.
+
+    Raises the same errors as json.loads, so existing try/except blocks keep
+    working. A value that is already a dict/list is returned as is.
+    """
+    if isinstance(text, (dict, list)):
+        return text
+    return json.loads(full_text(text, decks_path))
+
+
 def canonical(text) -> str | None:
     """The deck JSON in one fixed form (sorted keys, no spaces), or None.
 
@@ -140,6 +263,8 @@ def _now() -> str:
 
 def save_deck(conn: sqlite3.Connection, text) -> int | None:
     """Store a deck once and return its deck_id (None for an empty deck). Does not commit."""
+    if is_stub(text):
+        return stub_id(text)  # already saved; the stub carries its id
     canon = canonical(text)
     if canon is None:
         return None
@@ -158,7 +283,7 @@ def save_deck(conn: sqlite3.Connection, text) -> int | None:
 def save_decks(decks_path, *texts) -> list:
     """Store each deck once (one short transaction) and return their ids in order."""
     if all(canonical(t) is None for t in texts):
-        return [None for _ in texts]
+        return [stub_id(t) for t in texts]
     conn = connect(decks_path)
     try:
         ids = [save_deck(conn, t) for t in texts]
@@ -283,6 +408,10 @@ def index_table(match_conn, decks_conn, table, after_rowid=0, batch=200,
             for text, current in zip(texts, ids):
                 if _is_empty(text):
                     new_ids.append(current)
+                    continue
+                if is_stub(text):
+                    # Already moved to decks.db: the stub carries the id
+                    new_ids.append(current if current is not None else stub_id(text))
                     continue
                 size = len(text.encode("utf-8")) if isinstance(text, str) else len(text)
                 stats["deck_copies"] = stats.get("deck_copies", 0) + 1

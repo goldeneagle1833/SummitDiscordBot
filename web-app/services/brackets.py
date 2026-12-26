@@ -40,6 +40,7 @@ from services.ticket_holders import ticket_holder_ids
 from services.underdog_bracket import seasons as underdog_seasons, underdog_field
 from utils.card_images import attach_images
 from utils.draftsorcery import fetch_draftsorcery_deck, is_draftsorcery_url
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -1205,7 +1206,7 @@ class BracketService:
         else:
             raw = self._curiosa.fetch_deck_data(deck_url)
             try:
-                deck = json.loads(raw)
+                deck = deck_store.loads(raw)
             except (TypeError, ValueError):
                 deck = {}
         if not deck:
@@ -1328,7 +1329,7 @@ class BracketService:
         bracket = self._repo.get_bracket(slug=slug)
         stored = self._repo.get_deck(bracket["bracket_id"], int(seed))
         try:
-            deck = json.loads(stored["deck_json"] or "{}")
+            deck = deck_store.loads(stored["deck_json"] or "{}")
         except (TypeError, ValueError):
             deck = {}
 
@@ -1582,7 +1583,7 @@ class BracketService:
         for entrant in entrants:
             stored = stored_decks.get(entrant["seed"])
             try:
-                deck = json.loads(stored["deck_json"] or "{}") if stored else {}
+                deck = deck_store.loads(stored["deck_json"] or "{}") if stored else {}
             except (TypeError, ValueError):
                 deck = {}
             if deck:

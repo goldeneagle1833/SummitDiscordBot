@@ -49,6 +49,7 @@ from repositories.meta_reports import MetaReportRepository
 from services import rating_parity
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
 from utils.match_tables import DATA_MATCH_FILTER
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ def _archetype(raw_json: str | None) -> tuple[str, str] | None:
     if not raw_json or raw_json in ("", "{}"):
         return None
     try:
-        raw = json.loads(raw_json)
+        raw = deck_store.loads(raw_json)
     except (TypeError, ValueError):
         return None
     from repositories.archetype_decks import deck_from_json
@@ -193,7 +194,7 @@ def _deck_info(raw_json: str | None) -> tuple[tuple[str, str] | None, frozenset,
     if arch is None:
         return None, frozenset(), None
     try:
-        spellbook = json.loads(raw_json).get("spellbook") or []
+        spellbook = deck_store.loads(raw_json).get("spellbook") or []
     except (TypeError, ValueError, AttributeError):
         return arch, frozenset(), None
     names, total, copies = set(), 0.0, 0
@@ -1015,7 +1016,7 @@ def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | No
     if not _has_deck(raw_json):
         return None, None, frozenset(), None
     try:
-        raw = json.loads(raw_json)
+        raw = deck_store.loads(raw_json)
     except (TypeError, ValueError):
         return None, None, frozenset(), None
     from repositories.archetype_decks import deck_from_json

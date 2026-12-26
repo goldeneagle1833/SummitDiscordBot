@@ -45,6 +45,7 @@ from services import provisional
 from services import recent_elements as recent_elements_service
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
 from services.summit_player_numbers import account_id, bot_player_id
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ def _extract_deck_info(deck_json):
     if not deck_json or deck_json in ("{}", ""):
         return avatar_name, elements
     try:
-        deck_data = json.loads(deck_json)
+        deck_data = deck_store.loads(deck_json)
         avatar_list = deck_data.get("avatar", [])
         if avatar_list:
             for av in avatar_list:
@@ -528,7 +529,7 @@ def get_deck_stats(player_id):
             if av:
                 avatar = av
             try:
-                d = json.loads(player_json)
+                d = deck_store.loads(player_json)
                 if d.get("name"):
                     deck_name = d["name"]
             except (json.JSONDecodeError, TypeError):
@@ -595,7 +596,7 @@ def get_deck_stats(player_id):
     deck_data_response = {}
     if stored_deck_json:
         try:
-            deck_data = json.loads(stored_deck_json)
+            deck_data = deck_store.loads(stored_deck_json)
             for section in ("spellbook", "atlas", "sideboard", "avatar"):
                 for card in deck_data.get(section, []) or []:
                     if card and card.get("name"):
@@ -804,7 +805,7 @@ def player_avatar_stats(player_id, avatar_name):
         if not deck_json or deck_json in ("{}", ""):
             return None
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = json.loads(deck_json)  # the avatar is on the stub too
             avatar_list = deck_data.get("avatar", [])
             if not avatar_list:
                 return None
@@ -1150,7 +1151,7 @@ def _limited_deck_snapshot(match_id, player_id):
     if not _has_deck_json(deck_json):
         return {"error": "No deck data available for this match"}
     try:
-        deck = json.loads(deck_json)
+        deck = deck_store.loads(deck_json)
     except (json.JSONDecodeError, TypeError):
         return {"error": "Invalid deck data"}
     return {
@@ -3064,7 +3065,7 @@ def player_api(player_id):
             deck_name = "Unnamed Deck"
             if player_deck_json and player_deck_json not in ("", "{}"):
                 try:
-                    deck_data = json.loads(player_deck_json)
+                    deck_data = deck_store.loads(player_deck_json)
                     if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                         avatar_name = deck_data["avatar"][0].get("name", "Unknown")
                     if deck_data.get("name"):
@@ -3094,7 +3095,7 @@ def player_api(player_id):
             deck_name = "Unnamed Deck"
             if player_deck_json and player_deck_json not in ("", "{}"):
                 try:
-                    deck_data = json.loads(player_deck_json)
+                    deck_data = deck_store.loads(player_deck_json)
                     if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                         avatar_name = deck_data["avatar"][0].get("name", "Unknown")
                     if deck_data.get("name"):

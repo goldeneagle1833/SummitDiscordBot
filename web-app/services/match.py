@@ -2,6 +2,7 @@
 
 import json
 from repositories.matches import MatchRepository
+from services import deck_store
 
 
 class MatchService:
@@ -67,7 +68,7 @@ class MatchService:
             return {"error": "No deck data available for this match"}
 
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = deck_store.loads(deck_json)
         except json.JSONDecodeError:
             return {"error": "Invalid deck data"}
 

@@ -358,7 +358,7 @@ def _extract_avatar(deck_str):
     if not deck_str or deck_str in ("", "{}"):
         return None
     try:
-        deck = json.loads(deck_str)
+        deck = json.loads(deck_str)  # the avatar is on the stub too
         avatar = deck.get("avatar", [{}])
         name = avatar[0].get("name", "Unknown") if avatar else "Unknown"
         return name if name and name != "Unknown" else None

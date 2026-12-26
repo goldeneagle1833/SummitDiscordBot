@@ -25,6 +25,7 @@ from datetime import timedelta
 import webapp_config
 from services import article_content as content
 from services.shared_stats_cache import SharedStatsCache
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ def parse_guide(raw, card_lookup) -> tuple[dict | None, str | None]:
     """
     if isinstance(raw, str):
         try:
-            raw = json.loads(raw or "{}")
+            raw = deck_store.loads(raw or "{}")
         except ValueError:
             return None, "The guide couldn't be read. Reload the page and try again."
     if not isinstance(raw, dict):
@@ -182,7 +183,7 @@ def load_guide(raw: str | None) -> dict | None:
     if not raw:
         return None
     try:
-        data = json.loads(raw)
+        data = deck_store.loads(raw)
     except ValueError:
         return None
     return data if isinstance(data, dict) else None
@@ -225,7 +226,7 @@ def _side(raw_json: str | None) -> tuple[str, set[str], set[str]] | None:
     if not raw_json or raw_json in ("", "{}"):
         return None
     try:
-        raw = json.loads(raw_json)
+        raw = deck_store.loads(raw_json)
     except (TypeError, ValueError):
         return None
     if not isinstance(raw, dict):

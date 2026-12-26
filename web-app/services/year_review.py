@@ -29,6 +29,7 @@ import webapp_config
 from services.public_match_history import deck_info
 from services.summit_player_numbers import bot_player_id
 from utils.match_tables import live_matches
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -628,7 +629,7 @@ def community_card_rates(year: int, match_db=None) -> dict:
                     (start, end),
                 ):
                     try:
-                        played = json.loads(raw)
+                        played = deck_store.loads(raw)
                     except (TypeError, ValueError):
                         continue
                     if not isinstance(played, dict):

@@ -33,6 +33,7 @@ import webapp_config
 from services import data_release, provisional
 from services.avatar_elo import get_player_avatar_changes
 from utils.match_tables import live_matches
+from services import deck_store
 
 ARCHIVE_TABLE = "match_records_archive"
 ARCHIVE_ID_OFFSET = 1_000_000_000
@@ -74,7 +75,7 @@ def deck_info(deck_json) -> tuple[str | None, list[str]]:
     if not deck_json or deck_json in ("{}", ""):
         return None, []
     try:
-        deck = json.loads(deck_json)
+        deck = deck_store.loads(deck_json)
     except (TypeError, ValueError):
         return None, []
     if not isinstance(deck, dict):
@@ -376,7 +377,7 @@ def own_decks(player_id: str, season: str = "all") -> dict:
     for m in full["matches"]:  # newest first
         raw = m.get("_own_deck")
         try:
-            deck = json.loads(raw) if raw else None
+            deck = deck_store.loads(raw) if raw else None
         except (TypeError, ValueError):
             deck = None
         if not isinstance(deck, dict):

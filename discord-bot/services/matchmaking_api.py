@@ -28,6 +28,7 @@ from cogs.lfg.voice import (
 )
 from cogs.lfg.state import (
     close_open_table,
+    hold_open_table,
     lfg_queue,
     lfg_queue_lock,
     matching_web_users,
@@ -52,7 +53,12 @@ from services.ranked_eligibility import ranked_block_message
 from services.precon_ladder import precon_choices
 from utils.player_ids import is_summit_player_number
 from utils.website_player import is_website_player, website_player
-from services.summit_result_reporting import record_sorcery_online_result, record_standalone_result
+from services.summit_result_reporting import (
+    NO_CONTEST_GRACE_SECONDS,
+    NoContestTooEarly,
+    record_sorcery_online_result,
+    record_standalone_result,
+)
 from services import precon_service, precon_test_mode
 from services.no_contest_reasons import NoContestReasonError, normalize_reason, reason_options
 from repositories.elo_repo import get_pairing_by_id
@@ -484,6 +490,54 @@ async def start_matchmaking_api(bot):
             pending_web_matches.pop(user_id, None)
         return web.json_response({"acknowledged": True})
 
+    def _no_contest_too_early(request, fields, exc):
+        """Refuse an early "game not played" and keep its sender out of the queue.
+
+        The pairing stays open, so the game can still be played or reported.
+        The player who reported it (both players if PSO didn't say who) can't
+        re-queue until the grace ends; their opponent is free to queue.
+        """
+        pairing = exc.pairing
+        players = [int(pairing["player1_id"]), int(pairing["player2_id"])]
+        try:
+            reporter = int(fields.get("reporter_id")) if fields.get("reporter_id") else None
+        except (TypeError, ValueError):
+            reporter = None
+        held = [reporter] if reporter in players else players
+        pairing_id = request.match_info.get("pairing_id")
+        close_open_table(pairing_id)
+        hold_open_table(
+            int(request.match_info["guild_id"]), pairing_id, fields["queue_type"],
+            held, exc.seconds_left,
+        )
+        opponent = None
+        if reporter in players:
+            opponent = players[1] if reporter == players[0] else players[0]
+        # Website-only players (email/Google login) have no Discord account to message
+        opponent_discord_url = (
+            f"https://discord.com/users/{opponent}"
+            if opponent is not None and not is_summit_player_number(opponent)
+            else None
+        )
+        error = (
+            "Give your opponent a chance to join: \"game not played\" can't be "
+            "reported until 2 minutes after pairing."
+        )
+        if opponent_discord_url:
+            error += f" Try messaging them on Discord: {opponent_discord_url}"
+        return web.json_response(
+            {
+                "error": error,
+                "code": "NO_CONTEST_TOO_EARLY",
+                "retry_after_seconds": exc.seconds_left,
+                "grace_seconds": NO_CONTEST_GRACE_SECONDS,
+                "opponent_id": str(opponent) if opponent is not None else None,
+                "opponent_discord_url": opponent_discord_url,
+            },
+            status=409,
+            headers={"Retry-After": str(exc.seconds_left)},
+        )
+
     async def report_result(request):
         try:
             payload = await request.json()
@@ -558,6 +612,8 @@ async def start_matchmaking_api(bot):
                 **fields,
                 **reason_fields,
             )
+        except NoContestTooEarly as exc:
+            return _no_contest_too_early(request, fields, exc)
         except (KeyError, TypeError, ValueError) as exc:
             return web.json_response(
                 {"error": str(exc) or "Invalid result", "code": "VALIDATION_ERROR"},

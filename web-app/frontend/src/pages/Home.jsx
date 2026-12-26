@@ -25,6 +25,7 @@ import { ProvisionalTag } from '@/components/common/Provisional'
 import { isProvisional, provisionalOf } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
 import SiteSearch from '@/components/search/SiteSearch'
+import SeasonPodium, { RecordBar, Record, winPct } from '@/components/leaderboard/SeasonPodium'
 
 // A player article published this recently gets a slide in the carousel
 
@@ -394,9 +395,9 @@ function rankWithinAvatar(leaderboard) {
   })
 }
 
-function avatarImageSrc(avatar, files) {
+function avatarImageSrc(avatar, files, width = 400) {
   const file = avatar ? getAvatarImagePath(avatar, files) : null
-  return file ? sizedImage(`/avatar-images/${file}`, 400) : null
+  return file ? sizedImage(`/avatar-images/${file}`, width) : null
 }
 
 /**
@@ -458,8 +459,19 @@ function RankCell({ rank, pinned }) {
 
 // championMode: the Dragonlord ladder. Same rows as an Avatar-mode season, but
 // the Avatar column holds each entry's champion dragon (no Avatar page link or art).
-function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0, championMode = false }) {
+const SHOW_OPTIONS = [
+  { value: 16, label: 'Top 16' },
+  { value: 32, label: 'Top 32' },
+  { value: 50, label: 'Top 50' },
+  { value: Infinity, label: 'All' },
+]
+
+// podium: the Online ladder's look. Top three as podium cards (profile
+// picture, Avatar art behind), a record bar and win % per row, and a
+// Top 16/32/50/All switch. Other ladders keep the plain table.
+function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0, championMode = false, podium = false }) {
   const navigate = useNavigate()
+  const [showCount, setShowCount] = useState(50)
   if (!leaderboard.length) {
     return <p className="text-center text-text-muted py-8">No matches played yet</p>
   }
@@ -483,6 +495,12 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
   // Rank among settled rows only: provisional rows show no rank
   let settled = 0
   const ranks = rows.map(({ player }) => (isProvisional(player) ? null : ++settled))
+  // Podium: ranks 1-3 move into the cards; the table starts at #4
+  const podiumRows = podium ? rows.filter((_, i) => ranks[i] != null && ranks[i] <= 3) : []
+  const tableRows = rows
+    .map((row, index) => ({ row, index }))
+    .filter(({ index }) => !(podium && ranks[index] != null && ranks[index] <= 3))
+  const shownRows = podium && showCount !== Infinity ? tableRows.slice(0, showCount) : tableRows
 
   const renderRow = ({ player, avatarRank }, index, isPinned) => {
     const rank = ranks[index]
@@ -534,6 +552,17 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
             />
           </td>
         )}
+        {podium && (
+          <td className="py-2.5 px-4 hidden md:table-cell w-[20%]">
+            <RecordBar wins={player.wins} losses={player.losses} />
+          </td>
+        )}
+        {podium && (
+          <td className="py-2.5 px-4 text-right hidden sm:table-cell whitespace-nowrap">
+            {winPct(player.wins, player.losses).toFixed(1)}%
+            <span className="md:hidden block text-xs"><Record wins={player.wins} losses={player.losses} /></span>
+          </td>
+        )}
         <td className="py-2.5 px-4 text-right whitespace-nowrap">
           {topCutMinGames > 0 && player.top_cut_eligible === false && !prov && (
             <span
@@ -551,6 +580,36 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
 
   return (
     <div>
+      {podium && (
+        <SeasonPodium
+          entries={podiumRows.map(({ player }) => player)}
+          eloKey={eloKey}
+          avatarMode={avatarMode}
+          artFor={(p) => (avatarMode ? avatarImageSrc(p.avatar, avatarImageFiles, 800) : null)}
+        />
+      )}
+      {podium && (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <h3 className="text-xl font-display text-white">Rankings</h3>
+          <div role="group" aria-label="How many entries to show" className="flex gap-1.5">
+            {SHOW_OPTIONS.map(({ value, label }) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={showCount === value}
+                onClick={() => setShowCount(value)}
+                className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${
+                  showCount === value
+                    ? 'bg-secondary text-bg-dark border-secondary'
+                    : 'border-border text-text-muted hover:text-white hover:border-secondary/60'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="overflow-x-auto bg-bg-surface border border-border rounded-[10px]">
         <table className="w-full text-sm">
           <thead>
@@ -559,12 +618,14 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
               <th className="py-3 px-4 text-text-muted font-semibold">Player</th>
               {showBadges && <th className="py-3 px-4 text-text-muted font-semibold">Badge</th>}
               {avatarMode && <th className="py-3 px-4 text-text-muted font-semibold">{championMode ? 'Dragon' : 'Avatar'}</th>}
+              {podium && <th className="py-3 px-4 text-text-muted font-semibold hidden md:table-cell">Record</th>}
+              {podium && <th className="py-3 px-4 text-right text-text-muted font-semibold hidden sm:table-cell">Win %</th>}
               <th className="py-3 px-4 text-right text-text-muted font-semibold">Rating</th>
             </tr>
           </thead>
           <tbody>
             {pinned.map((row) => renderRow(row, row.index, true))}
-            {rows.map((row, index) => renderRow(row, index, false))}
+            {shownRows.map(({ row, index }) => renderRow(row, index, false))}
           </tbody>
         </table>
       </div>
@@ -961,6 +1022,7 @@ export default function Home() {
                 userId={user ? user.user_id : null}
                 bestOnly={filtered}
                 topCutMinGames={source === 'online' ? eventData.top_cut_min_games || 0 : 0}
+                podium={source === 'online'}
               />
             </>
           )}

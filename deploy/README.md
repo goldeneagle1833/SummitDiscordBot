@@ -170,6 +170,8 @@ Nothing to type on the server. Pick a quiet time (early morning ET).
    starts the containers, writes the nginx config and disables the systemd
    services. If the new site never gets healthy, or the bot doesn't stay up,
    it puts the systemd services back by itself.
+   Before stopping anything it loads the bot with the server's real config, so
+   a config problem ends the run with no downtime.
 4. Check the site, a queue join, and the bot. If anything is wrong: Deploy
    Release with target **uncutover** (back to the systemd services and the old
    nginx config).

@@ -53,6 +53,9 @@ file web-app/year_review.db
 # Folders
 dir   web-app/card_images
 dir   web-app/private_uploads
+# The server's config.py keeps a DATA_DIR in here (not in git); without the
+# link the bot cannot start ("No such file or directory: /app/SorceryAI/data")
+dir   SorceryAI
 mixed web-app/static/uploads
 mixed web-app/top-8-decks-by-event
 mixed web-app/data

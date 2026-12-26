@@ -65,9 +65,10 @@ describe('DeckSnapshot', () => {
     expect(screen.queryByRole('button', { name: /Try this Deck/i })).not.toBeInTheDocument()
   })
 
-  it('links a Play Sorcery Online deck back to its deckbuilder instead of the launcher', async () => {
+  it('links a Play Sorcery Online deck back to its deckbuilder and offers Try this Deck from the list', async () => {
     // A PSO-hosted deck keeps its PSO id, which is not a Curiosa id, so the
-    // "Try this Deck" launcher (which imports from Curiosa) must not be offered.
+    // server practice table (which imports from Curiosa) is not used: the box
+    // queues with the PSO deck and its practice table is a PSO /play link.
     get.mockResolvedValue(snapshot({
       ...CARDS, id: 'pD-1gXa3cg8c', name: 'Earth/Fire', source: 'sorcery_online',
     }))
@@ -76,7 +77,9 @@ describe('DeckSnapshot', () => {
 
     const link = await screen.findByRole('link', { name: /Open in Play Sorcery Online/i })
     expect(link).toHaveAttribute('href', 'https://playsorceryonline.com/?deck=pD-1gXa3cg8c')
-    expect(screen.queryByRole('button', { name: /Try this Deck/i })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    const practice = await screen.findByRole('link', { name: /practice table/i })
+    expect(practice).toHaveAttribute('href', expect.stringContaining('https://playsorceryonline.com/play?'))
   })
 
   it('has a Card stats view with the deck cards and avatar', async () => {

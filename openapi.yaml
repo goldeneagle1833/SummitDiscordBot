@@ -3580,10 +3580,12 @@ paths:
     post:
       tags:
       - matchmaking
-      summary: Join one LFG queue with a Deck Rec deck (Try this Deck > Join a queue).
+      summary: Join one LFG queue with the page's deck (Try this Deck > Join a queue).
       operationId: website_queue_join
-      description: The deck link is resolved on the server from deck_id (same link
-        Try this Deck loads into Play Sorcery Online). The bot's own checks apply
+      description: Send one of deck_id (Deck Rec / Top 8 deck, resolved to the same
+        link Try this Deck loads into Play Sorcery Online), summit_deck_id (a saved
+        deck builder deck, by its link id) or pso_deck_id (a Play Sorcery Online
+        deck). The server builds the deck link. The bot's own checks apply
         (bans, new-player gate, one-Avatar queues); its refusals come back as error.
         Discord accounts only.
       security:
@@ -3596,11 +3598,14 @@ paths:
               type: object
               required:
               - queue_type
-              - deck_id
               properties:
                 queue_type:
                   type: string
                 deck_id:
+                  type: string
+                summit_deck_id:
+                  type: string
+                pso_deck_id:
                   type: string
                 voice:
                   type: string

@@ -5,6 +5,7 @@ import DeckDisplay, { deckSections, deckTotals } from '@/components/deck/DeckDis
 import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
+import TryBuilderDeckButton from '@/components/deck/TryBuilderDeckButton'
 import { getAvatarImagePath, buildTcgPlayerUrl } from '@/components/deck/deckPageHelpers'
 import { getAvatarImageFiles } from '@/api/cards'
 import { get } from '@/api/client'
@@ -80,6 +81,7 @@ export default function DeckSnapshot() {
   const { cards, sideboard } = deckSections(deck)
   const curiosaDeckId = getCuriosaDeckId(deck)
   const psoDeckLink = getPsoDeckLink(deck)
+  const psoDeckId = psoDeckLink ? deck.id.trim() : null
   const tcgUrl = buildTcgPlayerUrl([...cards, ...sideboard])
   const avatarImg = getAvatarImagePath(avatarName, imageFiles)
   const heroArt = avatarImg ? sizedImage(`/avatar-images/${avatarImg}`, 800) : null
@@ -144,7 +146,23 @@ export default function DeckSnapshot() {
               )}
             </div>
             <div className="flex flex-wrap items-start lg:justify-end gap-2 shrink-0">
-              {curiosaDeckId && <TryDeckButton deckId={curiosaDeckId} />}
+              {curiosaDeckId && <TryDeckButton deckId={curiosaDeckId} avatarName={avatarName} />}
+              {psoDeckId && (
+                <TryDeckButton
+                  psoDeckId={psoDeckId}
+                  avatarName={avatarName}
+                  practice={(
+                    <TryBuilderDeckButton
+                      practice
+                      deckName={deckName}
+                      avatarName={avatarName}
+                      spellbook={deck.spellbook}
+                      atlas={deck.atlas}
+                      sideboard={deck.sideboard}
+                    />
+                  )}
+                />
+              )}
               {psoDeckLink && (
                 <a
                   href={psoDeckLink}

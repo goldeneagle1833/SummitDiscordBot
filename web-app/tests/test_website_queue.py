@@ -122,3 +122,42 @@ def test_leave_relays_delete(client, relay):
     _login(client, 111222333444555666)
     assert client.delete("/api/queue").status_code == 200
     assert relay == [("DELETE", "/users/111222333444555666/queues", None)]
+
+
+@pytest.fixture()
+def builder_decks(monkeypatch):
+    import routes.api.deck_builder as deck_builder
+
+    monkeypatch.setattr(
+        deck_builder._repo, "get_any_deck",
+        lambda deck_id, viewer_id=None: {"id": deck_id, "user_id": "1"} if deck_id == "uiv_TkBDeGaw" else None,
+    )
+
+
+def test_join_with_deck_builder_deck_sends_summit_link(client, relay, builder_decks):
+    _login(client, 111222333444555666)
+    res = client.post("/api/queue/join", json={"queue_type": "casual", "summit_deck_id": "uiv_TkBDeGaw"})
+    assert res.status_code == 200
+    assert relay[0][2]["deck_url"] == "https://sorcererssummit.com/decks/uiv_TkBDeGaw"
+
+
+@pytest.mark.parametrize("deck_id,code", [("nope_123456", 404), ("36", 400), ("bad id!", 400)])
+def test_join_refuses_unknown_or_numeric_builder_deck(client, relay, builder_decks, deck_id, code):
+    _login(client, 111222333444555666)
+    res = client.post("/api/queue/join", json={"queue_type": "casual", "summit_deck_id": deck_id})
+    assert res.status_code == code
+    assert relay == []
+
+
+def test_join_with_pso_deck_sends_pso_link(client, relay):
+    _login(client, 111222333444555666)
+    res = client.post("/api/queue/join", json={"queue_type": "ranked", "pso_deck_id": "pD-1gXa3cg8c"})
+    assert res.status_code == 200
+    assert relay[0][2]["deck_url"] == "https://playsorceryonline.com/?deck=pD-1gXa3cg8c"
+
+
+def test_join_refuses_bad_pso_deck_id(client, relay):
+    _login(client, 111222333444555666)
+    res = client.post("/api/queue/join", json={"queue_type": "ranked", "pso_deck_id": "https://evil.example/x"})
+    assert res.status_code == 400
+    assert relay == []

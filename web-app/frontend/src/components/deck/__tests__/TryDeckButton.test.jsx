@@ -262,3 +262,52 @@ describe('TryDeckButton queue', () => {
     expect(stopQueueWatch).toHaveBeenCalledWith({ closeTab: true })
   })
 })
+
+describe('TryDeckButton on deck builder and PSO decks', () => {
+  it('joins with a saved builder deck and shows the page own practice link', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue(STATUS)
+    joinQueue.mockResolvedValue({
+      ...STATUS,
+      queues: STATUS.queues.map((q) => (q.type === 'ranked' ? { ...q, joined: true } : q)),
+    })
+    render(
+      <TryDeckButton
+        summitDeckId="uiv_TkBDeGaw"
+        avatarName="Sparkmage"
+        queueNote="The queue uses the last saved version of this deck."
+        practice={<a href="https://playsorceryonline.com/play?decklist=x">Open a practice table ↗</a>}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    expect(screen.getByText(/last saved version/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /practice table/i })).toHaveAttribute('href', expect.stringContaining('/play?decklist='))
+    await userEvent.click(await screen.findByRole('button', { name: 'Join Ranked' }))
+    expect(joinQueue).toHaveBeenCalledWith(expect.objectContaining({ summitDeckId: 'uiv_TkBDeGaw', queueType: 'ranked' }))
+    expect(createPsoTable).not.toHaveBeenCalled()
+  })
+
+  it('joins with a Play Sorcery Online deck', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    getQueueStatus.mockResolvedValue(STATUS)
+    joinQueue.mockResolvedValue({
+      ...STATUS,
+      queues: STATUS.queues.map((q) => (q.type === 'ranked' ? { ...q, joined: true } : q)),
+    })
+    render(<TryDeckButton psoDeckId="pD-1gXa3cg8c" avatarName="Sparkmage" />)
+    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    // No server practice table for a PSO deck unless the page passes one
+    expect(screen.queryByRole('button', { name: /practice table/i })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Join Ranked' }))
+    expect(joinQueue).toHaveBeenCalledWith(expect.objectContaining({ psoDeckId: 'pD-1gXa3cg8c' }))
+  })
+
+  it('asks to save an unsaved builder deck before queueing', async () => {
+    mockAuth = { user: DISCORD_USER, loading: false }
+    render(<TryDeckButton avatarName="Sparkmage" practice={<span>practice</span>} />)
+    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    expect(screen.getByText(/Save this deck first/)).toBeInTheDocument()
+    expect(getQueueStatus).not.toHaveBeenCalled()
+    expect(screen.getByText('practice')).toBeInTheDocument()
+  })
+})

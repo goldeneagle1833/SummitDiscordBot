@@ -3649,17 +3649,20 @@ def get_profile_looks():
     games; "avatars" ({avatar lower case: elements}) colors avatar leaderboard
     rows by their last five games with that avatar (services/recent_elements).
     """
+    complete = True
     try:
         rows = UserProfileRepository().all_profile_looks()
     except Exception as e:
         logger.warning("Could not load profile looks: %s", e)
         rows = {}
+        complete = False
     try:
         recent = recent_elements_service.all_recent_elements()
         recent_avatars = recent_elements_service.all_recent_avatar_elements()
     except Exception as e:
         logger.warning("Could not load recent elements: %s", e)
         recent, recent_avatars = {}, {}
+        complete = False
     looks = {}
     for bare, row in rows.items():
         picture = picture_url(row.get("profile_picture"))
@@ -3683,7 +3686,8 @@ def get_profile_looks():
     for bare, by_avatar in recent_avatars.items():
         looks.setdefault(bare, {"picture": None, "elements": []})["avatars"] = by_avatar
     resp = jsonify({"success": True, "looks": looks})
-    resp.headers["Cache-Control"] = "private, max-age=300"
+    # A partial answer (database busy) must not stick in the browser for 5 minutes
+    resp.headers["Cache-Control"] = "private, max-age=300" if complete and looks else "no-store"
     return resp
 
 

@@ -13,17 +13,34 @@ import { ELEMENT_FOIL_CLASS, pictureRingStyle } from '@/components/player/elemen
 let looksCache = null
 let looksInflight = null
 
+// Waits before trying again when the looks request fails (a deploy, a network
+// blip). A failure used to be cached as "nobody has a picture" until the page
+// was reloaded, so every leaderboard showed initials.
+export const LOOKS_RETRY_DELAYS_MS = [1500, 5000, 15000]
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function fetchLooks(delays) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const res = await get('/api/profile-looks')
+      if (res?.looks && Object.keys(res.looks).length) return res.looks
+      if (attempt >= delays.length) return res?.looks || null
+    } catch {
+      if (attempt >= delays.length) return null
+    }
+    await wait(delays[attempt])
+  }
+}
+
 function loadLooks() {
   if (looksCache) return Promise.resolve(looksCache)
   if (!looksInflight) {
-    looksInflight = get('/api/profile-looks')
-      .then((res) => {
-        looksCache = res?.looks || {}
-        return looksCache
-      })
-      .catch(() => {
-        looksCache = {}
-        return looksCache
+    looksInflight = fetchLooks(LOOKS_RETRY_DELAYS_MS)
+      .then((looks) => {
+        // Only a real answer is kept; after a failure the next picture asks again
+        if (looks && Object.keys(looks).length) looksCache = looks
+        return looks || {}
       })
       .finally(() => {
         looksInflight = null

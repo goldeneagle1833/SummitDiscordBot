@@ -6,7 +6,9 @@ but for the logged-in player only: the player id always comes from the
 session, never from the request. Discord accounts only.
 
   GET    /api/queue/status   — the player's queues (joined, waiting counts, voice choices) and any match
-  POST   /api/queue/join     — join one queue with a Deck Rec deck
+  POST   /api/queue/join     — join one queue with the page's deck: a Deck Rec /
+                               Top 8 deck (deck_id), a Summit deck builder deck
+                               (summit_deck_id) or a Play Sorcery Online deck (pso_deck_id)
   DELETE /api/queue          — leave every queue (same as Leave in Discord)
 
 A match made from here works like one made from Play Sorcery Online: the
@@ -68,6 +70,58 @@ def queue_status():
     return jsonify(_with_site_fields(body)), status
 
 
+# The deck links the bot reads (utils/deck_checker.py)
+SUMMIT_DECK_URL = "https://sorcererssummit.com/decks/{}"
+PSO_DECK_URL = "https://playsorceryonline.com/?deck={}"
+_LINK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+
+
+def _page_deck_url(data):
+    """(deck_url, log label, error) for the deck the page sent.
+
+    One of: deck_id (Deck Rec / Top 8 / Curiosa deck), summit_deck_id (a saved
+    deck builder deck, by its random link id) or pso_deck_id (a Play Sorcery
+    Online deck, e.g. a match snapshot). The link is built here, so the bot
+    only ever gets one of its own known deck sites.
+    """
+    summit_id = str(data.get("summit_deck_id") or "").strip()
+    pso_id = str(data.get("pso_deck_id") or "").strip()
+    deck_id = str(data.get("deck_id") or "").strip()
+
+    if summit_id:
+        # Link ids only, never the row number (same rule as the bot's deck reader)
+        if not _LINK_ID_RE.match(summit_id) or summit_id.isdigit():
+            return None, None, ("Invalid deck id", 400)
+        from routes.api.deck_builder import _repo
+        try:
+            found = _repo.get_any_deck(summit_id)
+        except Exception:
+            logger.exception("Could not load builder deck %s for a website queue join", summit_id)
+            return None, None, ("Failed to load that deck", 500)
+        if not found:
+            return None, None, ("Save the deck first, then join a queue with it.", 404)
+        return SUMMIT_DECK_URL.format(summit_id), f"summit:{summit_id}", None
+
+    if pso_id:
+        if not _LINK_ID_RE.match(pso_id):
+            return None, None, ("Invalid deck id", 400)
+        return PSO_DECK_URL.format(pso_id), f"pso:{pso_id}", None
+
+    if not _DECK_ID_RE.match(deck_id):
+        return None, None, ("Invalid deck id", 400)
+    # Same deck link "Try this Deck" loads into Play Sorcery Online
+    from routes.api.deck_recommendations import _resolve_deck_url
+
+    try:
+        deck_url, _deck_name = _resolve_deck_url(deck_id)
+    except Exception:
+        logger.exception("Could not resolve deck %s for a website queue join", deck_id)
+        return None, None, ("Failed to load that deck", 500)
+    if not deck_url:
+        return None, None, ("This deck can't be used in a queue", 404)
+    return deck_url, deck_id, None
+
+
 @website_queue_bp.route("/join", methods=["POST"])
 @require_auth
 def join_queue():
@@ -80,20 +134,10 @@ def join_queue():
         return jsonify({"error": "Pick a queue"}), 400
     if queue_type in DECKLESS_QUEUES:
         return jsonify({"error": "That queue doesn't use this deck. Join it from Discord."}), 400
-    deck_id = str(data.get("deck_id") or "").strip()
-    if not _DECK_ID_RE.match(deck_id):
-        return jsonify({"error": "Invalid deck id"}), 400
-
-    # Same deck link "Try this Deck" loads into Play Sorcery Online
-    from routes.api.deck_recommendations import _resolve_deck_url
-
-    try:
-        deck_url, _deck_name = _resolve_deck_url(deck_id)
-    except Exception:
-        logger.exception("Could not resolve deck %s for a website queue join", deck_id)
-        return jsonify({"error": "Failed to load that deck"}), 500
-    if not deck_url:
-        return jsonify({"error": "This deck can't be used in a queue"}), 404
+    deck_url, deck_ref, error = _page_deck_url(data)
+    if error:
+        message, code = error
+        return jsonify({"error": message}), code
 
     try:
         duration = int(data.get("duration_minutes") or 30)
@@ -114,7 +158,7 @@ def join_queue():
     if status < 400:
         logger.info(
             "Website queue join: player=%s queue=%s deck=%s voice=%s",
-            player_id, queue_type, deck_id, payload.get("voice"),
+            player_id, queue_type, deck_ref, payload.get("voice"),
         )
     return jsonify(_with_site_fields(body)), status
 

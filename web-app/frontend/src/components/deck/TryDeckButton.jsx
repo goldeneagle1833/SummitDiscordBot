@@ -19,8 +19,18 @@ const POLL_MS = 5000
  *   - Practice table: a Play Sorcery Online table with the deck preloaded
  *     (the button's original behaviour, see PracticeTableButton).
  *   - Join a queue: the same Summit LFG queues as Discord, with this deck.
+ *
+ * The deck is one of: `deckId` (Deck Rec / Top 8 / Curiosa deck),
+ * `summitDeckId` (a saved deck builder deck, by its link id) or `psoDeckId`
+ * (a Play Sorcery Online deck, e.g. a match snapshot). `practice` replaces the
+ * practice table button for decks the server can't open a table for (builder
+ * and PSO decks use a PSO /play link built from the list). `queueNote` adds a
+ * line under the queue heading. With no deck to queue (an unsaved builder
+ * deck), the queue part says to save it first.
  */
-export default function TryDeckButton({ deckId, avatarName = '', className = '', size = 'md' }) {
+export default function TryDeckButton({
+  deckId, summitDeckId, psoDeckId, avatarName = '', practice, queueNote, className = '', size = 'md',
+}) {
   const [open, setOpen] = useState(false)
 
   const openBox = (e) => {
@@ -42,13 +52,20 @@ export default function TryDeckButton({ deckId, avatarName = '', className = '',
         Try this Deck ↗
       </button>
       {open && (
-        <PlayDeckDialog deckId={deckId} avatarName={avatarName} onClose={() => setOpen(false)} />
+        <PlayDeckDialog
+          deck={{ deckId, summitDeckId, psoDeckId }}
+          avatarName={avatarName}
+          practice={practice}
+          queueNote={queueNote}
+          onClose={() => setOpen(false)}
+        />
       )}
     </>
   )
 }
 
-function PlayDeckDialog({ deckId, avatarName, onClose }) {
+function PlayDeckDialog({ deck, avatarName, practice, queueNote, onClose }) {
+  const practiceButton = practice ?? (deck.deckId ? <PracticeTableButton deckId={deck.deckId} /> : null)
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -85,24 +102,26 @@ function PlayDeckDialog({ deckId, avatarName, onClose }) {
           <p className="text-sm text-text-muted">
             Get paired in the Summit queues with this deck, just like joining from Discord.
           </p>
-          <QueuePanel deckId={deckId} avatarName={avatarName} />
+          {queueNote && <p className="text-xs text-text-muted">{queueNote}</p>}
+          <QueuePanel deck={deck} avatarName={avatarName} />
         </section>
 
-        <section className="space-y-2 border-t border-border pt-4">
+        {practiceButton && <section className="space-y-2 border-t border-border pt-4">
           <h3 className="font-semibold text-text-primary">Practice table</h3>
           <p className="text-sm text-text-muted">
             Opens a Play Sorcery Online table with this deck loaded. Send the invite link to a friend
             to play them. Nothing is recorded.
           </p>
-          <PracticeTableButton deckId={deckId} />
-        </section>
+          {practiceButton}
+        </section>}
       </div>
     </div>,
     document.body,
   )
 }
 
-function QueuePanel({ deckId, avatarName }) {
+function QueuePanel({ deck, avatarName }) {
+  const hasDeck = Boolean(deck.deckId || deck.summitDeckId || deck.psoDeckId)
   const auth = useOptionalAuth()
   const user = auth?.user
   const [status, setStatus] = useState(null)
@@ -125,8 +144,8 @@ function QueuePanel({ deckId, avatarName }) {
 
   const discordUser = Boolean(user) && isDiscordLogin(user)
   useEffect(() => {
-    if (discordUser) load()
-  }, [discordUser, load])
+    if (discordUser && hasDeck) load()
+  }, [discordUser, hasDeck, load])
 
   const queues = (status?.queues || []).filter((q) => q.uses_page_deck !== false)
   const joined = queues.filter((q) => q.joined)
@@ -158,6 +177,9 @@ function QueuePanel({ deckId, avatarName }) {
     }
   }, [selected, voice])
 
+  if (!hasDeck) {
+    return <p className="text-sm text-text-muted">Save this deck first, then you can join a queue with it.</p>
+  }
   if (!auth) return null
   if (auth.loading) return <p className="text-sm text-text-muted">Loading...</p>
   if (!user || !isDiscordLogin(user)) {
@@ -225,7 +247,9 @@ function QueuePanel({ deckId, avatarName }) {
     prepareQueueAlerts()
     try {
       const next = await joinQueue({
-        deckId,
+        deckId: deck.deckId,
+        summitDeckId: deck.summitDeckId,
+        psoDeckId: deck.psoDeckId,
         queueType: selected.type,
         voice: voiceChoices.length ? voice : undefined,
         voiceFlexible: selected.voice_flexible_supported && voiceFlexible,

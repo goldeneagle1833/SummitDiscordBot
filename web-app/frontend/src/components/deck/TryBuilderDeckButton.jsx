@@ -23,10 +23,12 @@ export function withChampion(sideboard, champion) {
  * "Try this Deck" for a deck in the builder. `champion` (Dragonlord's Dragon)
  * is set aside before the game, so it goes in the collection.
  */
-export default function TryBuilderDeckButton({ deckName, avatarName, cards, sideboard, champion }) {
+export default function TryBuilderDeckButton({
+  deckName, avatarName, cards, spellbook, atlas, sideboard, champion, practice = false,
+}) {
   const decklist = useMemo(() => {
-    return psoDecklist({ deckName, avatarName, cards, collection: withChampion(sideboard, champion) })
-  }, [deckName, avatarName, cards, sideboard, champion])
+    return psoDecklist({ deckName, avatarName, cards, spellbook, atlas, collection: withChampion(sideboard, champion) })
+  }, [deckName, avatarName, cards, spellbook, atlas, sideboard, champion])
   const hasCards = decklist.atlas.length > 0 || decklist.spellbook.length > 0
   const plain = useMemo(() => tryDeckLink(decklist), [decklist])
   const [href, setHref] = useState(plain)
@@ -48,15 +50,17 @@ export default function TryBuilderDeckButton({ deckName, avatarName, cards, side
       target="_blank"
       rel="noopener noreferrer"
       data-testid="try-builder-deck"
-      aria-label="Try this Deck"
+      aria-label={practice ? 'Open a practice table' : 'Try this Deck'}
       title="Opens a Play Sorcery Online table with this deck already loaded"
       onClick={() => navigator.sendBeacon?.(
         '/api/analytics/banner-click',
         new Blob([JSON.stringify({ banner_type: 'pso_try_builder_deck' })], { type: 'application/json' }),
       )}
-      className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded bg-secondary hover:bg-secondary/80 text-black font-medium whitespace-nowrap"
+      className={practice
+        ? 'inline-flex items-center gap-1 text-sm px-4 py-2 rounded border border-secondary text-secondary hover:bg-secondary/10 whitespace-nowrap'
+        : 'inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded bg-secondary hover:bg-secondary/80 text-black font-medium whitespace-nowrap'}
     >
-      Try this Deck ↗
+      {practice ? 'Open a practice table ↗' : 'Try this Deck ↗'}
     </a>
   )
 }

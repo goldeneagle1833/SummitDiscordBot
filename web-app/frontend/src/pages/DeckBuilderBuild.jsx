@@ -6,6 +6,7 @@ import { ThresholdIcons, deckThreshold } from '@/components/deck/DeckList'
 import { getAvatarImagePath } from '@/components/deck/deckPageHelpers'
 import { BUILDER_DECK_KEY } from '@/components/deck/CopyToBuilderButton'
 import TryBuilderDeckButton, { withChampion } from '@/components/deck/TryBuilderDeckButton'
+import TryDeckButton from '@/components/deck/TryDeckButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import { getAvatarImageFiles } from '@/api/cards'
 import { fetchAllCards, saveNewDeck, updateSavedDeck, loadSavedDeck } from '@/api/deckBuilder'
@@ -357,13 +358,25 @@ export default function DeckBuilderBuild() {
                   Share
                 </button>
               ))}
-              <TryBuilderDeckButton
-                deckName={deck.name}
-                avatarName={deck.avatarName}
-                cards={deck.cards}
-                sideboard={deck.sideboard}
-                champion={deck.avatarName === CHAMPION_AVATAR ? deck.champion : null}
-              />
+              {deck.avatarName && (deck.cards || []).length > 0 && (
+                <TryDeckButton
+                  summitDeckId={deck.savedId || undefined}
+                  avatarName={deck.avatarName}
+                  size="sm"
+                  className="!text-sm !px-3 !py-1.5"
+                  queueNote={deck.savedId ? 'The queue uses the last saved version of this deck.' : undefined}
+                  practice={(
+                    <TryBuilderDeckButton
+                      practice
+                      deckName={deck.name}
+                      avatarName={deck.avatarName}
+                      cards={deck.cards}
+                      sideboard={deck.sideboard}
+                      champion={deck.avatarName === CHAMPION_AVATAR ? deck.champion : null}
+                    />
+                  )}
+                />
+              )}
               <button
                 type="button"
                 onClick={save}

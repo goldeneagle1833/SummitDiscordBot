@@ -8,6 +8,8 @@ import usePageTitle from '@/hooks/usePageTitle'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import Spinner from '@/components/ui/Spinner'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
+import TryDeckButton from '@/components/deck/TryDeckButton'
+import TryBuilderDeckButton from '@/components/deck/TryBuilderDeckButton'
 import { sizedImage } from '@/utils/sizedImage'
 
 /** A saved deck builder deck: public ones for anyone, private ones for the owner. */
@@ -64,6 +66,24 @@ export default function SavedDeckView() {
                 />
               ) : deck.is_owner && (
                 <span className="text-xs text-text-muted" data-testid="private-share-note">Private: make it Public to share</span>
+              )}
+              {avatarName && (deck.mainboard || []).length > 0 && (
+                <TryDeckButton
+                  summitDeckId={deck.id}
+                  avatarName={avatarName}
+                  size="sm"
+                  className="!text-sm !px-3 !py-1.5"
+                  practice={(
+                    <TryBuilderDeckButton
+                      practice
+                      deckName={deck.name}
+                      avatarName={avatarName}
+                      cards={deck.mainboard}
+                      sideboard={deck.sideboard}
+                      champion={deck.avatar?.champion || null}
+                    />
+                  )}
+                />
               )}
               {deck.is_owner && builderOn && (
                 <Link to={`/deck-builder/build?deck=${deck.id}`} className="text-sm px-3 py-1.5 rounded bg-secondary text-black font-medium hover:bg-secondary/80">

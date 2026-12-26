@@ -121,10 +121,10 @@ export function resetAvatarFilesCache(preload = null) {
 }
 
 /** The avatar's stored portrait path, or null when none is on file. */
-export function useAvatarImage(avatar) {
+export function useAvatarImage(avatar, width = 200) {
   const pick = (files) => {
     const file = files && avatar ? getAvatarImagePath(avatar, files) : null
-    return file ? sizedImage(`/avatar-images/${file}`, 200) : null
+    return file ? sizedImage(`/avatar-images/${file}`, width) : null
   }
   const [src, setSrc] = useState(() => pick(filesCache))
   useEffect(() => {

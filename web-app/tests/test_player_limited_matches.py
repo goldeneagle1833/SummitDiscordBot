@@ -189,14 +189,17 @@ def test_career_perfect_and_trophy_runs_count_every_season(dbs):
     """Profile hero: 4-0 runs are perfect, any 4-win run is a trophy, archive included."""
     _, match_db = dbs
     conn = sqlite3.connect(str(match_db))
-    for run_id, wins, losses, status in [
-        (10, 4, 0, "completed"), (11, 4, 2, "completed"), (12, 3, 3, "completed"), (13, 4, 0, "active"),
+    for run_id, wins, losses, status, deck, done in [
+        (10, 4, 0, "completed", _deck("Pathfinder"), "2026-12-02"),
+        (11, 4, 2, "completed", _deck("Druid"), "2026-12-03"),
+        (12, 3, 3, "completed", None, "2026-12-04"),
+        (13, 4, 0, "active", None, None),
     ]:
         conn.execute(
             """INSERT INTO limited_arena_runs (run_id, user_id, user_display_name, deck_url,
-                   wins, losses, status, created_at)
-               VALUES (?, ?, 'Me', '', ?, ?, ?, '2026-12-01')""",
-            (run_id, int(ME), wins, losses, status),
+                   json_deck_data, wins, losses, status, created_at, completed_at)
+               VALUES (?, ?, 'Me', '', ?, ?, ?, ?, '2026-12-01', ?)""",
+            (run_id, int(ME), deck, wins, losses, status, done),
         )
     # Archive layout as the bot creates it (discord-bot/repositories/limited_repo.py)
     conn.execute(
@@ -216,3 +219,6 @@ def test_career_perfect_and_trophy_runs_count_every_season(dbs):
     stats = players_routes._get_limited_stats(ME, event_filter="current")
     assert stats["perfect_runs"] == 2
     assert stats["trophy_runs"] == 3
+    # Background art: the newest perfect run, and the newest trophy run
+    assert stats["last_perfect"]["avatar"] == "Pathfinder"
+    assert stats["last_trophy"]["avatar"] == "Druid"

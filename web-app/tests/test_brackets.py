@@ -1978,6 +1978,14 @@ class TestPlayerMarks:
         assert marks["u3"]["best_label"] == "Top 4"
         assert marks["u5"]["best_label"] == "Top 8"
 
+    def test_entries_carry_the_avatar_each_player_entered(self, service, repo):
+        slug, bracket_id = self._finished(service, repo, name="Deck Cup")
+        repo.upsert_deck(bracket_id, 1, {"user_id": "u1", "avatar_name": "Pathfinder", "submitted_at": "2026-12-01"})
+        marks = service.get_player_marks()
+
+        assert marks["u1"]["entries"][0]["avatar"] == "Pathfinder"
+        assert marks["u2"]["entries"][0]["avatar"] is None
+
     def test_a_bracket_still_running_earns_no_marks(self, service, repo):
         slug, bracket_id = published(service, repo, 8, name="Live Cup")
         first = repo.get_matches(bracket_id)[0]

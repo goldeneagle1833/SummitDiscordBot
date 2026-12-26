@@ -4,7 +4,8 @@ import { DecayTag } from '@/components/common/DecayTag'
 import PostseasonName, { useBracketMarks } from '@/components/player/BracketMarks'
 import { HonourAvatar, useAvatarHonours } from '@/components/player/AvatarHonours'
 import { Trophy, usePaperFinishes } from '@/components/player/PaperFinishes'
-import { FoilAvatar, badgeEventPath, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
+import { FoilAvatar, badgeEventPath, useAvatarImage, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
+import { cardImageUrl } from '@/api/articles'
 import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
 import { topPlayersLink } from '@/components/leaderboard/AvatarBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
@@ -208,16 +209,25 @@ function PeakIcon({ size = 20 }) {
  * One tile on the trophy shelf: an icon and a big number or finish, what it
  * is, and where it was earned. Opens its event page, or calls onClick.
  */
-export function ShelfTile({ icon, big, word, sub, title, onClick, to, href, testId }) {
-  const className = 'h-full w-full flex flex-col gap-1.5 min-w-0 text-left rounded-xl border border-secondary/25 bg-secondary/[0.06] p-3 sm:p-4 hover:border-secondary transition-colors'
+export function ShelfTile({ icon, big, word, sub, title, onClick, to, href, testId, artAvatar, artImage }) {
+  // Background: the Avatar played for it (or a Limited Spellslinger run's costliest spell)
+  const avatarSrc = useAvatarImage(artImage ? null : artAvatar, 600)
+  const art = artImage ? cardImageUrl(artImage) : avatarSrc
+  const className = 'relative overflow-hidden h-full w-full flex flex-col gap-1.5 min-w-0 text-left rounded-xl border border-secondary/25 bg-secondary/[0.06] p-3 sm:p-4 hover:border-secondary transition-colors'
   const inner = (
     <>
-      <span className="flex items-center gap-2 min-w-0">
+      {art && (
+        <>
+          <img src={art} alt="" loading="lazy" data-testid="tile-art" className="absolute inset-0 w-full h-full object-cover object-[50%_25%] opacity-50" />
+          <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-bg-surface via-bg-surface/85 to-bg-surface/30" />
+        </>
+      )}
+      <span className="relative flex items-center gap-2 min-w-0">
         {icon}
         <span className="text-xl sm:text-2xl font-extrabold leading-none text-secondary tabular-nums truncate">{big}</span>
       </span>
-      <span className="text-sm font-bold text-text-primary leading-snug">{word}</span>
-      {sub && <span className="text-xs text-text-muted leading-snug line-clamp-2">{sub}</span>}
+      <span className="relative text-sm font-bold text-text-primary leading-snug">{word}</span>
+      {sub && <span className="relative text-xs text-text-muted leading-snug line-clamp-2">{sub}</span>}
     </>
   )
   const common = { className, title, 'data-testid': testId }
@@ -304,8 +314,10 @@ export default function PlayerHeader({
   const shelfBadges = allBadges.filter((b) => visible.has(b.key))
   const tileFor = (b) => {
     if (b.kind === 'postseason') {
-      const where = (marks?.entries || []).filter((e) => e.label === b.label).map((e) => e.name)
+      const matching = (marks?.entries || []).filter((e) => e.label === b.label)
+      const where = matching.map((e) => e.name)
       return {
+        artAvatar: matching.find((e) => e.avatar)?.avatar,
         icon: <PeakIcon />, big: b.label, word: POSTSEASON_KIND[b.key] || 'Postseason', sub: where[0] || b.detail,
         title: where.length ? `${b.label}: ${where.join(', ')}` : undefined, onClick: onPostseason,
       }
@@ -313,6 +325,7 @@ export default function PlayerHeader({
     if (b.kind === 'honour') {
       return {
         icon: <HonourAvatar avatar={honours.find((h) => h.place === b.place)?.avatar} place={b.place} size={24} />,
+        artAvatar: honours.find((h) => h.place === b.place)?.avatar,
         big: b.label, word: 'Season honour', sub: b.detail, title: b.title, onClick: onPostseason,
       }
     }
@@ -322,6 +335,7 @@ export default function PlayerHeader({
       const to = badgeEventPath(badge)
       return {
         icon: <FoilAvatar avatar={badge.avatar} size={24} id={`tile-${badge.folder}-${badge.avatar}`} />,
+        artAvatar: badge.avatar,
         big: b.label, word: 'Rainbow foil', sub: b.detail, title: badge.title, to, onClick: to ? undefined : onPostseason,
       }
     }
@@ -331,6 +345,7 @@ export default function PlayerHeader({
       const link = f.manual ? {} : f.badge_only ? { href: f.event_url || undefined } : { to: `/top-8/${encodeURIComponent(f.folder)}` }
       return {
         icon: <Trophy label={f.label} size={20} className="text-secondary shrink-0" />,
+        artAvatar: f.avatar || undefined,
         big: f.label, word: 'Paper event', sub: f.event, title: f.title, onClick: onPostseason, ...link,
       }
     }
@@ -341,12 +356,14 @@ export default function PlayerHeader({
   const tiles = [
     perfect > 0 && {
       key: 'perfect', testId: 'perfect-runs', icon: <StarIcon />, big: perfect,
+      artAvatar: limitedRuns?.last_perfect?.avatar, artImage: limitedRuns?.last_perfect?.art_image,
       word: `Perfect ${perfect === 1 ? 'run' : 'runs'}`, sub: 'Limited, finished 4-0', onClick: onLimited,
       title: `${perfect} Limited ${perfect === 1 ? 'run' : 'runs'} finished 4-0`,
     },
     ...shelfBadges.map((b) => { const t = tileFor(b); return t && { key: b.key, ...t } }),
     trophies > 0 && {
-      key: 'trophies', testId: 'trophy-runs', icon: <Trophy label="Winner" size={20} className="text-secondary shrink-0" />, big: trophies,
+      key: 'trophies', testId: 'trophy-runs',
+      artAvatar: limitedRuns?.last_trophy?.avatar, artImage: limitedRuns?.last_trophy?.art_image, icon: <Trophy label="Winner" size={20} className="text-secondary shrink-0" />, big: trophies,
       word: `Trophy ${trophies === 1 ? 'run' : 'runs'}`, sub: 'Limited, 4 wins', onClick: onLimited,
       title: `${trophies} Limited ${trophies === 1 ? 'run' : 'runs'} with 4 wins (perfect runs included)`,
     },

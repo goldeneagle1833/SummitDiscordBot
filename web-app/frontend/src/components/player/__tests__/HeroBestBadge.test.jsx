@@ -5,7 +5,7 @@ import PlayerHeader from '../PlayerHeader'
 import { resetAvatarHonoursCache } from '../AvatarHonours'
 import { resetPaperFinishesCache } from '../PaperFinishes'
 import { resetBracketMarksCache } from '../BracketMarks'
-import { resetEventAvatarBadgesCache } from '../EventAvatarBadges'
+import { resetAvatarFilesCache, resetEventAvatarBadgesCache } from '../EventAvatarBadges'
 
 const base = {
   data: { name: 'Jack' },
@@ -28,6 +28,7 @@ function preload({ honours = [], finishes = [], marks = null } = {}) {
 }
 
 afterEach(() => {
+  resetAvatarFilesCache()
   resetAvatarHonoursCache()
   resetPaperFinishesCache()
   resetBracketMarksCache()
@@ -106,5 +107,21 @@ describe('hero card badges', () => {
     const shelf = screen.getByRole('list', { name: 'Trophy shelf' })
     expect(within(shelf).getAllByRole('listitem')).toHaveLength(1)
     expect(within(shelf).getByText('Postseason')).toBeInTheDocument()
+  })
+
+  it('puts the Avatar played behind each tile', async () => {
+    resetAvatarFilesCache(['pathfinder.png', 'druid.png'])
+    preload({
+      marks: { best_label: 'Top 8', entries: [{ label: 'Top 8', name: 'Gothic Season 7 Postseason Bracket', avatar: 'Druid' }] },
+      finishes: [{ ...finish('Hex', 2, 'Finalist'), avatar: 'Pathfinder' }],
+    })
+    renderWithRouter(
+      <PlayerHeader {...base} limitedRuns={{ perfect_runs: 1, trophy_runs: 1, last_perfect: { avatar: 'Spellslinger', art_image: 'gothic-fireball-b-s.webp' } }} />,
+    )
+    const shelf = screen.getByRole('list', { name: 'Trophy shelf' })
+    const [perfectTile, finalistTile, top8Tile] = within(shelf).getAllByRole('listitem')
+    expect(within(perfectTile).getByTestId('tile-art').getAttribute('src')).toContain('/card-images/gothic-fireball-b-s.webp')
+    expect((await within(finalistTile).findByTestId('tile-art')).getAttribute('src')).toContain('pathfinder')
+    expect((await within(top8Tile).findByTestId('tile-art')).getAttribute('src')).toContain('druid')
   })
 })

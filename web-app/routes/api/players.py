@@ -1166,8 +1166,13 @@ def _limited_deck_snapshot(match_id, player_id):
 
 
 def _limited_career_runs(cur, player_id: str) -> dict:
-    """Perfect (4-0) and trophy (4 wins) Limited runs across every season."""
-    counts = {"perfect_runs": 0, "trophy_runs": 0}
+    """Perfect (4-0) and trophy (4 wins) Limited runs across every season.
+
+    ``last_perfect`` / ``last_trophy`` are the newest such run's art (its
+    Avatar, or for Spellslinger the costliest spell), from live runs that
+    still keep their deck; archived runs keep none.
+    """
+    counts = {"perfect_runs": 0, "trophy_runs": 0, "last_perfect": None, "last_trophy": None}
     for table in ("limited_arena_runs", "limited_arena_runs_archive"):
         try:
             cur.execute(
@@ -1181,6 +1186,24 @@ def _limited_career_runs(cur, player_id: str) -> dict:
             counts["trophy_runs"] += trophies or 0
         except sqlite3.OperationalError:
             pass
+    from services.limited_run_art import run_art
+
+    for key, extra in (("last_perfect", "AND losses = 0"), ("last_trophy", "")):
+        try:
+            cur.execute(
+                f"""SELECT json_deck_data FROM limited_arena_runs
+                    WHERE user_id = ? AND status = 'completed' AND wins = 4 {extra}
+                      AND json_deck_data IS NOT NULL AND json_deck_data NOT IN ('', '{{}}')
+                    ORDER BY completed_at DESC, run_id DESC LIMIT 1""",
+                (player_id,),
+            )
+            row = cur.fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        if row:
+            art = run_art(row[0])
+            if art["avatar"] or art["art_image"]:
+                counts[key] = art
     return counts
 
 
@@ -1205,6 +1228,8 @@ def _get_limited_stats(player_id: str, event_filter: str = "current", is_owner: 
         # shown on the profile hero: perfect = 4-0, trophy = 4 wins.
         "perfect_runs": 0,
         "trophy_runs": 0,
+        "last_perfect": None,
+        "last_trophy": None,
     }
 
     # Limited ELO from elo.db

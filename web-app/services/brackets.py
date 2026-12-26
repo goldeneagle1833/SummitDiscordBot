@@ -1399,6 +1399,18 @@ class BracketService:
 
         return placements
 
+    def _deck_avatars(self, bracket_id) -> dict:
+        """{seed: Avatar name} from the decks entered in a bracket."""
+        try:
+            return {
+                d["seed"]: d["avatar_name"]
+                for d in self._repo.get_decks(bracket_id)
+                if d.get("avatar_name")
+            }
+        except Exception:  # an older database without bracket_decks
+            logger.debug("bracket decks unavailable for %s", bracket_id, exc_info=True)
+            return {}
+
     def get_player_marks(self) -> dict:
         """Postseason honours per player, for showing beside their name.
 
@@ -1423,6 +1435,9 @@ class BracketService:
                 else ("wins", "best")
             )
             placements = self.placements(bracket["bracket_id"])
+            # The Avatar each entrant played (finished brackets only), for
+            # the profile trophy shelf's background art
+            deck_avatars = self._deck_avatars(bracket["bracket_id"])
             for entrant in self._repo.get_entrants(bracket["bracket_id"]):
                 user_id = str(entrant.get("user_id") or "")
                 placement = placements.get(entrant["seed"])
@@ -1448,6 +1463,7 @@ class BracketService:
                         "placement": placement,
                         "label": self.finish_label(placement, bracket.get("format")),
                         "finish": self.finish_label(placement),
+                        "avatar": deck_avatars.get(entrant["seed"]),
                     }
                 )
 

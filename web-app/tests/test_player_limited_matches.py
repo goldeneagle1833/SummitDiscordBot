@@ -183,3 +183,36 @@ def test_cannot_edit_someone_elses_limited_game(me_client, dbs):
     r = c.post("/api/match-report/edit-match-time", json={"match_id": 9, "match_source": "limited", "match_time": 40})
     assert r.status_code == 403
     assert _row(match_db, 9)[0] == 5
+
+
+def test_career_perfect_and_trophy_runs_count_every_season(dbs):
+    """Profile hero: 4-0 runs are perfect, any 4-win run is a trophy, archive included."""
+    _, match_db = dbs
+    conn = sqlite3.connect(str(match_db))
+    for run_id, wins, losses, status in [
+        (10, 4, 0, "completed"), (11, 4, 2, "completed"), (12, 3, 3, "completed"), (13, 4, 0, "active"),
+    ]:
+        conn.execute(
+            """INSERT INTO limited_arena_runs (run_id, user_id, user_display_name, deck_url,
+                   wins, losses, status, created_at)
+               VALUES (?, ?, 'Me', '', ?, ?, ?, '2026-12-01')""",
+            (run_id, int(ME), wins, losses, status),
+        )
+    # Archive layout as the bot creates it (discord-bot/repositories/limited_repo.py)
+    conn.execute(
+        """CREATE TABLE limited_arena_runs_archive (archive_id INTEGER PRIMARY KEY AUTOINCREMENT,
+               event_id INTEGER NOT NULL, original_run_id INTEGER, user_id INTEGER, user_display_name TEXT,
+               deck_url TEXT, wins INTEGER, losses INTEGER, starting_elo INTEGER, status TEXT,
+               created_at TEXT, completed_at TEXT, archived_at TEXT)"""
+    )
+    conn.execute(
+        """INSERT INTO limited_arena_runs_archive (event_id, original_run_id, user_id, wins, losses, status)
+           VALUES (1, 5, ?, 4, 0, 'completed'), (1, 6, ?, 4, 0, 'completed')""",
+        (int(ME), int(OPP)),
+    )
+    conn.commit()
+    conn.close()
+
+    stats = players_routes._get_limited_stats(ME, event_filter="current")
+    assert stats["perfect_runs"] == 2
+    assert stats["trophy_runs"] == 3

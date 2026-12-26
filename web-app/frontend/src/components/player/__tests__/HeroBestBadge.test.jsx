@@ -67,4 +67,35 @@ describe('hero card badges', () => {
     expect(screen.getByText('Top 4')).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'More badges' })).toBeNull()
   })
+
+  it('shows perfect Limited runs under Achievements and opens the Limited tab', async () => {
+    preload()
+    let opened = false
+    renderWithRouter(
+      <PlayerHeader {...base} limitedRuns={{ perfect_runs: 3, trophy_runs: 7 }} onLimited={() => { opened = true }} />,
+    )
+    const chip = screen.getByTestId('perfect-runs')
+    expect(chip).toHaveTextContent('3Perfect runsLimited 4-0')
+    expect(chip).toHaveAttribute('title', '3 Limited runs finished 4-0 (7 trophy runs with 4 wins)')
+    expect(screen.getByText('Achievements')).toBeInTheDocument()
+    chip.click()
+    expect(opened).toBe(true)
+  })
+
+  it('hides the perfect runs chip with none', () => {
+    preload()
+    renderWithRouter(<PlayerHeader {...base} limitedRuns={{ perfect_runs: 0, trophy_runs: 2 }} />)
+    expect(screen.queryByTestId('perfect-runs')).toBeNull()
+    expect(screen.queryByText('Achievements')).toBeNull()
+  })
+
+  it('does not repeat a postseason finish imported as a paper event', () => {
+    preload({
+      marks: { best_label: 'Top 8', entries: [{ label: 'Top 8', name: 'Gothic Season 7 Postseason Bracket' }] },
+      finishes: [finish('Gothic Season 7 Postseason Bracket', 5, 'Top 8')],
+    })
+    renderWithRouter(<PlayerHeader {...base} />)
+    expect(screen.getAllByText('Top 8')).toHaveLength(1)
+    expect(screen.queryByText('Gothic Season 7 Postseason Bracket')).toBeNull()
+  })
 })

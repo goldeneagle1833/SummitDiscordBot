@@ -53,7 +53,8 @@ describe('profile in Avatar mode', () => {
     )
     const list = screen.getByRole('list', { name: /event rating per avatar/i })
     expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(list).getByText(/1530 · #3/)).toBeInTheDocument()
+    expect(within(list).getByText('#3')).toBeInTheDocument()
+    expect(within(list).getByText('1530')).toBeInTheDocument()
   })
 
   it('no longer offers the Paper ladder toggle', () => {

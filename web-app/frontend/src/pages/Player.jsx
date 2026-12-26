@@ -391,6 +391,8 @@ export default function Player() {
         onEditPicture={data.is_owner ? () => setShowPictureModal(true) : undefined}
         onResetPicture={canResetPicture ? resetPicture : undefined}
         onPostseason={() => setTab('postseason')}
+        limitedRuns={data.limited}
+        onLimited={data.limited?.has_data ? () => setTab('limited') : undefined}
         hiddenBadges={data.hidden_badges || []}
         shownBadges={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
         bio={showcase && (

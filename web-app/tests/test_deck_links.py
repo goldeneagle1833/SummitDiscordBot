@@ -55,6 +55,9 @@ class TestDeckLinkHelpers:
         (PSO_URL, "pD-1gXa3cg8c"),
         ("https://www.playsorceryonline.com/?foo=1&deck=pD-1gXa3cg8c", "pD-1gXa3cg8c"),
         ("http://playsorceryonline.com/?deck=abc_DEF-123", "abc_DEF-123"),
+        # PSO's new address since 2026-12-20
+        ("https://playsorcery.online/?deck=pD-1gXa3cg8c", "pD-1gXa3cg8c"),
+        ("https://playsorcery.online.evil.com/?deck=pD-1gXa3cg8c", None),
         ("https://playsorceryonline.com/?table=abc123", None),
         ("https://playsorceryonline.com/?deck=", None),
         ("https://playsorceryonline.com/?deck=ab", None),

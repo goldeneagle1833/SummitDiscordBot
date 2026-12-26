@@ -1815,7 +1815,7 @@ class LFGCog(commands.Cog):
         for arg in args:
             if not arg:
                 continue
-            if "://" in arg or arg.lower().startswith(("www.", "sorcerytcg.com", "curiosa.io", "playsorceryonline.com")):
+            if "://" in arg or arg.lower().startswith(("www.", "sorcerytcg.com", "curiosa.io", "playsorceryonline.com", "playsorcery.online")):
                 deck_url = clean_deck_url(arg.strip("<>"))
             else:
                 voice = arg

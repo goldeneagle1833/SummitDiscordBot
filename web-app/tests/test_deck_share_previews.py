@@ -109,3 +109,26 @@ def test_image_url_changes_when_the_deck_changes(repo):
     did = _save(repo)
     deck = repo.get_any_deck(did)
     assert deck_share_card.card_key(deck) != deck_share_card.card_key({**deck, "name": "New name"})
+
+
+def test_element_shares_from_thresholds():
+    deck = {"mainboard": [
+        {"name": "A", "type": "Minion", "quantity": 4, "thresholds": {"fire": 2}},
+        {"name": "B", "type": "Magic", "quantity": 2, "air_threshold": 1},
+        {"name": "Site", "type": "Site", "quantity": 30, "thresholds": {"water": 1}},  # sites don't count
+    ]}
+    assert deck_share_card.element_shares(deck, meta={}) == [("fire", 80), ("air", 20)]
+    assert deck_share_card.element_line({"mainboard": deck["mainboard"][:1]}) == "Fire 100%"
+
+
+def test_element_shares_fill_in_from_catalog():
+    deck = {"mainboard": [{"name": "Pit Vipers", "type": "Minion", "quantity": 4}]}
+    meta = {"pit vipers": {"thresholds": {"fire": 1}}}
+    assert deck_share_card.element_shares(deck, meta=meta) == [("fire", 100)]
+
+
+def test_card_description_lists_elements(client, repo):
+    main = [{**c, "thresholds": {"fire": 1}} if c["type"] != "Site" else c for c in MAIN]
+    did = repo.save_deck("123", "Burn", main, [], {}, avatar={"name": "Dragonlord"}, is_public=True)
+    html = client.get(f"/decks/{did}", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+    assert "Fire 100%" in html

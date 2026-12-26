@@ -22,7 +22,7 @@ themselves, so they can never restart the old systemd services by accident.
 | `deploy/summit-deploy.sh` | Runs on the server: `web`, `bot`, `all`, `rollback`, `status`, `cutover`, `uncutover`. |
 | `deploy/write-git-facts.sh` | CI step: saves `git log` / `git ls-files` into the image (there is no `.git` inside). |
 | `.github/workflows/build-image.yml` | "Build Release Image": on every merge, push `ghcr.io/goldeneagle1833/summit-app:sha-<commit>`. |
-| `.github/workflows/deploy-release.yml` | "Deploy Release": manual button, runs `summit-deploy` over SSH. |
+| `.github/workflows/deploy-release.yml` | "Deploy Release": runs after each build (or by hand), runs `summit-deploy` over SSH. |
 | `.github/workflows/cleanup-images.yml` | Weekly: deletes registry images beyond the newest 20. |
 
 ## Version numbers
@@ -158,6 +158,23 @@ one back.
   `summit-deploy.sh`), so lock files next to them are shared by every
   container. A new web database setting should get one too.
 
+## What a merge does
+
+"Build Release Image" builds, then "Deploy Release" starts by itself with
+target **auto**:
+
+- Site: canary (5%, 20%, 50%, then everyone, 10 minutes each, about 30
+  minutes). Watch it on Admin > Deploys. If the release changes a database
+  statement, the site switches all at once instead.
+- Bot: restarted after the site, only if something in `discord-bot/` changed.
+- If the canary is stopped, everyone stays on the old release and the bot is
+  not touched.
+- A merge during a rollout waits its turn; with several waiting, only the
+  newest is deployed.
+
+To stop a rollout, cancel the run. To undo a finished one, run Deploy Release
+with target **rollback** (the next merge deploys again).
+
 ## One-time cutover (~1-2 minutes of downtime, all from GitHub)
 
 Nothing to type on the server. Pick a quiet time (early morning ET).
@@ -175,8 +192,7 @@ Nothing to type on the server. Pick a quiet time (early morning ET).
 4. Check the site, a queue join, and the bot. If anything is wrong: Deploy
    Release with target **uncutover** (back to the systemd services and the old
    nginx config).
-5. After a good day, a follow-up PR removes "Deploy Web App" / "Deploy Discord
-   Bot" and makes Deploy Release run automatically after each build.
+5. After the cutover every merge deploys itself (below).
 
 Doing it by hand over SSH instead: install Docker
 (`curl -fsSL https://get.docker.com | sh`), `docker login ghcr.io` with a

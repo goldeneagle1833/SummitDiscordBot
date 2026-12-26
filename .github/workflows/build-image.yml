@@ -1,6 +1,7 @@
 # Builds the release image (site + bot + MCP server in one) in the background
-# on every merge and stores it in GitHub's container registry. It does NOT
-# touch the server: "Deploy Release" does that (see deploy/README.md).
+# on every merge and stores it in GitHub's container registry. It does not
+# touch the server itself: when it succeeds on main, "Deploy Release" starts
+# and rolls the image out (see deploy/README.md).
 name: Build Release Image
 
 on:
@@ -95,4 +96,4 @@ jobs:
         run: |
           echo "### ${{ steps.tag.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
           echo "Image: \`${{ env.IMAGE }}:${{ steps.tag.outputs.version }}\` (also \`${{ steps.tag.outputs.tag }}\`)" >> "$GITHUB_STEP_SUMMARY"
-          echo "Deploy it with Actions > Deploy Release, tag \`${{ steps.tag.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy Release rolls it out by itself after a build on main" >> "$GITHUB_STEP_SUMMARY"

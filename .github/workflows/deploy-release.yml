@@ -1,10 +1,14 @@
 # Puts a release image live on the Linode with summit-deploy (blue/green for
 # the site: the new release starts next to the live one and only takes
-# traffic once healthy). Manual for now; see deploy/README.md for the
-# one-time cutover from the systemd services.
+# traffic once healthy). Runs by itself after "Build Release Image" succeeds on
+# main (target auto); run it by hand to roll back or to pick a version.
 name: Deploy Release
 
 on:
+  workflow_run:
+    workflows: ["Build Release Image"]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       target:
@@ -12,20 +16,22 @@ on:
         type: choice
         # cutover / uncutover: the one-time switch from the systemd services
         # to release images, and its undo (deploy/README.md)
+        # auto: what a merge does (canary, or all at once if the database
+        #   statements changed; then the bot if its code changed)
         # canary: give the release to a growing share of visitors (steps below),
         #   checking errors and speed against the live one after each step
-        options: [canary, web, bot, all, rollback, cutover, uncutover]
-        default: canary
+        options: [auto, canary, web, bot, all, rollback, cutover, uncutover]
+        default: auto
       tag:
         description: "Version (v1.20261228 or v1.20261228.2) or sha-xxxxxxx. Blank = this branch's latest commit"
         type: string
         default: ""
       canary_steps:
-        description: "Canary only: percent of visitors at each step (then everyone)"
+        description: "Canary and auto: percent of visitors at each step (then everyone)"
         type: string
         default: "5 20 50"
       canary_minutes:
-        description: "Canary only: minutes to watch each step"
+        description: "Canary and auto: minutes to watch each step"
         type: string
         default: "10"
 
@@ -40,13 +46,24 @@ permissions:
 
 jobs:
   deploy:
+    # After a build: only a successful one from a push or manual run on main
+    # (not a pull request's test build)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event != 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - name: Pick the tag
         id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          BUILT_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          tag="${{ inputs.tag }}"
-          [ -n "$tag" ] || tag="sha-${GITHUB_SHA::7}"
+          tag="$INPUT_TAG"
+          sha="${BUILT_SHA:-$GITHUB_SHA}"
+          [ -n "$tag" ] || tag="sha-${sha::7}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Deploy on the server
@@ -54,10 +71,10 @@ jobs:
         env:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET: ${{ inputs.target }}
+          TARGET: ${{ inputs.target || 'auto' }}
           TAG: ${{ steps.tag.outputs.tag }}
-          CANARY_STEPS: ${{ inputs.canary_steps }}
-          CANARY_MINUTES: ${{ inputs.canary_minutes }}
+          CANARY_STEPS: ${{ inputs.canary_steps || '5 20 50' }}
+          CANARY_MINUTES: ${{ inputs.canary_minutes || '10' }}
         with:
           host: ${{ secrets.LINODE_HOST }}
           username: ${{ secrets.LINODE_USERNAME }}
@@ -81,9 +98,9 @@ jobs:
             mv /usr/local/bin/summit-deploy.new /usr/local/bin/summit-deploy
             if [ "$TARGET" = rollback ] || [ "$TARGET" = uncutover ]; then
               summit-deploy "$TARGET"
-            elif [ "$TARGET" = canary ]; then
+            elif [ "$TARGET" = canary ] || [ "$TARGET" = auto ]; then
               case "$CANARY_STEPS $CANARY_MINUTES" in *[!0-9\ ]*) echo "Steps and minutes must be numbers"; exit 1 ;; esac
-              summit-deploy canary "$TAG" "$CANARY_STEPS" "$CANARY_MINUTES"
+              summit-deploy "$TARGET" "$TAG" "$CANARY_STEPS" "$CANARY_MINUTES"
             else
               summit-deploy "$TARGET" "$TAG"
             fi

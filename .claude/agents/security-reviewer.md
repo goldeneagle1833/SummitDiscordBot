@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Read-only security review of changes that touch money, logins or access control in this repo (web-app/routes/, utils/auth*.py, utils/site_gate.py, utils/store_auth.py, the store, OAuth, admin/moderation and block-list routes, partner/PSO APIs). Use before opening a PR that touches any of these, or when asked for a security check.
+description: Read-only security review of changes that touch money, logins or access control in this repo (web-app/routes/, utils/auth*.py, utils/site_gate.py, utils/store_auth.py, the store, OAuth, admin/moderation and block-list routes, partner/PSO APIs). Use before opening a PR that touches any of these, or when asked for a security check. The /security-check skill drives it.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---

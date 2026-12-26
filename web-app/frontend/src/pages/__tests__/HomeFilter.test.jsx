@@ -92,20 +92,35 @@ describe('Home leaderboard Filtered toggle', () => {
   it('shows each player once on their best avatar, with ranks renumbered', async () => {
     renderWithRouter(<Home />)
     const button = await screen.findByRole('button', { name: 'Filtered' })
-    expect(bodyRows()).toHaveLength(4)
+    // Ranks 1-3 sit on the podium, the table starts at #4
+    const podiumNames = () => [1, 2, 3].map((n) => screen.getByTestId(`season-podium-${n}`).textContent)
+    expect(podiumNames()).toEqual([
+      expect.stringMatching(/1st.*Alice.*Pathfinder.*1700/),
+      expect.stringMatching(/2nd.*Bob.*Sorcerer.*1650/),
+      expect.stringMatching(/3rd.*Alice.*Seer.*1600/),
+    ])
+    expect(bodyRows().map((r) => r.textContent)).toEqual([expect.stringMatching(/^4.*Cara.*Pathfinder.*1550/)])
 
     fireEvent.click(button)
     expect(button).toHaveAttribute('aria-pressed', 'true')
-    const rows = bodyRows()
-    expect(rows).toHaveLength(3)
-    expect(rows.map((r) => r.textContent)).toEqual([
+    expect(podiumNames()).toEqual([
       expect.stringMatching(/Alice.*Pathfinder.*1700/),
       expect.stringMatching(/Bob.*Sorcerer.*1650/),
-      expect.stringMatching(/^III.*Cara.*Pathfinder.*1550/),
+      expect.stringMatching(/3rd.*Cara.*Pathfinder.*1550/),
     ])
-    // The avatar place still counts every Pathfinder entry
-    expect(rows[2].textContent).toMatch(/#2 of 2/)
+    expect(bodyRows()).toHaveLength(0)
     expect(localStorage.getItem('home_leaderboard_best_only')).toBe('1')
+  })
+
+  it('shows record bars and win % in the table and switches how many entries show', async () => {
+    renderWithRouter(<Home />)
+    await screen.findByTestId('season-podium')
+    expect(screen.getByRole('columnheader', { name: 'Record' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Win %' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Top 50' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    expect(bodyRows()).toHaveLength(1)
   })
 })
 

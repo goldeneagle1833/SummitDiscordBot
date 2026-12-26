@@ -33,6 +33,12 @@ describe('Deploys', () => {
     expect(screen.getByText('health check failed')).toBeInTheDocument()
   })
 
+  it('says when nothing has been deployed yet', async () => {
+    getDeploys.mockResolvedValue({ available: true, release: 'v1.20261225.4', rollout: null, history: [], now: 1 })
+    renderWithRouter(<Deploys />)
+    expect(await screen.findByText(/No deploys yet/)).toBeInTheDocument()
+  })
+
   it('explains itself before the cutover', async () => {
     getDeploys.mockResolvedValue({ available: false, release: null, rollout: null, history: [], now: 1 })
     renderWithRouter(<Deploys />)

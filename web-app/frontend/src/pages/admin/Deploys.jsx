@@ -176,6 +176,11 @@ export default function Deploys() {
               Deploys show here once the site runs on release images (after the one-time cutover).
             </p>
           )}
+          {data.available && !data.rollout && past.length === 0 && (
+            <p className="text-sm text-text-muted">
+              No deploys yet. The next canary, all-at-once release or rollback will show here.
+            </p>
+          )}
           {data.rollout && <Rollout rollout={data.rollout} now={data.now} />}
           {past.length > 0 && (
             <section className="bg-bg-surface border border-border rounded-soft p-3 sm:p-4">

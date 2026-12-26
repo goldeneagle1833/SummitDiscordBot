@@ -7,6 +7,9 @@
 #   summit-deploy all <tag>     web, then bot
 #   summit-deploy rollback      put the previous site release back
 #   summit-deploy canary <tag> ["5 20 50"] [minutes]  roll out to 5%, 20%, 50%, then all
+#   summit-deploy auto <tag>    what a merge to main does: canary the site (all
+#                               at once if database statements changed), then
+#                               the bot if its code changed
 #   summit-deploy status        what is running
 #   summit-deploy cutover <tag> one time: stop the systemd services, start containers
 #   summit-deploy uncutover     undo the cutover: back to the systemd services
@@ -530,7 +533,7 @@ canary_schema_check() {
   if [ -n "$changed" ]; then
     log "canary: $new changes database statements compared with $live:"
     echo "$changed" | head -20 | sed 's/^/    /' >&2
-    die "canary refused: old and new code would share a changed database. Use the web target (all at once) for this release"
+    return 1
   fi
   log "canary: no database statement changes since $live"
 }
@@ -546,7 +549,8 @@ canary_web() {
   local tag="$1" steps="${2:-5 20 50}" minutes="${3:-10}" color pct since waited step_secs
   [ -n "$(active_color)" ] && exists "summit-web-$(active_color)" || die "no live release to compare with; use: summit-deploy web $tag"
   [ ! -e "$RUN/canary" ] || die "a canary is already running ($(cat "$HOME_DIR/canary.release" 2>/dev/null))"
-  [ "${SUMMIT_CANARY_SKIP_SCHEMA_CHECK:-0}" = 1 ] || canary_schema_check "$(cat "$HOME_DIR/web.release")" "$tag"
+  [ "${SUMMIT_CANARY_SKIP_SCHEMA_CHECK:-0}" = 1 ] || canary_schema_check "$(cat "$HOME_DIR/web.release")" "$tag" \
+    || die "canary refused: old and new code would share a changed database. Use the web target (all at once) for this release"
   color="$(start_new_slot "$tag")"
   flip "$RUN/canary" "$color"
   flip "$HOME_DIR/canary" "releases/$(rel "$tag")"
@@ -572,6 +576,48 @@ canary_web() {
   log "canary: all steps passed; $tag goes live for everyone"
   switch_live "$color" "$tag"   # flips live, resets the split to everyone-live
   rm -f "$RUN/canary" "$HOME_DIR/canary" "$HOME_DIR/canary.release"
+}
+
+# The version written into an image (v1.YYYYMMDD[.N]), whatever tag named it.
+release_version() { docker run --rm --entrypoint cat "$(image "$1")" /app/RELEASE; }
+
+# One checksum for the bot's code, to tell whether a release changes the bot.
+bot_code() {
+  docker run --rm --entrypoint sh "$(image "$1")" -c \
+    "cd /app && find discord-bot -type f ! -name '*.pyc' ! -path '*/__pycache__/*' | LC_ALL=C sort | xargs -d '\n' md5sum | md5sum"
+}
+
+# auto <tag> [steps] [minutes]: the deploy that follows every merge. The tag is
+# recorded by the image's version, and a build older than what is live (a
+# re-run, or builds finishing out of order) is left alone.
+auto_deploy() {
+  local tag="$1" steps="$2" minutes="$3" version live bot_live old_code new_code
+  pull "$tag"
+  version="$(release_version "$tag")"
+  case "$version" in v[0-9]*) [ "$version" = "$tag" ] || { pull "$version"; tag="$version"; } ;; esac
+  live="$(cat "$HOME_DIR/web.release" 2>/dev/null || true)"
+  case "$live,$tag" in
+    v[0-9]*,v[0-9]*)
+      if [ "$live" != "$tag" ] && [ "$(printf '%s\n%s\n' "$live" "$tag" | sort -V | tail -n 1)" = "$live" ]; then
+        log "auto: $tag is older than the live release $live; nothing to do"; return 0
+      fi ;;
+  esac
+  if [ "$live" = "$tag" ]; then
+    log "auto: the site already runs $tag"
+  elif [ -n "$live" ] && canary_schema_check "$live" "$tag"; then
+    CANARY_PLAN="$steps"; CANARY_MINUTES="$minutes"
+    deploy_begin canary "$tag"; canary_web "$tag" "$steps" "$minutes"
+  else
+    log "auto: switching the site to $tag all at once"
+    deploy_begin web "$tag"; deploy_web "$tag"
+  fi
+  bot_live="$(cat "$HOME_DIR/bot.release" 2>/dev/null || true)"
+  if [ -n "$bot_live" ] && exists summit-bot; then
+    old_code="$(bot_code "$bot_live")" || die "auto: could not read the running bot release $bot_live"
+    new_code="$(bot_code "$tag")" || die "auto: could not read the new release $tag"
+    if [ "$old_code" = "$new_code" ]; then log "auto: the bot's code is unchanged; not restarting it"; return 0; fi
+  fi
+  deploy_bot "$tag"
 }
 
 status() {
@@ -631,8 +677,9 @@ case "$cmd" in
   rollback)  deploy_begin rollback "$(cat "$HOME_DIR/web.previous" 2>/dev/null || echo -)"; rollback ;;
   canary)    CANARY_PLAN="${2:-5 20 50}"; CANARY_MINUTES="${3:-10}"
              deploy_begin canary "${1:?tag}"; canary_web "$1" "$CANARY_PLAN" "$CANARY_MINUTES" ;;
+  auto)      auto_deploy "${1:?tag}" "${2:-5 20 50}" "${3:-10}" ;;
   status)    status ;;
   cutover)   cutover "${1:?tag}" ;;
   uncutover) uncutover ;;
-  *) sed -n '2,12p' "$0"; exit 2 ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

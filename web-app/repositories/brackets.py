@@ -316,6 +316,24 @@ class BracketRepository:
         conn.close()
         return [dict(r) for r in rows]
 
+    def get_deck_avatars(self, bracket_id: int) -> dict:
+        """{seed: Avatar name} for a bracket's decks, without the deck lists.
+
+        get_decks reads every deck's full JSON; the profile trophy shelf and
+        leaderboard name badges only need the Avatar, for every finished
+        bracket on every call, so this reads just the two small columns.
+        """
+        conn = self._get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT seed, avatar_name FROM bracket_decks "
+            "WHERE bracket_id = ? AND avatar_name IS NOT NULL AND avatar_name != ''",
+            (bracket_id,),
+        )
+        rows = cur.fetchall()
+        conn.close()
+        return {r[0]: r[1] for r in rows}
+
     def get_deck(self, bracket_id: int, seed: int) -> dict | None:
         conn = self._get_connection()
         cur = conn.cursor()

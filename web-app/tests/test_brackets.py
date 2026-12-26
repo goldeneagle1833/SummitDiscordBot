@@ -1986,6 +1986,18 @@ class TestPlayerMarks:
         assert marks["u1"]["entries"][0]["avatar"] == "Pathfinder"
         assert marks["u2"]["entries"][0]["avatar"] is None
 
+    def test_marks_never_read_the_full_deck_lists(self, service, repo, monkeypatch):
+        # Marks load on every leaderboard and profile: reading each deck's
+        # JSON there made the site slow (canary stopped, 2026-12-26).
+        slug, bracket_id = self._finished(service, repo, name="Light Cup")
+        repo.upsert_deck(bracket_id, 1, {"user_id": "u1", "avatar_name": "Sorcerer", "submitted_at": "2026-12-01"})
+
+        def no_full_decks(*_a, **_k):
+            raise AssertionError("get_player_marks read full deck lists")
+
+        monkeypatch.setattr(repo, "get_decks", no_full_decks)
+        assert service.get_player_marks()["u1"]["entries"][0]["avatar"] == "Sorcerer"
+
     def test_a_bracket_still_running_earns_no_marks(self, service, repo):
         slug, bracket_id = published(service, repo, 8, name="Live Cup")
         first = repo.get_matches(bracket_id)[0]

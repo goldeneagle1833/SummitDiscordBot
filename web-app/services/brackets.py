@@ -1402,11 +1402,7 @@ class BracketService:
     def _deck_avatars(self, bracket_id) -> dict:
         """{seed: Avatar name} from the decks entered in a bracket."""
         try:
-            return {
-                d["seed"]: d["avatar_name"]
-                for d in self._repo.get_decks(bracket_id)
-                if d.get("avatar_name")
-            }
+            return self._repo.get_deck_avatars(bracket_id)
         except Exception:  # an older database without bracket_decks
             logger.debug("bracket decks unavailable for %s", bracket_id, exc_info=True)
             return {}

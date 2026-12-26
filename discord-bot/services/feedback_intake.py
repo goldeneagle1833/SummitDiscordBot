@@ -42,6 +42,8 @@ def _web_api_key() -> str:
     return key
 
 
+# Read at import as before, but main.py imports the cogs before it loads
+# discord-bot/.env, so submit() looks again when this is empty.
 WEB_APP_API_KEY = _web_api_key()
 
 _BUG_WORDS = re.compile(r"\b(bug|broken|error|crash|doesn'?t work|not working|wrong|fails?)\b", re.I)
@@ -75,10 +77,11 @@ async def submit(*, title: str, description: str, feedback_type: str,
         "user_id": str(user_id),
     }
     bases = [b for b in dict.fromkeys((LOCAL_WEB_APP_URL, WEB_APP_URL)) if b]
-    if WEB_APP_API_KEY:
+    api_key = WEB_APP_API_KEY or _web_api_key()
+    if api_key:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
             for base in bases:
-                item_id = await _post(session, base, payload)
+                item_id = await _post(session, base, payload, api_key)
                 if item_id:
                     return item_id
     else:
@@ -141,10 +144,11 @@ def _save_to_db(payload: dict) -> int | None:
         conn.close()
 
 
-async def _post(session: aiohttp.ClientSession, base: str, payload: dict) -> int | None:
+async def _post(session: aiohttp.ClientSession, base: str, payload: dict,
+                api_key: str) -> int | None:
     url = f"{base}{INTAKE_PATH}"
     try:
-        async with session.post(url, json=payload, headers={"X-API-Key": WEB_APP_API_KEY}) as resp:
+        async with session.post(url, json=payload, headers={"X-API-Key": api_key}) as resp:
             if resp.status in (200, 201):
                 data = await resp.json(content_type=None)
                 item_id = data.get("id") if isinstance(data, dict) else None

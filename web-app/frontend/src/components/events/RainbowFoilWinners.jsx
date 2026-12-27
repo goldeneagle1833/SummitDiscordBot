@@ -211,3 +211,57 @@ export default function RainbowFoilWinners() {
     </div>
   )
 }
+
+/**
+ * Rainbow foil winners for one Avatar, on its Avatar page (/avatar/:name).
+ * Same data as the Top 8 page tab, newest event first.
+ */
+export function AvatarFoilWinners({ avatarName }) {
+  const [rows, setRows] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getRainbowFoils()
+      .then((res) => {
+        if (cancelled) return
+        const key = norm(avatarName)
+        const out = []
+        for (const ev of [...(res?.events || [])].reverse()) {
+          for (const w of ev.winners || []) {
+            if (norm(w.avatar) === key) out.push({ ...w, event: ev })
+          }
+        }
+        setRows(out)
+      })
+      .catch(() => { if (!cancelled) setRows([]) })
+    return () => { cancelled = true }
+  }, [avatarName])
+
+  if (rows === null) return <Spinner className="py-4" />
+  if (!rows.length) {
+    return (
+      <p className="text-sm text-text-muted">
+        No rainbow foils won with {avatarName} yet.{' '}
+        <Link to="/top-8?tab=foils" className="text-primary hover:underline">See every foil winner</Link>
+      </p>
+    )
+  }
+  return (
+    <div>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {rows.map((r, i) => (
+          <li key={`${r.event.key}-${i}`} className="flex items-center gap-3 bg-bg-raised/50 border border-border rounded-lg px-3 py-2">
+            <FoilAvatar avatar={r.avatar} size={28} id={`afw-${r.event.key}-${i}`} />
+            <div className="min-w-0">
+              <div className="text-sm truncate"><PlayerName row={r} /></div>
+              <div className="text-xs text-text-muted truncate"><EventLink event={r.event} /></div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <Link to="/top-8?tab=foils" className="inline-block mt-3 text-xs text-primary hover:underline">
+        See every Rainbow Foil winner →
+      </Link>
+    </div>
+  )
+}

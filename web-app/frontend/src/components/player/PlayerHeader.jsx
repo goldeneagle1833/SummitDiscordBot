@@ -211,7 +211,7 @@ function PeakIcon({ size = 20 }) {
  */
 export function ShelfTile({ icon, big, word, sub, title, onClick, to, href, testId, artAvatar, artImage }) {
   // Background: the Avatar played for it (or a Limited Spellslinger run's costliest spell)
-  const avatarSrc = useAvatarImage(artImage ? null : artAvatar, 600)
+  const avatarSrc = useAvatarImage(artImage ? null : artAvatar, 400)
   const art = artImage ? cardImageUrl(artImage) : avatarSrc
   const className = 'relative overflow-hidden h-full w-full flex flex-col gap-1.5 min-w-0 text-left rounded-xl border border-secondary/25 bg-secondary/[0.06] p-3 sm:p-4 hover:border-secondary transition-colors'
   const inner = (

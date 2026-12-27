@@ -152,6 +152,15 @@ def create_app() -> Flask:
     except Exception as e:
         logger.error(f"Failed to tidy Explorer application locations: {e}")
 
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            # Web-sized avatar copies a new release would otherwise make on
+            # its first visitors' requests
+            from utils.resized_images import start_warming
+            start_warming()
+        except Exception as e:
+            logger.error(f"Failed to start warming avatar copies: {e}")
+
     try:
         create_rumble_tables()
     except Exception as e:

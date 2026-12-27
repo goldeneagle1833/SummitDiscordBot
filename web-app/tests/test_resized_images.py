@@ -49,6 +49,25 @@ def test_copy_is_kept_on_disk_and_reused(client, sources):
     assert list((sources / "cache").glob("*.webp")) == files
 
 
+def test_a_new_release_reuses_copies_of_unchanged_art(client, sources):
+    # Each release copies the art into a new image with new modified times;
+    # the same bytes must still find the copy already made.
+    import os
+    client.get("/img/400/avatar/Big.png")
+    files = list((sources / "cache").glob("*.webp"))
+    art = sources / "avatars" / "Big.png"
+    os.utime(art, (1_700_000_000, 1_700_000_000))
+    client.get("/img/400/avatar/Big.png")
+    assert list((sources / "cache").glob("*.webp")) == files
+
+
+def test_changed_art_gets_a_new_copy(client, sources):
+    client.get("/img/400/avatar/Big.png")
+    Image.new("RGBA", (744, 1039), (10, 30, 200, 255)).save(sources / "avatars" / "Big.png")
+    client.get("/img/400/avatar/Big.png")
+    assert len(list((sources / "cache").glob("*.webp"))) == 2
+
+
 def test_gifs_are_sent_unchanged(client, sources):
     resp = client.get("/img/200/uploads/store/anim.gif")
     assert resp.status_code == 200
@@ -64,3 +83,13 @@ def test_gifs_are_sent_unchanged(client, sources):
 ])
 def test_bad_requests_404(client, sources, url):
     assert client.get(url).status_code == 404
+
+
+def test_warming_makes_every_avatar_copy_once(client, sources):
+    made = resized_images.warm_avatar_copies()
+    assert made == len(resized_images.WARM_WIDTHS)
+    assert resized_images.warm_avatar_copies() == 0
+    # A visitor's request then reuses the warmed copy
+    before = sorted((sources / "cache").glob("*.webp"))
+    assert client.get("/img/400/avatar/Big.png").status_code == 200
+    assert sorted((sources / "cache").glob("*.webp")) == before

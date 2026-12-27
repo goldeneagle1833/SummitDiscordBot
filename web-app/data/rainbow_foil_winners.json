@@ -1,5 +1,5 @@
 {
-  "_about": "Rainbow foil prize winners at big paper events, from Bruce's master list, Rainbow Foil Tracker.xlsx (2026-12-26). Shown on the Top 8 page, Rainbow Foil Winners tab (services/rainbow_foils.py). winners: one entry per foil; player null = the foil was given but we don't know who won it. extra_players: players who won a foil at the event whose avatar is not known. A name can carry \"user_id\" to point it at a Summit profile by hand. match: groups of words that ALL appear in a Top 8 event's folder/name (or a stored foil badge's event name) to find the same event.",
+  "_about": "Rainbow foil prize winners at big paper events, from Bruce's master list, Rainbow Foil Tracker.xlsx (2026-12-26). Shown on the Top 8 page, Rainbow Foil Winners tab (services/rainbow_foils.py). winners: one entry per foil; player null = the foil was given but we don't know who won it. extra_players: players who won a foil at the event whose avatar is not known. A name can carry \"user_id\" to point it at a Summit profile by hand. match: groups of words that ALL appear in a Top 8 event's folder/name (or a stored foil badge's event name) to find the same event. Hand-set user_ids (2026-12-27) were found through the public Summit player search.",
   "events": [
     {
       "key": "gencon-2025",
@@ -14,7 +14,8 @@
       "winners": [
         {
           "avatar": "Avatar of Air",
-          "player": "Astarael"
+          "player": "Astarael",
+          "user_id": "557631532139937793"
         },
         {
           "avatar": "Avatar of Air",
@@ -22,11 +23,13 @@
         },
         {
           "avatar": "Druid",
-          "player": "Duo"
+          "player": "Duo",
+          "user_id": "114904273216733187"
         },
         {
           "avatar": "Druid",
-          "player": "CJ"
+          "player": "CJ",
+          "user_id": "292113529585008640"
         },
         {
           "avatar": "Druid",
@@ -66,7 +69,8 @@
         },
         {
           "avatar": "Archimago",
-          "player": "Felix"
+          "player": "Felix",
+          "user_id": "489821435683143680"
         },
         {
           "avatar": "Druid",
@@ -130,11 +134,13 @@
         },
         {
           "avatar": "Druid",
-          "player": "Pete"
+          "player": "Pete",
+          "user_id": "513105778639634432"
         },
         {
           "avatar": "Druid",
-          "player": "Duo"
+          "player": "Duo",
+          "user_id": "114904273216733187"
         }
       ],
       "extra_players": []
@@ -160,7 +166,8 @@
         },
         {
           "avatar": "Druid",
-          "player": "CJ"
+          "player": "CJ",
+          "user_id": "292113529585008640"
         },
         {
           "avatar": "Druid",
@@ -168,7 +175,8 @@
         },
         {
           "avatar": "Geomancer",
-          "player": "Ira"
+          "player": "Ira",
+          "user_id": "212395045125357568"
         },
         {
           "avatar": "Sorcerer",
@@ -198,7 +206,8 @@
         },
         {
           "avatar": "Sorcerer",
-          "player": "Pete"
+          "player": "Pete",
+          "user_id": "513105778639634432"
         },
         {
           "avatar": "Spellslinger",
@@ -288,7 +297,8 @@
         },
         {
           "avatar": "Necromancer",
-          "player": "CJ"
+          "player": "CJ",
+          "user_id": "292113529585008640"
         },
         {
           "avatar": "Pathfinder",

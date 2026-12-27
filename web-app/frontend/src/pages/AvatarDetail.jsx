@@ -15,6 +15,7 @@ import { isHidden } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
 import { ParitySummary } from '@/components/avatar/RatingParity'
 import AvatarGuideTab from '@/components/guides/AvatarGuideTab'
+import { AvatarFoilWinners } from '@/components/events/RainbowFoilWinners'
 import DecksLink from '@/components/deck/DecksLink'
 
 // Bracket cells with fewer games than this are faded as too thin to read
@@ -534,6 +535,13 @@ export default function AvatarDetail() {
             <StatCard value={`${avatar.win_rate}%`} label="Win Rate" />
             <StatCard value={avatar.total_matches} label="Total Matches" />
           </div>
+        </div>
+
+        {/* Rainbow Foil winners (paper event prizes on this Avatar) */}
+        <div className="p-6 border-t border-border">
+          <h3 className="text-lg font-semibold mb-1"><span className="foil-text">Rainbow Foil</span> Winners</h3>
+          <p className="text-xs text-text-muted mb-4">Players who won a rainbow foil {avatar.name} at a big paper event</p>
+          <AvatarFoilWinners avatarName={avatar.name} />
         </div>
 
         {/* Play vs Draw */}

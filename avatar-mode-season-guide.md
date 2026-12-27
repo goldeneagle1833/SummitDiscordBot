@@ -1,5 +1,13 @@
 # Avatar-mode seasons
 
+> **Rating system:** each season is rated with either **Elo** or **Glicko-2**, picked when it
+> starts. Seasons 1-8 used Elo; Season 9 on use Glicko-2. Where this guide talks about
+> "Elo", K-values or the lower-K rule, that only applies to Elo seasons. In a Glicko-2
+> season there is no K: how far a game moves you depends on the rating gap and each
+> entry's uncertainty (new entries swing more), and an entry's first 8 games are
+> provisional. Everything else here (one entry per avatar, deck links, one top cut spot
+> per player) works the same in both.
+
 A Summit season can run in one of two ways. The admin picks one when the season starts,
 and it stays that way until the season ends.
 

@@ -238,23 +238,24 @@ export function ShelfTile({ icon, big, word, sub, title, onClick, to, href, test
 }
 
 /**
- * Event Rating per avatar: rated avatars first (best rating first) with
- * rating and rank, then provisional ones with a bar toward 8 games.
+ * Event Rating per avatar as one compact, wrapping row of chips: rated
+ * avatars first (best rating first) with rating and rank, then provisional
+ * ones with a small bar toward 8 games.
  */
 function AvatarProgress({ entries }) {
   const rated = entries.filter((e) => !provisionalOf(e))
     .sort((a, b) => (b.event_elo ?? 0) - (a.event_elo ?? 0))
   const provisional = entries.filter((e) => provisionalOf(e))
     .sort((a, b) => (provisionalOf(b).games ?? 0) - (provisionalOf(a).games ?? 0))
-  const row = 'flex items-center gap-3 min-h-[36px] rounded-lg px-2 -mx-2 hover:bg-bg-raised transition-colors'
+  const chip = 'inline-flex items-center gap-1.5 h-8 rounded-full border border-border bg-bg-raised/60 px-3 hover:border-secondary transition-colors whitespace-nowrap'
   return (
-    <ul className="flex flex-col gap-0.5 text-sm max-w-2xl" aria-label="Event Rating per avatar">
+    <ul className="flex flex-wrap gap-2 text-sm" aria-label="Event Rating per avatar">
       {rated.map((entry) => (
         <li key={entry.avatar}>
-          <Link to={topPlayersLink(entry.avatar)} title={`See the ${entry.avatar} standings`} className={row}>
-            <strong className="w-28 sm:w-36 shrink-0 truncate text-text-primary">{entry.avatar}</strong>
+          <Link to={topPlayersLink(entry.avatar)} title={`See the ${entry.avatar} standings`} className={chip}>
+            <strong className="text-text-primary">{entry.avatar}</strong>
             <span className="text-secondary font-bold tabular-nums">{entry.event_elo}</span>
-            {entry.rank != null && <span className="text-text-muted tabular-nums">#{entry.rank}</span>}
+            {entry.rank != null && <span className="text-xs text-text-muted tabular-nums">#{entry.rank}</span>}
             <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />
           </Link>
         </li>
@@ -266,12 +267,12 @@ function AvatarProgress({ entries }) {
           <li key={entry.avatar}>
             <Link
               to={topPlayersLink(entry.avatar)}
-              title={`${entry.avatar}: rating shows after ${PROVISIONAL_GAMES} games`}
-              className={row}
+              title={`${entry.avatar}: ${games} of ${PROVISIONAL_GAMES} games, rating shows after ${PROVISIONAL_GAMES}`}
+              className={`${chip} border-dashed bg-transparent`}
             >
-              <span className="w-28 sm:w-36 shrink-0 truncate text-text-primary">{entry.avatar}</span>
+              <span className="text-text-primary">{entry.avatar}</span>
               <span
-                className="flex-1 h-1.5 rounded-full bg-bg-raised overflow-hidden"
+                className="w-10 h-1.5 rounded-full bg-bg-raised overflow-hidden"
                 role="progressbar"
                 aria-label={`${entry.avatar} games toward a rating`}
                 aria-valuemin={0}
@@ -280,7 +281,7 @@ function AvatarProgress({ entries }) {
               >
                 <span className="block h-full rounded-full bg-text-muted" style={{ width: `${pct}%` }} />
               </span>
-              <span className="shrink-0 text-xs text-text-muted tabular-nums">{games} of {PROVISIONAL_GAMES} games</span>
+              <span className="text-xs text-text-muted tabular-nums">{games}/{PROVISIONAL_GAMES}</span>
             </Link>
           </li>
         )

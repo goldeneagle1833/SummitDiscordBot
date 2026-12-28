@@ -77,6 +77,15 @@ _avatar_cache = SharedStatsCache("avatar-detail", version=1, ttl=30 * 60, max_ke
 # The home page's season top player per Avatar (live data, 2-3 s to build):
 # one shared copy, at most a minute old.
 _season_top_cache = SharedStatsCache("season-top-players", version=1, ttl=60)
+# The Top 16 Players page (/avatars/top-players) re-read every season game on
+# each visit (about 6 s). One shared copy per filter, at most 2 minutes old.
+_top_players_cache = SharedStatsCache("avatar-top-players", version=1, ttl=120, max_keys=64)
+_TOP_PLAYERS_ARGS = {
+    "source": r"[\w-]{1,40}",
+    "event": r"all|current|season_\d{1,6}|\d{1,12}",
+    "min_games": r"\d{1,3}",
+    "limit": r"\d{1,3}",
+}
 _CACHE_ARGS = {
     "event": re.compile(r"^(all|current|season_\d{1,6}|\d{1,12})$"),
     "source": re.compile(r"^[\w-]{1,40}$"),
@@ -1029,6 +1038,7 @@ def get_season_avatar_badges():
 
 
 @avatars_bp.route("/avatars/top-players")
+@shared_json_response(_top_players_cache, _TOP_PLAYERS_ARGS)
 def get_avatar_top_players():
     """Return the top players for each avatar, ranked by Avatar Score.
 

@@ -83,6 +83,49 @@ def store_coordinates(info) -> tuple[float, float] | None:
     return None
 
 
+# Rough box around the US and its territories (Alaska, Hawaii, Puerto Rico).
+US_LAT = (17.0, 72.0)
+US_LNG = (-180.0, -64.0)
+BAD_PIN_REPAIR_KEY = "bad_pin_repair_v1"
+
+
+def plausible(coords, country=None) -> bool:
+    """Whether coordinates can be a real store's spot.
+
+    Refuses missing or out-of-range numbers, anything near 0, 0 (a lookup that
+    failed and fell back to zero puts the pin in the Gulf of Guinea), and, for
+    a US store, anything outside the US.
+    """
+    if not coords:
+        return False
+    lat, lng = coords
+    if not isinstance(lat, (int, float)) or not isinstance(lng, (int, float)):
+        return False
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return False
+    if abs(lat) < 1 and abs(lng) < 1:
+        return False
+    from services.us_states import is_us_country
+    if is_us_country(country):
+        return US_LAT[0] <= lat <= US_LAT[1] and US_LNG[0] <= lng <= US_LNG[1]
+    return True
+
+
+def bundled_point(row: dict):
+    """(lat, lng) from the bundled US ZIP list: the address's ZIP code, else
+    the town. No outside calls. None when nothing matches."""
+    from services.explorer_locate import locate
+    for text in (
+        row.get("store_address"),
+        row.get("lgs_address"),
+        ", ".join(p for p in (row.get("city"), row.get("state")) if p),
+    ):
+        found = locate(text) if text else None
+        if found:
+            return found["latitude"], found["longitude"]
+    return None
+
+
 def _connect(db_path=None):
     conn = sqlite3.connect(str(db_path or webapp_config.EXPLORER_DB_PATH))
     conn.row_factory = sqlite3.Row
@@ -115,26 +158,30 @@ def best_pin(row: dict, geocode_address=None, geocode_city=None):
 
     city, state, country = row.get("city"), row.get("state"), row.get("country")
 
+    def ok(coords):
+        return plausible(tuple(coords) if coords else None, country)
+
     typed = (row.get("store_address") or "").strip()
     if typed:
         coords = geocode_address(typed, city, state, country)
-        if coords:
+        if ok(coords):
             return coords, "store_address"
 
     lat, lng = row.get("lgs_latitude"), row.get("lgs_longitude")
-    if lat is not None and lng is not None:
+    if lat is not None and lng is not None and ok((lat, lng)):
         return (lat, lng), "sorcerytcg"
 
     listed = (row.get("lgs_address") or "").strip()
     if listed:
         coords = geocode_address(listed, city, state, country)
-        if coords:
+        if ok(coords):
             return coords, "sorcerytcg_address"
 
     if city or state:
         coords = geocode_city(city, state, country)
-        if coords:
+        if ok(coords):
             return coords, "town"
+
     return None, None
 
 
@@ -147,7 +194,14 @@ def place_pin(application_id, db_path=None, geocode_address=None, geocode_city=N
             ).fetchone()
         if not row:
             return None, None
-        coords, source = best_pin(dict(row), geocode_address, geocode_city)
+        row = dict(row)
+        coords, source = best_pin(row, geocode_address, geocode_city)
+        old = (row.get("latitude"), row.get("longitude"))
+        if not coords and old[0] is not None and not plausible(old, row.get("country")):
+            # Nothing found and the old pin can't be right: town from the ZIP list
+            fallback = bundled_point(row)
+            if plausible(fallback, row.get("country")):
+                coords, source = fallback, "zip_list"
         if coords:
             with _connect(db_path) as conn:
                 conn.execute(
@@ -243,4 +297,62 @@ def backfill_store_pins_once(db_path=None) -> bool:
             conn.commit()
 
     threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def repair_bad_pins(db_path=None) -> list[dict]:
+    """Move pins that can't be right (0, 0, or a US store outside the US)
+    using the bundled ZIP list. No outside calls, so it is quick."""
+    fixed = []
+    with _connect(db_path) as conn:
+        rows = [dict(r) for r in conn.execute(
+            """SELECT id, lgs_name, city, state, country, store_address, lgs_address,
+                      latitude, longitude, lgs_latitude, lgs_longitude
+               FROM explorer_applications"""
+        ).fetchall()]
+        for row in rows:
+            country = row.get("country")
+            updates = {}
+            store_pin = (row.get("lgs_latitude"), row.get("lgs_longitude"))
+            if store_pin[0] is not None and not plausible(store_pin, country):
+                updates.update(lgs_latitude=None, lgs_longitude=None)
+            pin = (row.get("latitude"), row.get("longitude"))
+            if pin[0] is not None and not plausible(pin, country):
+                coords = bundled_point(row)
+                lat, lng = coords if coords and plausible(coords, country) else (None, None)
+                updates.update(latitude=lat, longitude=lng)
+            if updates:
+                sets = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(f"UPDATE explorer_applications SET {sets} WHERE id = ?",
+                             (*updates.values(), row["id"]))
+                fixed.append({"id": row["id"], "store": row.get("lgs_name"), "from": pin,
+                              "to": (updates.get("latitude"), updates.get("longitude"))
+                              if "latitude" in updates else pin})
+        conn.commit()
+    for item in fixed:
+        logger.info("Explorer application %s bad pin fixed: %s", item["id"], item)
+    return fixed
+
+
+def repair_bad_pins_once(db_path=None) -> bool:
+    """Run repair_bad_pins once per database (marker in explorer_settings)."""
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO explorer_settings (key, value) VALUES (?, 'started')",
+            (BAD_PIN_REPAIR_KEY,),
+        )
+        conn.commit()
+        if cur.rowcount != 1:
+            return False
+    try:
+        value = f"done, {len(repair_bad_pins(db_path))} fixed"
+    except Exception:
+        logger.exception("Explorer bad pin repair failed")
+        value = "failed"
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE explorer_settings SET value = ?, updated_at = datetime('now') WHERE key = ?",
+            (value, BAD_PIN_REPAIR_KEY),
+        )
+        conn.commit()
     return True

@@ -4641,6 +4641,62 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/partner/match-report/{confirmation_id}:
+    get:
+      tags:
+      - external_matches
+      summary: What became of a ranked report (pending, confirmed, auto_confirmed, disputed) and its Summit match id once recorded.
+      operationId: external_matches_partner_match_report_status
+      description: Reporting API key (PSO or Four Cores); a partner only sees the reports it sent.
+      security:
+      - ApiKeyAuth: []
+      - BearerAuth: []
+      parameters:
+      - name: confirmation_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Report not found
+  /api/partner/match-report:
+    get:
+      tags:
+      - external_matches
+      summary: The same report status, looked up by the platform's own game id.
+      operationId: external_matches_partner_match_report_by_game
+      description: Reporting API key (PSO or Four Cores); a partner only sees the reports it sent.
+      security:
+      - ApiKeyAuth: []
+      - BearerAuth: []
+      parameters:
+      - name: game_id
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Report not found
   /api/rumble:
     get:
       tags:
@@ -5976,6 +6032,22 @@ components:
         voiceSource:
           type: string
           description: Optional, logged only. Why PSO reports voice, e.g. pso_voice.
+        game_id:
+          type: string
+          description: >-
+            Four Cores only. The platform's own game id (max 200 characters); replay_url
+            stands in when left out. A resend of the same game id answers with the
+            report already made (duplicate true); two players may have several
+            reports waiting at once.
+        winner_avatar:
+          type: string
+          description: Four Cores only. Winner's avatar name; unknown names are refused (400 UNKNOWN_AVATAR).
+        loser_avatar:
+          type: string
+          description: Four Cores only. Loser's avatar name.
+        test:
+          type: boolean
+          description: Four Cores only. Check the report and answer what would happen; nothing is saved and nobody is messaged.
     MatchReportSubmission:
       type: object
       required:

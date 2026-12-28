@@ -232,3 +232,186 @@ def test_after_24_hours_the_bot_records_it_as_a_four_cores_game(client, match_db
     assert sent["match_comment"] == "Reported by Four Cores"
     assert sent["winner_id"] == WINNER
     assert sent["winner_went_first"] is True
+
+
+# ── avatars ──────────────────────────────────────────────────────────────
+
+
+def test_reported_avatars_are_kept_in_official_spelling(client, match_db):
+    resp, relay = _report(client, winner_avatar="imposter", loser_avatar="realm eater")
+    assert resp.status_code == 200, resp.get_json()
+    [held] = _confirmations(match_db)
+    assert (held["winner_avatar"], held["loser_avatar"]) == ("Imposter", "Realm-Eater")
+    # The loser sees them in the DM and can dispute a wrong one
+    sent = relay.call_args.args[2]
+    assert (sent["winner_avatar"], sent["loser_avatar"]) == ("Imposter", "Realm-Eater")
+
+
+def test_unknown_avatar_is_refused(client, match_db):
+    resp, _ = _report(client, winner_avatar="Impostor King")
+    assert resp.status_code == 400
+    assert resp.get_json()["code"] == "UNKNOWN_AVATAR"
+    assert _confirmations(match_db) == []
+
+
+def test_avatars_go_to_the_bot_with_the_game(client, match_db):
+    _report(client, winner_avatar="Imposter", loser_avatar="Pathfinder")
+    [held] = _confirmations(match_db)
+    conn = sqlite3.connect(str(match_db))
+    conn.execute("UPDATE match_confirmations SET expires_at = ?", (int(time.time()) - 60,))
+    conn.commit()
+    conn.close()
+    upstream = Mock(status_code=200)
+    upstream.json.return_value = {"recorded": True, "duplicate": False, "match_id": 902}
+    with patch("routes.api.matchmaking.requests.request", return_value=upstream) as req:
+        resp = client.post(f"/api/match-report/auto-confirm/{held['id']}", headers=PSO_HEADERS)
+    assert resp.status_code == 200, resp.get_json()
+    sent = req.call_args.kwargs["json"]
+    assert (sent["winner_avatar"], sent["loser_avatar"]) == ("Imposter", "Pathfinder")
+    [held] = _confirmations(match_db)
+    assert held["match_id"] == "902"
+
+
+# ── game ids: safe retries, several games per pair ─────────────────────────
+
+
+def test_two_games_between_the_same_players_with_game_ids_are_both_held(client, match_db):
+    first, _ = _report(client, game_id="fc-1")
+    second, _ = _report(client, game_id="fc-2", winner_id=LOSER, loser_id=WINNER)
+    assert first.status_code == 200 and second.status_code == 200, second.get_json()
+    assert [c["external_game_id"] for c in _confirmations(match_db)] == ["fc-1", "fc-2"]
+
+
+def test_without_a_game_id_the_one_hour_pair_block_stays(client, match_db):
+    _report(client)
+    resp, _ = _report(client)
+    assert resp.status_code == 409
+    assert len(_confirmations(match_db)) == 1
+
+
+def test_resending_a_game_is_a_duplicate_and_messages_nobody(client, match_db):
+    first, _ = _report(client, game_id="fc-9")
+    again, relay = _report(client, game_id="fc-9")
+    assert again.status_code == 200
+    body = again.get_json()
+    assert body["duplicate"] is True
+    assert body["confirmation_id"] == first.get_json()["confirmation_id"]
+    assert body["status"] == "pending"
+    relay.assert_not_called()
+    assert len(_confirmations(match_db)) == 1
+
+
+def test_resending_a_game_with_the_other_winner_is_refused(client, match_db):
+    _report(client, game_id="fc-10")
+    resp, _ = _report(client, game_id="fc-10", winner_id=LOSER, loser_id=WINNER)
+    assert resp.status_code == 409
+    assert len(_confirmations(match_db)) == 1
+
+
+def test_replay_link_stands_in_for_a_game_id(client, match_db):
+    _report(client, replay_url="https://fourcores.gg/replay/77")
+    again, _ = _report(client, replay_url="https://fourcores.gg/replay/77")
+    assert again.get_json()["duplicate"] is True
+    [held] = _confirmations(match_db)
+    assert held["external_game_id"] == "https://fourcores.gg/replay/77"
+
+
+def test_bad_game_id_is_refused(client, match_db):
+    resp, _ = _report(client, game_id={"id": 1})
+    assert resp.status_code == 400
+    resp, _ = _report(client, game_id="x" * 201)
+    assert resp.status_code == 400
+
+
+# ── report status ────────────────────────────────────────────────────────
+
+
+def test_status_of_a_pending_report(client, match_db):
+    resp, _ = _report(client, game_id="fc-20", winner_avatar="Seer")
+    cid = resp.get_json()["confirmation_id"]
+    status = client.get(f"/api/partner/match-report/{cid}", headers=FC_HEADERS)
+    assert status.status_code == 200
+    body = status.get_json()
+    assert body["status"] == "pending"
+    assert body["recorded"] is False and body["match_id"] is None
+    assert body["game_id"] == "fc-20"
+    assert body["winner_avatar"] == "Seer"
+    by_game = client.get("/api/partner/match-report?game_id=fc-20", headers=FC_HEADERS)
+    assert by_game.get_json()["confirmation_id"] == cid
+
+
+def test_status_after_confirmed_and_disputed(client, match_db):
+    a, _ = _report(client, game_id="fc-21")
+    b, _ = _report(client, game_id="fc-22")
+    conn = sqlite3.connect(str(match_db))
+    conn.execute("UPDATE match_confirmations SET status='confirmed', match_id='905' WHERE id=?",
+                 (a.get_json()["confirmation_id"],))
+    conn.execute("UPDATE match_confirmations SET status='disputed' WHERE id=?",
+                 (b.get_json()["confirmation_id"],))
+    conn.commit()
+    conn.close()
+    done = client.get(f"/api/partner/match-report/{a.get_json()['confirmation_id']}", headers=FC_HEADERS).get_json()
+    assert (done["status"], done["recorded"], done["match_id"]) == ("confirmed", True, 905)
+    disputed = client.get("/api/partner/match-report?game_id=fc-22", headers=FC_HEADERS).get_json()
+    assert (disputed["status"], disputed["recorded"]) == ("disputed", False)
+
+
+def test_partners_only_see_their_own_reports(client, match_db):
+    with patch("routes.api.external_matches.relay_to_bot", return_value=({"sent": True}, 200)):
+        pso = client.post(
+            "/api/report-external-match", json=_body(source="PSO Ranked"), headers=PSO_HEADERS
+        ).get_json()
+    resp = client.get(f"/api/partner/match-report/{pso['confirmation_id']}", headers=FC_HEADERS)
+    assert resp.status_code == 404
+    assert client.get("/api/partner/match-report/999", headers=FC_HEADERS).status_code == 404
+    assert client.get("/api/partner/match-report", headers=FC_HEADERS).status_code == 400
+    assert client.get("/api/partner/match-report/1", headers={"X-API-Key": "nope"}).status_code == 401
+
+
+def test_site_gate_lets_four_cores_key_reach_the_status_lookup(app, match_db):
+    app.config["SITE_GATE_ENABLED"] = True
+    try:
+        client = app.test_client()
+        assert client.get("/api/partner/match-report?game_id=none", headers=FC_HEADERS).status_code == 404
+    finally:
+        app.config["SITE_GATE_ENABLED"] = False
+
+
+# ── test mode ────────────────────────────────────────────────────────────
+
+
+def test_test_report_saves_nothing_and_messages_nobody(client, match_db):
+    resp, relay = _report(client, test=True, game_id="fc-30", winner_avatar="Witch")
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert body["test"] is True and body["saved"] is False
+    assert body["pipeline"] == "four_cores_ranked"
+    assert body["winner"]["avatar"] == "Witch"
+    relay.assert_not_called()
+    assert _confirmations(match_db) == []
+
+
+def test_test_report_still_checks_everything(client, match_db):
+    resp, _ = _report(client, test=True, winner_avatar="Nobody")
+    assert resp.status_code == 400
+    resp, _ = _report(client, test=True, loser_id=WINNER)
+    assert resp.status_code == 400
+    resp, _ = _report(client, test="yes")
+    assert resp.status_code == 400
+    _report(client, game_id="fc-31")
+    resp, _ = _report(client, test=True, game_id="fc-31")
+    assert resp.get_json()["duplicate"] is True and resp.get_json()["test"] is True
+    assert len(_confirmations(match_db)) == 1
+
+
+def test_test_report_of_an_unrated_game_saves_nothing(client, match_db):
+    with patch("routes.api.external_matches.ExternalMatchService") as service:
+        resp, _ = _report(client, test=True, source="Four Cores Casual")
+    assert resp.get_json()["pipeline"] == "external"
+    service.assert_not_called()
+
+
+def test_test_flag_is_four_cores_only(client, match_db):
+    resp, _ = _report(client, headers=PSO_HEADERS, test=True, source="PSO Ranked")
+    assert resp.status_code == 400
+    assert _confirmations(match_db) == []

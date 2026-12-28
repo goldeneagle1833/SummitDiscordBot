@@ -168,6 +168,21 @@ class MatchConfirmationRepository:
             logger = logging.getLogger(__name__)
             logger.info("Added played_cards column to match_confirmations table")
 
+        # Partner reports (Four Cores): the platform's own game id, the
+        # avatars it named, and the ladder match the report became.
+        cursor.execute("PRAGMA table_info(match_confirmations)")
+        columns = [row[1] for row in cursor.fetchall()]
+        for column in ("external_game_id", "winner_avatar", "loser_avatar", "match_id"):
+            if column not in columns:
+                cursor.execute(f"ALTER TABLE match_confirmations ADD COLUMN {column} TEXT DEFAULT NULL")
+        # One report per platform game: a resend is the same report
+        cursor.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS idx_confirmation_external_game
+               ON match_confirmations(source, external_game_id)
+               WHERE external_game_id IS NOT NULL"""
+        )
+        conn.commit()
+
         conn.close()
 
     def create_confirmation(
@@ -187,6 +202,9 @@ class MatchConfirmationRepository:
         source: Optional[str] = None,
         expires_hours: int = 48,
         played_cards: Optional[str] = None,
+        external_game_id: Optional[str] = None,
+        winner_avatar: Optional[str] = None,
+        loser_avatar: Optional[str] = None,
     ) -> int:
         """
         Create a new match confirmation request.
@@ -223,8 +241,9 @@ class MatchConfirmationRepository:
                 winner_deck_url, loser_deck_url,
                 final_life_winner, final_life_loser,
                 went_first, match_type, season_id, match_comment, source,
-                played_cards, status, created_at, expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                played_cards, external_game_id, winner_avatar, loser_avatar,
+                status, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
             """,
             (
                 str(submitter_id),
@@ -241,6 +260,9 @@ class MatchConfirmationRepository:
                 match_comment,
                 source,
                 played_cards,
+                external_game_id,
+                winner_avatar,
+                loser_avatar,
                 created_at,
                 expires_at,
             ),
@@ -430,6 +452,31 @@ class MatchConfirmationRepository:
         conn.close()
 
         return count > 0
+
+    def find_by_external_game(self, source: str, external_game_id: str) -> Optional[dict]:
+        """The report a platform already sent for this game of theirs, if any."""
+        conn = self._get_connection()
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT * FROM match_confirmations WHERE source = ? AND external_game_id = ?",
+                (source, str(external_game_id)),
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
+    def set_match_id(self, confirmation_id: int, match_id) -> None:
+        """Remember the ladder match a report became."""
+        conn = self._get_connection()
+        try:
+            conn.execute(
+                "UPDATE match_confirmations SET match_id = ? WHERE id = ?",
+                (str(match_id), int(confirmation_id)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     def get_confirmation_by_id(self, confirmation_id: int) -> Optional[dict]:
         """

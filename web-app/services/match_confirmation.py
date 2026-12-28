@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import sqlite3
 from typing import Optional
 
 from repositories.match_confirmation import MatchConfirmationRepository
@@ -206,6 +207,9 @@ def record_on_ranked_ladder(confirmation: dict, display_name) -> dict:
         ),
         "played_cards": played_cards,
         "played_on": platform or "the Summit website",
+        # Avatars the platform named (Four Cores); the deck links otherwise
+        "winner_avatar": confirmation.get("winner_avatar"),
+        "loser_avatar": confirmation.get("loser_avatar"),
     }
     body, status = relay_to_bot(
         "POST",
@@ -223,11 +227,50 @@ def record_on_ranked_ladder(confirmation: dict, display_name) -> dict:
         "Ranked report %s recorded on the ranked ladder as match %s (duplicate=%s)",
         confirmation["id"], body["match_id"], bool(body.get("duplicate")),
     )
+    try:
+        # So the reporting platform can look up what became of its report
+        from repositories.match_confirmation import MatchConfirmationRepository
+        MatchConfirmationRepository().set_match_id(confirmation["id"], body["match_id"])
+    except Exception:
+        logger.exception("Could not save match id for ranked report %s", confirmation["id"])
     return {
         "match_id": body["match_id"],
         "pipeline": "bot",
         "duplicate": bool(body.get("duplicate")),
         "elo_changes": None,
+    }
+
+
+class ReportedGameConflict(Exception):
+    """A platform game id already reported with other players or another winner."""
+
+    def __init__(self, confirmation: dict):
+        super().__init__(
+            "This game_id was already reported with a different result "
+            f"(report {confirmation['id']}); ask a Summit admin to correct it"
+        )
+        self.confirmation = confirmation
+
+
+def reported_game_answer(existing: dict, winner_id: str, loser_id: str) -> dict:
+    """The answer to a resend of a game already reported (same game id).
+
+    The same players and winner: the report already made, marked duplicate.
+    Anything else raises ReportedGameConflict.
+    """
+    if (str(existing["winner_discord_id"]), str(existing["loser_discord_id"])) != (str(winner_id), str(loser_id)):
+        raise ReportedGameConflict(existing)
+    source = existing.get("source")
+    return {
+        "success": True,
+        "duplicate": True,
+        "confirmation_id": existing["id"],
+        "status": existing["status"],
+        "match_id": existing.get("match_id"),
+        "expires_at": existing["expires_at"],
+        "pipeline": "pso_ranked" if source == PSO_RANKED_SOURCE else "four_cores_ranked",
+        "game_id": existing.get("external_game_id"),
+        "message": "This game was already reported",
     }
 
 
@@ -1395,6 +1438,9 @@ class MatchConfirmationService:
         match_comment: str = "",
         players: Optional[list] = None,
         source: str = PSO_RANKED_SOURCE,
+        external_game_id: Optional[str] = None,
+        winner_avatar: Optional[str] = None,
+        loser_avatar: Optional[str] = None,
     ) -> dict:
         """
         Create a pending match confirmation from a PSO Ranked report
@@ -1402,6 +1448,11 @@ class MatchConfirmationService:
 
         Both players are notified and can dispute within 24 hours.
         Auto-confirms after 24 hours if not disputed.
+
+        With ``external_game_id`` (the platform's own game id) each game is
+        its own report: two players may have several waiting at once, and a
+        resend of the same game id answers with the report already made
+        (``"duplicate": True``) instead of filing it again.
 
         Args:
             winner_id: Discord user ID of winner
@@ -1425,12 +1476,17 @@ class MatchConfirmationService:
         if winner_id_str == loser_id_str:
             raise ValueError("winner_id and loser_id must be different")
 
-        # Check for duplicate pending between these players
-        has_duplicate = self.repo.check_duplicate_pending(winner_id_str, loser_id_str)
-        if has_duplicate:
-            raise RuntimeError(
-                "There is already a pending match report between these players."
-            )
+        if external_game_id:
+            existing = self.repo.find_by_external_game(source, external_game_id)
+            if existing:
+                return reported_game_answer(existing, winner_id_str, loser_id_str)
+        else:
+            # No game id: one waiting report per pair of players for an hour
+            has_duplicate = self.repo.check_duplicate_pending(winner_id_str, loser_id_str)
+            if has_duplicate:
+                raise RuntimeError(
+                    "There is already a pending match report between these players."
+                )
 
         # Map went_first to submitter-relative format
         # For PSO, winner is the "submitter"
@@ -1458,22 +1514,32 @@ class MatchConfirmationService:
                 played_cards_json = json.dumps(played_cards)
 
         # Create confirmation with 24h expiry and PSO source
-        confirmation_id = self.repo.create_confirmation(
-            submitter_id=winner_id_str,
-            opponent_id=loser_id_str,
-            winner_id=winner_id_str,
-            loser_id=loser_id_str,
-            final_life_winner=0,
-            final_life_loser=0,
-            went_first=went_first,
-            winner_deck_url=winner_deck_url,
-            loser_deck_url=loser_deck_url,
-            match_type="ranked",
-            match_comment=full_comment,
-            source=source,
-            expires_hours=24,
-            played_cards=played_cards_json,
-        )
+        try:
+            confirmation_id = self.repo.create_confirmation(
+                submitter_id=winner_id_str,
+                opponent_id=loser_id_str,
+                winner_id=winner_id_str,
+                loser_id=loser_id_str,
+                final_life_winner=0,
+                final_life_loser=0,
+                went_first=went_first,
+                winner_deck_url=winner_deck_url,
+                loser_deck_url=loser_deck_url,
+                match_type="ranked",
+                match_comment=full_comment,
+                source=source,
+                expires_hours=24,
+                played_cards=played_cards_json,
+                external_game_id=external_game_id or None,
+                winner_avatar=winner_avatar,
+                loser_avatar=loser_avatar,
+            )
+        except sqlite3.IntegrityError:
+            # The same game id sent twice at once: the other request won
+            existing = self.repo.find_by_external_game(source, external_game_id) if external_game_id else None
+            if not existing:
+                raise
+            return reported_game_answer(existing, winner_id_str, loser_id_str)
 
         expires_at = int(time.time()) + (24 * 60 * 60)
 
@@ -1491,6 +1557,9 @@ class MatchConfirmationService:
             "confirmation_id": confirmation_id,
             "expires_at": expires_at,
             "pipeline": "pso_ranked" if source == PSO_RANKED_SOURCE else "four_cores_ranked",
+            "game_id": external_game_id or None,
+            "winner_avatar": winner_avatar,
+            "loser_avatar": loser_avatar,
             "winner": {"user_id": winner_id_str, "display_name": winner_display},
             "loser": {"user_id": loser_id_str, "display_name": loser_display},
             "message": (

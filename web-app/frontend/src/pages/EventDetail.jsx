@@ -10,6 +10,7 @@ import EventArticlesNotice from '@/components/events/EventArticlesNotice'
 import Top8Profile from '@/components/deck/Top8Profile'
 import PhoneFold from '@/components/events/PhoneFold'
 import Top8Grid from '@/components/events/Top8Grid'
+import PhoneElementChart from '@/components/events/PhoneElementChart'
 import EventPills from '@/components/events/EventPills'
 import ParticipantFilters, { EMPTY_PARTICIPANT_FILTERS, filterParticipants, hasParticipantFilters } from '@/components/events/ParticipantFilters'
 import AwardAvatarBadgesModal from '@/components/admin/AwardAvatarBadgesModal'
@@ -1433,8 +1434,7 @@ export default function EventDetail() {
           )}
           {element_stats && (
             <PhoneFold id="event-elements" title="Elements" summary={summaries.elements} open={openFolds.includes('elements')} onToggle={() => toggleFold('elements')}>
-              {elementCharts}
-              {comparisonCharts}
+              <PhoneElementChart stats={element_stats} byGroup={element_stats_by_group} />
             </PhoneFold>
           )}
           {card_data?.length > 0 && (

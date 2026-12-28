@@ -6,7 +6,7 @@ import { HonourAvatar, useAvatarHonours } from '@/components/player/AvatarHonour
 import { Trophy, usePaperFinishes } from '@/components/player/PaperFinishes'
 import { FoilAvatar, badgeEventPath, useAvatarImage, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
 import { cardImageUrl } from '@/api/articles'
-import { eventBadgeKey, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
+import { cutOf, eventBadgeKey, finishPlace, heroBadgeKeys, paperBadgeKey, profileBadges } from '@/components/player/profileBadges'
 import { topPlayersLink } from '@/components/leaderboard/AvatarBadges'
 import { ProvisionalTag } from '@/components/common/Provisional'
 import { PROVISIONAL_GAMES } from '@/utils/provisional'
@@ -316,9 +316,15 @@ export default function PlayerHeader({
     if (b.kind === 'postseason') {
       const matching = (marks?.entries || []).filter((e) => e.label === b.label)
       const where = matching.map((e) => e.name)
+      const best = matching[0]
+      // "Top cut" means a bracket bigger than 8: say which cut it was
+      const cut = best && cutOf(best.placement)
+      const big = cut && / ?Top cut$/.test(b.label) ? b.label.replace(/Top cut$/, `Top ${cut}`) : b.label
       return {
         artAvatar: matching.find((e) => e.avatar)?.avatar,
-        icon: <PeakIcon />, big: b.label, word: POSTSEASON_KIND[b.key] || 'Postseason', sub: where[0] || b.detail,
+        icon: <PeakIcon />, big,
+        word: (best && finishPlace(best.placement, best.size)) || POSTSEASON_KIND[b.key] || 'Postseason',
+        sub: where[0] || b.detail,
         title: where.length ? `${b.label}: ${where.join(', ')}` : undefined, onClick: onPostseason,
       }
     }
@@ -346,7 +352,7 @@ export default function PlayerHeader({
       return {
         icon: <Trophy label={f.label} size={20} className="text-secondary shrink-0" />,
         artAvatar: f.avatar || undefined,
-        big: f.label, word: 'Paper event', sub: f.event, title: f.title, onClick: onPostseason, ...link,
+        big: f.label, word: finishPlace(f.place, f.players) || 'Paper event', sub: f.event, title: f.title, onClick: onPostseason, ...link,
       }
     }
     return null

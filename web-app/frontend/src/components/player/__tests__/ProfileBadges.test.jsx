@@ -3,7 +3,7 @@ import { screen, fireEvent, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/test/test-utils'
 import { EventAvatarBadgeChips, EventAvatarBadgesSection, resetAvatarFilesCache } from '../EventAvatarBadges'
 import ManageBadgesModal from '../ManageBadgesModal'
-import { profileBadges, heroBadgeKeys } from '../profileBadges'
+import { profileBadges, heroBadgeKeys, finishPlace } from '../profileBadges'
 import { setShownBadges } from '@/api/players'
 
 vi.mock('@/api/paperFinishes', () => ({ getEventAvatarBadges: vi.fn() }))
@@ -99,5 +99,17 @@ describe('Profile badges setting', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use my best 3' }))
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(null))
     expect(setShownBadges).toHaveBeenCalledWith('1', null)
+  })
+})
+
+describe('finishPlace', () => {
+  it('words a finish as a place, with the field size when known', () => {
+    expect(finishPlace(1, 48)).toBe('1st of 48 players')
+    expect(finishPlace(2)).toBe('2nd place')
+    expect(finishPlace(3, 30)).toBe('3rd\u20134th of 30 players')
+    expect(finishPlace(4)).toBe('3rd\u20134th place')
+    expect(finishPlace(5, 6)).toBe('5th\u20136th of 6 players')
+    expect(finishPlace(17)).toBe('17th\u201332nd place')
+    expect(finishPlace(null)).toBeNull()
   })
 })

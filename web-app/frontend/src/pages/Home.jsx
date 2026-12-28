@@ -318,8 +318,10 @@ function YouTubeVideos() {
 
 const STORAGE_KEY = 'home_elo_source_preference'
 
-// Paper is hidden: nobody plays on the paper ladder
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM', dragonlord: 'Dragonlord', underdog: 'Underdog' }
+// Paper is hidden: nobody plays on the paper ladder.
+// The LM / FM precon ladder tab is turned off too (2026-12-28). To show it again,
+// add `precon: 'LM / FM'` back after `limited` below; its loading code is still here.
+const SOURCE_LABELS = { online: 'Online', limited: 'Limited', dragonlord: 'Dragonlord', underdog: 'Underdog' }
 const SOURCE_TITLES = {
   dragonlord: 'Dragonlord ladder: one rating per player per champion dragon',
   precon: 'Lavamancer vs Frostmage precon ladder',

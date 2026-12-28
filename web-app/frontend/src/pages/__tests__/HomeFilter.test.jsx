@@ -162,16 +162,26 @@ describe('Home leaderboard Filtered toggle', () => {
   })
 })
 
-describe('Home LM / FM tab', () => {
+describe('Home LM / FM tab (turned off)', () => {
   beforeEach(() => localStorage.clear())
 
-  it('shows the precon ladder with ranked and not-yet-ranked players', async () => {
+  it('has no LM / FM button', async () => {
     renderWithRouter(<Home />)
-    fireEvent.click(await screen.findByRole('button', { name: 'LM / FM' }))
-    expect(await screen.findByRole('heading', { level: 2, name: 'LM vs FM 1' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Not yet ranked' })).toBeInTheDocument()
-    expect(screen.getByText('Lavamancer 67%')).toBeInTheDocument()
-    expect(localStorage.getItem('home_elo_source_preference')).toBe('precon')
+    expect(await screen.findByRole('button', { name: 'Online' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Limited' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'LM / FM' })).not.toBeInTheDocument()
+  })
+
+  it('opens the Online board for an old saved LM / FM choice or ?ladder=precon link', async () => {
+    localStorage.setItem('home_elo_source_preference', 'precon')
+    window.history.pushState({}, '', '/?ladder=precon')
+    try {
+      renderWithRouter(<Home />)
+      expect(await screen.findByRole('button', { name: 'Online' })).toHaveClass('bg-brand-blue')
+      expect(screen.queryByRole('button', { name: 'LM / FM' })).not.toBeInTheDocument()
+    } finally {
+      window.history.pushState({}, '', '/')
+    }
   })
 })
 

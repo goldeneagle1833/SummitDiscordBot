@@ -1434,7 +1434,8 @@ class BracketService:
             # The Avatar each entrant played (finished brackets only), for
             # the profile trophy shelf's background art
             deck_avatars = self._deck_avatars(bracket["bracket_id"])
-            for entrant in self._repo.get_entrants(bracket["bracket_id"]):
+            entrants = self._repo.get_entrants(bracket["bracket_id"])
+            for entrant in entrants:
                 user_id = str(entrant.get("user_id") or "")
                 placement = placements.get(entrant["seed"])
                 if not user_id or not placement:
@@ -1459,6 +1460,8 @@ class BracketService:
                         "placement": placement,
                         "label": self.finish_label(placement, bracket.get("format")),
                         "finish": self.finish_label(placement),
+                        # How many played, so the trophy shelf can say "5th-8th of 16"
+                        "size": len(entrants),
                         "avatar": deck_avatars.get(entrant["seed"]),
                     }
                 )

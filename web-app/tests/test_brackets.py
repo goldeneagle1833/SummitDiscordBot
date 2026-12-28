@@ -1977,6 +1977,8 @@ class TestPlayerMarks:
         assert marks["u2"]["best_label"] == "Finalist"
         assert marks["u3"]["best_label"] == "Top 4"
         assert marks["u5"]["best_label"] == "Top 8"
+        # Entries carry the field size for the trophy shelf's "5th-8th of 8"
+        assert marks["u5"]["entries"][0]["size"] == len(repo.get_entrants(repo.list_brackets()[0]["bracket_id"]))
 
     def test_entries_carry_the_avatar_each_player_entered(self, service, repo):
         slug, bracket_id = self._finished(service, repo, name="Deck Cup")

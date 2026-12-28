@@ -16,6 +16,7 @@ import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 import { dismissArrival, pageKeyForPath } from '@/utils/newContent'
 import WhatsNewBar from '@/components/layout/WhatsNewBar'
 import NewFeatureBar from '@/components/layout/NewFeatureBar'
+import BottomTabBar from '@/components/layout/BottomTabBar'
 
 // Discord, Patreon and Reddit live in SocialLinks as icons, and the logo is
 // the Home link, so none of them are text options here.
@@ -689,8 +690,9 @@ export default function Nav() {
         <div className="max-w-content mx-auto px-4 flex items-center h-16">
           {/* Left: Hamburger (mobile only) + Brand */}
           <div className="flex items-center gap-4 shrink-0">
+            {/* Phones open the menu from the bottom tab bar instead */}
             <button
-              className="relative flex items-center justify-center w-10 h-10 rounded hover:bg-white/10 transition-colors"
+              className="relative hidden md:flex items-center justify-center w-10 h-10 rounded hover:bg-white/10 transition-colors"
               onClick={() => setSidebarOpen(!sidebarOpen)}
               aria-label={menuHasNew || menuStoreNew ? 'Toggle menu (new content)' : 'Toggle menu'}
             >
@@ -804,6 +806,13 @@ export default function Nav() {
           </div>
         </div>
       </nav>
+
+      <BottomTabBar
+        onOpenMenu={() => setSidebarOpen((open) => !open)}
+        menuOpen={sidebarOpen}
+        isNew={isNew}
+        menuHasNew={menuHasNew || menuStoreNew}
+      />
 
       <NewFeatureBar user={user} pathname={location.pathname} />
       <WhatsNewBar pageKey={currentKey} pathname={location.pathname} />

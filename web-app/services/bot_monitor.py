@@ -12,6 +12,7 @@ User-Agent) or an ``ip`` rule (exact address).
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 import threading
@@ -90,9 +91,14 @@ def classify_agent(user_agent: str) -> str:
 # ---------------------------------------------------------------------------
 
 _CACHE_TTL_S = 30
+# The gate reads the block list on the request path. If monitoring.db is busy
+# (metrics flushes from every gunicorn process), wait briefly and fall back to
+# the last list rather than holding the request for sqlite's 5 s default.
+_GATE_DB_TIMEOUT_S = 0.5
 _cache_lock = threading.Lock()
 _cache: dict = {"at": 0.0, "agents": (), "ips": frozenset()}
 _seeded_dbs: set[str] = set()
+_initialised_dbs: set[str] = set()
 
 
 def _db_key(db_path) -> str:
@@ -112,10 +118,15 @@ def _ensure(conn: sqlite3.Connection, db_key: str) -> None:
     _seeded_dbs.add(db_key)
 
 
-def _open(db_path=None) -> sqlite3.Connection:
-    init_db(db_path)
-    conn = connect(db_path)
-    _ensure(conn, _db_key(db_path))
+def _open(db_path=None, timeout: float = 5) -> sqlite3.Connection:
+    db_key = _db_key(db_path)
+    # init_db writes (journal_mode + CREATE TABLE IF NOT EXISTS); once per
+    # process is enough, as long as the file is still there.
+    if db_key not in _initialised_dbs or not os.path.exists(db_key):
+        init_db(db_path)
+        _initialised_dbs.add(db_key)
+    conn = connect(db_path, timeout=timeout)
+    _ensure(conn, db_key)
     return conn
 
 
@@ -130,7 +141,7 @@ def _active_rules(db_path=None) -> tuple[tuple[tuple[int, str], ...], frozenset]
         if now - _cache["at"] < _CACHE_TTL_S:
             return _cache["agents"], _cache["ips"]
     try:
-        conn = _open(db_path)
+        conn = _open(db_path, timeout=_GATE_DB_TIMEOUT_S)
         try:
             rows = conn.execute(
                 "SELECT id, kind, pattern FROM blocked_clients WHERE active = 1"
@@ -138,8 +149,11 @@ def _active_rules(db_path=None) -> tuple[tuple[tuple[int, str], ...], frozenset]
         finally:
             conn.close()
     except sqlite3.Error:
-        # Never let the block list take the API down; fall back to what we had
+        # Never let the block list take the API down; fall back to what we had,
+        # and keep using it for another TTL instead of retrying (and waiting on
+        # the busy db) on every request.
         with _cache_lock:
+            _cache["at"] = now
             return _cache["agents"], _cache["ips"]
     agents = tuple((r["id"], r["pattern"].lower()) for r in rows if r["kind"] == "agent")
     ips = frozenset(r["pattern"] for r in rows if r["kind"] == "ip")

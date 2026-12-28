@@ -121,10 +121,10 @@ export function resetAvatarFilesCache(preload = null) {
 }
 
 /** The avatar's stored portrait path, or null when none is on file. */
-export function useAvatarImage(avatar) {
+export function useAvatarImage(avatar, width = 200) {
   const pick = (files) => {
     const file = files && avatar ? getAvatarImagePath(avatar, files) : null
-    return file ? sizedImage(`/avatar-images/${file}`, 200) : null
+    return file ? sizedImage(`/avatar-images/${file}`, width) : null
   }
   const [src, setSrc] = useState(() => pick(filesCache))
   useEffect(() => {
@@ -166,14 +166,14 @@ export function FoilAvatar({ avatar, size = 22, id = 'fa' }) {
 const eventPath = (folder) => `/top-8/${encodeURIComponent(folder)}`
 // Where a badge's event opens: its event, the Top 8 event a hand-given foil
 // was tied to, or nowhere.
-const badgeEventPath = (b) => {
+export const badgeEventPath = (b) => {
   if (!b.manual) return eventPath(b.folder)
   return b.event_folder ? eventPath(b.event_folder) : null
 }
 
 /** Hero card chips: one per badge, each opening its event's Top 8 page. */
 /** One event avatar badge as a hero card chip (rainbow foil). */
-export function EventAvatarBadgeChip({ badge: b }) {
+export function EventAvatarBadgeChip({ badge: b, onClick }) {
   const inner = (
     <>
       <FoilAvatar avatar={b.avatar} size={20} id={`chip-${b.folder}-${b.avatar}`} />
@@ -184,6 +184,8 @@ export function EventAvatarBadgeChip({ badge: b }) {
   const className = 'foil-chip flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1 rounded-full text-xs sm:text-sm'
   // A foil an admin gave by hand opens its Top 8 event if one was picked.
   const to = badgeEventPath(b)
+  // No event page: open the Postseason tab when the header passes onClick.
+  if (!to && onClick) return <button type="button" onClick={onClick} title={b.title} className={className}>{inner}</button>
   if (!to) return <span title={b.title} className={className}>{inner}</span>
   return <Link to={to} title={b.title} className={className}>{inner}</Link>
 }

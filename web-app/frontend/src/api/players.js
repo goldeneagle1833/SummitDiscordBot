@@ -24,6 +24,7 @@ export const getPlayerAvatarStats = (id, avatarName, { event } = {}) => {
   const qs = params.toString()
   return get(`/api/player/${id}/avatar/${encodeURIComponent(avatarName)}${qs ? '?' + qs : ''}`)
 }
+export const dismissDisplayNamePrompt = (id) => post(`/api/player/${encodeURIComponent(id)}/display-name-prompt/dismiss`, {})
 export const setDisplayName = (id, name) => post(`/api/player/${id}/set-display-name`, { display_name: name })
 export const searchPlayers = (query) => get(`/api/players/search?q=${encodeURIComponent(query)}`)
 export const getProfileVisibility = (id) => get(`/api/player/${id}/visibility`)
@@ -37,6 +38,9 @@ export const blockUser = (id, blockedUserId, reason) => post(`/api/player/${id}/
 export const unblockUser = (id, blockedUserId) => del(`/api/player/${id}/blocked-users/${blockedUserId}`)
 export const getQueueSettings = (id) => get(`/api/player/${id}/queue-settings`)
 export const setQueueSettings = (id, settings) => post(`/api/player/${id}/queue-settings`, settings)
+/** Estimated queue wait for a Skill matching range, from the real queue log (owner only). */
+export const getSkillWaitEstimate = (id, { start, max, queue = 'ranked' } = {}) =>
+  get(`/api/player/${id}/queue-settings/wait-estimate?start=${start}&max=${max}&queue=${queue}`)
 export const getPlayerCardStats = (id, { event, queue } = {}) => {
   const params = new URLSearchParams()
   if (event && event !== 'lifetime') params.set('event', event)
@@ -105,3 +109,7 @@ export const getRivalOptions = (id) => get(`/api/player/${id}/rival-options`)
 
 /** Which badges each player chose to show by their name ({ prefs: { id: { shown, hidden } } }). */
 export const getProfileBadgePrefs = () => get('/api/profile-badge-prefs')
+
+// { games: [{ opponent_id, opponent_name, queue_label, reported_at, reported_by?, avatar?, opponent_avatar? }], pagination }
+export const getNoContests = (id, page = 1, perPage = 10) =>
+  get(`/api/player/${encodeURIComponent(id)}/no-contests?page=${page}&per_page=${perPage}`)

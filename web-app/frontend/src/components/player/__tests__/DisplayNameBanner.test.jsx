@@ -3,16 +3,27 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from '@/test/test-utils'
 import DisplayNameBanner from '../DisplayNameBanner'
-import { setDisplayName } from '@/api/players'
+import { setDisplayName, dismissDisplayNamePrompt } from '@/api/players'
 
 vi.mock('@/api/players', () => ({
   setDisplayName: vi.fn(),
+  dismissDisplayNamePrompt: vi.fn(() => Promise.resolve({ success: true })),
 }))
 
 describe('DisplayNameBanner', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
+  })
+
+  it('closing the bar is saved on the account and it stays closed', async () => {
+    const { unmount } = render(<DisplayNameBanner playerId="1" defaultName="schotti" hasCustomName={false} />)
+    await userEvent.click(screen.getByLabelText('Dismiss'))
+    expect(dismissDisplayNamePrompt).toHaveBeenCalledWith('1')
+    expect(screen.queryByText('Set Name')).toBeNull()
+    unmount()
+    render(<DisplayNameBanner playerId="1" defaultName="schotti" hasCustomName={false} promptDismissed />)
+    expect(screen.queryByText('Set Name')).toBeNull()
   })
 
   it('offers a banner until a name is chosen', () => {

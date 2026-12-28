@@ -408,7 +408,7 @@ class DeckRecRepository:
                         if not raw or raw in ("", "{}"):
                             continue
                         try:
-                            deck_data = json.loads(raw)
+                            deck_data = _load_deck(raw)
                         except Exception:
                             continue
 
@@ -572,7 +572,7 @@ class DeckRecRepository:
                 return None
 
             deck_json_str = row["json_deck_data"] or "{}"
-            deck_data = json.loads(deck_json_str) if deck_json_str not in ("", "{}") else {}
+            deck_data = _load_deck(deck_json_str) if deck_json_str not in ("", "{}") else {}
 
             spellbook = deck_data.get("spellbook", [])
             atlas = deck_data.get("atlas", [])
@@ -813,3 +813,13 @@ class DeckRecRepository:
         # Handle URLs with query strings: split on ? first
         path = url.split("?")[0].rstrip("/")
         return path.split("/")[-1] if "/" in path else ""
+
+
+def _load_deck(text):
+    """json.loads for a game's deck column, stubs filled in from decks.db.
+
+    Imported here, not at the top: importing the services package from a
+    repository module would be circular.
+    """
+    from services import deck_store
+    return deck_store.loads(text)

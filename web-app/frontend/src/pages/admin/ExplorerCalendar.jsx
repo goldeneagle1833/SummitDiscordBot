@@ -16,6 +16,7 @@ import {
 const STATUS_LABELS = {
   pending: 'Pending',
   pre_approved: 'Pre-approved',
+  flagged: 'Flagged',
   approved: 'Approved',
   rejected: 'Rejected',
 }

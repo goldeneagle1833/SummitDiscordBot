@@ -6,6 +6,7 @@ import { getCard } from '@/api/cards'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import CardRankedStats from '@/components/analytics/CardRankedStats'
+import CardDecksLink from '@/components/deck/CardDecksLink'
 
 function Stat({ label, value }) {
   if (value == null || value === '' || value === 'None') return null
@@ -55,6 +56,7 @@ export default function CardDetail() {
         <div className="flex-1 space-y-2">
           <h1 className="text-2xl font-display text-secondary mb-1">{card.name}</h1>
           <div className="mb-3 min-h-[1.25rem]"><ViewCount count={views} title="Each visitor counts once a day." /></div>
+          <CardDecksLink cardName={card.name} />
           <Stat label="Element" value={card.element} />
           <Stat label="Type" value={card.type} />
           <Stat label="Rarity" value={card.rarity} />

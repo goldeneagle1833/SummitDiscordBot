@@ -59,10 +59,12 @@ function initials(name) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase()
 }
 
-export default function RingedPicture({ playerId, name, avatar = null, className = 'w-9 h-9' }) {
+/** ``large`` asks Discord for a bigger copy (podium-size pictures); ``eager``
+ *  loads it at once instead of lazily (pictures at the top of a page). */
+export default function RingedPicture({ playerId, name, avatar = null, className = 'w-9 h-9', large = false, eager = false }) {
   const look = useProfileLook(playerId)
   const [failed, setFailed] = useState(false)
-  const src = look?.picture
+  const src = large && look?.picture ? look.picture.replace(/([?&])size=64\b/, '$1size=256') : look?.picture
   useEffect(() => setFailed(false), [src])
   // A ring only for players with elements; others just get their picture
   const elements = (avatar && look?.avatars?.[String(avatar).trim().toLowerCase()]) || look?.elements
@@ -78,7 +80,7 @@ export default function RingedPicture({ playerId, name, avatar = null, className
         <img
           src={src}
           alt=""
-          loading="lazy"
+          loading={eager ? 'eager' : 'lazy'}
           onError={() => setFailed(true)}
           className="w-full h-full rounded-full object-cover bg-bg-raised border border-bg-surface"
         />

@@ -137,7 +137,48 @@ def create_explorer_application_tables(db_path=None):
         # Free-text note beside the date pickers ("flexible", "any weekend in
         # June"). Older applications put everything in proposed_dates.
         "proposed_dates_notes": "TEXT",
+        # The approved Navigator's sorcerytcg.com event page and its date,
+        # shown on the public Explorer Series map and calendar.
+        "event_url": "TEXT",
+        "event_date": "TEXT",
+        "event_link_updated_at": "TEXT",
+        # Where the store is, so its pin sits on the shop and not the town
+        # centre. store_address is typed by the applicant; the lgs_* ones come
+        # from the store's sorcerytcg.com page.
+        "store_address": "TEXT",
+        "lgs_address": "TEXT",
+        "lgs_latitude": "REAL",
+        "lgs_longitude": "REAL",
+        # The event's final date, set by an Explorer admin only. Kept apart
+        # from the dates the applicant proposed and the Navigator's own
+        # event_date, and never editable by the Navigator.
+        "confirmed_date": "TEXT",
+        "confirmed_date_set_at": "TEXT",
+        "confirmed_date_set_by": "TEXT",
     }
+    # The $10-per-player fee a Navigator pays the Explorer Series LLC after
+    # their event. One row per application; the amount is worked out from the
+    # imported results and saved when the Navigator starts paying.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS explorer_fee_payments (
+            application_id INTEGER PRIMARY KEY REFERENCES explorer_applications(id),
+            cardeio_event_id TEXT,
+            player_count INTEGER,
+            amount_cents INTEGER,
+            status TEXT NOT NULL DEFAULT 'unpaid',
+            stripe_session_id TEXT,
+            paid_at TEXT,
+            confirmed_at TEXT,
+            confirmed_by TEXT,
+            note TEXT,
+            reminders_sent INTEGER NOT NULL DEFAULT 0,
+            last_reminder_on TEXT,
+            checkers_told_at TEXT,
+            created_at TEXT DEFAULT (datetime('now')),
+            updated_at TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
     cursor.execute("PRAGMA table_info(explorer_applications)")
     existing = {row[1] for row in cursor.fetchall()}
     for column, column_type in lgs_columns.items():

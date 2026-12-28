@@ -189,7 +189,7 @@ Independently of per-route auth, **no `/api/*` route is reachable without creden
 
 ## Important Notes
 
-- LFG queue is stored in memory (resets on bot restart)
+- LFG queue is stored in memory; it is saved on a clean stop (SIGTERM) and loaded back on start if under 15 minutes old (`cogs/lfg/queue_snapshot.py`)
 - Both prefix (`!`) and slash (`/`) commands are supported
 - `config.py` and `.env` are gitignored — never commit secrets
 - Tournament deck data stored in `web-app/top-8-decks-by-event/` (JSON files per event)

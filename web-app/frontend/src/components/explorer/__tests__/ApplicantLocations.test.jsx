@@ -44,6 +44,20 @@ describe('ApplicantLocations', () => {
     expect(screen.getByText('OH').textContent).toContain('2')
   })
 
+  it('follows the board filters when given the shown applications', async () => {
+    render(<ApplicantLocations applications={apps} shown={[apps[1], apps[2]]} />)
+    await screen.findByTestId('map')
+    expect(screen.getAllByRole('button', { name: /^pin/ })).toHaveLength(2)
+    expect(screen.queryByText('pin 1')).not.toBeInTheDocument()
+    expect(screen.getByText(/2 of 4 applications \(filtered\) from 2 regions/)).toBeInTheDocument()
+  })
+
+  it('stays on the page when no application matches', async () => {
+    render(<ApplicantLocations applications={apps} shown={[]} />)
+    expect(await screen.findByTestId('map')).toBeInTheDocument()
+    expect(screen.getByText('No pins: nothing matches these filters.')).toBeInTheDocument()
+  })
+
   it('opens an application when its pin is clicked', async () => {
     const onSelect = vi.fn()
     render(<ApplicantLocations applications={apps} onSelect={onSelect} />)

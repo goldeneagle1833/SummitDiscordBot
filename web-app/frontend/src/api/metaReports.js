@@ -4,7 +4,12 @@ import { del, get, post, put } from './client'
 export const listMetaReports = () => get('/api/meta-reports')
 export const getMetaReport = (slug) => get(`/api/meta-reports/${encodeURIComponent(slug)}`)
 export const getMetaMapHistory = (slug, view) =>
-  get(`/api/meta-reports/${encodeURIComponent(slug)}/map-history${view === 'top' || view === 'even' ? `?view=${view}` : ''}`)
+  get(`/api/meta-reports/${encodeURIComponent(slug)}/map-history${['top', 'even'].includes(view) ? `?view=${view}` : ''}`)
+export const getLimitedStats = (range = 'all', format = '') => {
+  const q = new URLSearchParams({ range })
+  if (format) q.set('format', format)
+  return get(`/api/meta-reports/limited?${q}`)
+}
 export const subscribeMetaReport = (email) => post('/api/meta-reports/subscribe', { email })
 export const getMetaReportDm = () => get('/api/meta-reports/dm')
 export const setMetaReportDm = (on) => put('/api/meta-reports/dm', { on })

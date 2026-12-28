@@ -238,3 +238,37 @@ def mock_config():
         "config.MILESTONE_CHANNEL_ID", 444444444
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_meta_deck_lookups(monkeypatch, request):
+    """Casual pairings look decks up online (services/meta_deck_warning.py).
+
+    Tests never reach the network: every deck reads as "not a meta deck"
+    unless a test is marked ``real_meta_deck_check``.
+    """
+    if request.node.get_closest_marker("real_meta_deck_check"):
+        return
+    import services.meta_deck_warning as meta_deck_warning
+
+    async def _not_meta(_deck_url):
+        return None
+
+    monkeypatch.setattr(meta_deck_warning, "check_deck_url", _not_meta)
+
+
+@pytest.fixture(autouse=True)
+def _forget_pairings():
+    """Each test starts with nobody just paired.
+
+    A player paired moments ago can't join again for a couple of minutes
+    (cogs/lfg/state.py REPAIR_COOLDOWN_SECONDS), and many tests reuse the same
+    user ids, so one test's pairing must not refuse the next test's join.
+    """
+    from cogs.lfg.state import last_paired_at, open_tables
+
+    last_paired_at.clear()
+    open_tables.clear()
+    yield
+    last_paired_at.clear()
+    open_tables.clear()

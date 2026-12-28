@@ -2,9 +2,11 @@
 
 When either player in a possible Ranked or Casual pairing has turned Skill matching on,
 the pair is only made if their ratings are within an allowed gap. The gap
-starts at ``START_GAP`` and widens by ``WIDEN_STEP`` every ``WIDEN_EVERY_SECONDS``
-the longer-waiting of the two has been in the queue, up to ``MAX_GAP``
-(Bruce's pick: 120, plus 10 every 10 seconds, up to 400). A replay of two weeks
+starts at the player's starting range and widens by ``WIDEN_STEP`` every
+``WIDEN_EVERY_SECONDS`` the longer-waiting of the two has been in the queue,
+up to their max range. Players pick both on their profile Queue Settings
+(default 120 up to 400, Bruce's original pick). When both players turned it
+on, the pair has to fit both players' ranges. A replay of two weeks
 of real queue joins (Nov 8-22, 2026) with a similar rule had most players
 waiting about 20 seconds longer, the top and bottom of the ladder 1.5-2 minutes.
 
@@ -22,23 +24,25 @@ players and runs the normal join flow for them again.
 import datetime
 import logging
 import sqlite3
+import time
 
-from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users
+from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users, rejoining_users
+from cogs.lfg.queue_waits import wait_start
 
 logger = logging.getLogger("discord_bot")
 
-# Ranked, and Casual (queue type "testing")
-SKILL_QUEUES = ("ranked", "testing")
+# Ranked, Competitive Unranked, and Casual (queue type "testing")
+SKILL_QUEUES = ("ranked", "unranked", "testing")
 START_GAP = 120
 WIDEN_STEP = 10
 WIDEN_EVERY_SECONDS = 10
 MAX_GAP = 400
 
 
-def allowed_gap(waited_seconds: float) -> int:
-    """Largest rating gap allowed after waiting this long."""
+def allowed_gap(waited_seconds: float, start_gap: int = START_GAP, max_gap: int = MAX_GAP) -> int:
+    """Largest rating gap allowed after waiting this long, for one player's range."""
     steps = int(max(0.0, waited_seconds) // WIDEN_EVERY_SECONDS)
-    return min(MAX_GAP, START_GAP + WIDEN_STEP * steps)
+    return min(max_gap, start_gap + WIDEN_STEP * steps)
 
 
 def queue_rating(user_id, avatar=None, event=None, elo_db="elo.db"):
@@ -77,7 +81,7 @@ class SkillGate:
     """
 
     def __init__(self, joiner_id, joiner_avatar, joiner_since, candidates, now,
-                 rating_fn=None, opted_fn=None):
+                 rating_fn=None, opted_fn=None, ranges_fn=None):
         self.joiner_id = joiner_id
         self.joiner_avatar = joiner_avatar
         self.joiner_since = joiner_since or now
@@ -93,6 +97,21 @@ class SkillGate:
         except Exception as e:
             logger.warning(f"Skill matching: could not read settings, matching as usual: {e}")
             self.opted = set()
+        self.ranges = {}
+        if self.opted:
+            try:
+                if ranges_fn is None:
+                    from repositories.skill_match_repo import skill_match_ranges
+
+                    ranges_fn = skill_match_ranges
+                self.ranges = ranges_fn(list(self.opted))
+            except Exception as e:
+                logger.warning(f"Skill matching: could not read ranges, using the default: {e}")
+
+    def allowed_for(self, user_id, waited):
+        """Gap this opted-in player accepts after ``waited`` seconds (their own range)."""
+        start, top = self.ranges.get(user_id, (START_GAP, MAX_GAP))
+        return allowed_gap(waited, start, top)
 
     def _rating(self, user_id, avatar):
         key = (user_id, avatar)
@@ -113,7 +132,10 @@ class SkillGate:
             (self.now - (entry.get("queued_since") or entry["timestamp"])).total_seconds(),
         )
         gap = abs(mine - theirs)
-        allowed = allowed_gap(waited)
+        # Every player in the pair who turned it on must accept the gap
+        allowed = min(
+            self.allowed_for(uid, waited) for uid in (self.joiner_id, user_id) if uid in self.opted
+        )
         return gap <= allowed, gap, allowed
 
 
@@ -210,12 +232,28 @@ async def release_skill_waits(bot):
         return
     now = datetime.datetime.now()
     async with lfg_queue_lock:
+        # Taken out of the queue now: a re-join below is dropped if the player
+        # gets paired some other way before it runs (see _process_queue_join).
+        taken_at = time.monotonic()
         lfg_cog.clean_expired_lfg()
         ready = skill_players_ready(lfg_cog, now)
+        rejoining_users.update((user_id, queue_type) for user_id, queue_type, _entry in ready)
     if not ready:
         return
 
     import config
+
+    guild = bot.get_guild(config.GUILD_ID)
+    try:
+        await _rejoin_ready(bot, guild, ready, now, taken_at)
+    finally:
+        for user_id, queue_type, _entry in ready:
+            if rejoining_users.get(user_id) == queue_type:
+                rejoining_users.pop(user_id, None)
+
+
+async def _rejoin_ready(bot, guild, ready, now, taken_at):
+    """Run the normal join flow again for each player the sweep took out."""
     from cogs.lfg.queue import _process_queue_join
     from cogs.lfg.voice import DEFAULT_VOICE, entry_voice_flexible, holding_for_voice, normalize_voice_preference
     from cogs.lfg.voice_hold import (
@@ -227,7 +265,6 @@ async def release_skill_waits(bot):
     from services.matchmaking_api import WebsiteInteraction
     from utils.website_player import queue_member
 
-    guild = bot.get_guild(config.GUILD_ID)
     for user_id, queue_type, entry in ready:
         # A Discord member, or a stand-in for a website-only player
         member = await queue_member(bot, guild, user_id)
@@ -256,6 +293,8 @@ async def release_skill_waits(bot):
                 alert_avatar=entry.get("alert_avatar", False),
                 deck_avatar=entry.get("deck_avatar"),
                 queued_since=entry.get("queued_since") or entry["timestamp"],
+                wait_since=wait_start(entry),
+                requested_at=taken_at,
             )
         except Exception as e:
             logger.error(f"Skill matching: re-join failed for {user_id}: {e}", exc_info=True)

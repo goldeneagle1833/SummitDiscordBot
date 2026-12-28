@@ -11,10 +11,18 @@ from services.ticket_leaderboard import TicketLeaderboardService
 from utils.api_auth import require_integration_api_key
 from webapp_config import SEASON_FILTERS, MATCH_RECORDS_DB_PATH
 from services.summit_player_numbers import bot_player_id
+from services.shared_stats_cache import SharedStatsCache
+from utils.response_cache import shared_json_response
 
 logger = logging.getLogger(__name__)
 
 leaderboard_bp = Blueprint("leaderboard", __name__)
+
+# The season ladders rebuild the whole season from match_records.db (1-3 s),
+# and the home page plus Play Sorcery Online's server ask for them constantly.
+# One saved copy per query, shared by every worker; a new game shows within
+# about a minute.
+_season_cache = SharedStatsCache("season-leaderboards", version=1, ttl=60, max_keys=64)
 
 
 @leaderboard_bp.route("/leaderboard")
@@ -29,12 +37,37 @@ def get_leaderboard():
         return jsonify({"error": str(e)}), 500
 
 
+def _flag_ticket_holders(event_data: dict) -> None:
+    """Mark each row with `is_ticket_holder` for the home page's Filtered view.
+
+    Ticket holders are the players with this season's ticket role (or Patreon),
+    the same roster the Discord leaderboard and the top cut seed from.
+    `ticket_roster` is False when no roster could be read, so the page shows
+    everyone instead of an empty list.
+    """
+    from repositories.brackets import BracketRepository
+    from services.ticket_holders import ensure_roster_fresh, ticket_holder_ids
+
+    try:
+        repo = BracketRepository()
+        ensure_roster_fresh(repo)
+        holders = ticket_holder_ids(repo)
+    except Exception as e:
+        logger.warning(f"Ticket roster unavailable for event leaderboard: {e!r}")
+        holders = set()
+    event_data["ticket_roster"] = bool(holders)
+    for row in event_data.get("leaderboard") or []:
+        row["is_ticket_holder"] = str(row.get("id")) in holders
+
+
 @leaderboard_bp.route("/leaderboard/event")
+@shared_json_response(_season_cache)
 def get_event_leaderboard():
     """Get current event ELO leaderboard."""
     try:
         service = LeaderboardService()
         event_data = service.get_event_leaderboard()
+        _flag_ticket_holders(event_data)
         return jsonify(event_data)
     except Exception as e:
         logger.error(f"Error fetching event leaderboard: {e}", exc_info=True)
@@ -42,26 +75,36 @@ def get_event_leaderboard():
 
 
 @leaderboard_bp.route("/leaderboard/avatars")
+@shared_json_response(_season_cache, {
+    "avatar": r"[\w' .,-]{1,60}",
+    "limit": r"\d{1,4}",
+    "rank_by": r"elo|avatar_score",
+    "min_games": r"\d{1,4}",
+    "scope": r"season|lifetime",
+})
 def get_avatar_leaderboards():
     """The current season's ladder split per avatar (Avatar-mode seasons).
 
     Public, like /leaderboard/event. Query params:
         avatar: only this avatar (case-insensitive)
         limit: cap each avatar's list
-        rank_by: "avatar_score" (default, same order as the Top Players by
-            Avatar page) or "elo" (the season rating ladder)
-        min_games: entries with fewer games rank after the rest (default 10,
-            like the Top Players page; 0 turns it off)
+        rank_by: "elo" (default: the season rating ladder, same order and
+            rank as the website/Discord leaderboard and what PSO shows as each
+            avatar's top player) or "avatar_score" (win-rate based score)
+        min_games: entries with fewer games rank after the rest (default 0
+            for elo, so the order matches the leaderboard exactly; 10 for
+            avatar_score). On Glicko-2 seasons provisional entries (under 8
+            games) always go last with no rank, like the leaderboard.
         scope: "season" (default) or "lifetime": the lifetime avatar ELO
             ladders (Glicko-2, first Glicko-2 season on), same shape
     """
     limit = request.args.get("limit", type=int)
     if limit is not None and limit < 1:
         return jsonify({"success": False, "error": "limit must be a positive integer"}), 400
-    rank_by = (request.args.get("rank_by") or "avatar_score").strip().lower()
+    rank_by = (request.args.get("rank_by") or "elo").strip().lower()
     if rank_by not in ("avatar_score", "elo"):
         return jsonify({"success": False, "error": "rank_by must be avatar_score or elo"}), 400
-    min_games = request.args.get("min_games", 10, type=int)
+    min_games = request.args.get("min_games", 10 if rank_by == "avatar_score" else 0, type=int)
     if min_games < 0:
         return jsonify({"success": False, "error": "min_games must be 0 or more"}), 400
     scope = (request.args.get("scope") or "season").strip().lower()
@@ -79,6 +122,7 @@ def get_avatar_leaderboards():
 
 
 @leaderboard_bp.route("/leaderboard/combined")
+@shared_json_response(_season_cache)
 def get_combined_leaderboard():
     """Get both lifetime and event leaderboards."""
     try:
@@ -109,6 +153,34 @@ def get_ticket_holder_leaderboard():
         return jsonify({"success": False, "error": "Could not build leaderboard"}), 500
 
 
+@leaderboard_bp.route("/leaderboard/dragonlord")
+def get_dragonlord_leaderboard():
+    """Dragonlord ladder: one rating per player per champion dragon (all time).
+
+    ``queue_open`` says whether the Dragonlord Only queue pilot is on, so the
+    home page can hide the tab until the queue opens or games exist.
+    """
+    from services import dragonlord_ladder
+    from services.pilots import is_pilot_active
+
+    queue_open = is_pilot_active("DragonlordQueue")
+    try:
+        data = dict(dragonlord_ladder.leaderboard())
+    except Exception as e:
+        # Still answer with queue_open, so the home page shows the tab (and
+        # its empty state) instead of hiding it because of a 500
+        logger.error(f"Error building Dragonlord leaderboard: {e!r}", exc_info=True)
+        data = {
+            "standings": [],
+            "champions": [],
+            "stats": {"games": 0, "players": 0, "entries": 0, "champions": 0},
+            "min_ranked_games": dragonlord_ladder.MIN_RANKED_GAMES,
+            "unavailable": True,
+        }
+    data["queue_open"] = queue_open
+    return jsonify(data)
+
+
 @leaderboard_bp.route("/leaderboard/limited")
 def get_limited_leaderboard():
     """Get limited format ELO leaderboard with stats and trophy runs.
@@ -117,10 +189,18 @@ def get_limited_leaderboard():
         view: "lifetime" (default) or "season"
     """
     from utils.auth import is_admin
-    from services.pilots import is_pilot_active
+    from services.pilots import is_pilot_active_for_viewer
 
-    if not is_admin() and not is_pilot_active("limited_leaderboard"):
+    if not is_admin() and not is_pilot_active_for_viewer("limited_leaderboard"):
         return jsonify({"error": "Limited leaderboard is not currently available."}), 403
+    return _limited_leaderboard_data()
+
+
+# The home page asks for this on every visit and building it reads every
+# Limited run (1-2 s on the server), so one saved copy per view is shared by
+# every worker. The pilot gate above stays outside the saved copy.
+@shared_json_response(_season_cache, {"view": r"lifetime|season"})
+def _limited_leaderboard_data():
     try:
         from repositories.limited_repo import get_trophy_runs, get_limited_leaderboard_stats
 

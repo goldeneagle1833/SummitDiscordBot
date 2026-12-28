@@ -12,6 +12,8 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useParams: () => ({ matchId: '1000013521', playerId: '296846802924208130' }) }
 })
 
+vi.mock('@/api/cards', () => ({ getAvatarImageFiles: vi.fn(() => Promise.resolve(['imposter.png'])) }))
+
 vi.mock('@/components/deck/DeckCardStats', () => ({
   default: ({ cards, avatarName }) => (
     <div data-testid="deck-card-stats">{avatarName}: {cards.map((c) => c.name).join(', ')}</div>
@@ -63,9 +65,10 @@ describe('DeckSnapshot', () => {
     expect(screen.queryByRole('button', { name: /Try this Deck/i })).not.toBeInTheDocument()
   })
 
-  it('links a Play Sorcery Online deck back to its deckbuilder instead of the launcher', async () => {
+  it('links a Play Sorcery Online deck back to its deckbuilder and offers Try this Deck from the list', async () => {
     // A PSO-hosted deck keeps its PSO id, which is not a Curiosa id, so the
-    // "Try this Deck" launcher (which imports from Curiosa) must not be offered.
+    // server practice table (which imports from Curiosa) is not used: the box
+    // queues with the PSO deck and its practice table is a PSO /play link.
     get.mockResolvedValue(snapshot({
       ...CARDS, id: 'pD-1gXa3cg8c', name: 'Earth/Fire', source: 'sorcery_online',
     }))
@@ -74,7 +77,9 @@ describe('DeckSnapshot', () => {
 
     const link = await screen.findByRole('link', { name: /Open in Play Sorcery Online/i })
     expect(link).toHaveAttribute('href', 'https://playsorceryonline.com/?deck=pD-1gXa3cg8c')
-    expect(screen.queryByRole('button', { name: /Try this Deck/i })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Try this Deck/i }))
+    const practice = await screen.findByRole('link', { name: /practice table/i })
+    expect(practice).toHaveAttribute('href', expect.stringContaining('https://playsorceryonline.com/play?'))
   })
 
   it('has a Card stats view with the deck cards and avatar', async () => {
@@ -82,7 +87,34 @@ describe('DeckSnapshot', () => {
 
     renderWithRouter(<DeckSnapshot />)
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Card stats' }))
+    await userEvent.click(await screen.findByRole('tab', { name: 'Card stats' }))
     expect(screen.getByTestId('deck-card-stats')).toHaveTextContent('Imposter: Vile Imp, Oasis')
+  })
+
+  it('uses the new deck page layout: art banner, result line, Visual / List / Card stats tabs', async () => {
+    get.mockResolvedValue(snapshot({ ...CARDS, name: 'Steamed Imposter' }))
+
+    renderWithRouter(<DeckSnapshot />)
+
+    const hero = await screen.findByTestId('deck-hero')
+    expect(hero).toHaveTextContent('Steamed Imposter')
+    expect(hero).toHaveTextContent('Imposter')
+    expect(hero).toHaveTextContent('3 / 3')
+    expect(screen.getByTestId('snapshot-result')).toHaveTextContent('Win vs Bob')
+    expect(screen.getByRole('link', { name: /Back to profile/i })).toHaveAttribute('href', '/player/296846802924208130')
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Visual', 'List6', 'Card stats'])
+    expect(screen.getByRole('tab', { name: 'Visual' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('List tab shows the spellbook and atlas sections', async () => {
+    get.mockResolvedValue(snapshot({ ...CARDS, name: 'Steamed Imposter' }))
+
+    renderWithRouter(<DeckSnapshot />)
+
+    await userEvent.click(await screen.findByRole('tab', { name: /List/ }))
+    expect(screen.getByText('Vile Imp')).toBeInTheDocument()
+    expect(screen.getByText('Oasis')).toBeInTheDocument()
+    expect(screen.getAllByText(/spellbook/i).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/atlas/i).length).toBeGreaterThan(0)
   })
 })

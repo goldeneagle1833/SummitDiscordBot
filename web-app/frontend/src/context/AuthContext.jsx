@@ -48,6 +48,11 @@ export function AuthProvider({ children }) {
   )
 }
 
+/** Like useAuth, but null outside the AuthProvider (shared components, tests). */
+export function useOptionalAuth() {
+  return useContext(AuthContext)
+}
+
 export function useAuth() {
   const context = useContext(AuthContext)
   if (!context) {

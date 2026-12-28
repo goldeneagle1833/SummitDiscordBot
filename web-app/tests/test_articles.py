@@ -614,3 +614,24 @@ class TestHeaderCard:
         _login(client)
         aid = _submit(client, body="", external_url=EXT_URL, header_card="Cave In").get_json()["id"]
         assert articles.get(aid)["header_card"] is None
+
+
+# ---------------------------------------------------------------------------
+# Bold card names
+
+
+def test_bold_card_names_are_matched_to_cards(monkeypatch):
+    from routes.api import articles as mod
+    from utils import card_images
+    monkeypatch.setattr(mod, "_card_names", ["The Pallid Bust", "Hunter's Lodge", "No Art"])
+    monkeypatch.setattr(card_images, "resolve_card_image",
+                        lambda name: None if name == "No Art" else f"{name}.webp")
+    cards = mod._bold_card_names(
+        "<p>Play <strong>The Pallid Bust,</strong> then <b><em>hunter\u2019s lodge</em></b>. "
+        "<strong>Mulligan hard</strong> <strong>No Art</strong> The Pallid Bust</p>"
+    )
+    assert cards == {
+        "the pallid bust": {"name": "The Pallid Bust", "image": "The Pallid Bust.webp"},
+        "hunter's lodge": {"name": "Hunter's Lodge", "image": "Hunter's Lodge.webp"},
+    }
+    assert mod._bold_card_names(None) == {}

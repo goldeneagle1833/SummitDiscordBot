@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request, session
 
 from repositories.brackets import BracketRepository
 from repositories.user_profiles import UserProfileRepository
+from utils.card_thresholds import add_card_thresholds
 from utils.profile_pictures import picture_url
 from services.brackets import BracketError, BracketService, is_community
 from services.ticket_holders import TicketHolderError, is_configured, sync_roster
@@ -204,6 +205,7 @@ def get_bracket_deck(slug, seed):
         )
     except BracketError as e:
         return jsonify({"success": False, "error": str(e)}), 403
+    add_card_thresholds((result or {}).get("deck"))
     return jsonify({"success": True, **result}), 200
 
 
@@ -228,6 +230,22 @@ def open_match_table(slug, match_no):
     except BracketError as e:
         return jsonify({"success": False, "error": str(e)}), 400
     return jsonify({"success": True, **result}), 200
+
+
+@brackets_bp.route("/brackets/underdog-leaderboard", methods=["GET"])
+def get_underdog_leaderboard():
+    """The home page's Underdog leaderboard for the running season (no login).
+
+    Every avatar of the season, weakest Avatar Score first, with the player
+    each of the 8 weakest sends to the underdog bracket. Public: the same
+    names and records the Avatars page and Discord leaderboard already show.
+    """
+    try:
+        board = service.underdog_leaderboard()
+    except Exception as e:
+        logger.error("Failed to load the underdog leaderboard: %s", e, exc_info=True)
+        return jsonify({"success": False, "error": "Could not load the underdog leaderboard"}), 500
+    return jsonify({"success": True, **board}), 200
 
 
 @brackets_bp.route("/brackets/underdog-standings", methods=["GET"])

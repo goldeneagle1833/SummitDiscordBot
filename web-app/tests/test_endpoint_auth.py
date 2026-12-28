@@ -28,12 +28,13 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.articles.get_article",
     "api.articles.get_article_pdf",
     "api.articles.get_discussion",  # comments on published articles only
+    "api.articles.guide_template",  # deck guide form sections + Avatar names
+    "api.articles.avatar_guides",  # published deck guides for an Avatar
 
     # -- Status / health --
     "api.misc.status",
     "api.misc.recent_event",
-    "api.misc.visitor_region",
-    "api.misc.analytics_config",  # public PostHog browser key only  # country code from Cloudflare header only
+    "api.misc.visitor_region",  # country code from Cloudflare header only
     "api.misc.database_status",
     "api.monitoring.health",  # uptime checks; returns pass/fail only, no details
 
@@ -48,6 +49,11 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "auth.email_login_start",  # email-code login (#274): public, rate limited
     "auth.email_login_verify",
     "auth.google_callback",
+    "auth.four_cores_start",  # link Four Cores: checks the session login inside (redirects to /login)
+    "auth.four_cores_callback",  # Four Cores redirect back: state + session login checked inside
+    "api.four_cores.profile_decks",  # profile Decks tab: visitors get only decks the owner chose to show
+    "api.four_cores.profile_deck_info",  # one shown profile deck for its deck page (same privacy as the Decks tab)
+    "api.four_cores.profile_deck_recommendations",  # community builds like a shown profile deck
 
     # -- Staples card API (open to everybody; aggregate card stats, throttled) --
     "api.staples.get_staples",
@@ -59,6 +65,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     # -- Leaderboards (public read-only) --
     "api.leaderboard.get_leaderboard",
     "api.leaderboard.get_event_leaderboard",
+    "api.leaderboard.get_dragonlord_leaderboard",
     "api.leaderboard.get_avatar_leaderboards",
     "api.leaderboard.get_combined_leaderboard",
     "api.leaderboard.get_elo_distribution",
@@ -78,6 +85,9 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.creator.get_creator_filters",
     "api.creator.get_creator_popular_cards",
     "api.creator.get_card_history",
+
+    # -- Pilots (public on/off of front-end feature flags, no secrets) --
+    "api.pilots.public_pilots",
 
     # -- Card points (public, pilot-gated) --
     "api.card_points.get_card_points_public",
@@ -114,6 +124,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.set_showcase",  # owner/admin, checked in the handler
     "api.players.record_profile_view",  # counts a visit; returns nothing
     "api.players.get_profile_views",  # view count shown on every profile
+    "api.players.get_no_contests",  # public like Match History; reporter shown to owner/mods only
     "api.players.get_rival_options",  # owner/admin, checked in the handler
     "api.misc.deck_link_previews",  # deck-site links only
     "api.players.reset_own_profile",
@@ -138,6 +149,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.players.unblock_user",
     "api.players.get_queue_settings",  # owner/admin, checked in the handler
     "api.players.set_queue_settings",
+    "api.players.skill_match_wait_estimate",  # owner/admin, checked in the handler
 
     # -- Card / avatar stats (public read-only) --
     "api.cards.get_cards",
@@ -169,6 +181,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.avatars.get_play_draw_stats",
     "api.avatars.get_season_stats",
     "api.avatars.get_avatar_matchups",
+    "api.avatars.get_avatar_guide_cards",  # aggregate card play rates, no lists
     "api.avatars.list_all_avatars",
     "api.avatars.get_elo_bracket_matrix",
 
@@ -180,10 +193,12 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.brackets.get_player_postseason",
     "api.brackets.get_bracket_decks",  # visibility is applied per deck inside
     "api.brackets.get_bracket_deck",
+    "api.brackets.get_underdog_leaderboard",  # home Underdog board; names/records already public
     "api.season_badges.get_avatar_honours",
     "api.paper_finishes.get_paper_finishes",  # Top 8 results matched to profiles; public lists
     "api.paper_finishes.get_event_profiles",  # same, for one event's Top 8 page
     "api.paper_finishes.get_event_avatar_badges",  # awarded event avatar badges; public profile tags
+    "api.paper_finishes.get_rainbow_foils",  # Top 8 page Rainbow Foil Winners tab; public paper prize list
     "api.paper_finishes.get_event_link_status",  # event page: public player names + viewer's own link
     "api.paper_finishes.get_player_paper_events",  # public event results on a profile
 
@@ -225,6 +240,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.meta_reports.list_reports",
     "api.meta_reports.get_report",
     "api.meta_reports.get_map_history",  # saved report totals only
+    "api.meta_reports.get_limited",  # Limited totals only, released data only
     "api.meta_reports.get_data_release",  # release dates only
     "api.meta_reports.subscribe",
     "api.meta_reports.confirm_email",
@@ -258,6 +274,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
 
     # -- Analytics (public tracking endpoints) --
     "api.analytics.page_view",
+    # Time on page + clicks from the React app (bots/admin pages dropped in services/page_activity.py)
+    "api.analytics.page_visit",
     "api.analytics.banner_click",
     "api.analytics.heartbeat",
     "api.analytics.active_banners",
@@ -292,6 +310,10 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.explorer.get_leaderboard",
     "api.explorer.get_settings",
     "api.explorer.events_map",
+    "api.explorer_applications.upcoming_events",
+    "api.explorer_applications.locate_place",
+    "api.explorer.get_season_stats",
+    "api.explorer_applications.applications_open",
     "api.explorer.get_site_content",
 
     # -- Rumble (public read-only) --
@@ -299,11 +321,17 @@ KNOWN_PUBLIC_ENDPOINTS = {
 
     # -- Deck Builder (public tool) --
     "api.deck_builder.all_cards",
+    "api.deck_builder.player_public_decks",  # only decks the owner set to Public
+    "api.deck_builder.public_deck",  # Public decks, or the owner's own
     "api.deck_builder.fetch_deck",
     "api.deck_builder.deck_from_search",
+    "api.deck_builder.track_usage",  # counts a builder action (allow-listed names, no deck data)
 
     # -- Store (public catalog + Stripe webhook verified by signature) --
     "api.store.list_products",
+    "api.coaching.coaching_listing",  # booking modal: options + approved coaches
+    "api.coaching.coach_card",  # profile "Coaching available" marker (public coach info)
+    "api.coaching.partner_setup",  # PSO setup link; checks its own secret key
     "api.store.get_private_product",
     "api.store.list_storefronts",
     "api.store.stripe_webhook",
@@ -325,6 +353,11 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.articles_subpage",
     "og_preview.article_share_image",  # public share banner for published articles
     "og_preview.spa_subpage",
+    "og_preview.og_saved_deck",  # Public deck builder decks only
+    "og_preview.og_deck_builder_build",
+    "og_preview.og_deck_builder",
+    "og_preview.deck_builder_subpage",
+    "og_preview.deck_share_image",  # share banner, Public decks only
 
     # -- Sign-in for AI apps (OAuth 2.1; each endpoint checks its own client/code/token) --
     "mcp_wellknown.authorization_server_metadata",

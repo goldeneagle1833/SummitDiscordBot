@@ -244,6 +244,56 @@ class TestPlayerSearch:
         assert mod_session.get("/api/mod/players?q=a").status_code == 400
 
 
+
+class TestPlayerCounts:
+    def _block(self, match_db, user_id, blocked_id):
+        from repositories.blocked_users_repo import BlockedUsersRepository
+        BlockedUsersRepository(db_path=match_db)
+        conn = sqlite3.connect(str(match_db))
+        conn.execute("INSERT INTO blocked_users (user_id, blocked_user_id) VALUES (?, ?)", (user_id, blocked_id))
+        conn.commit()
+        conn.close()
+
+    def test_regular_users_cant_see_it(self, user_session):
+        assert user_session.get("/api/mod/player-counts").status_code == 403
+
+    def test_counts_and_sorts(self, mod_session, match_db):
+        other = "666666666666666666"
+        _report(match_db)
+        _report(match_db, reasons=["no_show"])
+        _report(match_db, reported_id=other, reported_name="Third", reporter=TARGET)
+        self._block(match_db, REPORTER, TARGET)
+        self._block(match_db, REPORTER, other)
+        self._block(match_db, other, TARGET)
+
+        d = mod_session.get("/api/mod/player-counts").get_json()
+        rows = {p["user_id"]: p for p in d["players"]}
+        assert d["total"] == 3
+        assert d["totals"] == {"blocks": 3, "blockers": 2, "reports": 3, "reporters": 2}
+        assert (rows[REPORTER]["blocks_made"], rows[REPORTER]["reports_made"]) == (2, 2)
+        assert (rows[TARGET]["blocked_by"], rows[TARGET]["reported"], rows[TARGET]["reports_made"]) == (2, 2, 1)
+        assert (rows[other]["blocks_made"], rows[other]["blocked_by"], rows[other]["reported"]) == (1, 1, 1)
+        assert d["players"][0]["user_id"] == REPORTER  # default: most blocks made
+        assert set(d["players"][0]) == {"user_id", "name", "blocks_made", "reports_made", "blocked_by",
+                                        "reported", "can_moderate", "status"}
+
+        top = mod_session.get("/api/mod/player-counts?sort=blocked_by").get_json()["players"][0]
+        assert top["user_id"] == TARGET
+        top = mod_session.get("/api/mod/player-counts?sort=reported").get_json()["players"][0]
+        assert top["user_id"] == TARGET
+
+        found = mod_session.get("/api/mod/player-counts?q=third").get_json()
+        assert [p["user_id"] for p in found["players"]] == [other]
+        found = mod_session.get(f"/api/mod/player-counts?q={TARGET}").get_json()
+        assert [p["user_id"] for p in found["players"]] == [TARGET]
+
+        page = mod_session.get("/api/mod/player-counts?limit=1&offset=1").get_json()
+        assert page["total"] == 3 and len(page["players"]) == 1
+
+    def test_empty_database(self, mod_session):
+        d = mod_session.get("/api/mod/player-counts").get_json()
+        assert d["players"] == [] and d["total"] == 0
+
 class TestPlayerRecord:
     def _bot_tables(self, match_db):
         """The tables the Discord bot writes (group chats, notes, alerts)."""

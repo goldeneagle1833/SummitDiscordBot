@@ -886,7 +886,7 @@ async def store_products(site: SiteClient) -> dict:
             "line": p.get("product_line"),
         })
     return safe({"products": items, "buy_at": _link("/store"),
-                 "shipping": "US only. Buying happens on the site."}, max_list=40, max_text=300)
+                 "shipping": "Continental US only (lower 48 states + DC). Buying happens on the site."}, max_list=40, max_text=300)
 
 
 # ----------------------------------------------------------------------

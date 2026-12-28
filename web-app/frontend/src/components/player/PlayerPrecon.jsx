@@ -103,8 +103,8 @@ export function filterPreconGames(games = [], filters = {}) {
   if (!FILTER_KEYS.some((k) => filters[k])) return games
   // Precon games have no saved card data, so a card filter never matches them
   if (filters.card) return []
-  // Precon ladder games are rated, so the Casual type hides them
-  if (filters.game_type === 'casual') return []
+  // Precon ladder games are rated, so the Casual and Unranked types hide them
+  if (filters.game_type === 'casual' || filters.game_type === 'unranked') return []
   const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase()
   return games.filter((g) => {
     if (filters.opponent && String(g.opponent_id) !== String(filters.opponent)) return false

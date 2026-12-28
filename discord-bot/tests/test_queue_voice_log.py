@@ -71,9 +71,9 @@ async def test_bot_rejoins_are_not_logged():
 
 
 @pytest.mark.asyncio
-async def test_limited_has_no_voice_choice_to_log():
+async def test_limited_voice_choice_is_logged():
     record = await _join("limited", VOICE, False, record_voice_choice=True)
-    record.assert_not_called()
+    record.assert_called_once()
 
 
 @pytest.mark.asyncio

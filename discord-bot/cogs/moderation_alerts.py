@@ -45,6 +45,7 @@ MODERATION_REPEAT_DAYS); and a weekly summary every Monday 9 AM Eastern.
 import datetime
 import io
 import logging
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import discord
@@ -90,11 +91,49 @@ from repositories.moderation_repo import (
     weekly_sent,
 )
 from repositories.elo_repo import get_pairing_replay
+from repositories.no_contest_repo import games_between as no_contest_games_between
+from services.no_contest_reasons import reason_label as no_contest_reason_label
 from repositories.pairing_bans_repo import get_pairing_ban
 
 logger = logging.getLogger("discord_bot")
 
 MOD_TOOLS_URL = "https://sorcererssummit.com/mod-tools"
+PROFILE_URL = "https://sorcererssummit.com/player"
+
+
+def profile_url(user_id) -> str:
+    """The player's public profile on the website."""
+    return f"{PROFILE_URL}/{quote(str(user_id), safe='')}"
+
+
+NO_CONTESTS_URL = f"{MOD_TOOLS_URL}?tab=no_contests"
+NO_CONTEST_QUEUE_LABELS = {
+    "ranked": "Ranked", "testing": "Casual", "unranked": "Unranked",
+    "dragonlord": "Dragonlord Only", "limited": "Limited", "points": "Omens",
+    "rumble": "Rumble", "precon": "Precon",
+}
+# Daily no contest report: posted at this Eastern time, covering that day
+NO_CONTEST_REPORT_TIME = datetime.time(hour=23, minute=55, tzinfo=ZoneInfo("America/New_York"))
+NO_CONTEST_FAST_SECONDS = 120
+
+
+def _parse_local(value):
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace(" ", "T").split(".")[0])
+    except (TypeError, ValueError):
+        return None
+
+
+def eastern_day_window(day):
+    """(start, end) server-local naive ISO strings for one Eastern calendar day."""
+    eastern = ZoneInfo("America/New_York")
+    start = datetime.datetime.combine(day, datetime.time.min, tzinfo=eastern)
+    end = start + datetime.timedelta(days=1)
+
+    def local(dt):
+        return dt.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+
+    return local(start), local(end)
 
 
 def mod_page_url(target_id) -> str:
@@ -1026,9 +1065,10 @@ async def resolve_name(client, user_id, fallback=None) -> str:
 
 
 def _who(name, user_id) -> str:
+    link = f"[View profile]({profile_url(user_id)})"
     if is_discord_id(user_id):
-        return f"{name} (<@{user_id}>)\n`{user_id}`"
-    return f"{name}\n`{user_id}` (no Discord account)"
+        return f"{name} (<@{user_id}>)\n`{user_id}`\n{link}"
+    return f"{name}\n`{user_id}` (no Discord account)\n{link}"
 
 
 def _history_line(target_id) -> str:
@@ -1134,11 +1174,13 @@ class ModerationAlertsCog(commands.Cog):
         self.bot = bot
         self.send_alerts.start()
         self.weekly_summary.start()
+        self.no_contest_report.start()
         logger.info("ModerationAlertsCog initialized")
 
     def cog_unload(self):
         self.send_alerts.cancel()
         self.weekly_summary.cancel()
+        self.no_contest_report.cancel()
 
     async def _recipients(self):
         users = []
@@ -1205,6 +1247,7 @@ class ModerationAlertsCog(commands.Cog):
         await self.follow_up_web_pairing_blocks()
         await self.post_requested_summaries()
         await self.run_match_flips()
+        await self.run_no_contest_awards()
         await self.thank_reporters_for_new_bans()
         reports = get_unsent_reports()
         blocks = get_unsent_blocks()
@@ -1387,6 +1430,60 @@ class ModerationAlertsCog(commands.Cog):
             )
         return len(pending)
 
+    async def run_no_contest_awards(self) -> int:
+        """No contest games an admin picked a winner for on the website's Mod Tools page.
+
+        The game is recorded like a normal result for that queue (rated and
+        counted), both players are told by DM, and the mod channel gets a line.
+        """
+        from repositories.no_contest_repo import finish_award, get_pending_awards
+        from services.summit_result_reporting import record_no_contest_winner
+
+        pending = get_pending_awards()
+        if not pending:
+            return 0
+        lines = []
+        recorded = 0
+        for award in pending:
+            by = award.get("requested_by_name") or "an admin"
+            try:
+                result = await record_no_contest_winner(self.bot, award)
+            except ValueError as e:
+                finish_award(award["id"], "error", str(e))
+                lines.append(f"No contest #{award['no_contest_id']}: not recorded ({e})")
+                continue
+            except Exception as e:
+                logger.error(f"No contest winner pick {award['id']} failed: {e}", exc_info=True)
+                finish_award(award["id"], "error", f"Something went wrong: {e}")
+                lines.append(f"No contest #{award['no_contest_id']}: not recorded (error)")
+                continue
+            recorded += 1
+            text = f"{result['winner_name']} beat {result['loser_name']}, match #{result['match_id']}"
+            finish_award(award["id"], "done", text, match_id=result["match_id"])
+            lines.append(f"**{by}** picked a winner for a no contest game: {text}")
+            try:
+                log_admin_action(
+                    award.get("requested_by_id") or 0, by, "no_contest_winner",
+                    target_id=result["match_id"],
+                    new_state={"no_contest_id": award["no_contest_id"],
+                               "winner_id": str(award["winner_id"]),
+                               "loser_id": str(award["loser_id"])},
+                    details=f"Recorded no contest game #{award['no_contest_id']} as match "
+                            f"#{result['match_id']} from the Mod Tools page",
+                )
+            except Exception as e:
+                logger.error(f"No contest winner recorded but not logged: {e}", exc_info=True)
+        if recorded:
+            lfg = self.bot.get_cog("LFGCog")
+            if lfg is not None and hasattr(lfg, "update_leaderboard"):
+                try:
+                    await lfg.update_leaderboard()
+                except Exception as e:
+                    logger.warning(f"Leaderboard refresh after no contest winners failed: {e}")
+        if lines:
+            await _post_to_mod_channel(self.bot, _join_lines(lines))
+        return len(pending)
+
     async def check_repeat_offender(self, target_id, recipients=None, channel=None) -> bool:
         """Warn the mod channel when a player passes the reports+blocks threshold.
 
@@ -1458,6 +1555,110 @@ class ModerationAlertsCog(commands.Cog):
         await channel.send(embed=await self.build_weekly_embed(), allowed_mentions=discord.AllowedMentions.none())
         mark_weekly_sent(today.isoformat())
         return True
+
+    async def build_no_contest_embed(self, day) -> discord.Embed:
+        """The day's no contest games (Eastern day) for the mod channel."""
+        start, end = eastern_day_window(day)
+        games = no_contest_games_between(start, end)
+        embed = discord.Embed(
+            title=f"No contests today: {day:%a %b %d}",
+            url=NO_CONTESTS_URL,
+            color=discord.Color.dark_gold(),
+        )
+        if not games:
+            embed.description = "No games were reported as not played today."
+            embed.set_footer(text="Posted every night at 11:55 PM Eastern.")
+            return embed
+        ids = {g["player1_id"] for g in games} | {g["player2_id"] for g in games}
+        names = {pid: await resolve_name(self.bot, pid) for pid in ids}
+
+        def seconds(g):
+            a, b = _parse_local(g["paired_at"]), _parse_local(g["reported_at"])
+            return (b - a).total_seconds() if a and b and b >= a else None
+
+        fast = sum(1 for g in games if (seconds(g) is not None and seconds(g) < NO_CONTEST_FAST_SECONDS))
+        embed.add_field(name="Games", value=str(len(games)), inline=True)
+        embed.add_field(name="Within 2 min of pairing", value=str(fast), inline=True)
+        embed.add_field(
+            name="Reporter known",
+            value=f"{sum(1 for g in games if g['reporter_id'])} of {len(games)}",
+            inline=True,
+        )
+        reasons = {}
+        for g in games:
+            label = no_contest_reason_label(g.get("reason")) or "No reason given"
+            reasons[label] = reasons.get(label, 0) + 1
+        embed.add_field(
+            name="Reasons",
+            value=_join_lines(f"{label}: {n}" for label, n in sorted(reasons.items(), key=lambda x: -x[1])),
+            inline=False,
+        )
+        reporters = {}
+        for g in games:
+            if g["reporter_id"]:
+                reporters[g["reporter_id"]] = reporters.get(g["reporter_id"], 0) + 1
+        repeat = sorted(((n, pid) for pid, n in reporters.items() if n >= 2), reverse=True)
+        if repeat:
+            embed.add_field(
+                name="Reported 2 or more today",
+                value=_join_lines(f"{names.get(pid, pid)}: {n}" for n, pid in repeat[:10]),
+                inline=False,
+            )
+        lines = []
+        for g in games:
+            when = _parse_local(g["reported_at"])
+            t = ""
+            if when:
+                t = when.astimezone(EASTERN).strftime("%I:%M %p").lstrip("0")  # naive = server local
+            p1, p2 = names.get(g["player1_id"]), names.get(g["player2_id"])
+            secs = seconds(g)
+            parts = [
+                t,
+                NO_CONTEST_QUEUE_LABELS.get(g["queue_type"], str(g["queue_type"]).capitalize()),
+                f"{p1} vs {p2}",
+            ]
+            if g["reporter_id"]:
+                parts.append(f"reported by {names.get(g['reporter_id'])}")
+            if secs is not None:
+                parts.append(f"{int(secs // 60)}m {int(secs % 60)}s after pairing")
+            reason = no_contest_reason_label(g.get("reason"))
+            if reason:
+                note = f" ({_clip(g.get('reason_note'), 60)})" if g.get("reason_note") else ""
+                parts.append(f"{reason}{note}")
+            lines.append(" · ".join(p for p in parts if p))
+        embed.add_field(name="Games today", value=_join_lines(lines), inline=False)
+        embed.set_footer(text="Posted every night at 11:55 PM Eastern. Pick a winner on the No contests page.")
+        return embed
+
+    async def post_no_contest_report(self, day=None) -> bool:
+        """Post the day's no contest report once per Eastern day."""
+        day = day or datetime.datetime.now(EASTERN).date()
+        ref = f"no-contest-daily:{day.isoformat()}"
+        if weekly_sent(ref):
+            return False
+        channel = await self._mod_channel()
+        if channel is None:
+            return False
+        view = discord.ui.View()
+        view.add_item(discord.ui.Button(label="Manage no contests", url=NO_CONTESTS_URL))
+        await channel.send(
+            embed=await self.build_no_contest_embed(day),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        mark_weekly_sent(ref)
+        return True
+
+    @tasks.loop(time=NO_CONTEST_REPORT_TIME)
+    async def no_contest_report(self):
+        try:
+            await self.post_no_contest_report()
+        except Exception as e:
+            logger.error(f"Daily no contest report failed: {e}", exc_info=True)
+
+    @no_contest_report.before_loop
+    async def before_no_contest_report(self):
+        await self.bot.wait_until_ready()
 
     @tasks.loop(time=datetime.time(hour=9, minute=0, tzinfo=EASTERN))
     async def weekly_summary(self):

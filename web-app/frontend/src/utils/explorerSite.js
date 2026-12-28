@@ -6,12 +6,16 @@ export const ES_PATHS = {
   home: ES_BASE,
   standings: `${ES_BASE}/standings`,
   events: `${ES_BASE}/events`,
-  host: `${ES_BASE}/host`,
+  host: `${ES_BASE}/navigators`,
+  navigators: `${ES_BASE}/navigators`,
+  membership: `${ES_BASE}/membership`,
+  pastSeasons: `${ES_BASE}/past-seasons`,
   shop: `${ES_BASE}/shop`,
   admin: `${ES_BASE}/admin`,
   content: `${ES_BASE}/admin/content`,
   applications: `${ES_BASE}/admin/applications`,
   calendar: `${ES_BASE}/admin/calendar`,
+  fees: `${ES_BASE}/admin/fees`,
 }
 
 // The Explorer team's storefront (repositories/store.py KEY_STOREFRONTS). It

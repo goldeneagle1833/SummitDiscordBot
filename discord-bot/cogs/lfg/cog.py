@@ -19,9 +19,11 @@ from cogs.lfg.state import (
     active_ladder_challenges,
     ladder_challenge_lock,
     LADDER_CHALLENGE_MAX_JOINERS,
+    mark_paired,
     matching_web_users,
 )
 from cogs.lfg.helpers import send_milestone_announcement
+from cogs.lfg.queue_waits import log_entry_ended, log_queue_wait
 from cogs.lfg.match_reporting import LFGReportButtons, _apply_ladder_elo, LimitedReportView
 from cogs.lfg.persistent_confirm import create_match_card_view
 from cogs.lfg.challenge import ChallengeInitView, ChallengerDeckModal
@@ -109,6 +111,7 @@ from services.postseason import (
     TOP_CUT_SIZE,
     bracket_name,
     create_draft_bracket,
+    create_underdog_draft,
     extract_end_time,
     final_ladder,
     limited_bracket_name,
@@ -122,9 +125,33 @@ from services.glicko2_season import TOP_CUT_MIN_GAMES, is_glicko2
 from services import provisional
 from services.pilots_service import is_pilot_active
 from services.limited_service import limited_winner_report, limited_elo_only_report, get_run_summary, forfeit_arena_run, close_arena_run, start_arena_run
-from repositories.limited_repo import get_active_arena_run, get_limited_elo, upsert_limited_elo, get_all_limited_standings, get_limited_wins_count, get_limited_losses_count
+from repositories.limited_repo import get_active_arena_run, get_limited_elo, upsert_limited_elo, get_all_limited_standings, get_limited_wins_count, get_limited_losses_count, runs_already_paired
 
 logger = logging.getLogger("discord_bot")
+
+
+def _active_limited_run_id(user_id):
+    """The player's active Limited run id, or None (never raises)."""
+    try:
+        run = get_active_arena_run(user_id)
+    except Exception as e:
+        logger.warning(f"Could not read active Limited run for {user_id}: {e}")
+        return None
+    return run["run_id"] if run else None
+
+
+def _side_log(side) -> dict:
+    """The Underdog/Limited results, small enough for the audit log."""
+    side = side or {}
+    underdog = side.get("underdog") or {}
+    limited = side.get("limited")
+    return {
+        "underdog_bracket": underdog.get("bracket"),
+        "underdog_error": underdog.get("error"),
+        "limited_season": (limited or {}).get("season_name"),
+        "limited_bracket": (limited or {}).get("bracket"),
+        "limited_error": (limited or {}).get("error"),
+    }
 
 
 def _season_end_text(scheduled_end_at) -> str:
@@ -214,6 +241,7 @@ class LFGCog(commands.Cog):
         self.bot = bot
         self.lfg_channel_id = config.LFG_CHANNEL_ID
         self._season_end_retry_after = None  # set when a scheduled season end fails
+        self._last_enabled_queues = None  # queue switches seen by check_expired_queue
         create_blocked_users_table()
         self.check_expired_queue.start()  # Start the background task
         self.cleanup_old_status_messages.start()  # Clean up old messages on startup
@@ -741,11 +769,22 @@ class LFGCog(commands.Cog):
             self.clean_expired_lfg()
             final_count = len(lfg_queue)
 
+            # A queue switched on or off (e.g. on the website's Admin > Pilots
+            # page) changes the join buttons, so the message is redrawn too.
+            enabled_now = tuple(d["type"] for d in enabled_queue_definitions())
+            queues_changed = (
+                self._last_enabled_queues is not None and enabled_now != self._last_enabled_queues
+            )
+            self._last_enabled_queues = enabled_now
+
             # If someone was removed, update the status message
-            if initial_count != final_count:
-                logger.info(
-                    f"Auto-removed {initial_count - final_count} expired queue entries"
-                )
+            if initial_count != final_count or queues_changed:
+                if initial_count != final_count:
+                    logger.info(
+                        f"Auto-removed {initial_count - final_count} expired queue entries"
+                    )
+                if queues_changed:
+                    logger.info(f"Enabled queues changed to {enabled_now}; refreshing LFG status")
                 await self.update_lfg_status()
 
             # Clean up old processed matches (older than 1 hour)
@@ -799,12 +838,14 @@ class LFGCog(commands.Cog):
                 return
 
             logger.info("Scheduled end reached for event '%s'; ending the season", active_event["event_name"])
+            side_fields = await self._read_side_fields(active_event)
             summary, seeded, bracket, bracket_error = await self._end_season_with_top_cut(active_event)
             if not summary:
                 raise RuntimeError("end_current_event returned no summary")
             self._season_end_retry_after = None
 
-            await self._announce_season_end(summary, seeded, bracket, bracket_error)
+            side = await self._draft_side_brackets(active_event, side_fields)
+            await self._announce_season_end(summary, seeded, bracket, bracket_error, side)
             await self.update_leaderboard()
             log_admin_action(
                 self.bot.user.id,
@@ -822,6 +863,7 @@ class LFGCog(commands.Cog):
                     "bracket": bracket,
                     "bracket_error": bracket_error,
                     "top_cut_role": summary.get("top_cut_role"),
+                    "side_brackets": _side_log(side),
                 },
                 details=(
                     f"Season '{summary['event_name']}' ended on schedule; "
@@ -1021,7 +1063,113 @@ class LFGCog(commands.Cog):
         except Exception as e:
             logger.error(f"Could not post the Limited top cut: {e}", exc_info=True)
 
-    def _season_end_embed(self, summary, seeded, bracket, bracket_error) -> discord.Embed:
+    async def _read_side_fields(self, active_event) -> dict:
+        """Read the Underdog and Limited fields before the season is archived.
+
+        Never raises: whatever can't be read is noted and the season still
+        ends. Returns {underdog, underdog_left_out, limited_event, limited_seeded}.
+        """
+        from services.underdog_standings import fetch_standings, left_out_for
+
+        fields = {"underdog": None, "underdog_left_out": [], "limited_event": None, "limited_seeded": []}
+        try:
+            fields["underdog_left_out"] = left_out_for(active_event.get("event_name"))
+            fields["underdog"] = await fetch_standings(
+                active_event["event_id"], fields["underdog_left_out"]
+            )
+        except Exception as e:
+            logger.error(f"Season end: could not read the underdog field: {e}", exc_info=True)
+        try:
+            from repositories.limited_repo import get_active_limited_event
+
+            limited = get_active_limited_event()
+            if limited:
+                fields["limited_event"] = limited
+                fields["limited_seeded"] = limited_top_cut()
+        except Exception as e:
+            logger.error(f"Season end: could not read the Limited season: {e}", exc_info=True)
+        return fields
+
+    async def _draft_side_brackets(self, active_event, fields, created_by=None) -> dict:
+        """Draft the Underdog bracket and end the Limited season with its top 8.
+
+        Runs after the constructed season has ended. Each part is on its own:
+        one failing never stops the other or the season end. Returns
+        {underdog: {bracket, error}, limited: drafted-dict or {error} or None}.
+        """
+        from services.underdog_standings import fetch_standings
+
+        event_name = active_event["event_name"]
+        side = {"underdog": {"bracket": None, "error": None}, "limited": None}
+
+        standings = fields.get("underdog")
+        if not standings:
+            # One more try: the season's games keep their event id once archived
+            try:
+                standings = await fetch_standings(active_event["event_id"], fields.get("underdog_left_out") or [])
+            except Exception as e:
+                logger.error(f"Season end: underdog field retry failed: {e}", exc_info=True)
+        if not standings:
+            side["underdog"]["error"] = "the website's underdog standings could not be read"
+        else:
+            try:
+                side["underdog"]["bracket"] = create_underdog_draft(
+                    event_name, standings, created_by=created_by
+                )
+            except Exception as e:
+                side["underdog"]["error"] = str(e)
+                logger.error(f"Could not draft the underdog bracket: {e}", exc_info=True)
+
+        limited = fields.get("limited_event")
+        if limited:
+            try:
+                from services.limited_service import archive_limited_for_event
+
+                archive_limited_for_event(limited["event_id"], limited["event_name"])
+                drafted = await self._draft_limited_bracket(
+                    limited["event_name"], fields.get("limited_seeded") or [], created_by=created_by
+                )
+                side["limited"] = drafted
+                await self._announce_limited_top_cut(drafted)
+            except Exception as e:
+                side["limited"] = {"season_name": limited["event_name"], "error": str(e), "bracket": None, "seeded": []}
+                logger.error(f"Season end: Limited season end failed: {e}", exc_info=True)
+        return side
+
+    @staticmethod
+    def _side_brackets_text(side, admin=False) -> str:
+        """One line each for the Underdog and Limited brackets."""
+        lines = []
+        underdog = (side or {}).get("underdog") or {}
+        if underdog.get("bracket"):
+            lines.append(
+                f"The **{underdog['bracket']['name']}** ({underdog['bracket']['entrant_count']} players) "
+                "has been drafted."
+            )
+        elif underdog.get("error"):
+            lines.append(
+                f"The underdog bracket could not be drafted automatically ({underdog['error']})"
+                + ("; make it in Admin → Brackets." if admin else "; an admin will set it up.")
+            )
+        limited = (side or {}).get("limited")
+        if limited is None:
+            lines.append("No Limited season was running, so there is no Limited top 8.")
+        elif limited.get("bracket"):
+            lines.append(
+                f"The Limited season **{limited['season_name']}** has ended and the "
+                f"**{limited['bracket']['name']}** has been drafted."
+            )
+        else:
+            lines.append(
+                f"The Limited season **{limited.get('season_name')}** "
+                f"top 8 bracket could not be drafted ({limited.get('error')})"
+                + ("; check `!end_limited_season` and Admin → Brackets." if admin else "; an admin will set it up.")
+            )
+        if admin and (underdog.get("bracket") or (limited or {}).get("bracket")):
+            lines.append("Review and publish drafts in Admin → Brackets.")
+        return "\n".join(lines)
+
+    def _season_end_embed(self, summary, seeded, bracket, bracket_error, side=None) -> discord.Embed:
         """The public season-end message: final numbers and the seeded top cut."""
 
         def line(seed, entry):
@@ -1064,13 +1212,15 @@ class LFGCog(commands.Cog):
                 f"The **{bracket_name(summary['event_name'])}** could not be drafted automatically; "
                 "an admin will set it up on the website."
             )
+        if side:
+            parts.append(self._side_brackets_text(side))
         return discord.Embed(
             title=f"🏁 {summary['event_name']} has ended",
             description="\n\n".join(parts),
             color=discord.Color.orange(),
         )
 
-    async def _announce_season_end(self, summary, seeded, bracket, bracket_error):
+    async def _announce_season_end(self, summary, seeded, bracket, bracket_error, side=None):
         """Post the season-end message in the leaderboard channel."""
         channel = self.bot.get_channel(config.LEADERBOARD_CHANNEL_ID)
         if not channel:
@@ -1078,7 +1228,7 @@ class LFGCog(commands.Cog):
             return
         try:
             await channel.send(
-                embed=self._season_end_embed(summary, seeded, bracket, bracket_error),
+                embed=self._season_end_embed(summary, seeded, bracket, bracket_error, side),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except Exception as e:
@@ -1347,17 +1497,21 @@ class LFGCog(commands.Cog):
             return "precon"
         if type_a == "testing" or type_b == "testing":
             return "testing"
+        if type_a == "unranked" or type_b == "unranked":
+            return "unranked"
+        if type_a == "dragonlord" or type_b == "dragonlord":
+            return "dragonlord"
         return "ranked"
 
     def check_if_someone_is_lfg(
         self, ctx, queue_type="ranked", voice=DEFAULT_VOICE, voice_flexible=False, voice_hold=True,
-        joiner_avatar=None, joiner_since=None,
+        joiner_avatar=None, joiner_since=None, joiner_run_id=None,
     ):
         """Find a player in queue compatible with the given queue_type.
         All queue types use FIFO order (oldest first) with anti-rematch for ranked/limited.
         Casual (testing): No pairing restrictions, FIFO order (oldest first).
-        Every queue but Limited only pairs players who share a voice choice they'd
-        play (see cogs/lfg/voice.py); Limited pairs anyone. Among those, a partner
+        Every queue only pairs players who share a voice choice they'd
+        play (see cogs/lfg/voice.py). Among those, a partner
         that makes a voice match comes first. A no-voice match is never made for a
         voice-first, no-voice-OK player inside their voice hold: the joiner holds
         unless ``voice_hold`` is False (the hold sweep re-joining them).
@@ -1365,9 +1519,14 @@ class LFGCog(commands.Cog):
         must be within a gap that widens the longer they wait
         (cogs/lfg/skill_match.py). ``joiner_avatar`` / ``joiner_since`` give
         the joiner's avatar and first join time for that check.
+        Limited only: two players are never paired again while both are still
+        on the same arena runs (same decks); ``joiner_run_id`` is the joiner's
+        run (read from their active run when not given).
         Returns user_id if a valid match is found, None otherwise.
         """
         now = datetime.datetime.now()
+        if queue_type == "limited" and not joiner_run_id:
+            joiner_run_id = _active_limited_run_id(ctx.author.id)
         best_match = None
         best_key = None
         best_skill = None
@@ -1380,7 +1539,8 @@ class LFGCog(commands.Cog):
         )
 
         # Casual (testing), rumble, limited, and omens (points) have no pairing restrictions
-        is_casual = queue_type in ("testing", "rumble", "limited", "points", "precon")
+        # Dragonlord Only is a small pool, so rematches are allowed there too
+        is_casual = queue_type in ("testing", "rumble", "limited", "points", "precon", "dragonlord")
 
         for user_id, user_data in lfg_queue.items():
             if user_id == ctx.author.id:
@@ -1432,6 +1592,13 @@ class LFGCog(commands.Cog):
                     or holding_for_voice(entry.get("voice"), their_flexible, timestamp, now)
                 ):
                     continue
+
+            # Limited: no rematch while both players are still on the same runs
+            if queue_type == "limited" and runs_already_paired(joiner_run_id, entry.get("run_id")):
+                logger.info(
+                    f"Skipping {user_id} - already played {ctx.author.id} in their current Limited runs"
+                )
+                continue
 
             # Precon ladder: same anti-rematch rule as ranked, on precon games
             if queue_type == "precon":
@@ -1486,7 +1653,7 @@ class LFGCog(commands.Cog):
     def add_to_lfg_queue(
         self, ctx, timeframe, deck_url=None, queue_type="ranked", ladder_info=None, run_id=None,
         origin="discord", voice=DEFAULT_VOICE, avatar=None, alert_avatar=False, deck_avatar=None,
-        voice_flexible=False, precon=None, queued_since=None,
+        voice_flexible=False, precon=None, queued_since=None, wait_since=None,
     ):
         queue_entry = {
             "timestamp": datetime.datetime.now(),
@@ -1515,6 +1682,9 @@ class LFGCog(commands.Cog):
         if queued_since:
             # Re-joined by a sweep: when they first joined (Skill matching widens from then)
             queue_entry["queued_since"] = queued_since
+        if wait_since:
+            # Re-joined by the bot: when their wait began (Admin > Queue Wait Times)
+            queue_entry["wait_since"] = wait_since
 
         if ctx.author.id not in lfg_queue:
             lfg_queue[ctx.author.id] = {"queues": {}}
@@ -1534,6 +1704,7 @@ class LFGCog(commands.Cog):
                     matched_user_id = user_id
                     lfg_queue.pop(matched_user_id, None)
                     lfg_queue.pop(ctx.author.id, None)
+                    mark_paired(matched_user_id, ctx.author.id)
                     logger.info(f"Pairing {matched_user_id} with {ctx.author.id}")
                     return matched_user_id
         return None
@@ -1548,7 +1719,7 @@ class LFGCog(commands.Cog):
                 if (now - entry["timestamp"]).total_seconds() > entry["timeframe"] * 60
             ]
             for qt in expired_types:
-                queues.pop(qt)
+                log_entry_ended(user_id, qt, queues.pop(qt), "expired", now)
             if not queues:
                 users_to_remove.append(user_id)
         for user_id in users_to_remove:
@@ -1601,24 +1772,42 @@ class LFGCog(commands.Cog):
         await ctx.send(voice_only_text(current), view=VoiceOnlyToggleView(ctx.author.id, current))
 
     @commands.command(aliases=["skillmatch"])
-    async def skill_match(self, ctx, setting: str = None):
+    async def skill_match(self, ctx, setting: str = None, start: str = None, top: str = None):
         """Opt in to skill-based matching in the Ranked and Casual queues (test).
 
-        Usage: !skill_match (shows your setting), !skill_match on, !skill_match off
+        Usage: !skill_match (shows your setting), !skill_match on, !skill_match off,
+        !skill_match range <start> <max> (e.g. !skill_match range 100 300)
         """
-        from repositories.skill_match_repo import set_skill_match, wants_skill_match
+        from repositories.skill_match_repo import (
+            set_skill_match,
+            set_skill_match_range,
+            skill_match_range,
+            wants_skill_match,
+        )
 
         choice = (setting or "").strip().lower()
         if choice in ("on", "yes", "true"):
             current = await asyncio.to_thread(set_skill_match, ctx.author.id, True, "command")
         elif choice in ("off", "no", "false"):
             current = await asyncio.to_thread(set_skill_match, ctx.author.id, False, "command")
+        elif choice == "range":
+            try:
+                start_gap, max_gap = int(start), int(top)
+            except (TypeError, ValueError):
+                await ctx.send("Use `!skill_match range <start> <max>`, for example `!skill_match range 100 300`.")
+                return
+            await asyncio.to_thread(set_skill_match_range, ctx.author.id, start_gap, max_gap, "command")
+            current = await asyncio.to_thread(wants_skill_match, ctx.author.id)
         elif choice:
-            await ctx.send("Use `!skill_match on`, `!skill_match off`, or just `!skill_match` to see your setting.")
+            await ctx.send(
+                "Use `!skill_match on`, `!skill_match off`, `!skill_match range <start> <max>`, "
+                "or just `!skill_match` to see your setting."
+            )
             return
         else:
             current = await asyncio.to_thread(wants_skill_match, ctx.author.id)
-        await ctx.send(skill_match_text(current))
+        rng = await asyncio.to_thread(skill_match_range, ctx.author.id)
+        await ctx.send(skill_match_text(current, *rng))
 
     @commands.command(aliases=["tagme"])
     async def tag_me(self, ctx, setting: str = None):
@@ -1936,6 +2125,10 @@ class LFGCog(commands.Cog):
                     # Remove both players from all queues
                     lfg_queue.pop(matched_user_id, None)
                     lfg_queue.pop(user_id, None)
+                    mark_paired(matched_user_id, user_id)
+                    matched_at = datetime.datetime.now()
+                    log_entry_ended(matched_user_id, "ranked", matched_entry, "matched", matched_at)
+                    log_queue_wait(user_id, "ranked", "discord", "matched", matched_at, matched_at)
                     if matched_user_origin == "sorcery_online":
                         matching_web_users[matched_user_id] = "ranked"
                     logger.info(
@@ -2412,7 +2605,8 @@ class LFGCog(commands.Cog):
         embed.add_field(
             name="Utility",
             value=(
-                "`!giveaway [hours]` - Pick a random winner from recent posters (default 24h)"
+                "`!giveaway [hours]` - Pick a random winner from recent posters (default 24h)\n"
+                "`!giveaway <message link or ID> [emoji]` (or `/giveaway`) - Pick a random winner from a message's reactions"
             ),
             inline=False,
         )
@@ -3685,6 +3879,8 @@ class LFGCog(commands.Cog):
 
         The top 32 ticket holders make top cut and the postseason bracket is
         drafted on the website, the same as when a season ends on schedule.
+        The underdog bracket is drafted too, and a running Limited season
+        ends with its top 8 bracket drafted.
         """
         from utils.database import get_active_event
 
@@ -3694,6 +3890,8 @@ class LFGCog(commands.Cog):
             return
 
         try:
+            # The Underdog and Limited fields are read before anything is archived
+            side_fields = await self._read_side_fields(active_event)
             # End and archive the current event, take top cut, draft the bracket
             summary, seeded, bracket, bracket_error = await self._end_season_with_top_cut(
                 active_event, created_by=ctx.author.id
@@ -3702,6 +3900,8 @@ class LFGCog(commands.Cog):
             if not summary:
                 await ctx.send("Failed to end event - no data returned.")
                 return
+
+            side = await self._draft_side_brackets(active_event, side_fields, created_by=ctx.author.id)
 
             # Build response embed
             embed = discord.Embed(
@@ -3761,12 +3961,17 @@ class LFGCog(commands.Cog):
             embed.add_field(
                 name="Top Cut Role", value=_top_cut_role_text(summary.get("top_cut_role")), inline=False
             )
+            embed.add_field(
+                name="Underdog and Limited Brackets",
+                value=self._side_brackets_text(side, admin=True)[:1024],
+                inline=False,
+            )
 
             embed.set_footer(text=f"Ended by {ctx.author.display_name}")
             await ctx.send(embed=embed)
 
             # Tell the server who made top cut
-            await self._announce_season_end(summary, seeded, bracket, bracket_error)
+            await self._announce_season_end(summary, seeded, bracket, bracket_error, side)
 
             # Update leaderboard
             await self.update_leaderboard()
@@ -3786,6 +3991,7 @@ class LFGCog(commands.Cog):
                     "bracket": bracket,
                     "bracket_error": bracket_error,
                     "top_cut_role": summary.get("top_cut_role"),
+                    "side_brackets": _side_log(side),
                 },
                 details=f"Ended event '{summary['event_name']}' ({summary['total_matches']} matches, {summary['total_players']} players archived)",
             )
@@ -5312,17 +5518,20 @@ class LFGCog(commands.Cog):
             logger.error(f"Forfeit command failed for {ctx.author} ({user_id}): {e}")
 
 
-def skill_match_text(on):
-    """What the bot says about a player's "Skill matching" setting."""
+def skill_match_text(on, start_gap=120, max_gap=400):
+    """What the bot says about a player's "Skill matching" setting and range."""
     if on:
         return (
             "🎯 Skill matching is **on** (test). In Ranked and Casual you're paired with players near "
-            "your rating: within 120 points at first, widening by 10 every 10 seconds "
-            "you wait, up to 400. Waits may be a little longer. Turn it off with `!skill_match off`."
+            f"your rating: within {start_gap} points at first, widening by 10 every 10 seconds "
+            f"you wait, up to {max_gap}. Waits may be a little longer. Change your range with "
+            "`!skill_match range <start> <max>` or on your profile Queue Settings (it shows an "
+            "estimated wait). Turn it off with `!skill_match off`."
         )
     return (
         "Skill matching is **off**. In Ranked and Casual you're paired with the next player in the "
-        "queue, whatever their rating. Turn it on with `!skill_match on`."
+        f"queue, whatever their rating. Your range when on: {start_gap} up to {max_gap}. "
+        "Turn it on with `!skill_match on`."
     )
 
 

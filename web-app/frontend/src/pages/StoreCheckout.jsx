@@ -8,6 +8,7 @@ import { DEFAULT_STOREFRONT, loadCart, saveCart, reconcileCart, maxQuantity } fr
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import { DEFAULT_SHIPPING_RULES, cartShipping, shippingLabel } from '@/utils/storeShipping'
+import { DEFAULT_SHIP_AREA } from '@/utils/storeShipArea'
 
 // Late-ticket reset: shown before paying when this season's ticket would
 // drop some of the buyer's season ratings to 1500.
@@ -139,6 +140,8 @@ export default function StoreCheckout() {
   const [email, setEmail] = useState('')
   const [freeShipping, setFreeShipping] = useState(false)
   const [shippingRules, setShippingRules] = useState(DEFAULT_SHIPPING_RULES)
+  const [shipArea, setShipArea] = useState(DEFAULT_SHIP_AREA)
+  const [shipState, setShipState] = useState('')
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
@@ -154,6 +157,7 @@ export default function StoreCheckout() {
       ? getPrivateProduct(privateToken).then((data) => {
         const p = data.product
         if (data.shipping_rules) setShippingRules(data.shipping_rules)
+        if (data.ship_area) setShipArea(data.ship_area)
         const quantity = Math.min(Number.isFinite(privateQty) && privateQty > 0 ? privateQty : 1, maxQuantity(p))
         setItems(quantity > 0 ? [{
           product_id: p.id,
@@ -168,6 +172,7 @@ export default function StoreCheckout() {
       : getProducts().then((data) => {
         const products = data.products || []
         if (data.shipping_rules) setShippingRules(data.shipping_rules)
+        if (data.ship_area) setShipArea(data.ship_area)
         const cart = reconcileCart(loadCart(storefront), products)
         saveCart(cart, storefront)
         setItems(
@@ -190,6 +195,7 @@ export default function StoreCheckout() {
         .then((pre) => {
           if (pre.email) setEmail(pre.email)
           if (pre.free_shipping) setFreeShipping(true)
+          if (pre.ship_state) setShipState(pre.ship_state)
         })
         .catch(() => {}),
     ])
@@ -225,6 +231,10 @@ export default function StoreCheckout() {
       setError('Email address is required.')
       return
     }
+    if (!digitalOnly && !shipState) {
+      setError('Pick the state your order ships to.')
+      return
+    }
     setSubmitting(true)
     if (!resetAcknowledged) {
       // Late ticket? Show what it does to their ratings before they pay.
@@ -240,6 +250,7 @@ export default function StoreCheckout() {
         items: items.map(({ product_id, quantity, private_token }) => (
           private_token ? { product_id, quantity, private_token } : { product_id, quantity })),
         email: trimmed || undefined,
+        ship_state: digitalOnly ? undefined : shipState,
       })
       window.location.assign(checkout_url)
     } catch (err) {
@@ -309,6 +320,31 @@ export default function StoreCheckout() {
           )}
         </div>
       </div>
+
+      {/* Ship to: Stripe can't limit states, so the buyer picks one we ship to */}
+      {!digitalOnly && (
+        <div className="bg-bg-surface border border-border rounded-lg overflow-hidden mb-6">
+          <div className="px-4 py-3 bg-bg-elevated border-b border-border">
+            <h2 className="text-sm font-semibold text-text-muted uppercase tracking-wide">Ships to</h2>
+          </div>
+          <div className="p-4">
+            <select
+              className={inputCls}
+              aria-label="State your order ships to"
+              value={shipState}
+              onChange={(e) => setShipState(e.target.value)}
+            >
+              <option value="">Pick your state</option>
+              {shipArea.states.map((st) => (
+                <option key={st.code} value={st.code}>{st.name}</option>
+              ))}
+            </select>
+            <p className="text-xs text-text-muted mt-2">
+              {shipArea.detail} You&apos;ll enter your full address on the payment page.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Contact info */}
       <div className="bg-bg-surface border border-border rounded-lg overflow-hidden mb-6">

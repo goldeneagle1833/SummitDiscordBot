@@ -9,10 +9,23 @@ import time
 
 import config
 from repositories.tag_me_repo import send_with_tag_me
-from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users, pending_web_matches
+from cogs.lfg.state import (
+    lfg_queue,
+    lfg_queue_lock,
+    REPAIR_COOLDOWN_SECONDS,
+    forget_paired,
+    note_open_table,
+    close_open_table,
+    open_table_for,
+    mark_paired,
+    seconds_until_can_pair_again,
+    matching_web_users,
+    paired_since,
+    pending_web_matches,
+)
 from cogs.lfg.voice_offer import offer_no_voice_game
 from cogs.lfg.queue_definitions import queue_definition, queue_is_enabled
-from cogs.lfg.helpers import correction_tip, match_type_presentation
+from cogs.lfg.helpers import correction_tip, match_type_presentation, queue_display_name
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
     VOICE,
@@ -46,14 +59,19 @@ from cogs.lfg.avatar_alert import add_avatar_alert_checkbox, alert_ticked, send_
 from utils.database import save_pairing, set_pairing_avatars, get_pairing_ban, pairing_ban_message
 from repositories.recent_decks_repo import get_recent_decks, recent_deck_summary
 from repositories.queue_voice_log_repo import record_queue_voice_choice
+from cogs.lfg.queue_waits import log_entry_ended, log_queue_wait, log_user_left
 from repositories.voice_answers_repo import get_voice_answers, save_voice_answers
 from repositories.elo_repo import set_pairing_replay, set_pairing_table
 from repositories.limited_repo import save_limited_pairing, get_active_arena_run
 from services.card_points_service import validate_deck_points
 from services.limited_service import auto_start_arena_run
 from services.sorcery_online_matchmaking import provision_sorcery_online_match
+from services.meta_deck_warning import casual_meta_matches, pso_meta_deck, warning_text_for
 from services.avatar_mode import (
     check_join_deck,
+    AVATAR_QUEUE_TYPES,
+    keeps_pairing_avatars,
+    required_avatar,
     is_avatar_mode,
     lock_match_avatar,
     needs_avatar,
@@ -95,7 +113,7 @@ async def provision_match_and_publish_results(guild_id, pairing_id, queue_type, 
     on_replay_url = on_table_url = None
     if queue_type != "limited":
         def on_replay_url(url):
-            set_pairing_replay(pairing_id, url)
+            return set_pairing_replay(pairing_id, url)
 
         def on_table_url(url):
             set_pairing_table(pairing_id, url)
@@ -106,6 +124,9 @@ async def provision_match_and_publish_results(guild_id, pairing_id, queue_type, 
     ) or {}
     result_id_base = f"{guild_id}:{pairing_id}"
     matched_at = int(time.time() * 1000)
+    if provisioned_links:
+        # A table is open: neither player can queue again until PSO reports it
+        note_open_table(guild_id, pairing_id, queue_type, [p["discord_user_id"] for p in players])
     for player in players:
         user_id = player["discord_user_id"]
         if player.get("origin") == "sorcery_online":
@@ -120,6 +141,8 @@ async def provision_match_and_publish_results(guild_id, pairing_id, queue_type, 
                     "matched_at": matched_at,
                     "game_url": game_url,
                     "voice": bool(voice),
+                    # Casual meta deck warning for this player (None when there is none)
+                    "meta_warning": player.get("meta_warning") or None,
                     "expires_at": time.time() + WEB_MATCH_TTL_SECONDS,
                 }
         matching_web_users.pop(user_id, None)
@@ -276,7 +299,7 @@ def add_voice_select(modal, last_answers=None):
 
 # Season rules shown under the title of the Ranked/Casual join modal.
 SEASON_RULES_NOTICE = "For Gothic Season 9 **(Seer/Scry is back. LM and FM are legal)**"
-SEASON_RULES_QUEUES = ("ranked", "testing")
+SEASON_RULES_QUEUES = ("ranked", "unranked", "dragonlord", "testing")
 
 
 def add_season_rules_notice(modal):
@@ -403,7 +426,18 @@ class DeckURLModal(discord.ui.Modal, title="Join LFG Queue"):
         )
         self.queue_type = queue_type
         self.recent_decks = [] if queue_type == "limited" else list(recent_decks or [])
-        if needs_avatar(queue_type):
+        only_avatar = required_avatar(queue_type)
+        if only_avatar:
+            # One-Avatar queue: only offer recent decks known to use that Avatar
+            self.recent_decks = [
+                deck for deck in self.recent_decks
+                if (deck.get("avatar") or "").lower() == only_avatar.lower()
+            ]
+        if only_avatar:
+            self.deck_url.label = f"{only_avatar} deck URL (required)"
+            self.deck_url.placeholder = f"Curiosa or Play Sorcery Online {only_avatar} deck link"
+            self.deck_url.required = not self.recent_decks
+        elif needs_avatar(queue_type):
             # Avatar-mode season: the deck link is how the avatar is known
             self.deck_url.label = "Deck URL (required: sets your avatar)"
             self.deck_url.placeholder = "Curiosa or Play Sorcery Online deck link"
@@ -502,19 +536,18 @@ class LimitedQueueModal(discord.ui.Modal, title="Join Limited Queue"):
         max_length=200,
     )
 
-    def __init__(self, bot):
+    def __init__(self, bot, voice_answers=None):
         super().__init__()
         self.bot = bot
-        # Limited has no voice choice: players get whoever is waiting.
-        # Keep the duration field last, under the draft link.
-        self.remove_item(self.timeframe)
-        self.add_item(self.timeframe)
+        # Voice choice under the draft link; the duration field stays last.
+        self.voice_select = add_voice_select(self, voice_answers)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
 
         timeframe_value = parse_queue_timeframe(self.timeframe.value)
-        voice = DEFAULT_VOICE
+        voice, voice_flexible = selected_voice(self.voice_select)
+        remember_voice_answers(interaction.user.id, voice, voice_flexible)
 
         active_run = get_active_arena_run(interaction.user.id)
         if active_run and active_run["status"] == "active" and active_run["wins"] < 4 and active_run["losses"] < 2:
@@ -552,6 +585,8 @@ class LimitedQueueModal(discord.ui.Modal, title="Join Limited Queue"):
             deck_url,
             run_id,
             voice=voice,
+            voice_flexible=voice_flexible,
+            record_voice_choice=True,
         )
 
 
@@ -595,10 +630,10 @@ class PointsQueueModal(discord.ui.Modal, title="Join Rumble (Omens) Queue"):
             self.deck_url.value, self.recent_decks_select, self.recent_decks
         )
         if not deck_url or not any(host in deck_url.lower() for host in (
-            "curiosa.io", "sorcerytcg.com", "draftsorcery.com", "playsorceryonline.com"
+            "curiosa.io", "sorcerytcg.com", "draftsorcery.com", "playsorceryonline.com", "sorcererssummit.com"
         )):
             await interaction.followup.send(
-                "Please provide a valid deck URL (Curiosa, Play Sorcery Online, or DraftSorcery).",
+                "Please provide a valid deck URL (Curiosa, Play Sorcery Online, DraftSorcery, or a Sorcerers Summit deck).",
                 ephemeral=True,
             )
             return
@@ -664,12 +699,52 @@ class PreconQueueModal(discord.ui.Modal, title="Join Precon (LM/FM) Queue"):
         )
 
 
+OPEN_TABLE_MESSAGE = (
+    "You still have a Play Sorcery Online game open from your last pairing, so you "
+    "weren't queued again. Finish that game first: you can queue again as soon as "
+    "its result is in."
+)
+
+
+def _pairing_still_active(table):
+    """Whether the saved pairing behind an open table is still unreported (True if unknown)."""
+    if table["queue_type"] == "limited":
+        from repositories.limited_repo import get_limited_pairing_by_id as lookup
+    else:
+        from repositories.elo_repo import get_pairing_by_id as lookup
+    try:
+        pairing = lookup(table["guild_id"], int(table["pairing_id"]))
+    except Exception as e:
+        # Can't tell: don't hold the player up over a database hiccup
+        logger.warning(f"Could not check pairing {table['pairing_id']} for an open table: {e}")
+        return False
+    return bool(pairing) and pairing.get("status") == "active"
+
+
+async def _still_in_open_table(user_id):
+    """True while the player's last PSO table is open and its pairing unreported."""
+    table = open_table_for(user_id)
+    if table is None:
+        return False
+    if await asyncio.to_thread(_pairing_still_active, table):
+        return True
+    # Reported some other way (Discord buttons, an admin): the table is done
+    close_open_table(table["pairing_id"])
+    return False
+
+
 async def _process_queue_join(
     bot, interaction, queue_type, timeframe_value, deck_url, run_id=None, origin="discord",
     voice=DEFAULT_VOICE, alert_avatar=False, deck_avatar=None, voice_flexible=False, voice_hold=True,
-    precon=None, queued_since=None, record_voice_choice=False,
+    precon=None, queued_since=None, record_voice_choice=False, wait_since=None,
+    requested_at=None,
 ):
     """Handle queue join flow after modal validation.
+
+    ``requested_at``: time.monotonic() when this join was asked for (when a
+    bot sweep took the player out of the queue, for its re-joins). If the
+    player was paired after that, the join is dropped: it was already on its
+    way before that pairing, and going ahead would put them in a second game.
 
     ``record_voice_choice``: a player's own join (Discord menu or Play Sorcery
     Online), so the boxes they ticked are logged for the admin Queue Voice
@@ -679,11 +754,18 @@ async def _process_queue_join(
     ``queued_since``: when a sweep re-joins a waiting player, the time they
     first joined, so Skill matching keeps widening their range from then.
 
+    ``wait_since``: when the player's wait began, for Admin > Queue Wait
+    Times, when the bot re-joins them (defaults to ``queued_since``). Kept
+    apart from ``queued_since`` so a no-voice offer doesn't change Skill
+    matching.
+
     ``alert_avatar``: the player ticked "Alert my avatar's channel"; when the
     match is made the bot posts in that avatar's channel. ``deck_avatar`` is
     the avatar already known for the deck (a recent-deck pick), so it needn't
     be read again.
     """
+    if requested_at is None:
+        requested_at = time.monotonic()
     # Limited decks come from a draft run and precons are fixed, so neither has an avatar alert
     alert_avatar = bool(alert_avatar) and queue_type not in ("limited", "precon")
     # Precons are assigned at random when the pair is made; any pick sent is ignored
@@ -720,7 +802,9 @@ async def _process_queue_join(
         await interaction.followup.send(pairing_ban_message(ban), ephemeral=True)
         return
 
-    # Brand-new players play a couple of games elsewhere before ranked
+    # Brand-new players play a couple of games elsewhere before Ranked.
+    # Only Ranked has this gate: Unranked, Limited and the rest are open
+    # to everyone (Bruce, 2026-12-08).
     if queue_type == "ranked":
         new_player_message = ranked_block_message(interaction.user.id)
         if new_player_message:
@@ -731,28 +815,68 @@ async def _process_queue_join(
     # queued, so a bad link fails now instead of after they're paired.
     join_avatar = None
     if needs_avatar(queue_type):
-        join_avatar, deck_error = await check_join_deck(deck_url)
+        join_avatar, deck_error = await check_join_deck(deck_url, queue_type)
         if deck_error:
             await interaction.followup.send(deck_error, ephemeral=True)
             return
 
+    # Still has a Play Sorcery Online game open from an earlier pairing: no second game
+    if await _still_in_open_table(interaction.user.id):
+        logger.warning(
+            f"LFG join {interaction.user.id} for {queue_type} via {origin} dropped: "
+            f"Play Sorcery Online table still open"
+        )
+        await interaction.followup.send(OPEN_TABLE_MESSAGE, ephemeral=True)
+        return
+
     async with lfg_queue_lock:
+        # Paired while this join was on its way (a doubled join request, or a bot
+        # re-join racing the player's own join): don't queue them for a second game.
+        if paired_since(interaction.user.id, requested_at):
+            logger.warning(
+                f"LFG join {interaction.user.id} for {queue_type} via {origin} dropped: "
+                f"already paired while the join was on its way"
+            )
+            await interaction.followup.send(
+                "You were just paired for a game, so you weren't queued again. Check your match!",
+                ephemeral=True,
+            )
+            return
+
+        # Paired moments ago: no game ends that fast, so this join is a leftover
+        # (a resent Play Sorcery Online join, or Queue tapped again while the match
+        # was being set up). Queuing it paired them into a second game at once.
+        wait_seconds = seconds_until_can_pair_again(interaction.user.id)
+        if wait_seconds:
+            logger.warning(
+                f"LFG join {interaction.user.id} for {queue_type} via {origin} dropped: "
+                f"paired under {REPAIR_COOLDOWN_SECONDS}s ago ({wait_seconds}s left)"
+            )
+            await interaction.followup.send(
+                "You were just paired for a game, so you weren't queued again. Check your match! "
+                f"If that game is over, you can join again in {wait_seconds} seconds.",
+                ephemeral=True,
+            )
+            return
+
         # Check if already in this specific queue type
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
             await interaction.followup.send(
-                f"You're already in the {queue_type.capitalize()} queue!", ephemeral=True
+                f"You're already in the {queue_display_name(queue_type)} queue!", ephemeral=True
             )
             return
 
         lfg_cog.clean_expired_lfg()
         matched_user_id = lfg_cog.check_if_someone_is_lfg(
             ctx, queue_type, voice=voice, voice_flexible=voice_flexible, voice_hold=voice_hold,
-            joiner_avatar=join_avatar, joiner_since=queued_since,
+            joiner_avatar=join_avatar, joiner_since=queued_since, joiner_run_id=run_id,
         )
 
+        wait_ended = None
         if matched_user_id and matched_user_id != interaction.user.id:
             matched_entry = lfg_queue.get(matched_user_id, {}).get("queues", {}).get(queue_type, {})
+            wait_ended = (matched_entry, datetime.datetime.now())
             matched_user_deck_url = matched_entry.get("deck_url")
             matched_queue_type = queue_type
             matched_ladder_info = matched_entry.get("ladder_info")
@@ -763,7 +887,7 @@ async def _process_queue_join(
             matched_deck_avatar = matched_entry.get("deck_avatar")
             matched_precon = matched_entry.get("precon")
             match_type = lfg_cog.resolve_match_type(queue_type, matched_queue_type)
-            # Limited has no voice choice, so its match-found DM says neither voice nor no voice.
+            # A queue with no voice choice has a match-found DM that says neither voice nor no voice.
             match_voice = (
                 resolve_match_voice(
                     voice, matched_entry.get("voice"), voice_flexible, entry_voice_flexible(matched_entry)
@@ -811,6 +935,7 @@ async def _process_queue_join(
             lfg_queue.pop(matched_user_id, None)
             # Also remove the joiner from any other queues they may be in
             lfg_queue.pop(interaction.user.id, None)
+            mark_paired(interaction.user.id, matched_user_id)
             if origin == "sorcery_online":
                 matching_web_users[interaction.user.id] = queue_type
             if matched_user_origin == "sorcery_online":
@@ -844,12 +969,22 @@ async def _process_queue_join(
                 voice_flexible=voice_flexible,
                 precon=precon,
                 queued_since=queued_since,
+                wait_since=wait_since,
             )
             # Who's waiting with which voice answer, so a "we didn't pair" report can be checked
             logger.info(
                 f"LFG join {interaction.user.id} queued for {queue_type} via {origin}: "
                 f"voice={voice} voice_flexible={voice_flexible} voice_hold={voice_hold}"
             )
+
+    # Paired from the queue: log both players' waits for Admin > Queue Wait Times
+    # (the joiner's wait is 0 unless the bot re-joined them after a hold)
+    if matched_user_id and wait_ended:
+        waited_entry, ended = wait_ended
+        log_entry_ended(matched_user_id, queue_type, waited_entry, "matched", ended)
+        log_queue_wait(
+            interaction.user.id, queue_type, origin, "matched", wait_since or queued_since or ended, ended,
+        )
 
     # The player is now paired or queued: log which voice boxes they ticked
     if record_voice_choice and queue_has_voice_choice(queue_type):
@@ -878,6 +1013,8 @@ async def _process_queue_join(
         except Exception as e:
             logger.error(f"Failed to fetch matched user {matched_user_id}: {e}")
             _clear_matching_web_users(interaction.user.id, matched_user_id)
+            # The pairing didn't happen: let both players join again straight away
+            forget_paired(interaction.user.id, matched_user_id)
             # Rollback ladder challenge so daily usage is not consumed
             if matched_ladder_info and matched_ladder_info.get("challenge_id"):
                 delete_ladder_challenge(matched_ladder_info["challenge_id"])
@@ -897,6 +1034,8 @@ async def _process_queue_join(
                 f"Cannot save pairing: guild_id is None for users {interaction.user.id} and {matched_user_id}"
             )
             _clear_matching_web_users(interaction.user.id, matched_user_id)
+            # The pairing didn't happen: let both players join again straight away
+            forget_paired(interaction.user.id, matched_user_id)
             # Rollback ladder challenge so daily usage is not consumed
             if matched_ladder_info and matched_ladder_info.get("challenge_id"):
                 delete_ladder_challenge(matched_ladder_info["challenge_id"])
@@ -909,7 +1048,7 @@ async def _process_queue_join(
         # Avatar-mode season: pair on the avatars read at join time; finish_pairing
         # re-reads both decks afterwards and updates the pairing if they changed.
         joiner_avatar = matched_avatar = None
-        if match_type == "ranked" and is_avatar_mode():
+        if keeps_pairing_avatars(match_type):
             joiner_avatar, matched_avatar = join_avatar, matched_join_avatar
         elif match_type == "precon":
             # Coin flip: one player gets Lavamancer, the other Frostmage. The
@@ -953,6 +1092,8 @@ async def _process_queue_join(
                 exc_info=True,
             )
             _clear_matching_web_users(interaction.user.id, matched_user_id)
+            # The pairing didn't happen: let both players join again straight away
+            forget_paired(interaction.user.id, matched_user_id)
             # Rollback ladder challenge so daily usage is not consumed
             if matched_ladder_info and matched_ladder_info.get("challenge_id"):
                 delete_ladder_challenge(matched_ladder_info["challenge_id"])
@@ -966,6 +1107,21 @@ async def _process_queue_join(
         # work (deck re-reads, seats, DMs, roles, announcements) in the background.
         async def finish_pairing():
             nonlocal joiner_avatar, matched_avatar
+            # Casual: warn when either deck is a near copy of a recent Top 8 deck
+            meta_matches = await casual_meta_matches(
+                match_type,
+                {interaction.user.id: deck_url, matched_user_id: matched_user_deck_url},
+            )
+
+            def meta_fields(user_id, opponent_id):
+                if not meta_matches:
+                    return {}
+                text = warning_text_for(user_id, opponent_id, meta_matches)
+                return {
+                    "meta_deck": pso_meta_deck(user_id, opponent_id, meta_matches),
+                    "meta_warning": text.replace("**", "") or None,
+                }
+
             # Play Sorcery Online seats first: the DMs and website result carry their links
             provisioned_links = await provision_match_and_publish_results(
                 interaction.guild.id,
@@ -979,6 +1135,7 @@ async def _process_queue_join(
                         "origin": origin,
                         "opponent_name": matched_global,
                         "precon": precon,
+                        **meta_fields(interaction.user.id, matched_user_id),
                     },
                     {
                         "discord_user_id": matched_user_id,
@@ -987,12 +1144,13 @@ async def _process_queue_join(
                         "origin": matched_user_origin,
                         "opponent_name": joiner_global,
                         "precon": matched_precon,
+                        **meta_fields(matched_user_id, interaction.user.id),
                     },
                 ],
                 voice=bool(match_voice),
             )
 
-            if match_type == "ranked" and is_avatar_mode():
+            if keeps_pairing_avatars(match_type):
                 locked = await asyncio.gather(
                     lock_match_avatar(deck_url, join_avatar),
                     lock_match_avatar(matched_user_deck_url, matched_join_avatar),
@@ -1063,6 +1221,7 @@ async def _process_queue_join(
                 match_type=match_type,
                 provisioned_links=provisioned_links,
                 voice=match_voice,
+                meta_matches=meta_matches,
             )
 
             ladder_note = ""
@@ -1132,7 +1291,7 @@ async def _process_queue_join(
                 logger.error(f"Failed to assign active player role: {e}")
         run_in_background(finish_pairing(), f"finish pairing {pairing_id}")
     else:
-        queue_label = match_type_presentation(queue_type)[1] if queue_type in ("points", "precon") else queue_type.capitalize()
+        queue_label = queue_display_name(queue_type)
         deck_msg = f"\n**Deck:** {deck_url}" if deck_url else ""
         if queue_type == "precon":
             deck_msg += f"\n**Precon:** {PRECON_RANDOM_NOTE}"
@@ -1207,6 +1366,8 @@ class JoinQueueButtons(discord.ui.View):
         buttons = {
             "points": self.join_points_button,
             "ranked": self.join_ranked_button,
+            "unranked": self.join_unranked_button,
+            "dragonlord": self.join_dragonlord_button,
             "testing": self.join_testing_button,
             "limited": self.join_limited_button,
             "rumble": self.join_rumble_button,
@@ -1230,16 +1391,16 @@ class JoinQueueButtons(discord.ui.View):
         user_queues = lfg_queue.get(interaction.user.id, {}).get("queues", {})
         if queue_type in user_queues:
             await interaction.response.send_message(
-                f"You're already in the {queue_type.capitalize()} queue!", ephemeral=True
+                f"You're already in the {queue_display_name(queue_type)} queue!", ephemeral=True
             )
             return
-        if queue_type == "ranked":
+        if queue_type == "ranked":  # new-player gate is Ranked only
             new_player_message = ranked_block_message(interaction.user.id)
             if new_player_message:
                 await interaction.response.send_message(new_player_message, ephemeral=True)
                 return
         if queue_type == "limited":
-            modal = LimitedQueueModal(self.bot)
+            modal = LimitedQueueModal(self.bot, voice_answers=load_voice_answers(interaction.user.id))
         elif queue_type == "precon":
             modal = PreconQueueModal(self.bot, voice_answers=load_voice_answers(interaction.user.id))
         elif queue_type == "points":
@@ -1284,6 +1445,36 @@ class JoinQueueButtons(discord.ui.View):
             )
             return
         await self._handle_join(interaction, "ranked")
+
+    @discord.ui.button(
+        label="🎯 Join Competitive Unranked",
+        style=discord.ButtonStyle.primary,
+        custom_id="join_lfg_unranked",
+    )
+    async def join_unranked_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if not queue_is_enabled("unranked"):
+            await interaction.response.send_message(
+                "Competitive Unranked queue is not currently available.", ephemeral=True
+            )
+            return
+        await self._handle_join(interaction, "unranked")
+
+    @discord.ui.button(
+        label="🐉 Join Dragonlord Only",
+        style=discord.ButtonStyle.primary,
+        custom_id="join_lfg_dragonlord",
+    )
+    async def join_dragonlord_button(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ):
+        if not queue_is_enabled("dragonlord"):
+            await interaction.response.send_message(
+                "Dragonlord Only queue is not currently available.", ephemeral=True
+            )
+            return
+        await self._handle_join(interaction, "dragonlord")
 
     @discord.ui.button(
         label="⭐ Join Casual",
@@ -1530,7 +1721,7 @@ class ActiveQueueButtons(JoinQueueButtons):
         async with lfg_queue_lock:
             was_in_queue = interaction.user.id in lfg_queue
             if was_in_queue:
-                lfg_queue.pop(interaction.user.id)
+                log_user_left(interaction.user.id, lfg_queue.pop(interaction.user.id))
 
         if was_in_queue:
             # Send ephemeral confirmation

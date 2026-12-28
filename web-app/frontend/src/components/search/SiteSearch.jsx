@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { searchSite } from '@/api/search'
 import { CARD_QUESTION, PLAYER_QUESTION } from '@/components/search/searchBits'
@@ -7,6 +7,8 @@ import {
 } from './searchBits'
 
 const MIN_CHARS = 2
+const DECKS_FIRST = ['decks', 'avatars']
+const deckRank = (key) => (DECKS_FIRST.includes(key) ? DECKS_FIRST.indexOf(key) : DECKS_FIRST.length)
 
 /**
  * One search box for the whole site (Home hero). Replaces the old
@@ -14,7 +16,9 @@ const MIN_CHARS = 2
  * player, plus cards, Avatars, decks, Top 8 events and articles, and a link
  * to the "plays like" deck finder.
  */
-export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
+export default function SiteSearch({
+  className = 'relative w-full max-w-md', decksFirst = false, autoFocus = false, onNavigate,
+}) {
   const [query, setQuery] = useState('')
   const [groups, setGroups] = useState({})
   const [open, setOpen] = useState(false)
@@ -24,14 +28,24 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
   const requestSeqRef = useRef(0)
   const containerRef = useRef(null)
   const navigate = useNavigate()
+  // Home and the top bar can both show a box, so ids are per box
+  const id = useId()
 
   const q = query.trim()
+  // The top bar search leads with decks then Avatars; the home box with players
+  const ordered = decksFirst
+    ? [...GROUPS].sort((a, b) => deckRank(a.key) - deckRank(b.key))
+    : GROUPS
   // Flat list for keyboard navigation: results in group order, then actions
   const flat = []
-  for (const g of GROUPS) {
+  for (const g of ordered) {
     for (const item of groups[g.key] || []) flat.push({ type: g.key, item, to: resultLink(g.key, item) })
   }
   const resultCount = flat.length
+  const avatar = decksFirst && q.length >= MIN_CHARS && groups.avatars?.[0]
+  if (avatar) {
+    flat.push({ type: 'action', label: `All ${avatar.name} decks`, to: `/deck-rec?avatar=${encodeURIComponent(avatar.name)}` })
+  }
   if (q.length >= MIN_CHARS) {
     const deckAction = { type: 'action', label: `Find decks that play like "${q}"`, to: `/search?tab=decks&q=${encodeURIComponent(q)}` }
     const playerAction = { type: 'action', label: `Find players who play like "${q}"`, to: `/search?tab=players&q=${encodeURIComponent(q)}` }
@@ -88,6 +102,7 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
     setQuery('')
     setGroups({})
     navigate(entry.to)
+    onNavigate?.()
   }
 
   const handleKeyDown = (e) => {
@@ -131,10 +146,11 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
         type="search"
         role="combobox"
         aria-expanded={open}
-        aria-controls="site-search-listbox"
-        aria-activedescendant={activeIdx >= 0 ? `site-search-option-${activeIdx}` : undefined}
+        aria-controls={`${id}listbox`}
+        aria-activedescendant={activeIdx >= 0 ? `${id}option-${activeIdx}` : undefined}
         aria-autocomplete="list"
         aria-label="Search the site"
+        autoFocus={autoFocus}
         value={query}
         onChange={handleInput}
         onKeyDown={handleKeyDown}
@@ -147,7 +163,7 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
       />
       {open && (
         <div
-          id="site-search-listbox"
+          id={`${id}listbox`}
           role="listbox"
           className="absolute z-50 w-full mt-1 bg-bg-surface border border-border rounded-soft shadow-lg overflow-y-auto max-h-[70vh]"
         >
@@ -158,7 +174,7 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
           ) : resultCount === 0 && (
             <div className="px-4 py-2 text-sm text-text-muted">{loading ? 'Searching...' : 'No matches'}</div>
           )}
-          {GROUPS.map((g) => {
+          {ordered.map((g) => {
             const items = groups[g.key] || []
             if (!items.length) return null
             return (
@@ -172,7 +188,7 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
                   return (
                     <button
                       key={resultKey(g.key, item)}
-                      id={`site-search-option-${i}`}
+                      id={`${id}option-${i}`}
                       role="option"
                       aria-selected={i === activeIdx}
                       onClick={() => go(flat[i])}
@@ -201,7 +217,7 @@ export default function SiteSearch({ className = 'relative w-full max-w-md' }) {
                 return (
                   <button
                     key={entry.label}
-                    id={`site-search-option-${i}`}
+                    id={`${id}option-${i}`}
                     role="option"
                     aria-selected={i === activeIdx}
                     onClick={() => go(entry)}

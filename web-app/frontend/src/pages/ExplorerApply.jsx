@@ -1,13 +1,17 @@
 import { useState, useEffect } from 'react'
 import { ES_PATHS } from '@/utils/explorerSite'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import { useAuth } from '@/context/AuthContext'
 import {
   submitApplication,
   getMyApplication,
   updateMyApplication,
+  setMyEventLink,
+  getApplicationsOpen,
 } from '@/api/explorerApplications'
+import EventLinkForm from '@/components/explorer/EventLinkForm'
+import NavigatorFee from '@/components/explorer/NavigatorFee'
 
 const NAVIGATOR_INFO_URL = 'https://jamesboo.com/explorer-series-2027-application'
 
@@ -63,6 +67,7 @@ const EMPTY_FORM = {
     state: '',
     country: 'USA',
     lgs_name: '',
+    store_address: '',
     lgs_url: '',
     lgs_confirmed: 'No',
     expected_attendance: ATTENDANCE_OPTIONS[3],
@@ -111,7 +116,10 @@ const isUnfinishedCandidate = (application) =>
   !application.read_navigator_role
 
 export default function ExplorerApply() {
-  usePageTitle('Apply to Host an Explorer Event')
+  usePageTitle('Explorer Series Navigators')
+  // Back from paying the event fee on Stripe: ?fee=<application>&session_id=
+  const [searchParams] = useSearchParams()
+  const feeReturn = { id: searchParams.get('fee'), session: searchParams.get('session_id') }
 
   const { user, loading } = useAuth()
   // All of the user's applications, newest first. One person may apply more
@@ -127,6 +135,12 @@ export default function ExplorerApply() {
   const [submitted, setSubmitted] = useState(false)
   const [saved, setSaved] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
+  // Explorer admins can stop new applications; editing existing ones still works.
+  const [acceptingNew, setAcceptingNew] = useState(true)
+
+  useEffect(() => {
+    getApplicationsOpen().then((d) => setAcceptingNew(d.open !== false)).catch(() => {})
+  }, [])
 
   const loadApplications = () =>
     getMyApplication().then((data) => {
@@ -260,22 +274,36 @@ export default function ExplorerApply() {
     )
   }
 
+  const closedNotice = (
+    <div className="bg-bg-surface border border-border rounded-lg p-6 space-y-2">
+      <p className="text-text-primary font-medium">We&apos;re not taking new applications right now.</p>
+      <p className="text-sm text-text-muted">
+        Keep an eye on the{' '}
+        <a href={EXPLORER_DISCORD_INVITE} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+          Explorer Series Discord server
+        </a>{' '}
+        for news about the next round.
+      </p>
+    </div>
+  )
+
   if (!user) {
     return (
       <div className="max-w-content mx-auto px-4 py-8 space-y-4">
         <h1 className="text-2xl font-display text-text-primary">
-          Apply to Host an Explorer Event
+          Navigator Login
         </h1>
         <p className="text-sm text-text-muted">
-          Please log in with Discord to apply. We use your Discord account so the Explorer
-          Series council can reach you about your application.
+          Navigators run Explorer Series events at their stores. Log in with Discord to manage
+          your event{acceptingNew ? ', or to apply to host one' : ''}.
         </p>
-        <Link
-          to={`/login?next=${encodeURIComponent(ES_PATHS.host)}`}
-          className="inline-block px-4 py-2 text-sm bg-secondary text-black font-medium rounded hover:bg-secondary/80 transition-colors"
+        {!acceptingNew && closedNotice}
+        <a
+          href={`/auth/discord?next=${encodeURIComponent(window.location.origin + ES_PATHS.navigators)}`}
+          className="inline-block px-5 py-2.5 text-sm bg-[#5865F2] text-white font-medium rounded hover:bg-[#4752C4] transition-colors"
         >
           Log in with Discord
-        </Link>
+        </a>
       </div>
     )
   }
@@ -335,18 +363,20 @@ export default function ExplorerApply() {
     return (
       <div className="max-w-content mx-auto px-4 py-8 space-y-4">
         <h1 className="text-2xl font-display text-text-primary">
-          Apply to Host an Explorer Event
+          Navigator page
         </h1>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-text-primary font-medium">
             {applications.length === 1 ? 'Your application' : 'Your applications'}
           </p>
-          <button
-            onClick={startNew}
-            className="px-4 py-2 text-sm bg-secondary text-black font-medium rounded hover:bg-secondary/80 transition-colors"
-          >
-            Submit another application
-          </button>
+          {acceptingNew && (
+            <button
+              onClick={startNew}
+              className="px-4 py-2 text-sm bg-secondary text-black font-medium rounded hover:bg-secondary/80 transition-colors"
+            >
+              Submit another application
+            </button>
+          )}
         </div>
         <ul className="space-y-3">
           {applications.map((app) => {
@@ -379,10 +409,42 @@ export default function ExplorerApply() {
                   Status: <span className="text-text-primary">{STATUS_LABELS[status] || status}</span>
                 </p>
                 {status === 'approved' && (
-                  <p className="text-sm text-text-muted">
-                    The Council has made its decision. Congratulations! We&apos;ll be in touch
-                    with next steps.
-                  </p>
+                  <>
+                    <p className="text-sm text-text-muted">
+                      The Council has made its decision. Congratulations! We&apos;ll be in touch
+                      with next steps.
+                    </p>
+                    <div className="mt-3 pt-3 border-t border-border space-y-2">
+                      <p className="text-sm text-text-primary font-medium">Your Explorer Series Event</p>
+                      <p className="text-sm text-text-muted">
+                        Confirmed date:{' '}
+                        <span className="text-text-primary font-medium">
+                          {app.confirmed_date
+                            ? new Date(`${app.confirmed_date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+                            : 'Not confirmed yet'}
+                        </span>
+                      </p>
+                      <p className="text-xs text-text-muted">
+                        The Explorer Series admins set the confirmed date. Message them if it needs to change.
+                      </p>
+                      <p className="text-xs text-text-muted">
+                        Once you&apos;ve made your event on sorcerytcg.com, paste its link here. It goes on
+                        the Explorer Series map and calendar so players can find it.
+                      </p>
+                      <EventLinkForm
+                        application={app}
+                        save={(url, date) => setMyEventLink(app.id, url, date)}
+                        onSaved={(event) => setApplications((list) =>
+                          list.map((a) => (a.id === app.id ? { ...a, ...event } : a)))}
+                        inputClass={inputClass}
+                        buttonClass="px-4 py-2 text-sm bg-secondary text-black font-medium rounded hover:bg-secondary/80 disabled:opacity-40"
+                      />
+                    </div>
+                    <NavigatorFee
+                      applicationId={app.id}
+                      returnSessionId={feeReturn.id === String(app.id) ? feeReturn.session : null}
+                    />
+                  </>
                 )}
                 {status === 'rejected' && (
                   <p className="text-sm text-text-muted">
@@ -415,6 +477,22 @@ export default function ExplorerApply() {
         <Link to={ES_PATHS.home} className="inline-block text-sm text-primary hover:underline">
           Back to the Explorer Series
         </Link>
+      </div>
+    )
+  }
+
+  if (!acceptingNew && !editing) {
+    return (
+      <div className="max-w-content mx-auto px-4 py-8 space-y-4">
+        <h1 className="text-2xl font-display text-text-primary">
+          Apply to Host an Explorer Event
+        </h1>
+        {closedNotice}
+        {applications.length > 0 && (
+          <button onClick={showList} className="text-sm text-primary hover:underline">
+            See your application{applications.length === 1 ? '' : 's'}
+          </button>
+        )}
       </div>
     )
   }
@@ -524,6 +602,18 @@ export default function ExplorerApply() {
           <h2 className="text-base font-semibold text-text-primary">Your local game store</h2>
           <Field label="Name of the LGS where you wish to host" hint="Just one, please" required>
             <input required value={form.lgs_name} onChange={update('lgs_name')} className={inputClass} />
+          </Field>
+          <Field
+            label="Store's street address"
+            hint="Puts your store on its own spot on the map. Leave it blank and we use its sorcerytcg.com page, or your town."
+          >
+            <input
+              value={form.store_address}
+              onChange={update('store_address')}
+              placeholder="For example, 1516 NE 37th Ave"
+              autoComplete="street-address"
+              className={inputClass}
+            />
           </Field>
           <Field
             label="Link to the store's page on sorcerytcg.com"

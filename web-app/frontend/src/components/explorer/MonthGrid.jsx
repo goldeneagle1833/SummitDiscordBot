@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { STATUS_COLORS } from './statusColors'
-import { competingIds } from './calendarModel'
+import { indexDays } from './calendarModel'
 
 const DAY_MS = 86400000
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
@@ -9,41 +9,6 @@ const iso = (d) => d.toISOString().slice(0, 10)
 
 const who = (a) =>
   a.lgs_name || [a.first_name, a.last_name].filter(Boolean).join(' ') || a.discord_handle || `#${a.id}`
-
-/**
- * Per-day lookups from the week model: the exact events on each day, how
- * many flexible windows cover it, and which days hold a competing event.
- */
-function indexDays(weeks) {
-  const days = new Map()
-  const get = (key) => {
-    if (!days.has(key)) days.set(key, { exact: [], flexible: 0, competing: false })
-    return days.get(key)
-  }
-  weeks.forEach((week) => {
-    const clashing = competingIds(week)
-    const weekEnd = toDate(week.sunday)
-    const weekStart = toDate(week.start)
-    week.exact.forEach((entry) => {
-      const s = toDate(entry.row.start_date)
-      const e = toDate(entry.row.end_date || entry.row.start_date)
-      for (let d = s; d <= e; d = new Date(d.getTime() + DAY_MS)) {
-        if (d < weekStart || d > weekEnd) continue
-        const day = get(iso(d))
-        day.exact.push(entry)
-        if (clashing.has(entry.application.id)) day.competing = true
-      }
-    })
-    week.flexible.forEach((entry) => {
-      const s = toDate(entry.row.start_date)
-      const e = toDate(entry.row.end_date)
-      for (let d = weekStart; d <= weekEnd; d = new Date(d.getTime() + DAY_MS)) {
-        if (d >= s && d <= e) get(iso(d)).flexible += 1
-      }
-    })
-  })
-  return days
-}
 
 function monthsFor(weeks) {
   const keys = []

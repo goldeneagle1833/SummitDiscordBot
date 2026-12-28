@@ -1,5 +1,8 @@
+import { reviewYearFor } from '@/utils/yearReviewWindow'
 import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
+import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
 import { useAuth } from '@/context/AuthContext'
 import { getStreamerBanner } from '@/api/streamers'
 import { getNavChecks } from '@/api/nav'
@@ -7,6 +10,7 @@ import usePolling from '@/hooks/usePolling'
 import { DECK_URL_PLACEHOLDER } from '@/utils/deckLinks'
 import { STORE_LIVE } from '@/utils/store'
 import SocialLinks from '@/components/layout/SocialLinks'
+import SiteSearch from '@/components/search/SiteSearch'
 import useNewContent from '@/hooks/useNewContent'
 import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 import { dismissArrival, pageKeyForPath } from '@/utils/newContent'
@@ -19,21 +23,22 @@ import NewFeatureBar from '@/components/layout/NewFeatureBar'
 // from the Avatars page toggle, so neither is a top bar option (Bruce, 2026-10-16)
 
 // Always first on the top bar, in this order; links a user adds follow them.
-// Deck Archetypes and Top 8 Decks came off the top bar (Bruce, 2026-11-10);
-// they stay in the menu and can still be added back through Customize.
-export const PERMANENT_LINKS = ['Avatars', 'Feedback']
+// Top 8 Decks and Deck Rec are locked on the top bar so both are one click
+// away (Bruce, 2026-12-23). Deck Archetypes came off it (Bruce, 2026-11-10);
+// it stays in the menu and can still be added back through Customize.
+export const PERMANENT_LINKS = ['Top 8 Decks', 'Sorcery Deck Rec', 'Avatars', 'Feedback']
 // Locked links that sit at the end of the top bar (just before Store) instead
 // of first. Feedback came back on the top bar for everyone (Bruce, 2026-11-20).
 const TRAILING_LINKS = ['Feedback']
-const DROPPED_FROM_TOP_BAR = ['Deck Archetypes', 'Top 8 Decks']
-// Marks saved prefs made after that change, so the two links are dropped
-// from older saves only once and a person can add them back
+const DROPPED_FROM_TOP_BAR = ['Deck Archetypes']
+// Marks saved prefs made after that change, so the link is dropped from
+// older saves only once and a person can add it back
 const PREFS_VERSION_MARK = '__v2'
 
 // Same order as the hamburger menu; the top bar shows added links in this order
 export const ALL_NAV_OPTIONS = [
-  { to: '/deck-rec', label: 'Sorcery Deck Rec' },
-  { to: '/top-8', label: 'Top 8 Decks' },
+  { to: '/deck-rec', label: 'Sorcery Deck Rec', barLabel: 'Deck Rec', wideOnly: true },
+  { to: '/top-8', label: 'Top 8 Decks', wideOnly: true },
   { to: '/deck-builder', label: 'Deck Visualizer' },
   { to: '/deck-archetypes', label: 'Deck Archetypes' },
   { to: '/avatars', label: 'Avatars' },
@@ -47,7 +52,6 @@ export const ALL_NAV_OPTIONS = [
   { to: '/match-history', label: 'Match History' },
   { to: '/rumble', label: 'Rumble' },
   { to: '/fun-stats', label: 'Fun Stats' },
-  { to: '/card-points', label: 'Omens' },
   { to: ES_BASE, label: 'Explorer Series' },
   { to: '/life-counter', label: 'Life Counter' },
   { to: '/help', label: 'Help' },
@@ -89,8 +93,9 @@ function saveNavPrefs(labels) {
 }
 
 // Thin line between top bar links (desktop/tablet only, like the links)
-function NavDivider() {
-  return <span aria-hidden="true" className="hidden md:block w-px h-4 bg-white/15 shrink-0" />
+// ``wide``: for links that only fit from lg up (tablets have them in the menu)
+function NavDivider({ wide }) {
+  return <span aria-hidden="true" className={`hidden ${wide ? 'lg:block' : 'md:block'} w-px h-4 bg-white/15 shrink-0`} />
 }
 
 function ConfirmMatchModal({ confirmation, onClose, onConfirmed }) {
@@ -559,7 +564,53 @@ function LiveIndicator({ streamer }) {
   )
 }
 
+// Search from any page: an icon on the top bar that drops the site search
+// box down, with matching decks listed first
+function NavSearch() {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  const { pathname } = useLocation()
+
+  useEffect(() => setOpen(false), [pathname])
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div ref={ref} className="shrink-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center justify-center w-9 h-9 rounded hover:bg-white/10 transition-colors text-secondary"
+        aria-label="Search"
+        aria-expanded={open}
+        title="Search"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-4-4" />
+        </svg>
+      </button>
+      {open && (
+        <div className="fixed left-2 right-2 top-[68px] sm:left-auto sm:right-6 sm:w-[460px] z-[1050] bg-bg-base border border-border rounded-lg shadow-harsh p-2">
+          <SiteSearch className="relative w-full" decksFirst autoFocus onNavigate={() => setOpen(false)} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Nav() {
+  const builderOn = useDeckBuilderPilot()
+  const tokenOn = useTokenCreatorPilot()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [navLabels, setNavLabels] = useState(() => getNavPrefs() || DEFAULT_NAV_LABELS)
@@ -656,17 +707,19 @@ export default function Nav() {
           {/* Right */}
           <div className="flex items-center gap-3 flex-1 min-w-0 justify-end">
             <LiveIndicator streamer={navChecks.streamer} />
+            <NavSearch />
 
             {/* Nav links - visible on desktop, with a light divider between each */}
-            {activeNavLinks.map(({ to, href, label }, i) => [
-              i > 0 && <NavDivider key={`${label}-divider`} />,
+            {activeNavLinks.map(({ to, href, label, barLabel, wideOnly }, i) => [
+              // A divider sits between two links that are both showing
+              i > 0 && <NavDivider key={`${label}-divider`} wide={activeNavLinks[i - 1].wideOnly} />,
               href ? (
                 <a
                   key={label}
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hidden md:inline-block whitespace-nowrap text-sm lg:text-base text-text hover:text-secondary font-medium transition-colors"
+                  className="hidden md:inline-block whitespace-nowrap text-sm xl:text-base text-text hover:text-secondary font-medium transition-colors"
                 >
                   {label}
                 </a>
@@ -674,11 +727,11 @@ export default function Nav() {
                 <Link
                   key={label}
                   to={to}
-                  className={`hidden md:inline-flex items-center whitespace-nowrap text-sm lg:text-base font-medium transition-colors ${
+                  className={`hidden ${wideOnly ? 'lg:inline-flex' : 'md:inline-flex'} items-center whitespace-nowrap text-sm xl:text-base font-medium transition-colors ${
                     location.pathname === to ? 'text-secondary' : 'text-text hover:text-secondary'
                   }`}
                 >
-                  {label}
+                  {barLabel || label}
                   {isNew(to) && <NewDot className="ml-1.5" />}
                 </Link>
               ),
@@ -690,7 +743,7 @@ export default function Nav() {
             {storeShown && (
               <Link
                 to="/store"
-                className={`hidden md:inline-flex items-center whitespace-nowrap text-sm lg:text-base font-medium transition-colors ${
+                className={`hidden md:inline-flex items-center whitespace-nowrap text-sm xl:text-base font-medium transition-colors ${
                   location.pathname === '/store' ? 'text-secondary' : 'text-text hover:text-secondary'
                 }`}
               >
@@ -787,7 +840,12 @@ export default function Nav() {
                 {(STORE_LIVE || user.is_store_admin || user.is_store_staff) && (
                   <SidebarLink to="/store/orders" label="My orders" location={location} onClick={close} />
                 )}
+                {builderOn && <SidebarLink to="/deck-builder/new" label="Create deck" location={location} onClick={close} />}
+                {tokenOn && <SidebarLink to="/token-creator" label="Token creator" location={location} onClick={close} />}
                 <SidebarLink to="/articles/mine" label="My articles" location={location} onClick={close} />
+                {(reviewYearFor() != null || user.is_admin) && (
+                  <SidebarLink to="/year-in-review" label="My Year in Review" location={location} onClick={close} />
+                )}
                 <a
                   href="/api/logout"
                   className="block px-4 py-3 text-text-muted hover:bg-accent-red/10 hover:text-accent-red transition-colors text-sm"
@@ -869,15 +927,18 @@ export default function Nav() {
           <SidebarLink to="/match-history" dot={isNew('/match-history')} label="Match History" location={location} onClick={close} />
           <SidebarLink to="/rumble" dot={isNew('/rumble')} label="Rumble" location={location} onClick={close} />
           <SidebarLink to="/fun-stats" dot={isNew('/fun-stats')} label="Fun Stats" location={location} onClick={close} />
+          {/* Open in December and January only */}
+          {(reviewYearFor() != null || user?.is_admin) && (
+            <SidebarLink to="/year-in-review" dot={isNew('/year-in-review')} label="Year in Review" location={location} onClick={close} />
+          )}
 
           <SidebarHeading label="Events" />
-          <SidebarLink to="/card-points" dot={isNew('/card-points')} label="Omens" location={location} onClick={close} />
           {/* Its own mini-site with its own menu; this is just the way in */}
           <SidebarLink to={ES_BASE} dot={isNew(ES_BASE)} label="Explorer Series ↗" location={location} onClick={close} />
 
           <SidebarHeading label="Tools" />
           <SidebarLink to="/life-counter" dot={isNew('/life-counter')} label="Life Counter" location={location} onClick={close} />
-          <SidebarLink to="/help" dot={isNew('/help')} label="Help" location={location} onClick={close} match={['/help', '/about', '/summit-format']} />
+          <SidebarLink to="/help" dot={isNew('/help')} label="Help" location={location} onClick={close} match={['/help', '/about', '/summit-format', '/contact']} />
           <SidebarLink to="/new-features" dot={isNew('/new-features')} label="New Features" location={location} onClick={close} />
 
           <SidebarHeading label="Community" />
@@ -908,6 +969,8 @@ export default function Nav() {
 
 // Account menu behind the username in the top bar
 function UserMenu({ user }) {
+  const builderOn = useDeckBuilderPilot()
+  const tokenOn = useTokenCreatorPilot()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
@@ -949,6 +1012,16 @@ function UserMenu({ user }) {
           <Link role="menuitem" to={`/player/${user.user_id}`} className={itemCls} onClick={close}>
             My profile
           </Link>
+          {builderOn && (
+            <Link role="menuitem" to="/deck-builder/new" className={itemCls} onClick={close}>
+              Create deck
+            </Link>
+          )}
+          {tokenOn && (
+            <Link role="menuitem" to="/token-creator" className={itemCls} onClick={close}>
+              Token creator
+            </Link>
+          )}
           {(STORE_LIVE || user.is_store_admin || user.is_store_staff) && (
             <Link role="menuitem" to="/store/orders" className={itemCls} onClick={close}>
               My orders
@@ -957,6 +1030,11 @@ function UserMenu({ user }) {
           <Link role="menuitem" to="/articles/mine" className={itemCls} onClick={close}>
             My articles
           </Link>
+          {(reviewYearFor() != null || user.is_admin) && (
+            <Link role="menuitem" to="/year-in-review" className={itemCls} onClick={close}>
+              My Year in Review
+            </Link>
+          )}
           {(user.is_store_admin || user.is_store_staff) && (
             <Link role="menuitem" to="/admin/store" className={itemCls} onClick={close}>
               Store Admin

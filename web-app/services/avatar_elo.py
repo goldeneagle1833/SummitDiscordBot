@@ -92,12 +92,28 @@ def _history(player_id, event_id, is_current, match_db_path) -> dict[str, list[d
     return history
 
 
+def _before_after(w_after, w_change, w_hidden, l_after, l_change, l_hidden):
+    """(winner_before, loser_before, winner_after, loser_after) avatar ratings for one game.
+
+    None for a side that was provisional or whose game stored no rating after it.
+    """
+    def side(after, change, hidden):
+        if hidden or after is None or change is None:
+            return None, None
+        return after - change, after
+    (wb, wa), (lb, la) = side(w_after, w_change, w_hidden), side(l_after, l_change, l_hidden)
+    return wb, lb, wa, la
+
+
 def get_player_avatar_changes(player_id, match_db_path=None) -> dict:
-    """{(timestamp, winner_id, loser_id): (winner_change, loser_change, winner_hidden, loser_hidden)}
+    """{(timestamp, winner_id, loser_id): (winner_change, loser_change, winner_hidden, loser_hidden,
+    winner_before, loser_before, winner_after, loser_after)}
     for a player's Avatar-mode matches, so match history shows the avatar entry's change.
 
     A change made while that side's entry was provisional (Glicko-2) is None
-    with its hidden flag True.
+    with its hidden flag True. ``*_before`` / ``*_after`` are that side's avatar
+    rating just before and after the game (None where the table has no after
+    value, or the side was provisional), so match history can explain the change.
     """
     changes = {}
     conn = sqlite3.connect(str(match_db_path or MATCH_RECORDS_DB_PATH))
@@ -110,16 +126,21 @@ def get_player_avatar_changes(player_id, match_db_path=None) -> dict:
                 "winner_avatar_games, loser_avatar_games"
                 if "winner_avatar_games" in cols else "NULL, NULL"
             )
-            for ts, winner, loser, w_change, l_change, w_games, l_games in conn.execute(
+            afters = (
+                "winner_avatar_elo_after, loser_avatar_elo_after"
+                if "winner_avatar_elo_after" in cols else "NULL, NULL"
+            )
+            for ts, winner, loser, w_change, l_change, w_games, l_games, w_after, l_after in conn.execute(
                 f"""SELECT timestamp, winner_id, losser_id, winner_avatar_elo_change,
-                           loser_avatar_elo_change, {games}
+                           loser_avatar_elo_change, {games}, {afters}
                     FROM {table}
                     WHERE (winner_id = ? OR losser_id = ?) AND winner_avatar_elo_change IS NOT NULL""",
                 (player_id, player_id),
             ):
                 w_hidden, l_hidden = provisional.change_hidden(w_games), provisional.change_hidden(l_games)
                 changes[(str(ts), str(winner), str(loser))] = (
-                    None if w_hidden else w_change, None if l_hidden else l_change, w_hidden, l_hidden
+                    None if w_hidden else w_change, None if l_hidden else l_change, w_hidden, l_hidden,
+                    *_before_after(w_after, w_change, w_hidden, l_after, l_change, l_hidden),
                 )
     except sqlite3.OperationalError:
         return {}

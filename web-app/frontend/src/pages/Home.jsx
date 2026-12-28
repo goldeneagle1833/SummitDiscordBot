@@ -2,9 +2,12 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { get } from '@/api/client'
-import { getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
-import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
+import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
+import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
+import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
+import { rowLink } from '@/utils/rowClick'
+import { getUnderdogLeaderboard } from '@/api/brackets'
 import NameBadges from '@/components/player/NameBadges'
 import RingedPicture from '@/components/player/RingedPicture'
 import AvatarBadges, { AvatarCell } from '@/components/leaderboard/AvatarBadges'
@@ -22,6 +25,7 @@ import { ProvisionalTag } from '@/components/common/Provisional'
 import { isProvisional, provisionalOf } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
 import SiteSearch from '@/components/search/SiteSearch'
+import SeasonPodium, { RecordBar, Record, winPct } from '@/components/leaderboard/SeasonPodium'
 
 // A player article published this recently gets a slide in the carousel
 
@@ -246,7 +250,7 @@ export function PromoCarousel() {
 
 // ── Stat Bar ──────────────────────────────────────────────────
 
-function StatBar({ leaderboard, totalGames, eloKey = 'event_elo' }) {
+function StatBar({ leaderboard, totalGames, eloKey = 'event_elo', gamesLabel = 'Ranked Games', entriesLabel = 'Avatar Entries' }) {
   if (!leaderboard.length) return null
   const total = leaderboard.length
   // Avatar-mode seasons list one row per player and avatar; count people once
@@ -256,8 +260,8 @@ function StatBar({ leaderboard, totalGames, eloKey = 'event_elo' }) {
   const top = rated.length ? rated[0][eloKey] : '\u2014'
   const avg = rated.length ? Math.round(rated.reduce((s, p) => s + (p[eloKey] || 0), 0) / rated.length) : '\u2014'
   const stats = [['Players', players]]
-  if (typeof totalGames === 'number') stats.push(['Ranked Games', totalGames])
-  if (total !== players) stats.push(['Avatar Entries', total])
+  if (typeof totalGames === 'number') stats.push([gamesLabel, totalGames])
+  if (total !== players) stats.push([entriesLabel, total])
   stats.push(['Top Rating', top], ['Avg Rating', avg])
   return (
     <div className="grid grid-cols-3 gap-x-6 gap-y-3 sm:flex sm:flex-wrap sm:gap-x-9">
@@ -314,19 +318,26 @@ function YouTubeVideos() {
 
 const STORAGE_KEY = 'home_elo_source_preference'
 
-// Paper is hidden: nobody plays on the paper ladder
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM' }
+// Paper is hidden: nobody plays on the paper ladder.
+// The LM / FM precon ladder tab is turned off too (2026-12-28). To show it again,
+// add `precon: 'LM / FM'` back after `limited` below; its loading code is still here.
+const SOURCE_LABELS = { online: 'Online', limited: 'Limited', dragonlord: 'Dragonlord', underdog: 'Underdog' }
+const SOURCE_TITLES = {
+  dragonlord: 'Dragonlord ladder: one rating per player per champion dragon',
+  precon: 'Lavamancer vs Frostmage precon ladder',
+  underdog: "The season's weakest avatars and who each sends to the underdog bracket",
+}
 const SOURCES = Object.keys(SOURCE_LABELS)
 
-function EloToggle({ source, onChange }) {
+function EloToggle({ source, onChange, hidden = [] }) {
   return (
-    <div className="inline-flex bg-bg-surface border border-border rounded-soft overflow-hidden">
-      {SOURCES.map((s) => (
+    <div className="inline-flex max-w-full overflow-x-auto bg-bg-surface border border-border rounded-soft">
+      {SOURCES.filter((s) => s === source || !hidden.includes(s)).map((s) => (
         <button
           key={s}
           onClick={() => onChange(s)}
-          title={s === 'precon' ? 'Lavamancer vs Frostmage precon ladder' : undefined}
-          className={`px-4 py-1.5 text-sm font-medium transition-colors ${
+          title={SOURCE_TITLES[s]}
+          className={`shrink-0 whitespace-nowrap px-3 sm:px-4 py-1.5 text-sm font-medium transition-colors ${
             source === s
               ? 'bg-brand-blue text-white'
               : 'text-text-muted hover:bg-bg-elevated hover:text-primary'
@@ -360,6 +371,36 @@ function FilterToggle({ active, onChange }) {
   )
 }
 
+const WHO_STORAGE_KEY = 'home_leaderboard_filter_who'
+const WHO_OPTIONS = [
+  { key: 'tickets', label: 'Ticket holders', title: 'Only players with this season\'s ticket role (Patreon counts): the players who can make top cut' },
+  { key: 'everyone', label: 'Everyone', title: 'Every player, ticket or not' },
+]
+
+/** Shown while Filtered is on: ticket holders only (default) or everyone. */
+function WhoToggle({ value, onChange }) {
+  return (
+    <div className="inline-flex bg-bg-surface border border-border rounded-soft" role="group" aria-label="Who to show">
+      {WHO_OPTIONS.map((o) => (
+        <button
+          key={o.key}
+          type="button"
+          onClick={() => onChange(o.key)}
+          aria-pressed={value === o.key}
+          title={o.title}
+          className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium transition-colors ${
+            value === o.key
+              ? 'bg-brand-blue text-white'
+              : 'text-text-muted hover:bg-bg-elevated hover:text-primary'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 // ── Leaderboard Table ─────────────────────────────────────────
 
 /** Each player's first (highest) row only; the ladder is already sorted best first. */
@@ -386,9 +427,48 @@ function rankWithinAvatar(leaderboard) {
   })
 }
 
-function avatarImageSrc(avatar, files) {
+function avatarImageSrc(avatar, files, width = 400) {
   const file = avatar ? getAvatarImagePath(avatar, files) : null
-  return file ? sizedImage(`/avatar-images/${file}`, 400) : null
+  return file ? sizedImage(`/avatar-images/${file}`, width) : null
+}
+
+/**
+ * Dragonlord ladder: the entry's champion dragon, its place among that
+ * dragon's players, and the dragon's card to the right (like the Avatar
+ * column's portrait). Links to the card's page.
+ */
+function ChampionCell({ champion, rank, image = null }) {
+  const place = rank ? `#${rank.place} of ${rank.of} ${champion} player${rank.of === 1 ? '' : 's'}` : null
+  return (
+    <Link
+      to={`/card/${encodeURIComponent(champion)}`}
+      title={champion}
+      className="group inline-flex items-center gap-3"
+      data-testid="champion-cell"
+    >
+      <span className="text-left min-w-[12rem]">
+        <span className="block text-text-muted group-hover:text-secondary transition-colors">{champion}</span>
+        {place && (
+          <span className={`block text-xs ${rank.place === 1 ? 'text-secondary' : 'text-text-muted'}`}>{place}</span>
+        )}
+      </span>
+      {image ? (
+        <img
+          src={`/card-images/${encodeURIComponent(image)}`}
+          alt={`${champion} card`}
+          width={40}
+          height={56}
+          loading="lazy"
+          data-testid="champion-card-image"
+          className="w-10 h-14 shrink-0 rounded object-cover ring-1 ring-secondary/60"
+        />
+      ) : (
+        <span className="w-10 h-14 shrink-0 rounded bg-bg-elevated text-[10px] font-bold text-secondary inline-flex items-center justify-center ring-1 ring-secondary/60">
+          {champion.slice(0, 2)}
+        </span>
+      )}
+    </Link>
+  )
 }
 
 const RANK_LABELS = { 1: 'I', 2: 'II', 3: 'III' }
@@ -409,7 +489,21 @@ function RankCell({ rank, pinned }) {
   return <span className="text-text-muted">{rank}</span>
 }
 
-function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0 }) {
+// championMode: the Dragonlord ladder. Same rows as an Avatar-mode season, but
+// the Avatar column holds each entry's champion dragon (no Avatar page link or art).
+const SHOW_OPTIONS = [
+  { value: 16, label: 'Top 16' },
+  { value: 32, label: 'Top 32' },
+  { value: 50, label: 'Top 50' },
+  { value: Infinity, label: 'All' },
+]
+
+// podium: the Online ladder's look. Top three as podium cards (profile
+// picture, Avatar art behind), a record bar and win % per row, and a
+// Top 16/32/50/All switch. Other ladders keep the plain table.
+function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, ticketOnly = false, topCutMinGames = 0, championMode = false, podium = false }) {
+  const navigate = useNavigate()
+  const [showCount, setShowCount] = useState(50)
   if (!leaderboard.length) {
     return <p className="text-center text-text-muted py-8">No matches played yet</p>
   }
@@ -423,7 +517,10 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
   // Filtered keeps each player's best avatar entry and renumbers ranks; the
   // "#n of m" avatar place still counts every entry on that avatar.
   const allRows = leaderboard.map((player, index) => ({ player, avatarRank: avatarRanks?.[index] }))
-  const rows = bestOnly ? bestEntryPerPlayer(allRows) : allRows
+  // Ticket holders only (Filtered view): drop everyone without a ticket after
+  // the avatar places are counted, so "#n of m" still counts every entry.
+  const holderRows = ticketOnly ? allRows.filter(({ player }) => player.is_ticket_holder) : allRows
+  const rows = bestOnly ? bestEntryPerPlayer(holderRows) : holderRows
   // The viewer's own entries (one per avatar in avatar mode) repeat above #1
   // so they never have to scroll to find themselves.
   const pinned = rows
@@ -433,6 +530,12 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
   // Rank among settled rows only: provisional rows show no rank
   let settled = 0
   const ranks = rows.map(({ player }) => (isProvisional(player) ? null : ++settled))
+  // Podium: ranks 1-3 move into the cards; the table starts at #4
+  const podiumRows = podium ? rows.filter((_, i) => ranks[i] != null && ranks[i] <= 3) : []
+  const tableRows = rows
+    .map((row, index) => ({ row, index }))
+    .filter(({ index }) => !(podium && ranks[index] != null && ranks[index] <= 3))
+  const shownRows = podium && showCount !== Infinity ? tableRows.slice(0, showCount) : tableRows
 
   const renderRow = ({ player, avatarRank }, index, isPinned) => {
     const rank = ranks[index]
@@ -444,7 +547,9 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
     return (
       <tr
         key={`${isPinned ? 'pinned' : 'row'}-${player.entry_id || player.id}`}
-        className={`${rowClass} ${(rank != null && rank <= 3) || isPinned ? 'font-semibold' : ''}`}
+        className={`${rowClass} ${(rank != null && rank <= 3) || isPinned ? 'font-semibold' : ''} cursor-pointer`}
+        onClick={rowLink(navigate, `/player/${player.id}`)}
+        data-track-label="Leaderboard row"
       >
         <td className="py-2.5 px-4">
           {rank != null && <RankCell rank={isPinned ? `#${rank}` : rank} pinned={isPinned} />}
@@ -452,7 +557,7 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
         <td className="py-2.5 px-4">
           <span className="inline-flex items-center gap-2">
             <Link to={`/player/${player.id}`} tabIndex={-1} aria-hidden="true" className="shrink-0 mr-0.5">
-              <RingedPicture playerId={player.id} name={player.name} avatar={avatarMode ? player.avatar : null} />
+              <RingedPicture playerId={player.id} name={player.name} avatar={avatarMode && !championMode ? player.avatar : null} />
             </Link>
             <Link to={`/player/${player.id}`} className="hover:text-secondary transition-colors">
               {player.name}
@@ -468,13 +573,29 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
             <AvatarBadges badges={badgesForRow(player)} withLabel />
           </td>
         )}
-        {avatarMode && (
+        {championMode && (
+          <td className="py-2.5 px-4">
+            <ChampionCell champion={player.avatar} rank={avatarRank} image={player.champion_image} />
+          </td>
+        )}
+        {avatarMode && !championMode && (
           <td className="py-2.5 px-4">
             <AvatarCell
               avatar={player.avatar}
               rank={avatarRank}
               imgSrc={avatarImageSrc(player.avatar, avatarImageFiles)}
             />
+          </td>
+        )}
+        {podium && (
+          <td className="py-2.5 px-4 hidden md:table-cell w-[20%]">
+            <RecordBar wins={player.wins} losses={player.losses} />
+          </td>
+        )}
+        {podium && (
+          <td className="py-2.5 px-4 text-right hidden sm:table-cell whitespace-nowrap">
+            {winPct(player.wins, player.losses).toFixed(1)}%
+            <span className="md:hidden block text-xs"><Record wins={player.wins} losses={player.losses} /></span>
           </td>
         )}
         <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -494,6 +615,36 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
 
   return (
     <div>
+      {podium && (
+        <SeasonPodium
+          entries={podiumRows.map(({ player }) => player)}
+          eloKey={eloKey}
+          avatarMode={avatarMode}
+          artFor={(p) => (avatarMode ? avatarImageSrc(p.avatar, avatarImageFiles, 800) : null)}
+        />
+      )}
+      {podium && (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <h3 className="text-xl font-display text-white">Rankings</h3>
+          <div role="group" aria-label="How many entries to show" className="flex gap-1.5">
+            {SHOW_OPTIONS.map(({ value, label }) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={showCount === value}
+                onClick={() => setShowCount(value)}
+                className={`px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${
+                  showCount === value
+                    ? 'bg-secondary text-bg-dark border-secondary'
+                    : 'border-border text-text-muted hover:text-white hover:border-secondary/60'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="overflow-x-auto bg-bg-surface border border-border rounded-[10px]">
         <table className="w-full text-sm">
           <thead>
@@ -501,13 +652,15 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
               <th className="py-3 px-4 w-16 text-text-muted font-semibold">Rank</th>
               <th className="py-3 px-4 text-text-muted font-semibold">Player</th>
               {showBadges && <th className="py-3 px-4 text-text-muted font-semibold">Badge</th>}
-              {avatarMode && <th className="py-3 px-4 text-text-muted font-semibold">Avatar</th>}
+              {avatarMode && <th className="py-3 px-4 text-text-muted font-semibold">{championMode ? 'Dragon' : 'Avatar'}</th>}
+              {podium && <th className="py-3 px-4 text-text-muted font-semibold hidden md:table-cell">Record</th>}
+              {podium && <th className="py-3 px-4 text-right text-text-muted font-semibold hidden sm:table-cell">Win %</th>}
               <th className="py-3 px-4 text-right text-text-muted font-semibold">Rating</th>
             </tr>
           </thead>
           <tbody>
             {pinned.map((row) => renderRow(row, row.index, true))}
-            {rows.map((row, index) => renderRow(row, index, false))}
+            {shownRows.map(({ row, index }) => renderRow(row, index, false))}
           </tbody>
         </table>
       </div>
@@ -614,6 +767,13 @@ export default function Home() {
       return false
     }
   })
+  const [filterWho, setFilterWho] = useState(() => {
+    try {
+      return localStorage.getItem(WHO_STORAGE_KEY) === 'everyone' ? 'everyone' : 'tickets'
+    } catch {
+      return 'tickets'
+    }
+  })
   const [eventData, setEventData] = useState(null)
   const [loading, setLoading] = useState(true)
   const titleClickCount = useRef(0)
@@ -624,7 +784,13 @@ export default function Home() {
   const fetchLeaderboard = useCallback(async (src) => {
     setLoading(true)
     try {
-      if (src === 'precon') {
+      if (src === 'underdog') {
+        const data = await getUnderdogLeaderboard()
+        setEventData({ underdog: true, ...data })
+      } else if (src === 'dragonlord') {
+        const data = await getDragonlordLeaderboard()
+        setEventData({ dragonlord: true, ...data })
+      } else if (src === 'precon') {
         const data = await getPreconStandings()
         setEventData({ precon: true, ...data })
       } else if (src === 'limited') {
@@ -673,6 +839,18 @@ export default function Home() {
     return () => { cancelled = true }
   }, [])
 
+  // The Dragonlord tab shows once its queue is open or it has games
+  const [dragonlordShown, setDragonlordShown] = useState(source === 'dragonlord')
+  useEffect(() => {
+    let cancelled = false
+    getDragonlordLeaderboard()
+      .then((data) => {
+        if (!cancelled && (data?.queue_open || data?.stats?.games > 0)) setDragonlordShown(true)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
   const handleSourceChange = (src) => {
     setSource(src)
     localStorage.setItem(STORAGE_KEY, src)
@@ -682,6 +860,15 @@ export default function Home() {
     setBestOnly(on)
     try {
       localStorage.setItem(FILTER_STORAGE_KEY, on ? '1' : '0')
+    } catch {
+      // Preference just won't persist
+    }
+  }
+
+  const handleFilterWhoChange = (who) => {
+    setFilterWho(who)
+    try {
+      localStorage.setItem(WHO_STORAGE_KEY, who)
     } catch {
       // Preference just won't persist
     }
@@ -701,13 +888,18 @@ export default function Home() {
 
   const isLimited = eventData?.limited === true
   const isPrecon = eventData?.precon === true
-  const hasEvent = isLimited || isPrecon || eventData?.event != null
-  const leaderboard = eventData?.leaderboard || []
+  const isUnderdog = eventData?.underdog === true
+  const isDragonlord = eventData?.dragonlord === true
+  const hasEvent = isLimited || isPrecon || isDragonlord || eventData?.event != null
+  const leaderboard = (eventData?.dragonlord ? eventData?.standings : eventData?.leaderboard) || []
   const avatarMode = eventData?.event?.elo_mode === 'avatar'
   const endsText = eventEndsText(eventData?.event?.scheduled_end_at)
   // Limited already lists each player once, so Filtered only applies to avatar seasons
-  const canFilter = !isLimited && !isPrecon && avatarMode
+  const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && avatarMode
   const filtered = canFilter && bestOnly
+  // Ticket holders only needs the roster; without it Filtered shows everyone
+  const canFilterTickets = filtered && source === 'online' && eventData?.ticket_roster === true
+  const ticketOnly = canFilterTickets && filterWho === 'tickets'
 
   return (
     <div className="space-y-10">
@@ -765,7 +957,27 @@ export default function Home() {
       ) : hasEvent ? (
         <section id={LEADERBOARD_ANCHOR} className="scroll-mt-20">
           <div className="flex flex-wrap justify-between items-end gap-4 mb-5">
-            {isPrecon ? (
+            {isUnderdog ? (
+              <div>
+                <h2 className="text-3xl font-display text-white">Underdog Leaderboard</h2>
+                <p className="text-sm text-text-muted mt-1 max-w-xl">
+                  {eventData.event.event_name}: the 8 lowest Avatar Scores each send their best player
+                  ({eventData.min_games}+ games on it, one avatar per player) to the underdog bracket.
+                </p>
+              </div>
+            ) : isDragonlord ? (
+              <div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-3xl font-display text-white">Dragonlord Ladder</h2>
+                  <span className="text-[11px] font-bold tracking-[0.12em] uppercase px-2.5 py-1 rounded-full bg-red-500/15 border border-red-400/30 text-red-300">
+                    Champions
+                  </span>
+                </div>
+                <p className="text-sm text-text-muted mt-1 max-w-xl">
+                  Dragonlord Only queue games, on their own rating. Season and lifetime ratings never change.
+                </p>
+              </div>
+            ) : isPrecon ? (
               <div>
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-3xl font-display text-white">
@@ -794,23 +1006,51 @@ export default function Home() {
                 )}
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              <EloToggle source={source} onChange={handleSourceChange} />
+            <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
+              <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
               {canFilter && <FilterToggle active={bestOnly} onChange={handleBestOnlyChange} />}
+              {canFilterTickets && <WhoToggle value={filterWho} onChange={handleFilterWhoChange} />}
             </div>
           </div>
-          {isPrecon ? (
+          {isUnderdog ? (
+            <UnderdogLeaderboard
+              data={eventData}
+              avatarImageFiles={avatarImageFiles}
+              userId={user ? user.user_id : null}
+            />
+          ) : isDragonlord ? (
+            leaderboard.length ? (
+              <>
+                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-4">
+                  <StatBar
+                    leaderboard={leaderboard}
+                    totalGames={eventData.stats?.games}
+                    gamesLabel="Dragonlord Games"
+                    entriesLabel="Champion Entries"
+                  />
+                  <p className="max-w-lg text-[13px] leading-relaxed text-text-muted md:text-right">
+                    Each champion dragon is rated separately, so a player can appear once per dragon.
+                    An entry shows its rating after {eventData.min_ranked_games} games.
+                  </p>
+                </div>
+                <EventLeaderboardTable
+                  leaderboard={leaderboard}
+                  avatarMode
+                  championMode
+                  userId={user ? user.user_id : null}
+                />
+              </>
+            ) : (
+              <p className="text-center text-text-muted py-8">
+                No Dragonlord games yet. Join the Dragonlord Only queue with a Dragonlord deck and one
+                Unique Dragon in its collection to put your champion on the board.
+              </p>
+            )
+          ) : isPrecon ? (
             <PreconLadder data={eventData} />
           ) : isLimited ? (
             <>
-              {eventData.stats?.unique_players > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-                  <StatBox label="Players" value={eventData.stats.unique_players} />
-                  <StatBox label="Runs Completed" value={eventData.stats.total_runs} />
-                  <StatBox label="Matches Played" value={eventData.stats.total_matches} />
-                  <StatBox label="Trophy Runs (4-0)" value={eventData.stats.trophy_runs} />
-                </div>
-              )}
+              <LimitedStats stats={eventData.stats} className="mb-6" />
               <LimitedLeaderboardTable data={leaderboard} />
               <TrophyRuns runs={eventData.trophyRuns} />
             </>
@@ -821,7 +1061,9 @@ export default function Home() {
                 {(avatarMode || endsText || eventData.top_cut_min_games > 0) && (
                   <p className="max-w-lg text-[13px] leading-relaxed text-text-muted md:text-right">
                     {avatarMode && (filtered
-                      ? 'Filtered: each player appears once, on their best avatar. Top cut still gives each player one invite. '
+                      ? (ticketOnly
+                        ? 'Filtered: ticket holders only (Patreon counts), each once on their best avatar. This is the race for top cut. '
+                        : 'Filtered: each player appears once, on their best avatar. Top cut still gives each player one invite. ')
                       : 'Each avatar is rated separately, so a player can appear once per avatar. Top cut still gives each player one invite. ')}
                     {eventData.top_cut_min_games > 0 && source === 'online' &&
                       `An entry needs ${eventData.top_cut_min_games} ranked games to count for top cut. `}
@@ -836,7 +1078,9 @@ export default function Home() {
                 avatarMode={avatarMode}
                 userId={user ? user.user_id : null}
                 bestOnly={filtered}
+                ticketOnly={ticketOnly}
                 topCutMinGames={source === 'online' ? eventData.top_cut_min_games || 0 : 0}
+                podium={source === 'online'}
               />
             </>
           )}
@@ -844,7 +1088,7 @@ export default function Home() {
       ) : (
         <section id={LEADERBOARD_ANCHOR} className="text-center py-4 scroll-mt-20">
           <div className="flex justify-center mb-6">
-            <EloToggle source={source} onChange={handleSourceChange} />
+            <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
           </div>
           <div className="max-w-2xl mx-auto px-6 py-10 mb-8 bg-bg-surface border border-border rounded-[10px]">
             <h2 className="text-3xl font-display text-white mb-2">No Active Event</h2>

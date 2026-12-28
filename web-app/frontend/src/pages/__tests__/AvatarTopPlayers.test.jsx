@@ -181,3 +181,28 @@ describe('AvatarTopPlayers lifetime rating', () => {
     expect(screen.getByRole('button', { name: 'Season' })).toBeDisabled()
   })
 })
+
+describe('AvatarTopPlayers column headings', () => {
+  it('sorts the rating table by the clicked heading, best first', async () => {
+    vi.clearAllMocks()
+    getAvatarFilters.mockResolvedValue({ events: SEASONS })
+    getAvatarTopPlayers.mockResolvedValue(SCORE_DATA)
+    getLifetimeAvatarLeaderboards.mockResolvedValue({ scope: 'lifetime', avatars: [] })
+    getAvatarLeaderboards.mockResolvedValue({
+      elo_mode: 'avatar',
+      avatars: [{ avatar: 'Witch', players: 2, entries: [
+        { rank: 1, user_id: '1', display_name: 'Amy', elo: 1700, games: 10, wins: 5, losses: 5 },
+        { rank: 2, user_id: '2', display_name: 'Ed', elo: 1600, games: 20, wins: 15, losses: 5 },
+      ] }],
+    })
+    renderWithRouter(<AvatarTopPlayers />)
+    const first = () => within(screen.getAllByRole('row')[1]).getByRole('link').textContent
+    await screen.findByRole('link', { name: 'Amy' })
+    expect(first()).toBe('Amy')
+    await userEvent.click(screen.getByRole('button', { name: 'Win Rate' }))
+    expect(first()).toBe('Ed')
+    expect(screen.getByRole('columnheader', { name: 'Win Rate' })).toHaveAttribute('aria-sort', 'descending')
+    await userEvent.click(screen.getByRole('button', { name: 'Season Rating' }))
+    expect(first()).toBe('Amy')
+  })
+})

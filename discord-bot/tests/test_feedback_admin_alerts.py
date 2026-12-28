@@ -200,3 +200,12 @@ async def test_closed_dms_do_not_block_queue(db):
     user.send = AsyncMock(side_effect=discord.Forbidden(resp, "closed"))
     assert await cog.run_once() == 1
     assert fetch_new_feedback(db) == []
+
+
+def test_embed_contact_shows_email():
+    e = feedback_embed({"id": 9, "type": "contact", "title": "Store order: Late",
+                        "description": "Where is it?", "contact_email": "buyer@example.com"})
+    assert e.title.startswith("New message:")
+    fields = {f.name: f.value for f in e.fields}
+    assert fields["Email"] == "buyer@example.com"
+    assert "Contact" in fields["Type"]

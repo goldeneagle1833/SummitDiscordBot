@@ -455,7 +455,8 @@ class MatchConfirmationService:
                     went_first_raw, 0, winner_deck_url, winner_deck_url,
                     loser_deck_url,
                     confirmation.get("match_comment") or "Auto-confirmed match",
-                    json_deck_data_winner, json_deck_data_winner,
+                    "{}",  # json_deck_data: old third copy, no longer written
+                    json_deck_data_winner,
                     json_deck_data_loser,
                     winner_event_elo_change if event_active else 0,
                     loser_event_elo_change if event_active else 0,
@@ -1253,7 +1254,7 @@ class MatchConfirmationService:
                     winner_deck_url,  # curiosa_url_winner
                     loser_deck_url,   # curiosa_url_loser
                     self._merge_comments(confirmation.get("match_comment"), confirmer_comment),  # match_comment
-                    json_deck_data_winner,  # json_deck_data (backward compatibility)
+                    "{}",  # json_deck_data: old third copy, no longer written
                     json_deck_data_winner,  # json_deck_data_winner
                     json_deck_data_loser,   # json_deck_data_loser
                     winner_event_elo_change if event_active else 0,  # winner_elo_change

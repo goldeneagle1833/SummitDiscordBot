@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
@@ -6,8 +6,11 @@ import { ES_PATHS, ES_LOGO } from '@/utils/explorerSite'
 import useExplorerSeason, { formatEventDate } from './useExplorerSeason'
 import useSiteContent from './useSiteContent'
 import SiteText from '@/components/explorer/SiteText'
-import { SectionGallery, SectionPicture } from '@/components/explorer/SectionImages'
+import CmsSections from '@/components/explorer/CmsSections'
 import { useAuth } from '@/context/AuthContext'
+import { getUpcomingEvents } from '@/api/explorerApplications'
+import { fetchSeasonStats } from '@/api/explorer'
+import { upcomingWithin, eventPlace } from '@/components/explorer/publicEvents'
 
 const EventsMap = lazy(() => import('@/components/explorer/EventsMap'))
 
@@ -93,17 +96,33 @@ function PointsGuide({ config }) {
   )
 }
 
+// How far ahead the About page's Upcoming Events box looks.
+const UPCOMING_WEEKS = 8
+
+function useAboutData() {
+  const [stats, setStats] = useState(null)
+  const [upcoming, setUpcoming] = useState(null)
+  useEffect(() => {
+    let alive = true
+    fetchSeasonStats().then((d) => { if (alive) setStats(d) }).catch(() => { if (alive) setStats({}) })
+    getUpcomingEvents()
+      .then((d) => { if (alive) setUpcoming(upcomingWithin(d.events || [], UPCOMING_WEEKS * 7)) })
+      .catch(() => { if (alive) setUpcoming([]) })
+    return () => { alive = false }
+  }, [])
+  return { stats, upcoming }
+}
+
 export default function ExplorerHome() {
   usePageTitle('Explorer Series')
-  const { season, leaderboard, events, mapEvents, loading, error } = useExplorerSeason()
+  const { season, leaderboard, mapEvents, loading, error } = useExplorerSeason()
+  const { stats, upcoming } = useAboutData()
   const { content } = useSiteContent()
   const { user } = useAuth()
   const isAdmin = !!(user && (user.is_explorer_admin || user.is_admin))
   const sections = (content.sections || []).filter((s) => !s.hidden)
 
   const top = (leaderboard?.players || []).slice(0, 8)
-  const recent = [...events].sort((a, b) => String(b.event_date || '').localeCompare(String(a.event_date || ''))).slice(0, 4)
-  const venues = new Set(events.map((e) => (e.venue_name || '').trim()).filter(Boolean)).size
 
   return (
     <div className="space-y-6">
@@ -125,12 +144,14 @@ export default function ExplorerHome() {
           <SiteText text={content.intro} className="text-base sm:text-lg es-muted max-w-xl" />
           <div className="flex flex-wrap gap-3 mt-5">
             <Link to={ES_PATHS.standings} className="es-btn">See the standings</Link>
-            <Link to={ES_PATHS.host} className="es-btn-ghost">Host an event at your store</Link>
+            <Link to={ES_PATHS.events} className="es-btn-ghost">Find an event</Link>
             {content.discord_url && (
               <a href={content.discord_url} target="_blank" rel="noopener noreferrer" className="es-btn-ghost">Join our Discord ↗</a>
             )}
-            {content.member_url && (
+            {content.member_url ? (
               <a href={content.member_url} target="_blank" rel="noopener noreferrer" className="es-btn-ghost">Become a member ↗</a>
+            ) : (
+              <Link to={ES_PATHS.membership} className="es-btn-ghost">Become a member</Link>
             )}
           </div>
         </div>
@@ -142,6 +163,9 @@ export default function ExplorerHome() {
           className="rounded-xl w-full max-w-md mx-auto md:ml-auto drop-shadow-[0_6px_14px_rgba(59,38,20,0.25)]"
         />
       </section>
+
+      {/* Admin-written sections come first, above the live previews */}
+      {sections.length > 0 && <CmsSections sections={sections} />}
 
       {error && <p className="text-sm text-red-400">{error}</p>}
       {loading ? <Spinner className="py-12" /> : (
@@ -179,32 +203,31 @@ export default function ExplorerHome() {
               <section className="es-card p-4 sm:p-5">
                 <SectionHead title="This season" />
                 <div className="grid grid-cols-3 gap-2.5">
-                  <Stat value={events.length} label="events played" />
-                  <Stat value={leaderboard?.unique_players_1_event} label="Explorers" />
-                  <Stat value={venues || '—'} label="stores" />
+                  <Stat value={stats?.events ?? '—'} label="events played" />
+                  <Stat value={stats?.explorers ?? '—'} label="Explorers" />
+                  <Stat value={stats?.stores ?? '—'} label="stores" />
                 </div>
-                {leaderboard?.unique_players_3_events != null && (
-                  <p className="text-xs es-muted mt-3">
-                    {leaderboard.unique_players_3_events} Explorers have played 3 or more events.
-                  </p>
-                )}
+                <p className="text-xs es-muted mt-3">Counts events from March 1 to November 30, 2027.</p>
               </section>
 
               <section className="es-card p-4 sm:p-5">
-                <SectionHead title="Recent events" to={ES_PATHS.events} linkLabel="All events" />
-                {recent.length === 0 ? (
-                  <p className="text-sm es-muted">No events yet.</p>
+                <SectionHead title="Upcoming events" to={ES_PATHS.events} linkLabel="All events" />
+                {upcoming === null ? <Spinner className="py-6" /> : upcoming.length === 0 ? (
+                  <p className="text-sm es-muted">No confirmed events in the next {UPCOMING_WEEKS} weeks.</p>
                 ) : (
                   <ul>
-                    {recent.map((e) => (
+                    {upcoming.map((e) => (
                       <li key={e.id} className="flex gap-3 py-2 border-t es-rule first:border-t-0">
-                        <DateChip value={e.event_date} />
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium truncate">{e.venue_name || e.event_name}</p>
-                          <p className="text-xs es-muted truncate">
-                            {e.venue_name ? e.event_name : ''}{e.total_players ? `${e.venue_name ? ' · ' : ''}${e.total_players} players` : ''}
-                          </p>
+                        <DateChip value={e.confirmed_date} />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium truncate">{e.store || 'Explorer Series event'}</p>
+                          <p className="text-xs es-muted truncate">{eventPlace(e)}</p>
                         </div>
+                        {e.event_url && (
+                          <a href={e.event_url} target="_blank" rel="noopener noreferrer" className="text-xs es-link self-center whitespace-nowrap">
+                            Register ↗
+                          </a>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -222,23 +245,6 @@ export default function ExplorerHome() {
             </section>
           )}
 
-          {sections.map((sec, i) => (
-            <section key={i} className="es-card p-4 sm:p-6">
-              {sec.title && <h2 className="es-heading text-2xl font-bold mb-3">{sec.title}</h2>}
-              {sec.images?.length === 1 && sec.body ? (
-                <div className="grid grid-cols-1 [&>*]:min-w-0 md:grid-cols-[1.4fr_1fr] gap-5 items-start">
-                  <SiteText text={sec.body} />
-                  <SectionPicture src={sec.images[0]} />
-                </div>
-              ) : (
-                <>
-                  <SiteText text={sec.body} />
-                  <SectionGallery images={sec.images} />
-                </>
-              )}
-            </section>
-          ))}
-
           {content.show_points_guide !== false && leaderboard?.points_config && (
             <section className="es-card p-4 sm:p-5">
               <SectionHead title="How Series points work" />
@@ -249,7 +255,7 @@ export default function ExplorerHome() {
           <section className="es-card p-5 sm:p-6 text-center">
             <h2 className="es-heading text-2xl font-bold">{content.host_title || 'Bring the Series to your store'}</h2>
             <SiteText text={content.host_text} className="es-muted mt-1 mb-4 max-w-xl mx-auto" />
-            <Link to={ES_PATHS.host} className="es-btn">Apply to host an event</Link>
+            <Link to={ES_PATHS.navigators} className="es-btn">Become a Navigator</Link>
           </section>
         </>
       )}

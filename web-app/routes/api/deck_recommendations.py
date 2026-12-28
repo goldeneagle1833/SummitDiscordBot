@@ -6,9 +6,11 @@ Endpoints:
   POST /api/deck-rec/<deck_id>/pso-table          — open a Play Sorcery Online table with the deck
 """
 
+import fcntl
 import json
 import logging
 import os
+import pickle
 import random
 import re
 import sqlite3
@@ -48,6 +50,7 @@ from repositories.item_views import ItemViewsRepository
 from utils.formatting import normalize_card_name
 from repositories.card_catalog import CardCatalogRepository
 from repositories.events import EventRepository
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +94,11 @@ def _get_card_metadata() -> dict[str, dict]:
                 "rarity": card.get("rarity", "Unknown"),
                 "attack": card.get("attack"),
                 "defence": card.get("defence"),
+                "cost": card.get("cost"),
+                "thresholds": {
+                    el: int(card.get(f"threshold_{el}") or 0)
+                    for el in ("air", "earth", "fire", "water")
+                },
             }
     except Exception as e:
         logger.warning("Failed to load card metadata: %s", e)
@@ -107,6 +115,10 @@ def _enrich_card(card_dict: dict) -> dict:
     card_dict["rarity"] = info.get("rarity", "Unknown")
     card_dict["attack"] = info.get("attack")
     card_dict["defence"] = info.get("defence")
+    # Elemental threshold (e.g. {"fire": 2}) for the icons on each deck list row
+    card_dict["thresholds"] = info.get("thresholds") or {}
+    if info.get("cost") is not None:
+        card_dict["cost"] = info.get("cost")
     return card_dict
 
 
@@ -127,7 +139,10 @@ def _enrich_card(card_dict: dict) -> dict:
 # keeps being served, so no visitor waits behind a rebuild.
 
 _SEED_CACHE_TTL = 300      # 5 minutes
-_CORPUS_CACHE_TTL = 900    # 15 minutes
+# The full corpus took 55-80 s of CPU per build and was rebuilt every 15
+# minutes (Dec 2026 server check). New community decks can wait a few hours;
+# admin edits still show at once everywhere (see _corpus_edited_at).
+_CORPUS_CACHE_TTL = 6 * 3600  # 6 hours
 
 _seed_cache: tuple[DeckRecRepository, list[DeckRecord]] | None = None
 _seed_cache_time = 0.0
@@ -193,6 +208,115 @@ def _build_corpus() -> DeckCorpus:
     return DeckCorpus(repo, seeds, community, clusters, community_index, community_lengths, outcomes)
 
 
+
+# ---------------------------------------------------------------------------
+# Saved corpus, shared by every worker
+# ---------------------------------------------------------------------------
+#
+# Building the corpus takes 40-120 s of CPU. Every worker used to build its own
+# at start (each deploy, each max_requests recycle) and again every 15 minutes,
+# and Deck Rec visitors to a fresh worker waited for it: those were the
+# 1-2 minute Deck Rec loads and the worker timeouts after deploys. Now one
+# worker builds at a time (a lock file), saves the snapshot to the shared cache
+# dir, and the others, and every newly started worker, load that file in a few
+# seconds instead. Bump _CORPUS_FILE_VERSION when DeckCorpus or DeckRecord
+# change shape.
+
+_CORPUS_FILE_VERSION = 1
+
+
+def _corpus_path():
+    from services import shared_stats_cache  # read at call time: tests point it elsewhere
+
+    return shared_stats_cache.CACHE_DIR / f"deck-corpus-v{_CORPUS_FILE_VERSION}.pickle"
+
+
+def _save_corpus(corpus: DeckCorpus) -> None:
+    path = _corpus_path()
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "wb") as f:
+            # The repo is a stateless reader; a fresh one is made on load.
+            pickle.dump(corpus._replace(repo=None), f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, path)
+    except Exception as e:
+        logger.warning("Could not save deck corpus: %s", e)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _load_saved_corpus(max_age: float | None = None) -> tuple[DeckCorpus, float] | None:
+    """(corpus, age in seconds) from the saved file, or None when missing,
+    older than max_age or unreadable."""
+    path = _corpus_path()
+    try:
+        age = time.time() - path.stat().st_mtime
+        if max_age is not None and age >= max_age:
+            return None
+        started = time.monotonic()
+        with open(path, "rb") as f:
+            corpus = pickle.load(f)
+        if not isinstance(corpus, DeckCorpus):
+            return None
+        logger.info("Loaded saved deck corpus (%.0fs old) in %.1fs", age, time.monotonic() - started)
+        return corpus._replace(repo=DeckRecRepository()), age
+    except FileNotFoundError:
+        return None
+    except Exception as e:
+        logger.warning("Could not load saved deck corpus: %s", e)
+        return None
+
+
+def _discard_saved_corpus() -> None:
+    try:
+        _corpus_path().unlink()
+    except OSError:
+        pass
+
+
+def _edit_stamp_path():
+    from services import shared_stats_cache
+    return shared_stats_cache.CACHE_DIR / "deck-corpus-edited.stamp"
+
+
+def _corpus_edited_at() -> float:
+    """Wall-clock time of the last admin deck edit on any worker, or 0.
+
+    With a 6-hour TTL other workers (and the other containers) would keep
+    showing a deck list from before an edit, so an edit touches this stamp and
+    every worker refreshes a snapshot built before it."""
+    try:
+        return _edit_stamp_path().stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _snapshot_stale() -> bool:
+    age = time.monotonic() - _corpus_cache_time
+    if age >= _CORPUS_CACHE_TTL:
+        return True
+    return _corpus_edited_at() > time.time() - age
+
+
+def _obtain_corpus() -> tuple[DeckCorpus, float]:
+    """A fresh corpus and its age: another worker's saved one when it is
+    newer than the TTL, otherwise built here and saved for the others.
+    Only one worker builds at a time; the rest wait for its file."""
+    path = _corpus_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved = _load_saved_corpus(max_age=_CORPUS_CACHE_TTL)
+        if saved is not None and saved[1] < time.time() - _corpus_edited_at():
+            return saved
+        corpus = _build_corpus()
+        _save_corpus(corpus)
+        return corpus, 0.0
+
+
 def _refresh_corpus_async() -> None:
     """Rebuild the corpus on a background thread, if one is not already running."""
     global _corpus_refreshing
@@ -203,14 +327,16 @@ def _refresh_corpus_async() -> None:
 
     def run() -> None:
         global _corpus_cache, _corpus_cache_time, _corpus_refreshing
+        age = 0.0
         try:
-            _corpus_cache = _build_corpus()
+            _corpus_cache, age = _obtain_corpus()
         except Exception:
             logger.exception("Background deck corpus refresh failed; serving the previous snapshot")
         finally:
-            # Either way, wait a full TTL before trying again rather than
-            # rebuilding on every request while the data source is unhappy.
-            _corpus_cache_time = time.monotonic()
+            # Either way, wait until the snapshot is a full TTL old before
+            # trying again rather than rebuilding on every request while the
+            # data source is unhappy.
+            _corpus_cache_time = time.monotonic() - age
             _corpus_refreshing = False
 
     threading.Thread(target=run, name="deck-rec-corpus-refresh", daemon=True).start()
@@ -227,16 +353,26 @@ def _load_and_cluster() -> DeckCorpus:
 
     snapshot = _corpus_cache
     if snapshot is not None:
-        if (time.monotonic() - _corpus_cache_time) >= _CORPUS_CACHE_TTL:
+        if _snapshot_stale():
             _refresh_corpus_async()
         return snapshot
 
     with _corpus_lock:
         if _corpus_cache is not None:
             return _corpus_cache
-        _corpus_cache = _build_corpus()
-        _corpus_cache_time = time.monotonic()
-        return _corpus_cache
+        # A worker that just started: take the saved snapshot whatever its age
+        # (a few seconds) and refresh it in the background if it is stale.
+        saved = _load_saved_corpus()
+        if saved is not None:
+            _corpus_cache, age = saved
+            _corpus_cache_time = time.monotonic() - age
+        else:
+            _corpus_cache, age = _obtain_corpus()
+            _corpus_cache_time = time.monotonic() - age
+            return _corpus_cache
+    if _snapshot_stale():
+        _refresh_corpus_async()
+    return _corpus_cache
 
 
 def warm_deck_caches() -> None:
@@ -249,6 +385,15 @@ def _invalidate_cluster_cache():
     global _corpus_cache, _corpus_cache_time, _seed_cache, _seed_cache_time
     _corpus_cache = None
     _corpus_cache_time = 0.0
+    # Admin edits must not come back from another worker's saved copy.
+    _discard_saved_corpus()
+    # ...and the other workers must drop the snapshot they hold in memory.
+    try:
+        stamp = _edit_stamp_path()
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+    except OSError as e:
+        logger.warning("Could not mark deck corpus as edited: %s", e)
     _seed_cache = None
     _seed_cache_time = 0.0
 
@@ -279,7 +424,7 @@ def _fetch_live_deck(curiosa_url: str) -> dict | None:
     try:
         fresh_json = CuriosaService().fetch_deck_data(curiosa_url)
         if fresh_json and fresh_json not in ("{}", ""):
-            data = json.loads(fresh_json)
+            data = deck_store.loads(fresh_json)
     except Exception as e:
         logger.warning("Could not fetch live Curiosa data for %s: %s", curiosa_url, e)
 
@@ -493,6 +638,7 @@ def get_deck_info(deck_id: str):
             "seed_cards": seed_cards,
             "seed_spellbook": seed_spellbook,
             "seed_sideboard": seed_sideboard,
+            "event_decks": _event_top_decks(seed.event_name),
         })
     except Exception as e:
         logger.exception("Error in get_deck_info for %s: %s", deck_id, e)
@@ -526,6 +672,23 @@ def _event_deck_url(curiosa_url: str, event_folder: str, deck_id: str) -> str:
         return ""
     base = event_url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     return f"{base}?{urllib.parse.urlencode({'player': deck_id})}"
+
+
+def _event_top_decks(event_folder: str) -> list[dict]:
+    """The event's public Top 8 in finishing order, so a deck page can link on
+    to the next deck. Empty for decks that don't come from an event."""
+    if not event_folder:
+        return []
+    try:
+        decks = EventRepository().get_event_decks(event_folder)
+    except Exception:
+        logger.warning("Could not list decks for event %s", event_folder, exc_info=True)
+        return []
+    return [
+        {"deck_id": d["deck_id"], "avatar_name": d["avatar"], "player_name": d["player"], "place": place}
+        for place, d in enumerate((decks or {}).get("top8_decks", []), start=1)
+        if d["deck_id"]
+    ]
 
 
 def _fetch_curiosa_deck_info(deck_id: str):
@@ -595,10 +758,133 @@ def _fetch_curiosa_deck_info(deck_id: str):
             "seed_cards": seed_cards,
             "seed_spellbook": seed_spellbook,
             "seed_sideboard": seed_sideboard,
+            "event_decks": _event_top_decks(event_name),
         })
     except Exception as e:
         logger.warning("Could not fetch Curiosa deck %s: %s", deck_id, e)
         return jsonify({"error": f"Deck '{deck_id}' not found"}), 404
+
+
+def _archetype_for(corpus: "DeckCorpus", seed: DeckRecord) -> dict:
+    """Community builds like seed: card tiers, win rate and similar Top 8 decks."""
+    # Use inclusive matching so admin picks and tournament seeds are treated
+    # identically — show all community decks above the threshold, not just
+    # those whose single best-match seed happens to be this one.
+    scored_members = similar_members(
+        seed, corpus.community, corpus.community_index, corpus.community_lengths
+    )
+    members = [deck for deck, _score in scored_members]
+    tiers = aggregate_archetype(members)
+    avg_sim = (
+        round(sum(score for _deck, score in scored_members) / len(scored_members), 4)
+        if scored_members
+        else 0.0
+    )
+    win_data = corpus.repo.compute_cluster_win_rate(seed, corpus.outcomes)
+
+    # Find similar tournament seed decks (>= 60% Jaccard similarity)
+    SIMILAR_SEED_THRESHOLD = 0.6
+    similar_seeds = []
+    for other in corpus.seeds:
+        if other.deck_id == seed.deck_id:
+            continue
+        score = jaccard(seed.card_names, other.card_names)
+        if score >= SIMILAR_SEED_THRESHOLD:
+            similar_seeds.append({
+                "deck_id": other.deck_id,
+                "deck_name": other.deck_name,
+                "avatar_name": other.avatar_name,
+                "player_name": other.player_name,
+                "event_name": other.event_name,
+                "similarity": round(score, 3),
+            })
+    similar_seeds.sort(key=lambda x: x["similarity"], reverse=True)
+
+    return {
+        "cluster_size": len(members),
+        "avg_similarity": avg_sim,
+        "wins": win_data["wins"],
+        "losses": win_data["losses"],
+        "win_rate": win_data["win_rate"],
+        "core_cards": _attach_images(tiers["core"]),
+        "common_cards": _attach_images(tiers["common"]),
+        "tech_cards": _attach_images(tiers["tech"]),
+        "fringe_cards": _attach_images(tiers["fringe"]),
+        "similar_seeds": similar_seeds,
+    }
+
+
+def _with_catalog_fields(cards: list) -> list:
+    """Fill each card's type and cost from our card catalog.
+
+    Four Cores sends only names and counts; the deck page groups by type and
+    draws the mana curve from cost, the way Top 8 decks carry them.
+    """
+    from routes.api.deck_builder import _get_card_metadata as builder_metadata
+
+    meta = builder_metadata()
+    out = []
+    for card in cards or []:
+        if not isinstance(card, dict) or not card.get("name"):
+            continue
+        info = meta.get(normalize_card_name(card["name"]).replace("_", ""), {})
+        filled = dict(card)
+        if not filled.get("type"):
+            filled["type"] = info.get("type") or ""
+        if filled.get("cost") is None and filled.get("threshold") is None:
+            filled["cost"] = info.get("cost") or 0
+        out.append(filled)
+    return out
+
+
+def deck_page_for_cards(deck_id: str, deck_name: str, avatar_name: str, player_name: str,
+                        spellbook: list, atlas: list, sideboard: list, with_archetype: bool) -> dict:
+    """The Deck Rec page's data for a deck we hold as a plain card list (not a Top 8 seed).
+
+    Used for players' own Four Cores decks shown on their profile. Each list
+    is [{name, qty}]; the archetype (community card tiers, similar Top 8 decks)
+    is worked out from the cards the same way as for a seed deck.
+    """
+    spellbook, atlas, sideboard = (_with_catalog_fields(cards) for cards in (spellbook, atlas, sideboard))
+    detail_source = _get_card_details(spellbook, atlas)
+    sideboard_source = _get_card_details(sideboard)
+
+    def rich(cards):
+        return [
+            _enrich_card({
+                "name": c["name"], "qty": c["qty"], "type": c["type"],
+                "threshold": c["threshold"], "image": resolve_card_image(c["name"]),
+            })
+            for c in cards
+        ]
+
+    out = {
+        "seed": {
+            "deck_id": deck_id,
+            "deck_name": deck_name,
+            "avatar_name": avatar_name or "Unknown",
+            "player_name": player_name or "",
+            "event_name": "",
+            "card_count": sum(c["qty"] for c in detail_source),
+            "curiosa_url": "",
+            "event_url": "",
+            "event_deck_url": "",
+            "primer": "",
+        },
+        "seed_cards": [{"name": c["name"], "qty": c["qty"]} for c in detail_source],
+        "seed_spellbook": rich(detail_source),
+        "seed_sideboard": rich(sideboard_source),
+    }
+    if with_archetype:
+        card_names = frozenset(
+            str(c.get("name")).strip().lower() for c in spellbook if isinstance(c, dict) and c.get("name"))
+        seed = DeckRecord(
+            deck_id=f"fourcores:{deck_id}", deck_name=deck_name, avatar_name=avatar_name or "Unknown",
+            player_name=player_name or "", event_name="", is_seed=False, card_names=card_names,
+            card_count=len(card_names), curiosa_url="",
+        )
+        out.update(_archetype_for(_load_and_cluster(), seed))
+    return out
 
 
 _DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -643,38 +929,7 @@ def get_recommendations(deck_id: str):
             # Non-seed deck (e.g. event page link) — no recommendations available
             return jsonify({"tiers": [], "avg_similarity": 0, "similar_seeds": [], "cluster_size": 0})
 
-        # Use inclusive matching so admin picks and tournament seeds are treated
-        # identically — show all community decks above the threshold, not just
-        # those whose single best-match seed happens to be this one.
-        scored_members = similar_members(
-            seed, corpus.community, corpus.community_index, corpus.community_lengths
-        )
-        members = [deck for deck, _score in scored_members]
-        tiers = aggregate_archetype(members)
-        avg_sim = (
-            round(sum(score for _deck, score in scored_members) / len(scored_members), 4)
-            if scored_members
-            else 0.0
-        )
-        win_data = corpus.repo.compute_cluster_win_rate(seed, corpus.outcomes)
-
-        # Find similar tournament seed decks (>= 60% Jaccard similarity)
-        SIMILAR_SEED_THRESHOLD = 0.6
-        similar_seeds = []
-        for other in seeds:
-            if other.deck_id == seed.deck_id:
-                continue
-            score = jaccard(seed.card_names, other.card_names)
-            if score >= SIMILAR_SEED_THRESHOLD:
-                similar_seeds.append({
-                    "deck_id": other.deck_id,
-                    "deck_name": other.deck_name,
-                    "avatar_name": other.avatar_name,
-                    "player_name": other.player_name,
-                    "event_name": other.event_name,
-                    "similarity": round(score, 3),
-                })
-        similar_seeds.sort(key=lambda x: x["similarity"], reverse=True)
+        archetype = _archetype_for(corpus, seed)
 
         # For admin/staff decks (or any seed missing card details), fetch live from Curiosa
         detail_source = seed.card_details
@@ -720,16 +975,7 @@ def get_recommendations(deck_id: str):
                 },
                 "seed_cards": seed_cards,
                 "seed_spellbook": seed_spellbook,
-                "cluster_size": len(members),
-                "avg_similarity": avg_sim,
-                "wins": win_data["wins"],
-                "losses": win_data["losses"],
-                "win_rate": win_data["win_rate"],
-                "core_cards": _attach_images(tiers["core"]),
-                "common_cards": _attach_images(tiers["common"]),
-                "tech_cards": _attach_images(tiers["tech"]),
-                "fringe_cards": _attach_images(tiers["fringe"]),
-                "similar_seeds": similar_seeds,
+                **archetype,
             }
         )
 
@@ -858,7 +1104,7 @@ def admin_add_deck():
             return jsonify({"error": "Could not extract deck ID from URL"}), 400
 
         json_deck_data = svc.fetch_deck_data(curiosa_url)
-        deck_data = json.loads(json_deck_data) if json_deck_data not in ("{}", "") else {}
+        deck_data = deck_store.loads(json_deck_data) if json_deck_data not in ("{}", "") else {}
 
         deck_name = deck_data.get("name", "") or ""
         avatar_name = (deck_data.get("avatar") or [{}])[0].get("name", "") or ""

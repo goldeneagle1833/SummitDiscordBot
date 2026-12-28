@@ -11,11 +11,12 @@ from aiohttp import web
 import discord
 
 import config
-from cogs.lfg.queue import LIMITED_RUN_REQUIRED_MESSAGE, _process_queue_join, remember_voice_answers
+from cogs.lfg.queue import LIMITED_RUN_REQUIRED_MESSAGE, _process_queue_join, _still_in_open_table, remember_voice_answers
 from cogs.lfg.queue_definitions import enabled_queue_definitions, queue_definition, queue_is_enabled
 from cogs.lfg.voice import (
     DEFAULT_VOICE,
     NO_VOICE,
+    VOICE,
     VOICE_HOLD_SECONDS,
     VOICE_PREFERENCES,
     entry_voice_flexible,
@@ -25,13 +26,23 @@ from cogs.lfg.voice import (
     queue_has_voice_choice,
     willing_voice_choices,
 )
-from cogs.lfg.state import lfg_queue, lfg_queue_lock, matching_web_users, pending_web_matches
+from cogs.lfg.state import (
+    close_open_table,
+    lfg_queue,
+    lfg_queue_lock,
+    matching_web_users,
+    pending_web_matches,
+    rejoining_users,
+)
+from cogs.lfg.queue_waits import log_user_left
 from repositories.turn_order_repo import normalize_choice, save_choice, winner_went_first_from_choice
 from repositories.limited_repo import get_active_arena_run
 from repositories.pairing_bans_repo import get_pairing_ban, pairing_ban_message
-from repositories.elo_repo import set_pairing_replay
+from repositories.elo_repo import set_pairing_replay, upgrade_pairing_to_voice
 from services.avatar_mode import (
     AVATAR_QUEUE_TYPES,
+    avatar_only_deck_required_message,
+    required_avatar,
     DECK_REQUIRED_MESSAGE,
     DECK_UNREADABLE_MESSAGE,
     active_event_mode,
@@ -43,6 +54,7 @@ from utils.player_ids import is_summit_player_number
 from utils.website_player import is_website_player, website_player
 from services.summit_result_reporting import record_sorcery_online_result, record_standalone_result
 from services import precon_service, precon_test_mode
+from services.no_contest_reasons import NoContestReasonError, normalize_reason, reason_options
 from repositories.elo_repo import get_pairing_by_id
 from cogs.lfg.voice import SUMMIT_VOICE_URL
 from services.voice_presence import parse_user_ids, voice_session
@@ -164,9 +176,17 @@ async def _status(bot, user_id):
                 "label": definition["label"],
                 "emoji": definition["emoji"],
                 "waiting_count": len(entries),
-                "joined": queue_type in joined or matching_web_users.get(user_id) == queue_type,
+                "joined": (
+                    queue_type in joined
+                    or matching_web_users.get(user_id) == queue_type
+                    # A bot sweep is re-joining them right now
+                    or rejoining_users.get(user_id) == queue_type
+                ),
                 "deck_mode": deck_mode,
-                # Every queue but Limited takes a voice / no_voice choice (voice is the default).
+                # One-Avatar queues (Dragonlord Only): every deck must use this
+                # Avatar; null for queues that take any Avatar.
+                "required_avatar": required_avatar(queue_type),
+                # Every queue takes a voice / no_voice choice (voice is the default).
                 "voice_options": queue_has_voice_choice(queue_type),
                 # Voice rooms are on Discord: a website-only player can only pick no voice
                 "voice_choices": (
@@ -206,6 +226,13 @@ async def _status(bot, user_id):
     result = pending_web_matches.get(user_id)
     if result:
         result = {key: value for key, value in result.items() if key != "expires_at"}
+    # A Play Sorcery Online table from an earlier pairing is still open (not
+    # reported): joins are refused until it is (the website hides Join then)
+    try:
+        game_open = await _still_in_open_table(user_id)
+    except Exception:
+        logger.exception("Open table check failed for %s", user_id)
+        game_open = False
     return {
         "membership": "member",
         # "website": an email/Google player with no Discord (no pings or DMs; PSO shows their match)
@@ -215,6 +242,7 @@ async def _status(bot, user_id):
         "elo_mode": elo_mode,
         "queues": queues,
         "result": result,
+        "game_open": game_open,
     }
 
 
@@ -226,6 +254,35 @@ def _pick(payload, *keys, default=None):
         if value is not None and value != "":
             return value
     return default
+
+
+def _reported_as_voice(payload) -> bool:
+    """Whether Play Sorcery Online reports the game as played with voice.
+
+    Accepts ``voiceType: "voice"`` (the same field Summit sends when it opens
+    the table), ``voice_type``, or ``voice: true``. Anything else is ignored:
+    a report can turn a no-voice game into a voice game, never the reverse.
+    """
+    value = _pick(payload, "voiceType", "voice_type", "voice")
+    if isinstance(value, bool):
+        return value
+    return isinstance(value, str) and value.strip().lower() == VOICE
+
+
+def _apply_reported_voice(payload, pairing_id, queue_type, outcome="decided"):
+    """Upgrade a no-voice pairing to voice when the report says so; never fails the report."""
+    if not _reported_as_voice(payload) or queue_type == "limited" or outcome != "decided":
+        return None
+    try:
+        status = upgrade_pairing_to_voice(int(pairing_id))
+    except Exception as exc:
+        logger.warning("Could not apply reported voice for pairing %s: %r", pairing_id, exc)
+        return "error"
+    logger.info(
+        "Reported voice for pairing %s (source=%s): %s",
+        pairing_id, _pick(payload, "voiceSource", "voice_source", default="-"), status,
+    )
+    return status
 
 
 def _result_fields(payload):
@@ -292,6 +349,9 @@ async def start_matchmaking_api(bot):
         return web.json_response(await _status(bot, user_id))
 
     async def join(request):
+        # When the join came in: if the player is paired before it is processed
+        # (for example a doubled request), it is dropped instead of queuing them again
+        requested_at = time.monotonic()
         user_id = int(request.match_info["user_id"])
         guild, member = await _summit_member(bot, user_id)
         if not member:
@@ -329,7 +389,7 @@ async def start_matchmaking_api(bot):
             raise web.HTTPBadRequest(text="Invalid queue duration")
         if duration < 5 or duration > 240:
             raise web.HTTPBadRequest(text="Queue duration must be between 5 and 240 minutes")
-        # Limited has no voice choice; whatever the client sends is ignored.
+        # A queue with no voice choice ignores whatever the client sends.
         voice = (
             normalize_voice_preference(payload.get("voice"))
             if queue_has_voice_choice(queue_type) else DEFAULT_VOICE
@@ -349,13 +409,18 @@ async def start_matchmaking_api(bot):
             deck_url = None
         if definition["deck_mode"] == "required" and not deck_url:
             raise web.HTTPBadRequest(text="A deck is required for this queue")
-        if queue_type == "ranked":
+        if queue_type == "ranked":  # new-player gate is Ranked only
             new_player_message = ranked_block_message(user_id)
             if new_player_message:
                 raise web.HTTPForbidden(text=new_player_message.replace("**", ""))
-        avatar_required = queue_type in AVATAR_QUEUE_TYPES and active_event_mode() == "avatar"
+        only_avatar = required_avatar(queue_type)
+        avatar_required = bool(only_avatar) or (
+            queue_type in AVATAR_QUEUE_TYPES and active_event_mode() == "avatar"
+        )
         if avatar_required and not deck_url:
-            raise web.HTTPBadRequest(text=DECK_REQUIRED_MESSAGE)
+            raise web.HTTPBadRequest(
+                text=avatar_only_deck_required_message(only_avatar) if only_avatar else DECK_REQUIRED_MESSAGE
+            )
         if queue_type == "limited":
             active_run = get_active_arena_run(user_id)
             if not (
@@ -379,9 +444,22 @@ async def start_matchmaking_api(bot):
             bot, interaction, queue_type, duration, deck_url,
             run_id=run_id, origin="sorcery_online", voice=voice, voice_flexible=voice_flexible,
             precon=precon, record_voice_choice=not is_website_player(member),
+            requested_at=requested_at,
         )
         if avatar_required and DECK_UNREADABLE_MESSAGE in interaction.followup.messages:
             raise web.HTTPBadRequest(text=DECK_UNREADABLE_MESSAGE)
+        if only_avatar:
+            # Wrong Avatar for a one-Avatar queue: nobody was queued, say why
+            from utils.dragonlord import CHAMPION_ERROR_PREFIXES
+
+            refusals = (f"This queue is {only_avatar} only", *CHAMPION_ERROR_PREFIXES)
+            wrong = next(
+                (m for m in interaction.followup.messages
+                 if isinstance(m, str) and m.startswith(refusals)),
+                None,
+            )
+            if wrong:
+                raise web.HTTPBadRequest(text=wrong)
         return web.json_response(await _status(bot, user_id))
 
     async def leave(request):
@@ -390,7 +468,7 @@ async def start_matchmaking_api(bot):
         if not member:
             raise web.HTTPForbidden(text="Summit membership is required")
         async with lfg_queue_lock:
-            lfg_queue.pop(user_id, None)
+            log_user_left(user_id, lfg_queue.pop(user_id, None))
             matching_web_users.pop(user_id, None)
         cog = bot.get_cog("LFGCog")
         if cog:
@@ -419,6 +497,27 @@ async def start_matchmaking_api(bot):
             request.match_info.get("pairing_id"),
             json.dumps(payload, default=str),
         )
+        # "Game not played" needs a reason; checked before the table closes, so a
+        # refused report (no reason, or the "draw" decoy) leaves the game going
+        reason_fields = {}
+        if str(_pick(payload, "outcome", default="")).strip().lower() == "no_contest":
+            try:
+                reason, note = normalize_reason(
+                    _pick(payload, "no_contest_reason", "noContestReason", "reason"),
+                    _pick(payload, "no_contest_note", "noContestNote", "reason_note", "reasonNote"),
+                )
+            except NoContestReasonError as exc:
+                logger.info(
+                    "SO no contest refused for pairing %s: %s",
+                    request.match_info.get("pairing_id"), exc.code,
+                )
+                return web.json_response(
+                    {"error": exc.message, "code": exc.code, "reasons": reason_options()},
+                    status=400,
+                )
+            reason_fields = {"no_contest_reason": reason, "no_contest_note": note}
+        # PSO has closed this table (whatever the outcome): its players can queue again
+        close_open_table(request.match_info.get("pairing_id"))
         fields = _result_fields(payload)
         logger.info("SO report_result normalized fields: %s", fields)
         if fields["queue_type"] == "precon" and precon_service.test_mode_active():
@@ -457,6 +556,7 @@ async def start_matchmaking_api(bot):
                 guild_id=int(request.match_info["guild_id"]),
                 pairing_id=int(request.match_info["pairing_id"]),
                 **fields,
+                **reason_fields,
             )
         except (KeyError, TypeError, ValueError) as exc:
             return web.json_response(
@@ -480,6 +580,12 @@ async def start_matchmaking_api(bot):
                 {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
                 status=500,
             )
+        # After the result is accepted, so a rejected report never changes the pairing
+        voice_status = _apply_reported_voice(
+            payload, request.match_info["pairing_id"], fields["queue_type"], fields["outcome"]
+        )
+        if voice_status is not None and isinstance(result, dict):
+            result = {**result, "voice_update": voice_status}
         return web.json_response(result)
 
     async def standalone_result(request):
@@ -528,6 +634,51 @@ async def start_matchmaking_api(bot):
             return web.json_response({"error": str(exc), "code": "RECORDING_FAILED"}, status=409)
         except Exception as exc:
             logger.error("Could not record standalone PSO result: %s", exc, exc_info=True)
+            return web.json_response(
+                {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
+                status=500,
+            )
+        return web.json_response(result)
+
+    async def event_result(request):
+        """Record a Play Sorcery Online event game (pairing id "pso-event-...")
+        as a Limited Elo game, like !admin_limited_elo_report. No league run
+        is touched; a repeat of the same pairing id is a duplicate."""
+        from services.pso_event_results import record_event_result
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Request body must be JSON")
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="Request body must be a JSON object")
+        winner_went_first = payload.get("winner_went_first")
+        if winner_went_first is not None and not isinstance(winner_went_first, bool):
+            return web.json_response(
+                {"error": "winner_went_first must be a boolean", "code": "VALIDATION_ERROR"},
+                status=400,
+            )
+        try:
+            result = await record_event_result(
+                bot,
+                pairing_id=payload["pairing_id"],
+                winner_id=payload["winner_id"],
+                loser_id=payload["loser_id"],
+                winner_name=payload.get("winner_name"),
+                loser_name=payload.get("loser_name"),
+                winner_deck_url=payload.get("winner_deck_url"),
+                loser_deck_url=payload.get("loser_deck_url"),
+                winner_went_first=winner_went_first,
+                match_time=payload.get("match_time") or 0,
+                replay_url=payload.get("replay_url"),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            return web.json_response(
+                {"error": str(exc) or "Invalid result", "code": "VALIDATION_ERROR"},
+                status=400,
+            )
+        except Exception as exc:
+            logger.error("Could not record PSO event result: %s", exc, exc_info=True)
             return web.json_response(
                 {"error": "Could not record match result", "code": "INTERNAL_ERROR"},
                 status=500,
@@ -880,6 +1031,7 @@ async def start_matchmaking_api(bot):
         report_result,
     )
     app.router.add_post("/standalone-results", standalone_result)
+    app.router.add_post("/event-results", event_result)
     app.router.add_get("/voice", voice)
     app.router.add_post("/pso-match-notify", pso_match_notify)
     app.router.add_post("/match-correction-request", match_correction_request)

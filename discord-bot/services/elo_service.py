@@ -6,7 +6,7 @@ import datetime
 import json
 import logging
 
-from services import glicko2_season
+from services import deck_store, glicko2_season
 from utils.match_tables import LEGACY_MATCH_TABLE, SEASON_MATCH_TABLE, live_matches
 
 from utils.avatars import read_deck_avatar
@@ -41,6 +41,13 @@ from repositories.elo_repo import (
 )
 
 logger = logging.getLogger("discord_bot")
+
+# Unrated games that still keep both avatars on the record (Avatar-mode
+# seasons), because the Meta Report and Avatar pages count them
+UNRATED_AVATAR_MATCH_TYPES = ("unranked",)
+# Unrated one-Avatar queues: the avatars are kept in every season mode, so
+# Match History shows them (services/avatar_mode.AVATAR_ONLY_QUEUES)
+ALWAYS_KEEP_AVATAR_MATCH_TYPES = ("dragonlord",)
 
 
 # --- Pure ELO Calculations ---
@@ -1051,6 +1058,80 @@ def _is_valid_deck_url(url: str) -> bool:
     return False
 
 
+DECKS_DB = deck_store.DECKS_DB_NAME  # next to match_records.db in the bot's folder
+
+
+async def _save_decks_once(winner_json, loser_json):
+    """Store both decks once in decks.db; (winner_deck_id, loser_deck_id), None on failure."""
+    try:
+        ids = await asyncio.to_thread(deck_store.save_decks, DECKS_DB, winner_json, loser_json)
+        return ids[0], ids[1]
+    except Exception as exc:
+        # The deck ids are filled in later by the deck index loop
+        logger.warning("deck_store: could not save decks: %s", exc)
+        return None, None
+
+
+def _write_deck_data(table, rowid, winner_json, loser_json, winner_deck_id, loser_deck_id):
+    """Save a game's deck JSON and deck ids on its row.
+
+    The old json_deck_data column (a third copy of the winner's deck) is no
+    longer written; readers use json_deck_data_winner.
+    """
+    conn = sqlite3.connect("match_records.db", timeout=10)
+    try:
+        if not deck_store.has_id_columns(conn, table):
+            deck_store.add_id_columns(conn, (table,))
+        conn.execute(
+            f"UPDATE {table} SET json_deck_data_winner = ?, json_deck_data_loser = ?,"
+            " winner_deck_id = COALESCE(?, winner_deck_id), loser_deck_id = COALESCE(?, loser_deck_id)"
+            " WHERE rowid = ?",
+            (winner_json, loser_json, winner_deck_id, loser_deck_id, rowid),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _write_backfilled_decks(table, rowid, winner_json, loser_json, winner_deck_id, loser_deck_id):
+    """Startup backfill write: only the sides that were fetched (None = leave as is)."""
+    conn = sqlite3.connect("match_records.db", timeout=10)
+    try:
+        if not deck_store.has_id_columns(conn, table):
+            deck_store.add_id_columns(conn, (table,))
+        conn.execute(
+            f"UPDATE {table} SET"
+            " json_deck_data_winner = COALESCE(?, json_deck_data_winner),"
+            " json_deck_data_loser = COALESCE(?, json_deck_data_loser),"
+            " winner_deck_id = COALESCE(?, winner_deck_id), loser_deck_id = COALESCE(?, loser_deck_id)"
+            " WHERE rowid = ?",
+            (winner_json, loser_json, winner_deck_id, loser_deck_id, rowid),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+_deck_index_started = False
+
+
+async def deck_index_loop(every_seconds: int = 600) -> None:
+    """Every 10 minutes, give new game rows written elsewhere (web reports,
+    brackets, Limited...) their deck ids. Runs off the event loop."""
+    global _deck_index_started
+    if _deck_index_started:
+        return  # on_ready fires again after reconnects
+    _deck_index_started = True
+    while True:
+        try:
+            stats = await asyncio.to_thread(deck_store.index_new, "match_records.db", DECKS_DB)
+            if stats.get("ids_set"):
+                logger.info("deck_index: set %d deck ids", stats["ids_set"])
+        except Exception as exc:
+            logger.warning("deck_index: %s", exc)
+        await asyncio.sleep(every_seconds)
+
+
 async def _update_deck_data(match_id: int, winner_url: str, loser_url: str, table: str = "match_records") -> None:
     """Background task: fetch deck JSON from Curiosa and update the match record.
 
@@ -1073,20 +1154,12 @@ async def _update_deck_data(match_id: int, winner_url: str, loser_url: str, tabl
         else:
             logger.info("_update_deck_data: fetched loser deck json for match %s", match_id)
 
+    target = "rumble_match_records" if table == "rumble_match_records" else live_matches()
+    winner_deck_id, loser_deck_id = await _save_decks_once(winner_json, loser_json)
     try:
-        conn = sqlite3.connect("match_records.db")
-        if table == "rumble_match_records":
-            conn.execute(
-                "UPDATE rumble_match_records SET json_deck_data_winner = ?, json_deck_data_loser = ? WHERE rowid = ?",
-                (winner_json, loser_json, match_id),
-            )
-        else:
-            conn.execute(
-                f"UPDATE {live_matches()} SET json_deck_data = ?, json_deck_data_winner = ?, json_deck_data_loser = ? WHERE rowid = ?",
-                (winner_json, winner_json, loser_json, match_id),
-            )
-        conn.commit()
-        conn.close()
+        await asyncio.to_thread(
+            _write_deck_data, target, match_id, winner_json, loser_json, winner_deck_id, loser_deck_id
+        )
         logger.info("_update_deck_data: updated deck data for match_id=%s in %s", match_id, table)
     except Exception as exc:
         logger.warning("_update_deck_data: failed to write deck data for match %s: %s", match_id, exc)
@@ -1116,13 +1189,19 @@ async def backfill_deck_data() -> None:
             conn = sqlite3.connect("match_records.db")
             cur = conn.cursor()
             # Fetch records where either deck JSON column is missing — filter valid URLs in Python
+            # A game whose deck is saved in decks.db (deck id set) is complete,
+            # even once its JSON copy on the row has been cleared.
+            has_ids = deck_store.has_id_columns(conn, table)
+            w_id = "winner_deck_id" if has_ids else "NULL"
+            l_id = "loser_deck_id" if has_ids else "NULL"
             cur.execute(
                 f"""
                 SELECT rowid, curiosa_url_winner, curiosa_url_loser,
-                       json_deck_data_winner, json_deck_data_loser
+                       CASE WHEN {w_id} IS NOT NULL THEN 'saved' ELSE json_deck_data_winner END,
+                       CASE WHEN {l_id} IS NOT NULL THEN 'saved' ELSE json_deck_data_loser END
                 FROM {table}
-                WHERE (json_deck_data_winner IS NULL OR json_deck_data_winner = '{{}}')
-                   OR (json_deck_data_loser IS NULL OR json_deck_data_loser = '{{}}')
+                WHERE ((json_deck_data_winner IS NULL OR json_deck_data_winner = '{{}}') AND {w_id} IS NULL)
+                   OR ((json_deck_data_loser IS NULL OR json_deck_data_loser = '{{}}') AND {l_id} IS NULL)
                 """
             )
             rows = cur.fetchall()
@@ -1154,15 +1233,19 @@ async def backfill_deck_data() -> None:
         if _is_valid_deck_url(loser_url) and (not existing_loser_json or existing_loser_json == "{}"):
             loser_json = await scrape_curosa_async(loser_url)
 
-        if winner_json != "{}" or loser_json != "{}":
+        if existing_winner_json == "saved" or existing_loser_json == "saved":
+            # Only the other side was missing: save just that one
+            if existing_winner_json == "saved":
+                winner_json = None
+            if existing_loser_json == "saved":
+                loser_json = None
+        if winner_json not in ("{}", None) or loser_json not in ("{}", None):
             try:
-                conn = sqlite3.connect("match_records.db")
-                conn.execute(
-                    f"UPDATE {table} SET json_deck_data = ?, json_deck_data_winner = ?, json_deck_data_loser = ? WHERE rowid = ?",
-                    (winner_json, winner_json, loser_json, rowid),
+                winner_deck_id, loser_deck_id = await _save_decks_once(winner_json, loser_json)
+                await asyncio.to_thread(
+                    _write_backfilled_decks, table, rowid, winner_json, loser_json,
+                    winner_deck_id, loser_deck_id,
                 )
-                conn.commit()
-                conn.close()
                 updated += 1
             except Exception as exc:
                 logger.warning("backfill_deck_data: failed to update %s rowid=%s: %s", table, rowid, exc)
@@ -1238,6 +1321,7 @@ async def record_match(
 
     # Per-avatar ladder (Avatar-mode events only; stays None otherwise)
     avatar_event_id = None
+    keep_unrated_avatars = False
     winner_avatar_change = loser_avatar_change = None
     winner_avatar_after = loser_avatar_after = None
 
@@ -1251,6 +1335,19 @@ async def record_match(
         # These won't be written but need names for the INSERT below
         winner_new_elo = winner_new_event_elo = None
         loser_new_elo = loser_new_event_elo = None
+        if match_type in UNRATED_AVATAR_MATCH_TYPES or match_type in ALWAYS_KEEP_AVATAR_MATCH_TYPES:
+            # Competitive Unranked: no rating moves, but in an Avatar-mode
+            # season the avatars stay on the game for the Meta Report and
+            # Avatar pages. Dragonlord Only always keeps them (both Dragonlord).
+            unrated_event = get_active_event()
+            if match_type in ALWAYS_KEEP_AVATAR_MATCH_TYPES or (
+                unrated_event and unrated_event.get("elo_mode") == AVATAR_MODE
+            ):
+                winner_avatar, loser_avatar = await resolve_match_avatars(
+                    pairing_id, winner_id, loser_id, winner_avatar, loser_avatar,
+                    winner_deck_url, loser_deck_url,
+                )
+                keep_unrated_avatars = bool(winner_avatar and loser_avatar)
     else:
         migrate_to_dual_elo_system()
         active_event = get_active_event()
@@ -1332,7 +1429,7 @@ async def record_match(
                         winner_id, winner_avatar, loser_id, loser_avatar, pairing_id,
                     )
 
-    if avatar_event_id is None:
+    if avatar_event_id is None and not keep_unrated_avatars:
         # Player mode (or unknown avatars): avatars aren't part of the record
         winner_avatar = loser_avatar = None
 
@@ -1837,6 +1934,13 @@ def end_current_event():
                 match_dict.get("event_k"),
             ),
         )
+        if match_dict.get("winner_deck_id") or match_dict.get("loser_deck_id"):
+            # The game keeps pointing at its decks in decks.db
+            deck_store.add_id_columns(conn_match, ("match_records_archive",))
+            cur_match.execute(
+                "UPDATE match_records_archive SET winner_deck_id = ?, loser_deck_id = ? WHERE rowid = ?",
+                (match_dict.get("winner_deck_id"), match_dict.get("loser_deck_id"), cur_match.lastrowid),
+            )
 
     # Clear match_records table (Seasons 1-8 only; see above)
     if not season_table:
@@ -2342,6 +2446,12 @@ def correct_match_record(match_id: int) -> dict:
                WHERE rowid = ?""",
             (match_id,),
         )
+        if deck_store.has_id_columns(match_cur.connection, live_matches()):
+            match_cur.execute(
+                f"UPDATE {live_matches()} SET winner_deck_id = loser_deck_id,"
+                " loser_deck_id = winner_deck_id WHERE rowid = ?",
+                (match_id,),
+            )
         flipped = _load_admin_match_rows(match_cur, "rowid = ?", (match_id,))[0]
 
         new_w_change = new_l_change = 0

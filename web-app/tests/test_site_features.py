@@ -106,6 +106,21 @@ class TestRecentUpdates:
         from services.merged_prs import compute_merged_prs
         assert compute_merged_prs(96, repo_root=tmp_path) == []
 
+    def test_release_image_reads_saved_git_log(self, tmp_path):
+        """A release image has no .git; its build saves the log to GIT_LOG.txt."""
+        from datetime import datetime, timedelta, timezone
+        from services.merged_prs import compute_merged_prs
+        now = datetime.now(timezone.utc)
+        recent = (now - timedelta(hours=5)).isoformat()
+        old = (now - timedelta(hours=200)).isoformat()
+        (tmp_path / "GIT_LOG.txt").write_text(
+            f"aaaaaaaa\x1f{recent}\x1fAdd Share button (#343)\x1f\x1e\n"
+            f"bbbbbbbb\x1f{old}\x1fOld change (#100)\x1f\x1e\n",
+            encoding="utf-8",
+        )
+        prs = compute_merged_prs(96, repo_root=tmp_path)
+        assert [p["number"] for p in prs] == [343]
+
     def test_page_lists_updates_and_admin_can_hide(self, admin_session, monkeypatch):
         import routes.api.site_features as mod
         prs = [{"number": 343, "title": "Add Share button", "merged_at": "2026-12-03T16:53:27+00:00", "sha": "d11592d"},

@@ -29,6 +29,8 @@ COMMUNITY_DB_PATH = Path(os.environ.get("COMMUNITY_DB_PATH", BOT_DIR / "communit
 ANALYTICS_DB_PATH = Path(os.environ.get("ANALYTICS_DB_PATH", BASE_DIR / "analytics.db"))
 EXPLORER_DB_PATH = Path(os.environ.get("EXPLORER_DB_PATH", BASE_DIR / "explorer.db"))
 RUMBLE_DB_PATH = Path(os.environ.get("RUMBLE_DB_PATH", BASE_DIR / "rumble.db"))
+# Precomputed Skill matching wait estimates (services/skill_match_estimate.py)
+SKILL_WAIT_DB_PATH = Path(os.environ.get("SKILL_WAIT_DB_PATH", BASE_DIR / "skill_wait_estimates.db"))
 DECK_BUILDER_DB_PATH = Path(os.environ.get("DECK_BUILDER_DB_PATH", BASE_DIR / "deck_builder.db"))
 FEEDBACK_DB_PATH = Path(os.environ.get("FEEDBACK_DB_PATH", BASE_DIR / "feedback.db"))
 # Shared secret the "Feedback auto PR" GitHub Action sends to claim new feedback
@@ -47,6 +49,8 @@ CARD_SNAPSHOTS_DB_PATH = Path(os.environ.get("CARD_SNAPSHOTS_DB_PATH", BASE_DIR 
 ARTICLES_DB_PATH = Path(os.environ.get("ARTICLES_DB_PATH", BASE_DIR / "articles.db"))
 # Sign-in for AI apps (OAuth clients, codes and token hashes for the MCP server)
 MCP_AUTH_DB_PATH = Path(os.environ.get("MCP_AUTH_DB_PATH", BASE_DIR / "mcp_auth.db"))
+# Saved Year in Review results (services/year_review.py), own file so builds never lock match_records.db
+YEAR_REVIEW_DB_PATH = Path(os.environ.get("YEAR_REVIEW_DB_PATH", BASE_DIR / "year_review.db"))
 
 # Upload directories
 STATIC_DIR = BASE_DIR / "static"
@@ -247,6 +251,19 @@ DRAFT_SORCERY_API_KEY = os.environ.get("DRAFT_SORCERY_API_KEY", os.environ.get("
 # every other partner endpoint stays PSO-only.
 FOUR_CORES_API_KEY = os.environ.get("FOUR_CORES_API_KEY", "").strip()
 
+# Players link their Four Cores account to their Summit profile (OAuth-style,
+# Four Cores' approve screen) so Summit can load their decks. These are the
+# credentials Four Cores gave SUMMIT to call THEM; FOUR_CORES_API_KEY above is
+# the reverse direction. Linking stays off until both secret and key are set.
+FOUR_CORES_CLIENT_ID = os.environ.get("FOUR_CORES_CLIENT_ID", "summit").strip()
+FOUR_CORES_CLIENT_SECRET = os.environ.get("FOUR_CORES_CLIENT_SECRET", "").strip()
+FOUR_CORES_PARTNER_KEY = os.environ.get("FOUR_CORES_PARTNER_KEY", "").strip()
+FOUR_CORES_API_BASE = os.environ.get("FOUR_CORES_API_BASE", "https://fourcores.gg/api").rstrip("/")
+FOUR_CORES_LINK_URL = os.environ.get("FOUR_CORES_LINK_URL", "https://fourcores.gg/link/summit")
+# Must sit under the prefix registered with Four Cores (bare domain, no www)
+FOUR_CORES_REDIRECT_URI = os.environ.get(
+    "FOUR_CORES_REDIRECT_URI", "https://sorcererssummit.com/auth/fourcores/callback")
+
 # API gate (utils/site_gate.py): every /api/* request needs an API key or a
 # same-site token issued to the React front end. SITE_GATE_ENABLED=0 only for
 # local debugging. SITE_HOSTS lists extra hostnames allowed to receive a site
@@ -359,8 +376,3 @@ SEASON_FILTERS = [
     },
 ]
 
-
-# PostHog (shared with the MCP server). The project token is a public,
-# write-only browser key; the React app reads it from /api/analytics-config.
-POSTHOG_PROJECT_TOKEN = os.getenv("POSTHOG_PROJECT_TOKEN", "").strip()
-POSTHOG_HOST = (os.getenv("POSTHOG_HOST", "").strip() or "https://us.i.posthog.com").rstrip("/")

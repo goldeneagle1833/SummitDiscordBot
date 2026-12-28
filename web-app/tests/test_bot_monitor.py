@@ -159,3 +159,45 @@ class TestRoutes:
     def test_refuses_a_rule_that_blocks_browsers(self, admin):
         resp = admin.post("/api/admin/bots/blocks", json={"kind": "agent", "pattern": "Chrome"}, headers=self._h())
         assert resp.status_code == 400
+
+
+class TestGateWhenDbBusy:
+    """2026-12-08: a busy monitoring.db made every request wait 5 s in the gate."""
+
+    def test_failed_lookup_keeps_last_list_for_a_ttl(self, db, monkeypatch):
+        import sqlite3
+        assert bot_monitor.match_block(SCRAPER, "198.51.100.1")  # warm the cache
+        bot_monitor._cache["at"] = 0.0  # expire it
+        calls = []
+
+        def busy(*args, **kwargs):
+            calls.append(1)
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(bot_monitor, "_open", busy)
+        for _ in range(5):
+            assert bot_monitor.match_block(SCRAPER, "198.51.100.1")
+        assert len(calls) == 1  # retried once, then reused the old list
+
+    def test_gate_uses_a_short_db_timeout(self, db, monkeypatch):
+        seen = []
+        real_connect = bot_monitor.connect
+
+        def spy(db_path=None, timeout=5):
+            seen.append(timeout)
+            return real_connect(db_path, timeout=timeout)
+
+        monkeypatch.setattr(bot_monitor, "connect", spy)
+        bot_monitor.clear_cache()
+        bot_monitor.match_block(CHROME, "198.51.100.1")
+        assert seen and max(seen) <= 1
+
+    def test_init_db_runs_once_per_process(self, db, monkeypatch):
+        bot_monitor._initialised_dbs.clear()
+        runs = []
+        real_init = bot_monitor.init_db
+        monkeypatch.setattr(bot_monitor, "init_db", lambda p=None: (runs.append(1), real_init(p)))
+        for _ in range(3):
+            bot_monitor.clear_cache()
+            bot_monitor.match_block(CHROME, "198.51.100.1")
+        assert len(runs) == 1

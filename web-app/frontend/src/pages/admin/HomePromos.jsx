@@ -42,9 +42,9 @@ export function buildRows(slides, banners, layout) {
     slide: bannerSlide(b), on: !!b.active, banner: b,
   }))
   const rows = [
-    builtIn('kudos'), builtIn('new-event'), builtIn('new-article'),
+    builtIn('new-event'), builtIn('new-article'),
     ...bannerRows,
-    builtIn('spotlight'), builtIn('event-spotlight'), builtIn('staff-pick'),
+    builtIn('spotlight'), builtIn('event-spotlight'), builtIn('staff-pick'), builtIn('kudos'),
   ]
   return orderBySlots(rows, layout?.order)
 }

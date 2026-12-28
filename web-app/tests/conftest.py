@@ -106,6 +106,8 @@ def _patch_db_paths(elo_db, match_db, tmp_path):
     webapp_config.COMMUNITY_DB_PATH = tmp_path / "community.db"
     webapp_config.ANALYTICS_DB_PATH = tmp_path / "analytics.db"
     webapp_config.EXPLORER_DB_PATH = tmp_path / "explorer.db"
+    webapp_config.YEAR_REVIEW_DB_PATH = tmp_path / "year_review.db"
+    webapp_config.SKILL_WAIT_DB_PATH = tmp_path / "skill_wait_estimates.db"
 
     # Patch the module-level bindings that repos captured via `from webapp_config import ...`
     repositories.elo.ELO_DB_PATH = elo_db
@@ -455,3 +457,12 @@ def predictable_player_numbers(monkeypatch):
 
     counter = iter(range(1_000_000_000_000_001, 1_000_000_000_001_000))
     monkeypatch.setattr(summit_player_numbers, "_pick_number", lambda: next(counter))
+
+
+@pytest.fixture(autouse=True)
+def _private_shared_cache_dir(tmp_path, monkeypatch):
+    """Saved caches (search player data, card stats) go to this test's own
+    folder, never the real /tmp/summit-web-cache or another test's."""
+    from services import shared_stats_cache
+
+    monkeypatch.setattr(shared_stats_cache, "CACHE_DIR", tmp_path / "stats-cache")

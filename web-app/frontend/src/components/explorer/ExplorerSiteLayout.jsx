@@ -45,6 +45,7 @@ const ADMIN_LINKS = [
   { to: ES_PATHS.content, label: 'Edit site content' },
   { to: ES_PATHS.applications, label: 'Review Explorer Series Applications' },
   { to: ES_PATHS.calendar, label: 'Events calendar' },
+  { to: ES_PATHS.fees, label: 'Navigator fees' },
 ]
 
 function AdminMenu({ onNavigate }) {
@@ -103,10 +104,12 @@ export default function ExplorerSiteLayout({ children }) {
   useEffect(() => { setMenuOpen(false) }, [location.pathname])
 
   const links = [
-    { to: ES_PATHS.home, label: 'Home', end: true },
-    { to: ES_PATHS.standings, label: 'Standings' },
+    { to: ES_PATHS.home, label: 'About', end: true },
     { to: ES_PATHS.events, label: 'Events' },
-    { to: ES_PATHS.host, label: 'Host an event' },
+    { to: ES_PATHS.standings, label: 'Standings' },
+    { to: ES_PATHS.membership, label: 'Membership' },
+    { to: ES_PATHS.pastSeasons, label: 'Past Seasons' },
+    { to: ES_PATHS.navigators, label: 'Navigator Login' },
     ...(shopOpen ? [{ to: ES_PATHS.shop, label: 'Shop' }] : []),
   ]
 
@@ -127,20 +130,20 @@ export default function ExplorerSiteLayout({ children }) {
             <span className="es-heading text-2xl font-bold leading-none">Explorer Series</span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-5 text-[15px]" aria-label="Explorer Series">
+          <nav className="hidden lg:flex items-center gap-4 text-[15px]" aria-label="Explorer Series">
             {links.map((l) => (
               <NavLink key={l.to} to={l.to} end={l.end} className={navClass}>{l.label}</NavLink>
             ))}
           </nav>
 
           <div className="ml-auto flex items-center gap-3">
-            <div className="hidden md:flex items-center gap-3">
+            <div className="hidden lg:flex items-center gap-3">
               {isAdmin && <AdminMenu />}
               <AccountLink user={user} loading={loading} />
             </div>
             <button
               type="button"
-              className="md:hidden text-2xl leading-none px-1"
+              className="lg:hidden text-2xl leading-none px-1"
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((o) => !o)}
@@ -151,7 +154,7 @@ export default function ExplorerSiteLayout({ children }) {
         </div>
 
         {menuOpen && (
-          <nav className="md:hidden border-t es-rule bg-[color:var(--es-card)]" aria-label="Explorer Series menu">
+          <nav className="lg:hidden border-t es-rule bg-[color:var(--es-card)]" aria-label="Explorer Series menu">
             {links.map((l) => (
               <NavLink
                 key={l.to}
@@ -190,7 +193,7 @@ export default function ExplorerSiteLayout({ children }) {
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             <Link to={ES_PATHS.standings} className="hover:text-[color:var(--es-ink)]">Standings</Link>
-            <Link to={ES_PATHS.host} className="hover:text-[color:var(--es-ink)]">Host an event</Link>
+            <Link to={ES_PATHS.navigators} className="hover:text-[color:var(--es-ink)]">Navigator Login</Link>
             <Link to="/" className="hover:text-[color:var(--es-ink)]">Hosted on Sorcerers Summit</Link>
           </div>
         </div>

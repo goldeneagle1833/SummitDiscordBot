@@ -388,3 +388,64 @@ def email_login_verify():
     session["welcome_setup"] = bool(account.get("new"))
     logger.info("User %s signed in with an email code (%s account)", user_id, account["provider"])
     return jsonify({"success": True, "redirect": _get_post_login_redirect()})
+
+
+# ---------------------------------------------------------------------------
+# Four Cores account link (not a login: links a deck account to the Summit
+# player who is already signed in). See services/four_cores.py.
+# ---------------------------------------------------------------------------
+
+def _same_site_path(path: str | None) -> str:
+    """A path on this site, never another host (//host, /\\host)."""
+    if not path or not path.startswith("/") or path.startswith("//") or "\\" in path:
+        return "/"
+    return path
+
+
+def _four_cores_return(path: str | None, result: str) -> str:
+    """Back to the page the player linked from (same-site paths only)."""
+    path = _same_site_path(path)
+    sep = "&" if "?" in path else "?"
+    return f"{path}{sep}{urlencode({'fourcores': result})}"
+
+
+@auth_bp.route("/fourcores/start")
+def four_cores_start():
+    """Send the signed-in player to Four Cores' approve screen."""
+    from services import four_cores
+
+    next_path = request.args.get("next")
+    if not session.get("user_id"):
+        return redirect("/login?" + urlencode({"next": _same_site_path(next_path)}))
+    if not four_cores.enabled():
+        return redirect(_four_cores_return(next_path, "off"))
+    state = secrets.token_urlsafe(32)
+    session["fc_state"] = state
+    session["fc_next"] = _same_site_path(next_path)
+    return redirect(four_cores.link_url(state))
+
+
+@auth_bp.route("/fourcores/callback")
+def four_cores_callback():
+    """Four Cores sends the player back here with ?code= (Allow) or ?error= (Deny)."""
+    from services import four_cores
+
+    expected = session.pop("fc_state", None)
+    next_path = session.pop("fc_next", "/")
+    provided = request.args.get("state")
+    user_id = session.get("user_id")
+    if not expected or not provided or not secrets.compare_digest(expected, provided) or not user_id:
+        logger.warning("Four Cores callback with missing/invalid state or no signed-in player")
+        return redirect(_four_cores_return(next_path, "error"))
+    if request.args.get("error"):
+        return redirect(_four_cores_return(next_path, "denied"))
+    code = request.args.get("code")
+    if not code:
+        return redirect(_four_cores_return(next_path, "error"))
+    try:
+        four_cores.redeem_code(str(user_id), code)
+    except four_cores.FourCoresError as e:
+        logger.warning("Four Cores link failed for %s: %s", user_id, e)
+        return redirect(_four_cores_return(next_path, "error"))
+    logger.info("Player %s linked a Four Cores account", user_id)
+    return redirect(_four_cores_return(next_path, "linked"))

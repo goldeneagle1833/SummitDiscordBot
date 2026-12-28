@@ -56,7 +56,13 @@ export function isRoleOnly(product) {
   return product.product_type === 'discord_role'
 }
 
+// Coaching is booked in its own window, never through the cart
+export function isCoachingProduct(product) {
+  return product.product_type === 'coaching'
+}
+
 export function maxQuantity(product) {
+  if (isCoachingProduct(product)) return 0
   // A Discord role is one per order, and not for someone who already has it
   // and only for someone signed in with Discord
   const roleCap = isRoleProduct(product) ? (product.has_role || product.needs_discord_login ? 0 : 1) : Infinity

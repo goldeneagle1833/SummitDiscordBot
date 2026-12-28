@@ -5,6 +5,8 @@ export const listBrackets = () => get('/api/brackets')
 export const getBracket = (slug) => get(`/api/brackets/${slug}`)
 
 export const getBracketMarks = () => get('/api/brackets/marks')
+// The running season's weakest avatars and who each sends to the underdog bracket (home page board)
+export const getUnderdogLeaderboard = () => get('/api/brackets/underdog-leaderboard')
 export const getPlayerPostseason = (userId) =>
   get(`/api/brackets/player/${encodeURIComponent(userId)}`)
 export const getBracketDecks = (slug) => get(`/api/brackets/${slug}/decks`)

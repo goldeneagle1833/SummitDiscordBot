@@ -647,6 +647,47 @@ def get_matches_for_run(run_id: int, user_id: int) -> list[dict]:
     return matches
 
 
+def runs_already_paired(run_a, run_b) -> bool:
+    """Whether these two arena runs were already paired or played each other.
+
+    Limited never pairs two players again while both are still on the same
+    runs (same decks). A finished run means a new run id, so once either
+    player starts a new run they can meet again (Bruce, 2026-12-17). Counts
+    reported games and pairings still being played; an expired pairing that
+    was never played doesn't count. A missing run id (0/None) never blocks.
+    """
+    try:
+        run_a, run_b = int(run_a or 0), int(run_b or 0)
+    except (TypeError, ValueError):
+        return False
+    if not run_a or not run_b or run_a == run_b:
+        return False
+    create_limited_tables()
+    conn = sqlite3.connect("match_records.db")
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """SELECT 1 FROM limited_match_records
+               WHERE (winner_run_id = ? AND loser_run_id = ?)
+                  OR (winner_run_id = ? AND loser_run_id = ?)
+               LIMIT 1""",
+            (run_a, run_b, run_b, run_a),
+        )
+        if cur.fetchone():
+            return True
+        cur.execute(
+            """SELECT 1 FROM limited_active_pairings
+               WHERE status IN ('active', 'reported')
+                 AND ((player1_run_id = ? AND player2_run_id = ?)
+                   OR (player1_run_id = ? AND player2_run_id = ?))
+               LIMIT 1""",
+            (run_a, run_b, run_b, run_a),
+        )
+        return cur.fetchone() is not None
+    finally:
+        conn.close()
+
+
 def cleanup_old_limited_pairings(hours: int = 24):
     """Mark limited pairings older than specified hours as expired."""
     create_limited_tables()

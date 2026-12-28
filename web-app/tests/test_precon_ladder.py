@@ -223,3 +223,30 @@ def test_admin_still_saves_when_the_bot_is_down(client, admin_session, monkeypat
     assert resp.status_code == 200
     assert resp.get_json()["bot_refreshed"] is False
     assert resp.get_json()["settings"]["queue_enabled"] is True
+
+
+def test_admin_reopens_a_finished_season(client, admin_session, monkeypatch):
+    _no_bot(monkeypatch)
+    season = _seed(webapp_config.MATCH_RECORDS_DB_PATH)
+    sid = season["season_id"]
+    assert client.post("/api/precon/admin/seasons/end").status_code == 200
+    games_before = client.get("/api/precon/admin").get_json()["seasons"][0]["games"]
+    # Needs a future end date
+    past = client.post(f"/api/precon/admin/seasons/{sid}/reopen", json={"ends_at": T0.isoformat()})
+    assert past.status_code == 400
+    assert client.post(f"/api/precon/admin/seasons/{sid}/reopen", json={}).status_code == 400
+    new_end = (datetime.datetime.now() + datetime.timedelta(days=14)).replace(microsecond=0)
+    resp = client.post(
+        f"/api/precon/admin/seasons/{sid}/reopen", json={"ends_at": new_end.isoformat(), "open_queue": True},
+    )
+    assert resp.status_code == 200, resp.get_json()
+    data = resp.get_json()
+    assert data["open_season_id"] == sid and data["settings"]["queue_enabled"] is True
+    reopened = data["seasons"][0]
+    assert reopened["games"] == games_before and reopened["final_posted"] is False
+    assert datetime.datetime.fromisoformat(reopened["ends_at"]) == new_end
+    assert client.post("/api/precon/admin/seasons/999/reopen", json={"ends_at": new_end.isoformat()}).status_code == 400
+
+
+def test_admin_reopen_needs_an_admin(client, user_session):
+    assert client.post("/api/precon/admin/seasons/1/reopen", json={"ends_at": "2030-01-01T00:00"}).status_code == 403

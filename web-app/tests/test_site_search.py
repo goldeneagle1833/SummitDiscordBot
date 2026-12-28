@@ -863,3 +863,123 @@ def test_show_more_pages_never_repeat(client, monkeypatch):
     kinds = [r["query"] for r in search_history.get_history().summary()["recent"]]
     assert kinds.count("aggro cards") == 2  # the two first-page calls only
     route._hits.clear()
+
+
+# --------------------------------------------------------------------------- #
+# Visitors never wait minutes (performance review, 2026-12-18)                 #
+# --------------------------------------------------------------------------- #
+
+def test_slow_finder_answers_still_loading(client, monkeypatch):
+    import routes.api.site_search as route
+    import services.player_finder as pf
+    from services import search_history
+    gate = _threading.Event()
+
+    def slow_search(q, limit):
+        gate.wait(5)
+        return {"query": q, "mode": "keywords", "players": []}
+
+    monkeypatch.setattr(pf, "get_player_finder", lambda: SimpleNamespace(search=slow_search))
+    monkeypatch.setattr(route, "SEARCH_TIME_LIMIT", 0.2)
+    route._hits.clear()
+    started = _time.time()
+    body = client.get("/api/search/players?q=big%20late%20game%20players").get_json()
+    gate.set()
+    assert _time.time() - started < 2
+    assert body["mode"] == "loading" and body["players"] == []
+    assert body["hint"] == route.STILL_LOADING_HINT
+    assert not search_history.get_history().summary()["recent"]  # not logged as a search
+    route._hits.clear()
+
+
+def test_slow_site_search_answers_still_loading(client, monkeypatch):
+    import routes.api.site_search as route
+    gate = _threading.Event()
+
+    def slow(q, types, limit):
+        gate.wait(5)
+        return {"query": q, "groups": {}}
+
+    monkeypatch.setattr(route, "search_site", slow)
+    monkeypatch.setattr(route, "SEARCH_TIME_LIMIT", 0.2)
+    body = client.get("/api/search?q=pathfinder").get_json()
+    gate.set()
+    assert body["mode"] == "loading" and body["groups"] == {}
+
+
+def _affinity_with(players):
+    import services.player_affinity as pa
+    aff = pa.PlayerAffinity()
+
+    def build():
+        aff.players = dict(players)
+        aff.by_avatar = {"pathfinder": [{"user_id": "1"}]}
+        aff.by_card = {}
+    aff._build = build
+    return aff
+
+
+def test_player_data_is_saved_and_a_new_worker_loads_it(monkeypatch):
+    first = _affinity_with(PLAYERS)
+    first.ensure()  # builds and saves
+    second = _affinity_with({})
+    second._build = lambda: (_ for _ in ()).throw(AssertionError("should load the saved copy"))
+    second.ensure()
+    assert second.players == PLAYERS
+    assert second.by_avatar == {"pathfinder": [{"user_id": "1"}]}
+
+
+def test_stale_saved_player_data_is_served_while_it_refreshes(monkeypatch):
+    import pickle
+
+    import services.player_affinity as pa
+    first = _affinity_with(PLAYERS)
+    first.ensure()
+    path = pa.PlayerAffinity._saved_path()
+    saved = pickle.loads(path.read_bytes())
+    saved["at"] -= pa.TTL_SECONDS + 60  # saved over 30 minutes ago
+    path.write_bytes(pickle.dumps(saved))
+
+    gate = _threading.Event()
+    rebuilt = _threading.Event()
+    second = _affinity_with({})
+
+    def slow_build():
+        gate.wait(5)
+        second.players = {"9": {"user_id": "9"}}
+        rebuilt.set()
+    second._build = slow_build
+    started = _time.time()
+    second.ensure()  # the old copy now, the refresh in the background
+    assert _time.time() - started < 1
+    assert second.players == PLAYERS
+    gate.set()
+    assert rebuilt.wait(5)
+    for _ in range(50):
+        if not second._lock.locked():
+            break
+        _time.sleep(0.05)
+
+
+def test_player_profiles_refresh_in_background(monkeypatch):
+    f = _player_finder(monkeypatch, {"styles": ["aggro"]})
+    finder, aff = f._sources()
+    old = f._card_profiles(finder, aff)
+    assert set(old) == set(PLAYERS)
+    gate = _threading.Event()
+    real = f._rebuild
+
+    def slow(*args):
+        gate.wait(5)
+        real(*args)
+    f._rebuild = slow
+    aff.players = {**PLAYERS, "4": {**PLAYERS["1"], "user_id": "4"}}  # affinity rebuilt
+    started = _time.time()
+    assert f._card_profiles(finder, aff) is old  # no waiting
+    assert _time.time() - started < 1
+    gate.set()
+    for _ in range(50):
+        if "4" in f._profiles:
+            break
+        _time.sleep(0.05)
+    assert "4" in f._profiles

@@ -87,7 +87,7 @@ def sign_pdf(product: dict, url: str, storefront_name: str = "") -> bytes:
     c.drawCentredString(page_w / 2, y, url)
     y -= 0.3 * inch
     c.setFont("Helvetica", 11)
-    c.drawCentredString(page_w / 2, y, "Ships to US addresses only.")
+    c.drawCentredString(page_w / 2, y, "Ships to the continental US only (lower 48 + DC).")
 
     c.showPage()
     c.save()

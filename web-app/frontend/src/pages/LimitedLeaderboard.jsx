@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import Spinner from '@/components/ui/Spinner'
 import { getLimitedLeaderboard, getArchivedLimitedEvents, getArchivedLimitedLeaderboard } from '@/api/leaderboard'
-import { StatBox, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
+import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import usePageTitle from '@/hooks/usePageTitle'
 
 export default function LimitedLeaderboard() {
@@ -97,14 +97,7 @@ export default function LimitedLeaderboard() {
       </div>
 
       {/* Stats Overview */}
-      {stats.unique_players > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
-          <StatBox label="Players" value={stats.unique_players} />
-          <StatBox label="Runs Completed" value={stats.total_runs} />
-          <StatBox label="Matches Played" value={stats.total_matches} />
-          <StatBox label="Trophy Runs (4-0)" value={stats.trophy_runs} />
-        </div>
-      )}
+      <LimitedStats stats={stats} className="mb-8" />
 
       {/* Leaderboard */}
       <section className="mb-8">

@@ -40,8 +40,13 @@ from services.ticket_holders import ticket_holder_ids
 from services.underdog_bracket import seasons as underdog_seasons, underdog_field
 from utils.card_images import attach_images
 from utils.draftsorcery import fetch_draftsorcery_deck, is_draftsorcery_url
+from services import deck_store
 
 logger = logging.getLogger(__name__)
+
+# The home page Underdog board reads every game of the season, so it is
+# rebuilt at most this often however many people open the page.
+UNDERDOG_BOARD_SECONDS = 60
 
 SEED_SOURCES = ("ticket_holders", "overall", "limited", "underdog", "manual")
 # The season top cut is constructed; a Limited season gets its own top 8; the
@@ -231,6 +236,61 @@ class BracketService:
             "ticket_roster_size": 0,
             "ticket_filter_applied": False,
         }
+
+    def underdog_leaderboard(self) -> dict:
+        """The home page's Underdog board: the running season's weakest avatars.
+
+        Every avatar of the season, weakest first, with the player each of the
+        8 in the field sends (site names, as the leaderboard shows them). The
+        same pick the admin's New bracket preview and the Discord card make,
+        leaving out the avatars the season leaves out. Built at most once a
+        minute: it reads every game of the season.
+        """
+        now = time.monotonic()
+        cached = getattr(self, "_underdog_board", None)
+        if cached and now - cached[0] < UNDERDOG_BOARD_SECONDS:
+            return cached[1]
+
+        from services.standings_hub import underdog_left_out
+
+        event = self._elo_repo.get_active_event()
+        if not event:
+            board = {"event": None, "avatars": [], "min_games": 0, "size": 0, "left_out": []}
+        else:
+            left_out = underdog_left_out(event.get("event_name"))
+            field = underdog_field(event.get("event_id"), exclude=left_out)
+            names = self._site_names([p["user_id"] for p in field["players"]])
+            seeds = {p["avatar"]: i for i, p in enumerate(field["players"], 1)}
+            avatars = []
+            for a in field["avatars"]:
+                player = a.get("player")
+                avatars.append({
+                    "avatar": a["avatar"],
+                    "wins": a["wins"],
+                    "losses": a["losses"],
+                    "games": a["games"],
+                    "avatar_score": a["avatar_score"],
+                    "excluded": a["excluded"],
+                    "note": a["note"],
+                    "player": None if not player else {
+                        "user_id": player["user_id"],
+                        "display_name": names.get(str(player["user_id"])) or player["display_name"],
+                        "wins": player["wins"],
+                        "losses": player["losses"],
+                        "games": player["games"],
+                        "avatar_score": player["avatar_score"],
+                        "seed": seeds.get(a["avatar"]),
+                    },
+                })
+            board = {
+                "event": field["event"],
+                "avatars": avatars,
+                "min_games": field["min_games"],
+                "size": len(field["players"]),
+                "left_out": left_out,
+            }
+        self._underdog_board = (now, board)
+        return board
 
     def _underdog_seed_pool(self, event=None, exclude=()) -> dict:
         """The season's 8 weakest avatars, each sending its best player."""
@@ -1146,7 +1206,7 @@ class BracketService:
         else:
             raw = self._curiosa.fetch_deck_data(deck_url)
             try:
-                deck = json.loads(raw)
+                deck = deck_store.loads(raw)
             except (TypeError, ValueError):
                 deck = {}
         if not deck:
@@ -1269,7 +1329,7 @@ class BracketService:
         bracket = self._repo.get_bracket(slug=slug)
         stored = self._repo.get_deck(bracket["bracket_id"], int(seed))
         try:
-            deck = json.loads(stored["deck_json"] or "{}")
+            deck = deck_store.loads(stored["deck_json"] or "{}")
         except (TypeError, ValueError):
             deck = {}
 
@@ -1339,6 +1399,14 @@ class BracketService:
 
         return placements
 
+    def _deck_avatars(self, bracket_id) -> dict:
+        """{seed: Avatar name} from the decks entered in a bracket."""
+        try:
+            return self._repo.get_deck_avatars(bracket_id)
+        except Exception:  # an older database without bracket_decks
+            logger.debug("bracket decks unavailable for %s", bracket_id, exc_info=True)
+            return {}
+
     def get_player_marks(self) -> dict:
         """Postseason honours per player, for showing beside their name.
 
@@ -1363,7 +1431,11 @@ class BracketService:
                 else ("wins", "best")
             )
             placements = self.placements(bracket["bracket_id"])
-            for entrant in self._repo.get_entrants(bracket["bracket_id"]):
+            # The Avatar each entrant played (finished brackets only), for
+            # the profile trophy shelf's background art
+            deck_avatars = self._deck_avatars(bracket["bracket_id"])
+            entrants = self._repo.get_entrants(bracket["bracket_id"])
+            for entrant in entrants:
                 user_id = str(entrant.get("user_id") or "")
                 placement = placements.get(entrant["seed"])
                 if not user_id or not placement:
@@ -1388,6 +1460,9 @@ class BracketService:
                         "placement": placement,
                         "label": self.finish_label(placement, bracket.get("format")),
                         "finish": self.finish_label(placement),
+                        # How many played, so the trophy shelf can say "5th-8th of 16"
+                        "size": len(entrants),
+                        "avatar": deck_avatars.get(entrant["seed"]),
                     }
                 )
 
@@ -1523,7 +1598,7 @@ class BracketService:
         for entrant in entrants:
             stored = stored_decks.get(entrant["seed"])
             try:
-                deck = json.loads(stored["deck_json"] or "{}") if stored else {}
+                deck = deck_store.loads(stored["deck_json"] or "{}") if stored else {}
             except (TypeError, ValueError):
                 deck = {}
             if deck:

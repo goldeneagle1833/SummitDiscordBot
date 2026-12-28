@@ -25,7 +25,7 @@ def repo(tmp_path):
 def _checkout(repo, lines, roles=None):
     from services.store_checkout import StoreCheckoutService
     StoreCheckoutService(repo).create_checkout(
-        user_id="u", username="U",
+        user_id="u", username="U", ship_state="OH",
         items=[{"product_id": pid, "quantity": qty} for pid, qty in lines],
         discord_roles=roles,
     )

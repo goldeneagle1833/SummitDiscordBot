@@ -7,6 +7,7 @@ This is the application factory that ties together:
 - Repositories (Data access layer)
 """
 
+import os
 import sys
 import logging
 from datetime import timedelta
@@ -25,6 +26,7 @@ from utils.version import APP_VERSION
 from utils.auth import get_current_user, is_admin, is_curio_editor
 from utils.monitoring import init_monitoring
 from utils.site_gate import init_site_gate
+from utils.early_release import init_early_release
 from routes import register_blueprints
 from migrations.enable_wal_mode import enable_wal_mode
 from migrations.create_match_reports_web import create_match_reports_web_table
@@ -33,6 +35,7 @@ from migrations.add_lifetime_elo_after import migrate as migrate_lifetime_elo_af
 from migrations.add_avatar_elo_mode import migrate as migrate_avatar_elo_mode
 from migrations.add_glicko2_season import migrate as migrate_glicko2_season
 from migrations.add_match_records_indexes import migrate as migrate_match_records_indexes
+from migrations.add_deck_id_columns import migrate as migrate_deck_id_columns
 from migrations.create_analytics_tables import create_analytics_tables
 from migrations.create_explorer_tables import create_explorer_tables
 from migrations.create_explorer_application_tables import (
@@ -97,6 +100,11 @@ def create_app() -> Flask:
         logger.error(f"Failed to ensure Glicko-2 season schema: {e}")
 
     try:
+        migrate_deck_id_columns()
+    except Exception as e:
+        logger.error(f"Failed to add deck id columns / decks.db: {e}")
+
+    try:
         migrate_match_records_indexes()
     except Exception as e:
         logger.error(f"Failed to ensure match_records indexes: {e}")
@@ -128,6 +136,30 @@ def create_app() -> Flask:
         create_explorer_map_support()
     except Exception as e:
         logger.error(f"Failed to ensure explorer map support: {e}")
+
+    try:
+        # Applicants type states every which way; store US ones as two-letter
+        # codes, and re-place pins once with the state-checked lookup.
+        from services.explorer_location_cleanup import normalize_states, recheck_pins_once
+        changed = normalize_states()
+        if changed:
+            logger.info(f"Tidied the state on {len(changed)} Explorer application(s)")
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            recheck_pins_once()
+            # Once: move pins from the town centre onto each store's address.
+            from services.explorer_pins import backfill_store_pins_once
+            backfill_store_pins_once()
+    except Exception as e:
+        logger.error(f"Failed to tidy Explorer application locations: {e}")
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            # Web-sized avatar copies a new release would otherwise make on
+            # its first visitors' requests
+            from utils.resized_images import start_warming
+            start_warming()
+        except Exception as e:
+            logger.error(f"Failed to start warming avatar copies: {e}")
 
     try:
         create_rumble_tables()
@@ -172,8 +204,20 @@ def create_app() -> Flask:
     # Request timing, outbound API timing and resource sampling
     init_monitoring(app)
 
+    # Keep one idle connection open so the last-close WAL checkpoint (an
+    # exclusive lock that can last minutes on the big shared dbs) never runs.
+    from utils.db_keepalive import hold_open
+    hold_open(webapp_config.MATCH_RECORDS_DB_PATH, webapp_config.ELO_DB_PATH)
+
+    # Deck stubs on game rows are filled in from decks.db (services/deck_store.py)
+    from services import deck_store
+    deck_store.configure(lambda: deck_store.decks_db_path(webapp_config.MATCH_RECORDS_DB_PATH))
+
     # API gate: /api/* needs an API key or a same-site token (utils/site_gate.py)
     init_site_gate(app)
+
+    # Admins get a canary release from its first step (cookie read by nginx)
+    init_early_release(app)
 
     # Register all blueprints
     register_blueprints(app)
@@ -185,7 +229,7 @@ def create_app() -> Flask:
     @app.context_processor
     def inject_globals():
         """Make current user and app version available to all templates."""
-        from services.pilots import is_pilot_active
+        from services.pilots import is_pilot_active_for_viewer
 
         admin = is_admin()
         return {
@@ -193,7 +237,7 @@ def create_app() -> Flask:
             "app_version": APP_VERSION,
             "is_admin": admin,
             "is_curio_editor": is_curio_editor(),
-            "show_limited_leaderboard": admin or is_pilot_active("limited_leaderboard"),
+            "show_limited_leaderboard": admin or is_pilot_active_for_viewer("limited_leaderboard"),
         }
 
     logger.info(f"Application initialized, version: {APP_VERSION}")

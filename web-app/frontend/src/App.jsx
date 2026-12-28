@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from '@/context/AuthContext'
 import WelcomeSetupModal from '@/components/layout/WelcomeSetupModal'
 import Nav from '@/components/layout/Nav'
 import Footer from '@/components/layout/Footer'
+import QueueMatchWatcher from '@/components/deck/QueueMatchWatcher'
 import AdminGuard from '@/components/layout/AdminGuard'
 import StoreAdminGuard from '@/components/layout/StoreAdminGuard'
 import ModeratorGuard from '@/components/layout/ModeratorGuard'
@@ -11,8 +12,7 @@ import LoginGuard from '@/components/layout/LoginGuard'
 import ExplorerAdminGuard from '@/components/layout/ExplorerAdminGuard'
 import ArticleReviewerGuard from '@/components/layout/ArticleReviewerGuard'
 import Spinner from '@/components/ui/Spinner'
-import { ES_BASE, ES_PATHS, ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
-import { updateReplay } from '@/lib/analytics'
+import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 
 /**
  * A page loaded on demand. After a deploy, a tab opened earlier still asks for
@@ -43,6 +43,10 @@ const DeckStats = lazyPage(() => import('@/pages/DeckStats'))
 const PlayerAvatar = lazyPage(() => import('@/pages/PlayerAvatar'))
 const Matches = lazyPage(() => import('@/pages/Matches'))
 const DeckSnapshot = lazyPage(() => import('@/pages/DeckSnapshot'))
+const DeckBuilderBuild = lazyPage(() => import('@/pages/DeckBuilderBuild'))
+const DeckBuilderNew = lazyPage(() => import('@/pages/DeckBuilderNew'))
+const SavedDeckView = lazyPage(() => import('@/pages/SavedDeckView'))
+const TokenCreator = lazyPage(() => import('@/pages/TokenCreator'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
@@ -70,6 +74,7 @@ const Elements = lazyPage(() => import('@/pages/Elements'))
 // Phase 6: Content & Interactive
 import Home from '@/pages/Home'
 const About = lazyPage(() => import('@/pages/About'))
+const Contact = lazyPage(() => import('@/pages/Contact'))
 const SummitFormat = lazyPage(() => import('@/pages/SummitFormat'))
 const Help = lazyPage(() => import('@/pages/Help'))
 const Privacy = lazyPage(() => import('@/pages/Privacy'))
@@ -84,9 +89,9 @@ const MyArticles = lazyPage(() => import('@/pages/MyArticles'))
 const ArticlesReview = lazyPage(() => import('@/pages/admin/ArticlesReview'))
 const LifeCounter = lazyPage(() => import('@/pages/LifeCounter'))
 const FunStats = lazyPage(() => import('@/pages/FunStats'))
+const YearInReview = lazyPage(() => import('@/pages/YearInReview'))
 const FartLeaderboard = lazyPage(() => import('@/pages/FartLeaderboard'))
 const Rumble = lazyPage(() => import('@/pages/Rumble'))
-const CardPoints = lazyPage(() => import('@/pages/CardPoints'))
 const DeckBuilder = lazyPage(() => import('@/pages/DeckBuilder'))
 const Login = lazyPage(() => import('@/pages/Login'))
 const Store = lazyPage(() => import('@/pages/Store'))
@@ -95,6 +100,8 @@ const StorePrivateProduct = lazyPage(() => import('@/pages/StorePrivateProduct')
 const FindPlayer = lazyPage(() => import('@/pages/FindPlayer'))
 const FindPerson = lazyPage(() => import('@/pages/FindPerson'))
 const StoreSuccess = lazyPage(() => import('@/pages/StoreSuccess'))
+const MyCoaching = lazyPage(() => import('@/pages/MyCoaching'))
+const CoachingPartnerSetup = lazyPage(() => import('@/pages/CoachingPartnerSetup'))
 const StoreCancelled = lazyPage(() => import('@/pages/StoreCancelled'))
 const MyOrders = lazyPage(() => import('@/pages/MyOrders'))
 const Feedback = lazyPage(() => import('@/pages/Feedback'))
@@ -103,6 +110,7 @@ const ExplorerStandings = lazyPage(() => import('@/pages/ExplorerStandings'))
 
 // Phase 7: Admin
 const AdminHub = lazyPage(() => import('@/pages/admin/AdminHub'))
+const PilotsAdmin = lazyPage(() => import('@/pages/admin/PilotsAdmin'))
 const AuditLog = lazyPage(() => import('@/pages/admin/AuditLog'))
 const StoreAdmin = lazyPage(() => import('@/pages/admin/StoreAdmin'))
 const ModTools = lazyPage(() => import('@/pages/ModTools'))
@@ -113,11 +121,14 @@ const ActiveConnections = lazyPage(() => import('@/pages/admin/ActiveConnections
 const UniqueUsers = lazyPage(() => import('@/pages/admin/UniqueUsers'))
 const SessionAnalytics = lazyPage(() => import('@/pages/admin/SessionAnalytics'))
 const ExternalMatchesAdmin = lazyPage(() => import('@/pages/admin/ExternalMatches'))
-const OmensMatchesAdmin = lazyPage(() => import('@/pages/admin/OmensMatches'))
 const ChartDetail = lazyPage(() => import('@/pages/admin/ChartDetail'))
 const Monitoring = lazyPage(() => import('@/pages/admin/Monitoring'))
 const BotTraffic = lazyPage(() => import('@/pages/admin/BotTraffic'))
 const ViewCounts = lazyPage(() => import('@/pages/admin/ViewCounts'))
+const PageActivity = lazyPage(() => import('@/pages/admin/PageActivity'))
+const DeckBuilderUsage = lazyPage(() => import('@/pages/admin/DeckBuilderUsage'))
+const YearReviewStats = lazyPage(() => import('@/pages/admin/YearReviewStats'))
+const Deploys = lazyPage(() => import('@/pages/admin/Deploys'))
 const NewFeaturesAdmin = lazyPage(() => import('@/pages/admin/NewFeaturesAdmin'))
 const NewFeatures = lazyPage(() => import('@/pages/NewFeatures'))
 const SavedSearches = lazyPage(() => import('@/pages/admin/SavedSearches'))
@@ -139,11 +150,15 @@ const ExplorerHome = lazyPage(() => import('@/pages/explorer/ExplorerHome'))
 const ExplorerEvents = lazyPage(() => import('@/pages/explorer/ExplorerEvents'))
 const ExplorerAdminHome = lazyPage(() => import('@/pages/explorer/ExplorerAdminHome'))
 const ExplorerContentEditor = lazyPage(() => import('@/pages/explorer/ExplorerContentEditor'))
+const ExplorerFees = lazyPage(() => import('@/pages/explorer/ExplorerFees'))
+const ExplorerCmsPage = lazyPage(() => import('@/pages/explorer/ExplorerCmsPage'))
+const ExplorerShop = lazyPage(() => import('@/pages/explorer/ExplorerShop'))
 const SeasonFeedback = lazyPage(() => import('@/pages/SeasonFeedback'))
 
 // Error pages
 import ErrorPage from '@/pages/ErrorPage'
 import usePolling from '@/hooks/usePolling'
+import { createPageActivityTracker, pageKey } from '@/utils/pageActivity'
 import NotFound from '@/pages/NotFound'
 
 function LazyPage({ children }) {
@@ -200,14 +215,24 @@ function usePageTracking(user) {
   }, [location.pathname, user])
 }
 
-function TrackingProvider({ children }) {
-  const { user, loading } = useAuth()
-  const { pathname } = useLocation()
-  usePageTracking(user || null)
-  useHeartbeat(user || null)
+// Time on page, scroll depth, next page and clicks (Admin > Page Activity).
+// Off inside a frame, so the admin heat map preview doesn't count itself.
+let pageActivityTracker = null
+function usePageActivity() {
+  const location = useLocation()
+  const page = pageKey(location.pathname, location.search)
   useEffect(() => {
-    updateReplay(pathname, loading ? undefined : (user || null))
-  }, [pathname, user, loading])
+    if (window.top !== window.self) return
+    if (!pageActivityTracker) pageActivityTracker = createPageActivityTracker({ sid: SESSION_ID })
+    pageActivityTracker.setPage(page)
+  }, [page])
+}
+
+function TrackingProvider({ children }) {
+  const { user } = useAuth()
+  usePageTracking(user || null)
+  usePageActivity()
+  useHeartbeat(user || null)
   return children
 }
 
@@ -241,6 +266,7 @@ function Layout() {
         <div className="min-h-screen flex flex-col">
           <Nav />
           <WelcomeSetupModal />
+          <QueueMatchWatcher />
           <main className="flex-1 max-w-content mx-auto w-full px-4 py-6">
             {/* Pages load on demand, so a visit only downloads the page it opens */}
             <Suspense fallback={<Spinner className="py-20" />}>
@@ -275,6 +301,7 @@ const router = createBrowserRouter([
       { path: '/match-history', element: <Matches /> },
       { path: '/deck-stats/:playerId', element: <DeckStats /> },
       { path: '/player/:playerId/avatar/:avatarName', element: <PlayerAvatar /> },
+      { path: '/player/:playerId/decks/:fcDeckId', element: <DeckDetail /> },
       { path: '/deck-snapshot/:matchId/:playerId', element: <DeckSnapshot /> },
       // Phase 4: Events & Decks
       { path: '/standings', element: <Standings /> },
@@ -307,6 +334,7 @@ const router = createBrowserRouter([
       { path: '/elements', element: <Elements /> },
       // Phase 6: Content & Interactive
       { path: '/about', element: <About /> },
+      { path: '/contact', element: <Contact /> },
       { path: '/summit-format', element: <SummitFormat /> },
       { path: '/help', element: <Help /> },
       { path: '/new-features', element: <NewFeatures /> },
@@ -327,9 +355,16 @@ const router = createBrowserRouter([
       { path: '/explorer', element: <RedirectKeepQuery to={ES_PATHS.standings} /> },
       { path: '/explorer/apply', element: <RedirectKeepQuery to={ES_PATHS.host} /> },
       { path: '/fun-stats', element: <FunStats /> },
+      { path: '/year-in-review', element: <LoginGuard><YearInReview /></LoginGuard> },
       { path: '/rumble', element: <Rumble /> },
-      { path: '/card-points', element: <CardPoints /> },
+      // Omens hidden (Bruce, 2026-12-28): pages kept in the code, links send people home
+      { path: '/card-points', element: <Navigate to="/" replace /> },
       { path: '/deck-builder', element: <DeckBuilder /> },
+      { path: '/deck-builder/build', element: <DeckBuilderBuild /> },
+      { path: '/deck-builder/new', element: <DeckBuilderNew /> },
+      { path: '/decks/:deckId', element: <SavedDeckView /> },
+      // Summit Token Creator, behind the token_creator pilot
+      { path: '/token-creator', element: <TokenCreator /> },
       { path: '/secret-fart-leaderboard', element: <FartLeaderboard /> },
       { path: '/feedback', element: <Feedback /> },
       // Post-season survey: unlisted, the link goes out in the announcement
@@ -349,6 +384,8 @@ const router = createBrowserRouter([
       { path: '/store/success', element: <StoreSuccess /> },
       { path: '/store/cancelled', element: <StoreCancelled /> },
       { path: '/store/orders', element: <LoginGuard><MyOrders /></LoginGuard> },
+      { path: '/coaching', element: <MyCoaching /> },
+      { path: '/coaching/partner-setup', element: <CoachingPartnerSetup /> },
       // Storefront applications are closed; old links land on the store
       { path: '/store/apply', element: <Navigate to="/store" replace /> },
       { path: '/admin/store', element: <StoreAdminGuard><StoreAdmin /></StoreAdminGuard> },
@@ -356,15 +393,20 @@ const router = createBrowserRouter([
       { path: '/mod-tools/player/:userId', element: <ModeratorGuard><ModPlayer /></ModeratorGuard> },
       { path: '/admin', element: <AdminGuard><AdminHub /></AdminGuard> },
       { path: '/admin/audit-log', element: <AdminGuard><AuditLog /></AdminGuard> },
+      { path: '/admin/pilots', element: <AdminGuard><PilotsAdmin /></AdminGuard> },
       { path: '/admin/active-connections', element: <AdminGuard><ActiveConnections /></AdminGuard> },
       { path: '/admin/unique-users', element: <AdminGuard><UniqueUsers /></AdminGuard> },
       { path: '/admin/session-analytics', element: <AdminGuard><SessionAnalytics /></AdminGuard> },
       { path: '/admin/external-matches', element: <AdminGuard><ExternalMatchesAdmin /></AdminGuard> },
-      { path: '/admin/omens-matches', element: <AdminGuard><OmensMatchesAdmin /></AdminGuard> },
+      { path: '/admin/omens-matches', element: <Navigate to="/admin" replace /> },
       { path: '/admin/chart/:chartType', element: <AdminGuard><ChartDetail /></AdminGuard> },
       { path: '/admin/monitoring', element: <AdminGuard><Monitoring /></AdminGuard> },
       { path: '/admin/bots', element: <AdminGuard><BotTraffic /></AdminGuard> },
       { path: '/admin/views', element: <AdminGuard><ViewCounts /></AdminGuard> },
+      { path: '/admin/page-activity', element: <AdminGuard><PageActivity /></AdminGuard> },
+      { path: '/admin/deck-builder-usage', element: <AdminGuard><DeckBuilderUsage /></AdminGuard> },
+      { path: '/admin/year-review-stats', element: <AdminGuard><YearReviewStats /></AdminGuard> },
+      { path: '/admin/deploys', element: <AdminGuard><Deploys /></AdminGuard> },
       { path: '/admin/new-features', element: <AdminGuard><NewFeaturesAdmin /></AdminGuard> },
       { path: '/admin/searches', element: <AdminGuard><SavedSearches /></AdminGuard> },
       { path: '/admin/search-styles', element: <AdminGuard><SearchStyles /></AdminGuard> },
@@ -389,12 +431,17 @@ const router = createBrowserRouter([
       { index: true, element: <ExplorerHome /> },
       { path: 'standings', element: <ExplorerStandings /> },
       { path: 'events', element: <ExplorerEvents /> },
-      { path: 'host', element: <ExplorerApply /> },
-      { path: 'shop', element: <Store storefrontSlug={ES_STOREFRONT_SLUG} /> },
+      { path: 'navigators', element: <ExplorerApply /> },
+      // Old "Host an event" address; Discord DMs and emails already sent link here
+      { path: 'host', element: <RedirectKeepQuery to={`${ES_BASE}/navigators`} /> },
+      { path: 'membership', element: <ExplorerCmsPage page="membership" /> },
+      { path: 'past-seasons', element: <ExplorerCmsPage page="past_seasons" /> },
+      { path: 'shop', element: <ExplorerShop /> },
       { path: 'admin', element: <ExplorerAdminGuard><ExplorerAdminHome /></ExplorerAdminGuard> },
       { path: 'admin/content', element: <ExplorerAdminGuard><ExplorerContentEditor /></ExplorerAdminGuard> },
       { path: 'admin/applications', element: <ExplorerAdminGuard><ExplorerApplications /></ExplorerAdminGuard> },
       { path: 'admin/calendar', element: <ExplorerAdminGuard><ExplorerCalendar /></ExplorerAdminGuard> },
+      { path: 'admin/fees', element: <ExplorerAdminGuard><ExplorerFees /></ExplorerAdminGuard> },
       { path: '*', element: <Navigate to={ES_BASE} replace /> },
     ],
   },

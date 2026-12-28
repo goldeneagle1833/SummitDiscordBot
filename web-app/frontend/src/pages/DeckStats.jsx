@@ -1,116 +1,126 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import Spinner from '@/components/ui/Spinner'
-import CardImagePopup from '@/components/deck/CardImagePopup'
-import DeckVisualizer from '@/components/deck/DeckVisualizer'
-import DeckCardStats from '@/components/deck/DeckCardStats'
-import StatCard from '@/components/player/StatCard'
-import CollapsibleSection from '@/components/player/CollapsibleSection'
-import { get } from '@/api/client'
-import usePageTitle from '@/hooks/usePageTitle'
-import { getDeckSource, getDeckSourceLabel } from '@/utils/deckLinks'
+import DeckDisplay, { deckSections } from '@/components/deck/DeckDisplay'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
+import AvatarMatchups from '@/components/player/AvatarMatchups'
+import { useAvatarArt } from '@/components/player/AvatarArtCard'
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden } from '@/utils/provisional'
+import { getAvatarImagePath } from '@/utils/avatarBadges'
+import { sizedImage } from '@/utils/sizedImage'
+import { getWinRateColor } from '@/utils/winRateColor'
+import { getDeckSource, getDeckSourceLabel } from '@/utils/deckLinks'
+import { get } from '@/api/client'
+import usePageTitle from '@/hooks/usePageTitle'
+import { buildTcgPlayerUrl, collectAllCards } from '@/components/deck/deckStatsHelpers'
 
-const TCGPLAYER_IMPACT_LINK = 'https://partner.tcgplayer.com/c/5746741/1780961/21018'
-const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
+const FORM_LENGTH = 10
 
-function buildTcgPlayerUrl(cards) {
-  if (!cards?.length) return null
-  const cardList = cards.map((c) => `${c.quantity || 1} ${c.name}`).join('||')
-  const massEntryUrl =
-    'https://www.tcgplayer.com/massentry?productline=Sorcery+Contested+Realm&c=' +
-    encodeURIComponent(cardList)
-  return TCGPLAYER_IMPACT_LINK + '?u=' + encodeURIComponent(massEntryUrl)
+function matchTime(m) {
+  const t = m.date ? new Date(String(m.date).replace(' ', 'T')).getTime() : NaN
+  return Number.isNaN(t) ? 0 : t
 }
 
-function collectAllCards(deck) {
-  const all = []
-  for (const section of ['spellbook', 'atlas', 'sideboard']) {
-    if (deck[section]) all.push(...deck[section])
-  }
-  return all
-}
-
-function getManaCost(card) {
-  return card.threshold || card.cost || card.mana || card.mana_cost || 0
-}
-
-function getCardType(card) {
-  const type = (card.type || '').toLowerCase()
-  if (type.includes('minion')) return 'Minion'
-  if (type.includes('magic')) return 'Magic'
-  if (type.includes('artifact')) return 'Artifact'
-  if (type.includes('aura')) return 'Aura'
-  if (type.includes('site')) return 'Site'
-  return 'Other'
-}
-
-function groupByType(cards) {
-  const groups = {}
-  CARD_TYPE_ORDER.forEach((t) => { groups[t] = [] })
-  cards.forEach((card) => {
-    const type = getCardType(card)
-    if (!groups[type]) groups[type] = []
-    groups[type].push(card)
-  })
-  for (const type of Object.keys(groups)) {
-    groups[type].sort((a, b) => getManaCost(a) - getManaCost(b))
-  }
-  return groups
-}
-
-function CardItem({ card, onHover, onLeave }) {
-  const ref = useRef(null)
-  const qty = card.quantity || 1
-  const cost = getManaCost(card)
+/** Last games with this deck, newest first, as W/L squares. */
+function Form({ results }) {
+  if (!results.length) return null
   return (
-    <li
-      ref={ref}
-      className="flex items-center gap-2 text-sm hover:bg-bg-raised rounded px-2 py-1.5 transition-colors"
-      style={{ cursor: card.image ? 'pointer' : 'default' }}
-      onMouseEnter={() => {
-        if (card.image && ref.current) onHover(card.image, ref.current.getBoundingClientRect())
-      }}
-      onMouseLeave={onLeave}
-    >
-      <span className="text-text-muted w-5 text-right">{qty}x</span>
-      <span className="text-text-primary flex-1">{card.name}</span>
-      {cost > 0 && <span className="text-xs text-text-muted bg-bg-raised px-1.5 py-0.5 rounded">{cost}</span>}
-    </li>
-  )
-}
-
-function CardSection({ title, cards, onHover, onLeave }) {
-  if (!cards?.length) return null
-  const totalQty = cards.reduce((sum, c) => sum + (c.quantity || 1), 0)
-  return (
-    <div className="bg-bg-surface border border-border rounded-lg p-4">
-      <h3 className="text-sm font-semibold text-text-muted mb-2 uppercase tracking-wider">
-        {title} ({totalQty})
-      </h3>
-      <ul className="space-y-0.5">
-        {cards.map((card, i) => (
-          <CardItem key={`${card.name}-${i}`} card={card} onHover={onHover} onLeave={onLeave} />
-        ))}
-      </ul>
+    <div className="flex flex-wrap items-center gap-1" aria-label={`Last ${results.length} games, newest first: ${results.join(' ')}`}>
+      {results.map((r, i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          className={`w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center ${
+            r === 'W' ? 'bg-secondary text-black' : 'bg-white/15 text-text-muted'
+          }`}
+        >
+          {r}
+        </span>
+      ))}
     </div>
   )
 }
 
+/** A square stat tile: big number, label, and an optional win-rate bar. */
+function Tile({ label, value, sub, color, colorClass = '', rate }) {
+  return (
+    <div className="bg-bg-surface border border-border rounded-xl p-4 flex flex-col justify-between min-h-[104px]">
+      <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted">{label}</div>
+      <div>
+        <div className={`text-3xl font-extrabold leading-none tabular-nums mt-2 ${colorClass}`} style={color ? { color } : undefined}>
+          {value}
+        </div>
+        {sub && <div className="text-sm text-text-muted mt-1 tabular-nums">{sub}</div>}
+        {rate != null && (
+          <div className="mt-2 h-1.5 rounded-full bg-white/10 overflow-hidden" aria-hidden="true">
+            <div className="h-full rounded-full" style={{ width: `${Math.max(0, Math.min(100, rate))}%`, background: getWinRateColor(rate) }} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** One past game: result square, opponent avatar art square, opponent, date, rating change. */
+function MatchRow({ m, imageFiles }) {
+  const win = m.result === 'Win'
+  const art = getAvatarImagePath(m.opponent_avatar, imageFiles)
+  const change = isHidden(m, 'elo_change') ? <HiddenChange /> : m.elo_change > 0
+    ? <span className="text-accent-green">+{m.elo_change}</span>
+    : m.elo_change < 0
+      ? <span className="text-accent-red">{m.elo_change}</span>
+      : <span className="text-text-muted">-</span>
+  return (
+    <li className="flex items-center gap-3 px-4 py-3 border-t border-border/60 first:border-t-0">
+      <span
+        className={`w-8 h-8 shrink-0 rounded-md text-xs font-bold flex items-center justify-center ${
+          win ? 'bg-secondary text-black' : 'bg-white/15 text-text-muted'
+        }`}
+        aria-label={m.result}
+      >
+        {win ? 'W' : 'L'}
+      </span>
+      <span
+        aria-hidden="true"
+        className="w-10 h-10 shrink-0 rounded-md border border-border bg-bg-raised bg-cover"
+        style={art ? { backgroundImage: `url('${sizedImage(`/avatar-images/${art}`, 200)}')`, backgroundPosition: '50% 25%' } : undefined}
+      />
+      <div className="min-w-0 flex-1">
+        <Link to={`/player/${m.opponent_id}`} className="block font-semibold text-secondary hover:underline truncate">
+          {m.opponent}
+        </Link>
+        <div className="text-xs text-text-muted truncate">
+          vs {m.opponent_avatar}
+          {m.date && ` · ${new Date(String(m.date).replace(' ', 'T')).toLocaleDateString()}`}
+        </div>
+      </div>
+      <div className="text-sm font-semibold tabular-nums shrink-0">{change}</div>
+    </li>
+  )
+}
+
+/**
+ * A player's own deck, laid out like their avatar page: a hero card with the
+ * avatar's art, square stat tiles, then Matchups (art tiles) / Deck / Matches
+ * tabs.
+ */
 export default function DeckStats() {
   const { playerId } = useParams()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const deckUrl = searchParams.get('url')
+  const tab = searchParams.get('tab') || 'matchups'
+  const setTab = (id) => {
+    const next = new URLSearchParams(searchParams)
+    if (id === 'matchups') next.delete('tab')
+    else next.set('tab', id)
+    setSearchParams(next, { replace: true })
+  }
 
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [viewMode, setViewMode] = useState('list')
-  const [matchupsOpen, setMatchupsOpen] = useState(true)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [hoverCard, setHoverCard] = useState({ image: null, rect: null })
+  const { imageFiles } = useAvatarArt()
 
   usePageTitle(data ? `${data.deck_name || 'Deck'} - Stats` : 'Deck Stats')
 
@@ -127,21 +137,33 @@ export default function DeckStats() {
       .finally(() => setLoading(false))
   }, [playerId, deckUrl])
 
-  const handleHover = useCallback((image, rect) => setHoverCard({ image, rect }), [])
-  const handleLeave = useCallback(() => setHoverCard({ image: null, rect: null }), [])
+  const matches = useMemo(
+    () => [...(data?.matches || [])].sort((a, b) => matchTime(b) - matchTime(a)),
+    [data],
+  )
 
   if (loading) return <Spinner className="py-20" />
   if (error) return <p className="text-center text-accent-red py-8">{error}</p>
   if (!data) return null
 
   const deck = data.deck || {}
-  const spellbook = deck.spellbook || []
-  const spellbookGroups = groupByType(spellbook)
   const avatarName = data.avatar !== 'Unknown' ? data.avatar : (deck.avatar?.[0]?.name || '')
   const onPlay = data.on_play || {}
   const onDraw = data.on_draw || {}
-  const allCards = collectAllCards(deck)
-  const tcgUrl = buildTcgPlayerUrl(allCards)
+  const tcgUrl = buildTcgPlayerUrl(collectAllCards(deck))
+  const artFile = avatarName ? getAvatarImagePath(avatarName, imageFiles) : null
+  const form = matches.slice(0, FORM_LENGTH).map((m) => (m.result === 'Win' ? 'W' : 'L'))
+  const knownMatchups = (data.matchups || [])
+    .filter((m) => m.opponent_avatar !== 'Unknown')
+    .map((m) => ({ ...m, total_games: m.total }))
+  const hasDeck = deck.spellbook?.length > 0 || deck.atlas?.length > 0
+
+  const tabs = [
+    knownMatchups.length > 0 && { id: 'matchups', label: 'Matchups' },
+    hasDeck && { id: 'deck', label: 'Deck' },
+    matches.length > 0 && { id: 'matches', label: `Matches (${matches.length})` },
+  ].filter(Boolean)
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id
 
   return (
     <div className="space-y-6">
@@ -149,212 +171,135 @@ export default function DeckStats() {
         &larr; Back to Profile
       </Link>
 
-      {/* Header */}
-      <div className="bg-bg-surface border border-border rounded-lg p-5">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-display text-text-primary">{data.deck_name}</h1>
-            {avatarName && <p className="text-sm text-text-muted mt-1">{avatarName}</p>}
-            <a
-              href={data.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs text-secondary hover:underline mt-1 inline-block"
-            >
-              View on {getDeckSourceLabel(data.url)} &rarr;
-            </a>
-            {getDeckSource(data.url) !== 'sorcery_online' && (
-              <div className="mt-1">
+      {/* Hero card: deck name and links over the avatar's art */}
+      <section aria-label="Deck" className="relative overflow-hidden rounded-2xl border border-border bg-bg-surface">
+        {artFile && (
+          <>
+            <div
+              aria-hidden="true"
+              data-testid="deck-hero-art"
+              className="absolute inset-x-0 top-0 h-60 md:inset-x-auto md:right-0 md:inset-y-0 md:h-auto md:w-3/5 bg-cover opacity-60 md:opacity-70"
+              style={{ backgroundImage: `url('${sizedImage(`/avatar-images/${artFile}`, 800)}')`, backgroundPosition: '50% 30%' }}
+            />
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-60 md:hidden bg-gradient-to-t from-bg-surface via-bg-surface/70 to-bg-surface/40" />
+            <div aria-hidden="true" className="absolute inset-0 hidden md:block bg-gradient-to-r from-bg-surface via-bg-surface/85 to-bg-surface/25" />
+          </>
+        )}
+        <div
+          className={`relative p-5 sm:p-7 flex flex-wrap gap-6 sm:gap-8 items-end ${artFile ? 'pt-24 md:pt-7' : ''}`}
+          style={artFile ? { textShadow: '0 1px 4px rgba(0,0,0,0.85)' } : undefined}
+        >
+          <div className="min-w-0 flex-[1_1_320px] flex flex-col gap-2">
+            {avatarName && (
+              <Link
+                to={`/player/${playerId}/avatar/${encodeURIComponent(avatarName)}`}
+                className="text-sm font-semibold text-secondary hover:underline self-start"
+              >
+                {avatarName}
+              </Link>
+            )}
+            <h1 className="text-3xl sm:text-4xl font-display text-text-primary leading-tight break-words">{data.deck_name}</h1>
+            <p className="text-sm text-text-muted">
+              {data.total} {data.total === 1 ? 'game' : 'games'} with this deck
+            </p>
+            <Form results={form} />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm mt-1">
+              <a href={data.url} target="_blank" rel="noopener noreferrer" className="text-secondary hover:underline">
+                View on {getDeckSourceLabel(data.url)} &rarr;
+              </a>
+              {getDeckSource(data.url) !== 'sorcery_online' && (
                 <PsoDeckBuilderLink
                   deckName={data.deck_name}
                   avatarName={avatarName}
                   spellbook={deck.spellbook}
                   atlas={deck.atlas}
                   collection={deck.sideboard}
-                  className="text-xs text-secondary hover:underline"
+                  className="text-secondary hover:underline"
                 />
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-4 items-start">
+            {data.total > 0 && (
+              <div>
+                <div className="text-5xl font-extrabold leading-none tabular-nums" style={{ color: getWinRateColor(data.win_rate) }}>
+                  {data.win_rate}%
+                </div>
+                <div className="text-sm text-text-muted mt-1.5">{data.wins} W · {data.losses} L</div>
               </div>
             )}
+            {tcgUrl && (
+              <a
+                href={tcgUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ textShadow: 'none' }}
+                className="inline-flex items-center gap-1 min-h-11 bg-green-600 hover:bg-green-700 text-white text-sm font-semibold px-4 rounded-lg transition-colors whitespace-nowrap"
+                onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
+                  new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
+              >
+                Buy on TCGPlayer &#8599;
+              </a>
+            )}
           </div>
-          {tcgUrl && (
-            <a
-              href={tcgUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white text-sm px-4 py-2 rounded transition-colors whitespace-nowrap self-start"
-              onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
-                new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
-            >
-              Buy on TCGPlayer &#8599;
-            </a>
-          )}
         </div>
-      </div>
+      </section>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard label="Wins" value={<span className="text-accent-green">{data.wins}</span>} />
-        <StatCard label="Losses" value={<span className="text-accent-red">{data.losses}</span>} />
-        <StatCard label="Win Rate" value={`${data.win_rate}%`} />
-        <StatCard label="Total Games" value={data.total} />
+      {/* Square stat tiles */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <Tile label="Wins" value={data.wins} colorClass="text-accent-green" />
+        <Tile label="Losses" value={data.losses} colorClass="text-accent-red" />
+        <Tile label="Win Rate" value={`${data.win_rate}%`} color={data.total > 0 ? getWinRateColor(data.win_rate) : undefined} rate={data.total > 0 ? data.win_rate : null} />
+        <Tile label="Total Games" value={data.total} />
         {onPlay.total > 0 && (
-          <StatCard
-            label="On the Play"
-            value={`${onPlay.win_rate}% (${onPlay.wins}/${onPlay.total})`}
-          />
+          <Tile label="On the Play" value={`${onPlay.win_rate}%`} sub={`${onPlay.wins}/${onPlay.total} won`} color={getWinRateColor(onPlay.win_rate)} rate={onPlay.win_rate} />
         )}
         {onDraw.total > 0 && (
-          <StatCard
-            label="On the Draw"
-            value={`${onDraw.win_rate}% (${onDraw.wins}/${onDraw.total})`}
-          />
+          <Tile label="On the Draw" value={`${onDraw.win_rate}%`} sub={`${onDraw.wins}/${onDraw.total} won`} color={getWinRateColor(onDraw.win_rate)} rate={onDraw.win_rate} />
         )}
       </div>
 
-      {/* Matchups vs Avatars */}
-      {data.matchups?.length > 0 && (
-        <CollapsibleSection
-          title="Matchups vs Avatars"
-          open={matchupsOpen}
-          onToggle={() => setMatchupsOpen((o) => !o)}
-        >
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {data.matchups.map((m) => (
-              <div
-                key={m.opponent_avatar}
-                className="bg-bg-raised border border-border rounded-lg p-3 text-center"
+      {tabs.length > 0 && (
+        <div className="border-b border-border">
+          <nav aria-label="Deck sections" className="flex flex-wrap gap-x-6" role="tablist">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === t.id}
+                onClick={() => setTab(t.id)}
+                className={`min-h-11 px-1 text-[15px] font-semibold border-b-[3px] -mb-px transition-colors ${
+                  activeTab === t.id
+                    ? 'text-text-primary border-secondary'
+                    : 'text-text-muted border-transparent hover:text-text-primary'
+                }`}
               >
-                <p className="font-medium text-text-primary text-sm mb-1">{m.opponent_avatar}</p>
-                <p className="text-sm">
-                  <span className="text-accent-green">{m.wins}</span>
-                  {' - '}
-                  <span className="text-accent-red">{m.losses}</span>
-                </p>
-                <p className="text-xs text-text-muted">{m.win_rate}% ({m.total} games)</p>
-              </div>
+                {t.label}
+              </button>
             ))}
-          </div>
-        </CollapsibleSection>
+          </nav>
+        </div>
       )}
 
-      {/* Deck Contents */}
-      {(spellbook.length > 0 || deck.atlas?.length > 0) && (
+      {activeTab === 'matchups' && <AvatarMatchups matchups={knownMatchups} />}
+
+      {activeTab === 'deck' && (
         <section>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-lg font-semibold text-text-primary">Deck Contents</h3>
-            <div className="inline-flex bg-bg-raised border border-border rounded-lg overflow-hidden">
-              <button
-                onClick={() => setViewMode('list')}
-                className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-                  viewMode === 'list' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                List
-              </button>
-              <button
-                onClick={() => setViewMode('visual')}
-                className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-                  viewMode === 'visual' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                Visual
-              </button>
-              <button
-                onClick={() => setViewMode('stats')}
-                className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-                  viewMode === 'stats' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                Card stats
-              </button>
-            </div>
-          </div>
-
-          {viewMode === 'list' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {CARD_TYPE_ORDER.filter((t) => t !== 'Site').map((type) => (
-                <CardSection
-                  key={type}
-                  title={type + 's'}
-                  cards={spellbookGroups[type]}
-                  onHover={handleHover}
-                  onLeave={handleLeave}
-                />
-              ))}
-              <CardSection
-                title="Atlas"
-                cards={[...(spellbookGroups.Site || []), ...(deck.atlas || [])]}
-                onHover={handleHover}
-                onLeave={handleLeave}
-              />
-              <CardSection
-                title="Collection"
-                cards={deck.sideboard}
-                onHover={handleHover}
-                onLeave={handleLeave}
-              />
-            </div>
-          )}
-
-          {viewMode === 'visual' && (
-            <DeckVisualizer spellbook={deck.spellbook} atlas={deck.atlas} sideboard={deck.sideboard} />
-          )}
-
-          {viewMode === 'stats' && (
-            <DeckCardStats cards={[...(deck.spellbook || []), ...(deck.atlas || [])]} avatarName={avatarName} />
-          )}
+          <DeckDisplay {...deckSections(deck)} avatarName={avatarName} deckName={data.deck_name} imageFiles={imageFiles} />
         </section>
       )}
 
-      {/* Match History */}
-      {data.matches?.length > 0 && (
-        <CollapsibleSection
-          title={`Match History (${data.matches.length})`}
-          open={historyOpen}
-          onToggle={() => setHistoryOpen((o) => !o)}
-        >
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-text-muted border-b border-border">
-                  <th className="pb-2 pr-4">Date</th>
-                  <th className="pb-2 pr-4">Result</th>
-                  <th className="pb-2 pr-4">Opponent</th>
-                  <th className="pb-2 pr-4">Opp. Avatar</th>
-                  <th className="pb-2 pr-4">Rating</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {data.matches.map((m) => (
-                  <tr key={m.match_id} className="hover:bg-bg-raised transition-colors">
-                    <td className="py-2 pr-4 text-text-muted whitespace-nowrap">
-                      {m.date ? new Date(m.date).toLocaleDateString() : '-'}
-                    </td>
-                    <td className={`py-2 pr-4 font-medium ${m.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}`}>
-                      {m.result}
-                    </td>
-                    <td className="py-2 pr-4">
-                      <Link to={`/player/${m.opponent_id}`} className="text-secondary hover:underline">
-                        {m.opponent}
-                      </Link>
-                    </td>
-                    <td className="py-2 pr-4 text-text-muted">{m.opponent_avatar}</td>
-                    <td className="py-2 pr-4 text-text-muted">
-                      {isHidden(m, 'elo_change') ? <HiddenChange /> : m.elo_change > 0
-                        ? <span className="text-accent-green">+{m.elo_change}</span>
-                        : m.elo_change < 0
-                          ? <span className="text-accent-red">{m.elo_change}</span>
-                          : '-'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </CollapsibleSection>
+      {activeTab === 'matches' && (
+        <section className="bg-bg-surface border border-border rounded-xl overflow-hidden">
+          <h2 className="px-4 pt-4 pb-2 text-xs font-bold uppercase tracking-wider text-text-muted">Match history</h2>
+          <ul>
+            {matches.map((m) => <MatchRow key={m.match_id} m={m} imageFiles={imageFiles} />)}
+          </ul>
+        </section>
       )}
 
-      <CardImagePopup imageFile={hoverCard.image} anchorRect={hoverCard.rect} />
     </div>
   )
 }

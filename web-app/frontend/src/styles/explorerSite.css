@@ -92,6 +92,7 @@
 .es-theme .text-yellow-400, .es-theme .text-yellow-200, .es-theme .text-amber-300,
 .es-theme .text-amber-400 { color: #8a5a00; }
 .es-theme .text-violet-300 { color: #5b3f8a; }
+.es-theme .text-orange-300, .es-theme .text-orange-400 { color: #9a4a0c; }
 
 /* Form fields */
 .es-theme input:not([type='checkbox']):not([type='radio']):not([type='range']),

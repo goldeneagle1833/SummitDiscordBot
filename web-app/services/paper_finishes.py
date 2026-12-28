@@ -204,6 +204,8 @@ def _event_results(repo: EventRepository, event: dict) -> list[dict]:
                 "place": place,
                 "label": finish_label(place),
                 "cut_size": len(decks),
+                # Everyone who played, when the event's pairings were imported
+                "players": len(history.get("players") or []) or None,
                 "deck_id": deck_id,
                 "deck_name": deck.get("name") or "",
                 "avatar": _avatar(deck),
@@ -265,6 +267,7 @@ def _badge_only_results() -> tuple[list[dict], list[dict]]:
                     "place": place,
                     "label": finish_label(place),
                     "cut_size": len(cut),
+                    "players": len(row.get("standings") or []) or None,
                     # No deck: the registration id is what an admin's call on
                     # this one result is stored against.
                     "deck_id": player.get("registration_id") or f"place-{place}",
@@ -449,6 +452,7 @@ def manual_finish(row: dict) -> dict:
         "place": place,
         "label": label,
         "cut_size": None,
+        "players": None,
         "avatar": row.get("avatar") or "",
         "title": f"{label} · {row['event']}",
         "manual": True,
@@ -497,7 +501,7 @@ def get_finishes_by_player() -> dict:
             finishes[key] = {
                 k: result[k] for k in (
                     "folder", "event", "event_date", "event_date_display", "rating",
-                    "place", "label", "cut_size", "avatar",
+                    "place", "label", "cut_size", "players", "avatar",
                 )
             } | {"title": f"{result['label']} · {result['event']}"}
             if result.get("badge_only"):

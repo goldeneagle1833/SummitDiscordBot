@@ -11,6 +11,10 @@ def _discord_user(client, user_id="123456789"):
     return client
 
 
+def _toggles(body):
+    return {k: body[k] for k in ("voice_only", "tag_me", "skill_match")}
+
+
 class TestTagMeRepository:
     def test_on_by_default_and_round_trip(self, match_db):
         repo = TagMeRepository(db_path=match_db)
@@ -25,7 +29,7 @@ class TestTagMeRepository:
 class TestTagMeApi:
     def test_default_is_on(self, client):
         c = _discord_user(client)
-        assert c.get("/api/player/123456789/queue-settings").get_json() == {
+        assert _toggles(c.get("/api/player/123456789/queue-settings").get_json()) == {
             "voice_only": False, "tag_me": True, "skill_match": False,
         }
 
@@ -38,7 +42,7 @@ class TestTagMeApi:
         assert TagMeRepository().wants_tag("123456789") is False
         assert VoiceOnlyRepository().is_voice_only("123456789") is True
         c.post("/api/player/123456789/queue-settings", json={"tag_me": True, "voice_only": False})
-        assert c.get("/api/player/123456789/queue-settings").get_json() == {
+        assert _toggles(c.get("/api/player/123456789/queue-settings").get_json()) == {
             "voice_only": False, "tag_me": True, "skill_match": False,
         }
 
@@ -70,7 +74,7 @@ class TestSkillMatchSetting:
         c = _discord_user(client)
         resp = c.post("/api/player/123456789/queue-settings", json={"skill_match": True})
         assert resp.get_json() == {"success": True, "skill_match": True}
-        assert c.get("/api/player/123456789/queue-settings").get_json() == {
+        assert _toggles(c.get("/api/player/123456789/queue-settings").get_json()) == {
             "voice_only": False, "tag_me": True, "skill_match": True,
         }
         c.post("/api/player/123456789/queue-settings", json={"skill_match": False})
@@ -81,3 +85,48 @@ class TestSkillMatchSetting:
         assert c.post("/api/player/123456789/queue-settings", json={"skill_match": "yes"}).status_code == 400
         c = _discord_user(client, "111")
         assert c.post("/api/player/123456789/queue-settings", json={"skill_match": True}).status_code == 403
+
+
+class TestSkillMatchRange:
+    def test_default_range_and_limits_in_settings(self, client):
+        c = _discord_user(client)
+        body = c.get("/api/player/123456789/queue-settings").get_json()
+        assert body["skill_start_gap"] == 120 and body["skill_max_gap"] == 400
+        assert body["skill_range_limits"]["largest_max"] == 800
+
+    def test_save_range_kept_when_turned_off_and_on(self, client):
+        c = _discord_user(client)
+        resp = c.post("/api/player/123456789/queue-settings",
+                      json={"skill_match": True, "skill_start_gap": 80, "skill_max_gap": 250})
+        assert resp.get_json() == {"success": True, "skill_match": True, "skill_start_gap": 80, "skill_max_gap": 250}
+        c.post("/api/player/123456789/queue-settings", json={"skill_match": False})
+        c.post("/api/player/123456789/queue-settings", json={"skill_match": True})
+        body = c.get("/api/player/123456789/queue-settings").get_json()
+        assert (body["skill_start_gap"], body["skill_max_gap"]) == (80, 250)
+
+    def test_range_is_cleaned_to_limits(self, client):
+        c = _discord_user(client)
+        resp = c.post("/api/player/123456789/queue-settings", json={"skill_start_gap": 5, "skill_max_gap": 5000})
+        assert (resp.get_json()["skill_start_gap"], resp.get_json()["skill_max_gap"]) == (50, 800)
+        resp = c.post("/api/player/123456789/queue-settings", json={"skill_start_gap": 300, "skill_max_gap": 100})
+        assert (resp.get_json()["skill_start_gap"], resp.get_json()["skill_max_gap"]) == (300, 300)
+        resp = c.post("/api/player/123456789/queue-settings", json={"skill_start_gap": 123, "skill_max_gap": 456})
+        assert (resp.get_json()["skill_start_gap"], resp.get_json()["skill_max_gap"]) == (120, 460)
+
+    def test_bad_range_bodies(self, client):
+        c = _discord_user(client)
+        assert c.post("/api/player/123456789/queue-settings", json={"skill_start_gap": 100}).status_code == 400
+        assert c.post("/api/player/123456789/queue-settings",
+                      json={"skill_start_gap": "100", "skill_max_gap": 200}).status_code == 400
+        c = _discord_user(client, "111")
+        assert c.post("/api/player/123456789/queue-settings",
+                      json={"skill_start_gap": 100, "skill_max_gap": 200}).status_code == 403
+
+    def test_wait_estimate_owner_only_and_empty_log(self, client):
+        c = _discord_user(client)
+        body = c.get("/api/player/123456789/queue-settings/wait-estimate?start=100&max=300").get_json()
+        assert body["success"] is True
+        assert body["start_gap"] == 100 and body["max_gap"] == 300
+        assert body["ready"] is False and body["estimate"] is None  # not built yet
+        c = _discord_user(client, "111")
+        assert c.get("/api/player/123456789/queue-settings/wait-estimate").status_code == 403

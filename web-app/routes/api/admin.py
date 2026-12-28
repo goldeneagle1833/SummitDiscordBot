@@ -23,6 +23,7 @@ from repositories.matches import MatchRepository
 from repositories.user_profiles import UserProfileRepository
 from utils.auth import require_admin
 from webapp_config import ELO_DB_PATH, MATCH_RECORDS_DB_PATH, BOT_DIR
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,14 @@ def _get_admin_info():
     admin_id = session.get("user_id", 0)
     admin_name = session.get("username", "API/localhost")
     return admin_id, admin_name
+
+
+@admin_bp.route("/admin/deploys", methods=["GET"])
+@require_admin
+def deploys():
+    """Site deploys and the canary rollout in progress (Admin > Deploys)."""
+    from services.deploy_status import deploy_status
+    return jsonify(deploy_status())
 
 
 @admin_bp.route("/admin/audit-log", methods=["GET"])
@@ -1110,6 +1119,10 @@ def chart_stats_daily():
 @require_admin
 def omens_matches():
     """Get all Omens (points) matches with card point breakdowns."""
+    from routes.api.card_points import OMENS_HIDDEN
+
+    if OMENS_HIDDEN:  # Omens hidden (Bruce, 2026-12-28)
+        return jsonify({"success": False, "error": "Not found"}), 404
     import json as _json
     from repositories.card_points import CardPointsRepository
 
@@ -1175,7 +1188,7 @@ def omens_matches():
             if not deck_json_str or deck_json_str == "{}":
                 return info
             try:
-                deck = _json.loads(deck_json_str)
+                deck = deck_store.loads(deck_json_str)
                 avatar_list = deck.get("avatar", [])
                 if avatar_list:
                     info["avatar"] = avatar_list[0].get("name")
@@ -2125,6 +2138,7 @@ def queue_settings_summary():
 _QUEUE_LABELS = {
     "ranked": "Ranked",
     "testing": "Casual",
+    "dragonlord": "Dragonlord Only",
     "points": "Omens",
     "rumble": "Rumble",
     "precon": "Precon",
@@ -2183,6 +2197,23 @@ def queue_voice_choices_summary():
         **tally(rows),
         "queues": queues,
     })
+
+
+@admin_bp.route("/admin/queue-wait-times", methods=["GET"])
+@require_admin
+def queue_wait_times_summary():
+    """How long players wait in each queue before a game (admin only).
+
+    ``days`` (0 = all time, default 30), ``queue`` (one queue type, or all),
+    ``tz`` (viewer's minutes east of UTC, for hour of day and days). Read from
+    the bot's queue_waits log; counts start from when the bot began logging.
+    """
+    from services.queue_waits import queue_wait_summary
+
+    days = max(0, request.args.get("days", 30, type=int))
+    queue = (request.args.get("queue") or "").strip().lower() or None
+    tz = request.args.get("tz", 0, type=int)
+    return jsonify({"success": True, **queue_wait_summary(days=days, queue=queue, tz_offset_minutes=tz)})
 
 
 def _with_server_zone(stamp):
@@ -2444,6 +2475,47 @@ def view_counts():
         })
     overall.sort(key=lambda r: (-r["views"], r["name"].lower()))
     return jsonify({"success": True, "days": days, "kinds": kinds, "top": overall[:15]})
+
+
+@admin_bp.route("/admin/deck-builder-usage", methods=["GET"])
+@require_admin
+def deck_builder_usage():
+    """Deck builder usage: visits, saved decks and builder actions (admin only).
+
+    ?days=1|7|30|90|0 (0 = all time), ?admins=1 to count admins too.
+    Counts only; no deck lists.
+    """
+    from services import builder_usage
+
+    try:
+        days = int(request.args.get("days", 7))
+    except ValueError:
+        days = 7
+    if days not in (0, 1, 7, 30, 90):
+        days = 7
+    include_admins = request.args.get("admins") in ("1", "true")
+    return jsonify(builder_usage.summary(days or None, include_admins=include_admins))
+
+
+@admin_bp.route("/admin/year-review-stats", methods=["GET"])
+@require_admin
+def year_review_stats_summary():
+    """Year in Review use: players who opened it, shares, notice closes, views per day (admin only).
+
+    ?year=2026 (default: the live year, else the newest), ?admins=1 to count admins too.
+    Counts only; no names and nothing from anyone's review.
+    """
+    from services import year_review_stats
+
+    years = year_review_stats.years_with_data()
+    try:
+        year = int(request.args.get("year") or (years[0] if years else datetime.utcnow().year))
+    except ValueError:
+        return jsonify({"success": False, "error": "Unknown year"}), 400
+    include_admins = request.args.get("admins") in ("1", "true")
+    data = year_review_stats.summary(year, include_admins=include_admins)
+    data["years"] = sorted({*years, year}, reverse=True)
+    return jsonify(data)
 
 
 @admin_bp.route("/admin/view-counts/backfill", methods=["POST"])

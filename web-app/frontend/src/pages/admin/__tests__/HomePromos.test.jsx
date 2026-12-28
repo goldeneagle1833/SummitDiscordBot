@@ -14,7 +14,7 @@ vi.mock('@/api/client', () => ({
     if (url === '/api/analytics/promo-layout') {
       return Promise.resolve({
         success: true,
-        layout: { order: ['staff-pick', 'promo-5'], hidden: ['spotlight'] },
+        layout: { order: ['staff-pick', 'promo-5', 'kudos'], hidden: ['spotlight'] },
         banners: [
           { id: 5, title: 'Gift Guide', link: 'https://youtu.be/x', color: 'purple', badge_text: 'COMMUNITY', active: true, created_by: 'content-bot', expires_at: '2999-01-01 00:00:00', images: [] },
           { id: 6, title: 'Old sale', link: '/store', color: 'blue', badge_text: 'NEW', active: false, created_by: 'AdminUser', expires_at: '2999-01-01 00:00:00', images: [] },

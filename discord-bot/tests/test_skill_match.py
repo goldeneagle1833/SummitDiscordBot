@@ -19,7 +19,14 @@ from cogs.lfg.skill_match import (
 )
 from cogs.lfg.state import lfg_queue, matching_web_users
 from cogs.lfg.voice import VOICE
-from repositories.skill_match_repo import set_skill_match, skill_match_ids, wants_skill_match
+from repositories.skill_match_repo import (
+    clean_range,
+    set_skill_match,
+    set_skill_match_range,
+    skill_match_ids,
+    skill_match_range,
+    wants_skill_match,
+)
 
 RATINGS = {111: 1500, 222: 1800, 333: 1550, 999: 1500}
 
@@ -84,6 +91,50 @@ def test_gap_starts_at_120_widens_10_every_10_seconds_and_caps_at_400():
     assert allowed_gap(180) == 300
     assert allowed_gap(280) == 400
     assert allowed_gap(3600) == MAX_GAP == 400
+
+
+def test_allowed_gap_follows_a_players_own_range():
+    assert allowed_gap(0, 60, 200) == 60
+    assert allowed_gap(60, 60, 200) == 120
+    assert allowed_gap(3600, 60, 200) == 200
+    assert allowed_gap(3600, 150, 150) == 150
+
+
+def test_range_defaults_round_trip_and_survive_turning_off():
+    assert skill_match_range(10) == (120, 400)
+    assert set_skill_match_range(10, 80, 250, "test") == (80, 250)
+    set_skill_match(10, True)
+    set_skill_match(10, False)
+    assert skill_match_range(10) == (80, 250)
+
+
+def test_clean_range_limits():
+    assert clean_range(5, 5000) == (50, 800)
+    assert clean_range(300, 100) == (300, 300)
+    assert clean_range(123, 456) == (120, 460)
+
+
+def test_own_max_range_blocks_a_far_player_however_long_they_wait(lfg_cog, ctx):
+    set_skill_match(222, True)
+    set_skill_match_range(222, 100, 250)
+    lfg_queue[222] = entry(20 * 60)  # waited ages, but 300 apart > max 250
+    assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") is None
+
+
+def test_wider_starting_range_pairs_at_once(lfg_cog, ctx):
+    set_skill_match(222, True)
+    set_skill_match_range(222, 300, 400)
+    lfg_queue[222] = entry(0)
+    assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") == 222
+
+
+def test_both_opted_in_the_narrower_range_wins(lfg_cog, ctx):
+    set_skill_match(222, True)
+    set_skill_match_range(222, 300, 400)  # 222 would accept 300 at once
+    set_skill_match(999, True)
+    set_skill_match_range(999, 50, 200)  # the joiner never goes past 200
+    lfg_queue[222] = entry(10 * 60)
+    assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") is None
 
 
 def test_players_without_the_setting_pair_as_before(lfg_cog, ctx):

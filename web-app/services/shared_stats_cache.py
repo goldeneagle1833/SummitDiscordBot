@@ -58,6 +58,15 @@ class SharedStatsCache:
         except (OSError, ValueError):
             return None
 
+    def _any_file(self, path):
+        """The saved copy whatever its age, or None."""
+        try:
+            built_at = path.stat().st_mtime
+            with open(path, "r", encoding="utf-8") as f:
+                return built_at, json.load(f)
+        except (OSError, ValueError):
+            return None
+
     def _load_or_build(self, key, build):
         path = self._path(key)
         fresh = self._fresh_file(path)
@@ -119,6 +128,15 @@ class SharedStatsCache:
         """
         with self._lock:
             hit = self._mem.get(key)
+        if hit is None:
+            # A worker that just (re)started has nothing in memory: serve the
+            # saved file even if it is past its ttl, and refresh it in the
+            # background, instead of making this visitor wait for a rebuild.
+            stale = self._any_file(self._path(key))
+            if stale is not None:
+                with self._lock:
+                    hit = self._mem.setdefault(key, stale)
+        with self._lock:
             done = None
             if hit is None or time.time() - hit[0] >= self.ttl:
                 done = self._start(key, build)
@@ -132,6 +150,16 @@ class SharedStatsCache:
         if not finished:
             raise StatsBuilding()
         return None
+
+    def prime(self, key, build):
+        """Build and save key now, in this thread, unless a saved copy of any
+        age already exists (visits serve that and refresh it themselves).
+        Returns True when a build ran. Used to pre-build pages in the
+        background so first visits don't wait."""
+        if self._any_file(self._path(key)) is not None:
+            return False
+        self._load_or_build(key, build)
+        return True
 
     def warm(self, key, build):
         """Start loading or building key in the background (worker start)."""

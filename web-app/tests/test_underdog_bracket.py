@@ -224,3 +224,81 @@ def test_standings_endpoint_matches_the_admin_preview(dbs, monkeypatch):
     assert data["avatars"] == preview["avatars"]
     assert data["event"]["event_id"] == ENDED
     assert not {p["avatar"] for p in data["players"]} & {"Frostmage", "Lavamancer"}
+
+
+class _Season:
+    """Stands in for the elo repo: a running season and the site's names."""
+
+    def __init__(self, event):
+        self.event = event
+
+    def get_active_event(self):
+        return self.event
+
+    def get_display_names(self, ids):
+        return {"4": "Druid Main"}
+
+
+def _board_service(event):
+    service = BracketService()
+    service._elo_repo_override = _Season(event)
+    service._profile_repo_override = type("Names", (), {"get_custom_display_names": lambda self, ids: {}})()
+    return service
+
+
+def test_home_underdog_board_lists_every_avatar_weakest_first(dbs, monkeypatch):
+    _, match_db = dbs
+    build_season(match_db)
+    import services.standings_hub as hub
+
+    monkeypatch.setattr(hub, "DEFAULT_UNDERDOG_LEFT_OUT", {"season 8": ("Frostmage", "Lavamancer")})
+    board = _board_service({"event_id": ENDED, "event_name": "Season 8"}).underdog_leaderboard()
+
+    assert board["event"]["event_name"] == "Season 8"
+    assert board["size"] == 8
+    assert board["left_out"] == ["Frostmage", "Lavamancer"]
+    scores = [a["avatar_score"] for a in board["avatars"]]
+    assert scores == sorted(scores)
+    sent = [a for a in board["avatars"] if a["player"]]
+    assert len(sent) == 8
+    assert sorted(a["player"]["seed"] for a in sent) == list(range(1, 9))
+    druid = next(a for a in board["avatars"] if a["avatar"] == "Druid")
+    assert druid["player"]["display_name"] == "Druid Main"  # site name, not the seeded one
+    left = {a["avatar"]: a for a in board["avatars"] if a["excluded"]}
+    assert set(left) == {"Frostmage", "Lavamancer"}
+    assert all(a["player"] is None for a in left.values())
+
+
+def test_home_underdog_board_is_empty_between_seasons(dbs):
+    board = _board_service(None).underdog_leaderboard()
+    assert board["event"] is None and board["avatars"] == []
+
+
+def test_home_underdog_board_is_cached(dbs, monkeypatch):
+    _, match_db = dbs
+    build_season(match_db)
+    service = _board_service({"event_id": ENDED, "event_name": "Season 8"})
+    first = service.underdog_leaderboard()
+    import services.brackets as brackets
+
+    monkeypatch.setattr(brackets, "underdog_field", lambda *a, **k: pytest.fail("rebuilt"))
+    assert service.underdog_leaderboard() is first
+
+
+def test_home_underdog_endpoint_needs_no_login(dbs, monkeypatch):
+    from flask import Flask
+
+    import routes.api.brackets as routes
+
+    _, match_db = dbs
+    build_season(match_db)
+    monkeypatch.setattr(routes, "service", _board_service({"event_id": ENDED, "event_name": "Season 8"}))
+    app = Flask(__name__)
+    app.register_blueprint(routes.brackets_bp, url_prefix="/api")
+
+    resp = app.test_client().get("/api/brackets/underdog-leaderboard")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["success"] is True
+    assert data["size"] == 8

@@ -40,4 +40,4 @@ to read):
 ## Joining
 
 `POST /api/matchmaking/users/{discordUserId}/queues` accepts `"voice_flexible": true`
-alongside `voice`. Left out (or false) means only `voice`, exactly as before. Limited ignores it.
+alongside `voice`. Left out (or false) means only `voice`, exactly as before. Since 2026-12-17 this applies to Limited too (see pso-limited-voice-api.md).

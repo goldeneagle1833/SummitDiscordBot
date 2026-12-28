@@ -45,7 +45,7 @@ export default function QueueVoiceChoicesSection() {
     <section className="space-y-4">
       <p className="text-xs text-text-muted">
         One row per queue join. Ticking one box counts for that option; ticking both counts for both.
-        Limited (no voice choice) and website-only players (always no voice) are left out.
+        Website-only players (always no voice) are left out. Limited joins count from 17 Dec 2026.
         {since && !isNaN(since.getTime()) && ` Counting since ${since.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}.`}
       </p>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Time range">

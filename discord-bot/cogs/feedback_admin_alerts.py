@@ -35,6 +35,7 @@ TYPE_LABELS = {
     "bug_report": "🐞 Bug report",
     "feature_request": "💡 Feature request",
     "general": "💬 General feedback",
+    "contact": "✉️ Contact us",
 }
 TYPE_COLORS = {
     "bug_report": discord.Color.red(),
@@ -135,7 +136,7 @@ def feedback_embed(item: dict) -> discord.Embed:
     title = (item.get("title") or "(no title)").strip()
     description = (item.get("description") or "").strip()
     embed = discord.Embed(
-        title=f"New feedback: {title}"[:256],
+        title=(f"New message: {title}" if ftype == "contact" else f"New feedback: {title}")[:256],
         description=description[:4000] or "(no details)",
         color=TYPE_COLORS.get(ftype, discord.Color.blurple()),
         url=feedback_page_url(),
@@ -151,6 +152,9 @@ def feedback_embed(item: dict) -> discord.Embed:
     else:
         sender = "Not logged in (anonymous)"
     embed.add_field(name="From", value=sender[:1024], inline=True)
+    email = (item.get("contact_email") or "").strip()
+    if email:
+        embed.add_field(name="Email", value=email[:1024], inline=False)
     embed.set_footer(text=f"Feedback #{item.get('id')} · open the Feedback page to reply or resolve")
     return embed
 

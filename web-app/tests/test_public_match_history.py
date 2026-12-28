@@ -230,7 +230,10 @@ def test_calls_are_logged_for_the_admin_page(client, seeded, admin_session, monk
                headers={"CF-Connecting-IP": "198.51.100.7"})
     client.get(URL, query_string={"per_page": 500}, headers={"CF-Connecting-IP": "198.51.100.7"})
     monkeypatch.setattr(ranked_analytics, "claim_request", lambda key: False)
-    client.get(URL, headers={"CF-Connecting-IP": "203.0.113.5"})
+    # Same agent as the caller's other calls: the summary keeps one agent per
+    # caller and the order of its daily rows isn't fixed, so a different
+    # agent here made the check below flaky.
+    client.get(URL, headers={"CF-Connecting-IP": "203.0.113.5", "User-Agent": "TestBot/1.0"})
 
     r = admin_session.get("/api/admin/api-usage?days=7")
     assert r.status_code == 200, r.get_json()

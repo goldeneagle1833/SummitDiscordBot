@@ -6,8 +6,10 @@ map, score them on three criteria, leave notes and approve or reject.
 """
 
 import csv
+import datetime
 import io
 import logging
+import re
 import threading
 
 from flask import Blueprint, Response, jsonify, request, session
@@ -20,18 +22,25 @@ from repositories.explorer_applications import (
     ExplorerApplicationRepository,
     dates_need_check,
 )
-from services.explorer import SORCERY_STORE_URL_RE
+from services.explorer import SORCERY_EVENT_URL_RE, SORCERY_STORE_URL_RE
 from services.explorer_dates import (
     admin_rows,
     format_picked_dates,
     parse_picked_dates,
     sync_application_dates,
 )
-from services.geocoding import geocode_location
+from services.explorer_pins import place_pin, place_pin_in_background
 from services.explorer_notifications import (
     notify_new_application_in_background,
 )
-from services.explorer_publish import publish_decisions, summarize
+from services.explorer_publish import (
+    DEFAULT_MESSAGES,
+    PLACEHOLDERS,
+    get_messages,
+    publish_decisions,
+    save_messages,
+    summarize,
+)
 from services.lgs_attendance import lookup_attendance_in_background
 from utils.auth import require_auth, require_explorer_admin
 
@@ -117,23 +126,16 @@ def _store_url_error(lgs_url: str) -> str | None:
     return None
 
 
-def _geocode_in_background(application_id: int, city, state, country):
-    """Resolve coordinates off the request path.
+def _geocode_in_background(application_id: int):
+    """Place the application's pin off the request path.
 
     Nominatim is rate limited and can be slow, and the app runs on a small
     number of sync workers — blocking a submission on it would tie one up.
-    If this fails the row simply has no pin, and an admin can retry from the
-    review page.
+    The pin goes on the store's address when we have one, else the town
+    (services/explorer_pins.py). If this fails the row simply has no pin,
+    and an admin can retry from the review page.
     """
-    def run():
-        try:
-            coords = geocode_location(city, state, country)
-            if coords:
-                ExplorerApplicationRepository().set_coordinates(application_id, *coords)
-        except Exception:
-            logger.exception("Background geocoding failed for application %s", application_id)
-
-    threading.Thread(target=run, daemon=True).start()
+    place_pin_in_background(application_id)
 
 
 # ── Public (logged-in applicant) ──────────────────────────────────────────────
@@ -162,6 +164,42 @@ def _unfinished_candidate(repo: ExplorerApplicationRepository, user_id: str) -> 
     return None
 
 
+# ── Open / closed for new applications ────────────────────────────────────────
+
+APPLICATIONS_OPEN_SETTING = "applications_open"
+
+
+def _applications_open() -> bool:
+    """Open unless an Explorer admin has switched new applications off."""
+    try:
+        from repositories.explorer import ExplorerRepository
+        return ExplorerRepository().get_setting(APPLICATIONS_OPEN_SETTING, "1") != "0"
+    except Exception:
+        logger.exception("Could not read whether Explorer applications are open")
+        return True
+
+
+@explorer_applications_bp.route("/open", methods=["GET"])
+def applications_open():
+    """Whether the Host page takes new applications. Public."""
+    return jsonify({"success": True, "open": _applications_open()}), 200
+
+
+@explorer_applications_bp.route("/open", methods=["POST"])
+@require_explorer_admin
+def set_applications_open():
+    """Switch new applications on or off. Existing applicants can still edit."""
+    from repositories.explorer import ExplorerRepository
+
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("open"), bool):
+        return jsonify({"success": False, "error": "open must be true or false"}), 400
+    ExplorerRepository().set_setting(APPLICATIONS_OPEN_SETTING, "1" if data["open"] else "0")
+    _, admin_name = _current_user()
+    logger.info("Explorer applications %s by %s", "opened" if data["open"] else "closed", admin_name)
+    return jsonify({"success": True, "open": _applications_open()}), 200
+
+
 @explorer_applications_bp.route("", methods=["POST"])
 @require_auth
 def submit_application():
@@ -169,6 +207,11 @@ def submit_application():
     user_id, username = _current_user()
     if not user_id:
         return jsonify({"success": False, "error": "You must be logged in to apply"}), 401
+    if not _applications_open():
+        return jsonify({
+            "success": False,
+            "error": "We're not taking new applications right now.",
+        }), 403
 
     data = request.get_json(silent=True) or {}
     fields = _collect_fields(data)
@@ -208,9 +251,7 @@ def submit_application():
         application_id = repo.create_application(user_id, fields, source="application")
     _sync_dates(repo, application_id, picked)
 
-    _geocode_in_background(
-        application_id, fields.get("city"), fields.get("state"), fields.get("country")
-    )
+    _geocode_in_background(application_id)
     lookup_attendance_in_background(application_id, fields.get("lgs_url"))
     notify_new_application_in_background({**fields, "id": application_id})
 
@@ -341,23 +382,146 @@ def update_my_application(application_id=None):
     if picked is not None or "proposed_dates" in fields or "proposed_dates_notes" in fields:
         _sync_dates(repo, existing["id"], picked)
 
-    # Re-place the pin if they moved.
-    moved = any(
-        name in fields and fields[name] != (existing.get(name) or "")
-        for name in ("city", "state", "country")
-    )
-    if moved:
-        _geocode_in_background(
-            existing["id"],
-            fields.get("city", existing.get("city")),
-            fields.get("state", existing.get("state")),
-            fields.get("country", existing.get("country")),
-        )
+    def changed(name):
+        return name in fields and (fields[name] or "") != (existing.get(name) or "")
+
+    # A new store link: re-read its attendance and location (that re-pins too).
+    if changed("lgs_url"):
+        from services.explorer_pins import save_store_location
+        save_store_location(existing["id"], None, None)
+        lookup_attendance_in_background(existing["id"], fields["lgs_url"])
+    # Re-place the pin if they moved or gave the store's address.
+    if any(changed(name) for name in ("city", "state", "country", "store_address", "lgs_url")):
+        _geocode_in_background(existing["id"])
 
     return jsonify({
         "success": True,
         "application": _applicant_view(repo.get_application(existing["id"])),
     }), 200
+
+
+# ── Event link: approved Navigators share their sorcerytcg.com event ──────────
+
+EVENT_URL_FORMAT = "https://sorcerytcg.com/events/..."
+
+
+def _clean_event_link(data: dict) -> tuple[str | None, str | None, str | None]:
+    """Returns (event_url, event_date, error). A blank link clears both."""
+    url = _clean(data.get("event_url"))
+    if not url:
+        return None, None, None
+    match = SORCERY_EVENT_URL_RE.match(url)
+    if not match:
+        return None, None, f"Paste the event page link from sorcerytcg.com ({EVENT_URL_FORMAT})."
+    url = f"https://sorcerytcg.com/events/{match.group(1)}"
+    day = _clean(data.get("event_date"))
+    if not day:
+        return None, None, "Add the event date."
+    try:
+        day = datetime.date.fromisoformat(day[:10]).isoformat()
+    except ValueError:
+        return None, None, "The event date must be a date (YYYY-MM-DD)."
+    return url, day, None
+
+
+def _event_view(application: dict) -> dict:
+    return {
+        "event_url": application.get("event_url") or None,
+        "event_date": application.get("event_date") or None,
+    }
+
+
+@explorer_applications_bp.route("/mine/<int:application_id>/event", methods=["PUT"])
+@require_auth
+def set_my_event_link(application_id):
+    """An approved Navigator adds or changes their event page link and date."""
+    user_id, username = _current_user()
+    repo = ExplorerApplicationRepository()
+    application = repo.get_application(application_id)
+    if not application or str(application.get("discord_user_id") or "") != user_id:
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    if application.get("published_status") != "approved" or application.get("status") != "approved":
+        return jsonify({
+            "success": False,
+            "error": "You can add an event link once your application is approved.",
+        }), 409
+
+    url, day, error = _clean_event_link(request.get_json(silent=True) or {})
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    from services import explorer_fees
+    if explorer_fees.is_locked(application_id):
+        return jsonify({
+            "success": False,
+            "error": "Your event is over and its fee is under way, so the link can't change. "
+                     "Message an Explorer admin if it's wrong.",
+        }), 409
+    if url and repo.event_link_taken(url, application_id):
+        return jsonify({
+            "success": False,
+            "error": "Another Navigator already linked that event. Check the link, or message an Explorer admin.",
+        }), 409
+    repo.set_event_link(application_id, url, day)
+    logger.info("Explorer application %s event link set by %s: %s", application_id, username, url)
+    return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
+
+
+def _public_address(row: dict) -> str:
+    """The store's street address for the public event card, or its town."""
+    for key in ("store_address", "lgs_address"):
+        value = (row.get(key) or "").strip()
+        if value:
+            return value
+    return ", ".join(p for p in (row.get("lgs_name"), row.get("city"), row.get("state")) if p)
+
+
+@explorer_applications_bp.route("/upcoming-events", methods=["GET"])
+def upcoming_events():
+    """Every approved Series event, for the public map, calendar and lists.
+
+    Store and place details only, never the Navigator's name or contact
+    details. ``confirmed_date`` is the admin-confirmed date (None until set);
+    ``event_url`` is the sorcerytcg.com page (None until the Navigator adds
+    it). ``event_date`` is the date the Navigator typed beside their link.
+    """
+    try:
+        rows = ExplorerApplicationRepository().list_public_events()
+    except Exception:
+        logger.exception("Could not list Explorer upcoming events")
+        rows = []
+    events = [
+        {
+            "id": r["id"],
+            "store": r.get("lgs_name") or "",
+            "address": _public_address(r),
+            "city": r.get("city") or "",
+            "state": r.get("state") or "",
+            "country": r.get("country") or "",
+            "latitude": r.get("latitude"),
+            "longitude": r.get("longitude"),
+            "event_url": r.get("event_url") or None,
+            "event_date": r.get("event_date") or None,
+            "confirmed_date": r.get("confirmed_date") or None,
+        }
+        for r in rows
+    ]
+    return jsonify({"success": True, "events": events}), 200
+
+
+@explorer_applications_bp.route("/locate", methods=["GET"])
+def locate_place():
+    """Coordinates for a typed ZIP code or "City, State", for the Events page
+    "within X miles" filter. Uses the bundled ZIP list, never an outside
+    service, so a visitor's search can't hit anyone else's API."""
+    from services.explorer_locate import locate
+
+    found = locate(request.args.get("q"))
+    if not found:
+        return jsonify({
+            "success": False,
+            "error": "Couldn't find that place. Try a 5-digit ZIP code or City, State.",
+        }), 404
+    return jsonify({"success": True, **found}), 200
 
 
 # ── Explorer admin review ─────────────────────────────────────────────────────
@@ -516,6 +680,159 @@ def publish():
     return jsonify({"success": True, "published": result}), 200
 
 
+@explorer_applications_bp.route("/<int:application_id>/event", methods=["PUT"])
+@require_explorer_admin
+def set_event_link(application_id):
+    """An Explorer admin adds or fixes a Navigator's event link and date."""
+    repo = ExplorerApplicationRepository()
+    if not repo.get_application(application_id):
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    url, day, error = _clean_event_link(request.get_json(silent=True) or {})
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    from services import explorer_fees
+    if explorer_fees.is_locked(application_id):
+        return jsonify({
+            "success": False,
+            "error": "Your event is over and its fee is under way, so the link can't change. "
+                     "Message an Explorer admin if it's wrong.",
+        }), 409
+    if url and repo.event_link_taken(url, application_id):
+        return jsonify({
+            "success": False,
+            "error": "Another Navigator already linked that event. Check the link, or message an Explorer admin.",
+        }), 409
+    repo.set_event_link(application_id, url, day)
+    _, admin_name = _current_user()
+    logger.info("Explorer application %s event link set by %s: %s", application_id, admin_name, url)
+    return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
+
+
+# ── Confirmed date (Explorer admins only) ─────────────────────────────────
+
+CONFIRMED_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CONFIRMED_DATE_FIRST_YEAR = 2026
+CONFIRMED_DATE_YEARS_AHEAD = 2
+
+
+def clean_confirmed_date(value) -> tuple[str | None, str | None]:
+    """Returns (date, error). Blank clears the date.
+
+    Only a real calendar day in YYYY-MM-DD form, from 2026 up to two years
+    past the current one, is accepted.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None, None
+    if not CONFIRMED_DATE_RE.match(text):
+        return None, "The confirmed date must be a date in YYYY-MM-DD form."
+    try:
+        day = datetime.date.fromisoformat(text)
+    except ValueError:
+        return None, "That day doesn't exist. Check the month and day."
+    last_year = datetime.date.today().year + CONFIRMED_DATE_YEARS_AHEAD
+    if not CONFIRMED_DATE_FIRST_YEAR <= day.year <= last_year:
+        return None, f"The confirmed date must be between {CONFIRMED_DATE_FIRST_YEAR} and {last_year}."
+    return day.isoformat(), None
+
+
+@explorer_applications_bp.route("/<int:application_id>/confirmed-date", methods=["PUT"])
+@require_explorer_admin
+def set_confirmed_date(application_id):
+    """An Explorer admin sets or clears an approved event's confirmed date.
+
+    Navigators can't reach this: their own endpoints never write it.
+    """
+    repo = ExplorerApplicationRepository()
+    application = repo.get_application(application_id)
+    if not application:
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    data = request.get_json(silent=True) or {}
+    day, error = clean_confirmed_date(data.get("confirmed_date"))
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    if day and application.get("status") != "approved":
+        return jsonify({
+            "success": False,
+            "error": "Approve the application before confirming its date.",
+        }), 409
+    _, admin_name = _current_user()
+    repo.set_confirmed_date(application_id, day, admin_name if day else None)
+    logger.info("Explorer application %s confirmed date set to %s by %s", application_id, day, admin_name)
+    saved = repo.get_application(application_id)
+    return jsonify({
+        "success": True,
+        "confirmed_date": saved.get("confirmed_date") or None,
+        "confirmed_date_set_at": saved.get("confirmed_date_set_at") or None,
+        "confirmed_date_set_by": saved.get("confirmed_date_set_by") or None,
+    }), 200
+
+
+# ── Message a group of applicants ───────────────────────────────────────────
+
+BROADCAST_CONFIRMATION = "send"
+
+
+@explorer_applications_bp.route("/broadcast", methods=["GET"])
+@require_explorer_admin
+def broadcast_preview():
+    """Groups with how many people each would reach, plus recent messages."""
+    from services import explorer_broadcast as broadcast
+
+    groups = [
+        {"value": key, "label": label, **broadcast.summarize(broadcast.recipients(key))}
+        for key, label in broadcast.AUDIENCES.items()
+    ]
+    return jsonify({"success": True, "groups": groups, "sent": broadcast.sent_log()}), 200
+
+
+@explorer_applications_bp.route("/broadcast", methods=["POST"])
+@require_explorer_admin
+def broadcast_send():
+    """Send one message to a group of applicants (DM, email, site notification)."""
+    from services import explorer_broadcast as broadcast
+
+    data = request.get_json(silent=True) or {}
+    if _clean(data.get("confirm")).lower() != BROADCAST_CONFIRMATION:
+        return jsonify({"success": False, "error": f"Type '{BROADCAST_CONFIRMATION}' to confirm."}), 400
+    audience = _clean(data.get("audience"))
+    if audience not in broadcast.AUDIENCES:
+        return jsonify({"success": False, "error": "Pick who gets the message."}), 400
+    subject = _clean(data.get("subject"))
+    body = str(data.get("body") or "").strip()
+    error = broadcast.validate(subject, body)
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+
+    result = broadcast.send(audience, subject, body, _admin_name())
+    return jsonify({"success": True, "sent": result}), 200
+
+
+@explorer_applications_bp.route("/messages", methods=["GET"])
+@require_explorer_admin
+def get_decision_messages():
+    """The approved/rejected messages Publish sends by Discord DM and email."""
+    return jsonify({
+        "success": True,
+        "messages": get_messages(),
+        "defaults": DEFAULT_MESSAGES,
+        "placeholders": list(PLACEHOLDERS),
+    }), 200
+
+
+@explorer_applications_bp.route("/messages", methods=["PUT"])
+@require_explorer_admin
+def put_decision_messages():
+    """Save the approved/rejected messages."""
+    data = request.get_json(silent=True) or {}
+    messages, error = save_messages(data)
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    _, admin_name = _current_user()
+    logger.info("Explorer decision messages updated by %s", admin_name)
+    return jsonify({"success": True, "messages": messages}), 200
+
+
 @explorer_applications_bp.route("/<int:application_id>/comments", methods=["POST"])
 @require_explorer_admin
 def add_comment(application_id):
@@ -567,10 +884,8 @@ def add_candidate():
     )
     _sync_dates(repo, application_id, None)
 
-    if fields.get("city") or fields.get("state"):
-        _geocode_in_background(
-            application_id, fields.get("city"), fields.get("state"), fields.get("country")
-        )
+    if fields.get("city") or fields.get("state") or fields.get("store_address"):
+        _geocode_in_background(application_id)
 
     return jsonify({"success": True, "application_id": application_id}), 201
 
@@ -587,7 +902,8 @@ def delete_application(application_id):
 @explorer_applications_bp.route("/<int:application_id>/geocode", methods=["POST"])
 @require_explorer_admin
 def regeocode(application_id):
-    """Retry geocoding for an application whose pin is missing.
+    """Re-place an application's pin: on the store if we know where it is,
+    else the town.
 
     Runs inline so the admin sees the outcome immediately.
     """
@@ -596,17 +912,17 @@ def regeocode(application_id):
     if not application:
         return jsonify({"success": False, "error": "Application not found"}), 404
 
-    coords = geocode_location(
-        application.get("city"), application.get("state"), application.get("country")
-    )
+    coords, source = place_pin(application_id)
     if not coords:
         return jsonify({
             "success": False,
             "error": "Could not find that location. Check the city and state.",
         }), 404
 
-    repo.set_coordinates(application_id, *coords)
-    return jsonify({"success": True, "latitude": coords[0], "longitude": coords[1]}), 200
+    return jsonify({
+        "success": True, "latitude": coords[0], "longitude": coords[1],
+        "pin_source": source,
+    }), 200
 
 
 @explorer_applications_bp.route("/<int:application_id>/lgs-attendance", methods=["POST"])
@@ -633,7 +949,8 @@ def refresh_lgs_attendance(application_id):
 
 CSV_COLUMNS = (
     "id", "status", "source", "first_name", "last_name", "discord_handle", "email",
-    "city", "state", "country", "lgs_name", "lgs_url", "lgs_confirmed",
+    "city", "state", "country", "lgs_name", "store_address", "lgs_address",
+    "lgs_url", "lgs_confirmed",
     "expected_attendance", "proposed_dates", "proposed_dates_notes", "events_run_count", "avg_headcount",
     "events_run", "motivation", "reference_contact", "anything_else", "referral",
     "lgs_store_name", "lgs_median_players", "lgs_event_count", "lgs_activity_score",
@@ -659,3 +976,126 @@ def export_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=explorer-applications.csv"},
     )
+
+
+# ── Navigator event fees ($10 per player, services/explorer_fees.py) ─────────
+
+def _own_approved_application(application_id: int):
+    user_id, _ = _current_user()
+    application = ExplorerApplicationRepository().get_application(application_id)
+    if not application or str(application.get("discord_user_id") or "") != user_id:
+        return None
+    return application
+
+
+@explorer_applications_bp.route("/mine/<int:application_id>/fee", methods=["GET"])
+@require_auth
+def my_event_fee(application_id):
+    """The Navigator's own event fee. ?session_id= after Stripe Checkout
+    asks Stripe straight away instead of waiting for the webhook."""
+    from services import explorer_fees
+
+    if not _own_approved_application(application_id):
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    session_id = (request.args.get("session_id") or "").strip()
+    if session_id:
+        explorer_fees.check_session(application_id, session_id[:255])
+    row = explorer_fees.fee_for(application_id)
+    return jsonify({"success": True, "fee": explorer_fees.navigator_view(row)}), 200
+
+
+@explorer_applications_bp.route("/mine/<int:application_id>/fee/checkout", methods=["POST"])
+@require_auth
+def pay_my_event_fee(application_id):
+    """Start Stripe Checkout for the fee. The amount comes from the imported
+    results, never from the browser."""
+    from services import explorer_fees
+
+    if not _own_approved_application(application_id):
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    row = explorer_fees.fee_for(application_id)
+    if not row:
+        return jsonify({
+            "success": False,
+            "error": "Your fee shows here once your event's results are in.",
+        }), 409
+    try:
+        url = explorer_fees.start_checkout(row)
+    except LookupError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 409
+    except Exception:
+        logger.exception("Explorer fee checkout failed for application %s", application_id)
+        return jsonify({"success": False, "error": "Couldn't reach Stripe. Try again in a minute."}), 502
+    return jsonify({"success": True, "url": url}), 200
+
+
+def _admin_fee_view(row: dict) -> dict:
+    view = {k: v for k, v in row.items() if k not in ("email", "stripe_session_id")}
+    view["has_stripe_payment"] = bool(row.get("stripe_session_id"))
+    return view
+
+
+@explorer_applications_bp.route("/fees", methods=["GET"])
+@require_explorer_admin
+def list_event_fees():
+    """Every Navigator fee that is due or paid, plus who checks Stripe."""
+    from repositories.explorer import ExplorerRepository
+    from services import explorer_fees
+
+    admins = [
+        {"discord_user_id": str(a.get("discord_user_id")), "display_name": a.get("display_name")}
+        for a in ExplorerRepository().get_explorer_admins()
+    ]
+    return jsonify({
+        "success": True,
+        "fees": [_admin_fee_view(r) for r in explorer_fees.fee_rows()],
+        "admins": admins,
+        "checkers": explorer_fees.chosen_checker_ids(),
+        "per_player_cents": explorer_fees.FEE_PER_PLAYER_CENTS,
+        "stripe_ready": explorer_fees.is_configured(),
+    }), 200
+
+
+@explorer_applications_bp.route("/fees/<int:application_id>/confirm", methods=["POST"])
+@require_explorer_admin
+def confirm_event_fee(application_id):
+    """An admin checked Stripe (or took cash/check) and confirms the fee.
+    {"undo": true} puts a fee confirmed by mistake back."""
+    from services import explorer_fees
+
+    data = request.get_json(silent=True) or {}
+    _, username = _current_user()
+    if data.get("undo"):
+        changed = explorer_fees.undo_confirm(application_id)
+    else:
+        note = _clean(data.get("note"))[:300]
+        fee = explorer_fees.fee_for(application_id)
+        user_id, _ = _current_user()
+        if fee and user_id and str(fee.get("discord_user_id") or "") == user_id:
+            return jsonify({
+                "success": False,
+                "error": "You can't confirm your own fee. Ask another Explorer admin.",
+            }), 403
+        changed = explorer_fees.confirm(application_id, username or "admin", note)
+    row = explorer_fees.fee_for(application_id)
+    if not row:
+        return jsonify({"success": False, "error": "No fee for that event"}), 404
+    if not changed:
+        return jsonify({"success": False, "error": "That fee already changed. Reload the page."}), 409
+    logger.info("Explorer fee %s %s by %s", application_id,
+                "unconfirmed" if data.get("undo") else "confirmed", username)
+    return jsonify({"success": True, "fee": _admin_fee_view(row)}), 200
+
+
+@explorer_applications_bp.route("/fees/checkers", methods=["PUT"])
+@require_explorer_admin
+def set_fee_checkers():
+    """Which Explorer admins are DMed to check Stripe when a fee comes in."""
+    from services import explorer_fees
+
+    ids = (request.get_json(silent=True) or {}).get("checkers")
+    if not isinstance(ids, list):
+        return jsonify({"success": False, "error": "checkers must be a list"}), 400
+    return jsonify({"success": True, "checkers": explorer_fees.set_checkers(ids[:50])}), 200

@@ -523,7 +523,7 @@ def get_trophy_runs(limit=20):
     cur = conn.cursor()
     cur.execute(
         """SELECT run_id, user_id, user_display_name, deck_url, wins, losses,
-                  starting_elo, created_at, completed_at
+                  starting_elo, created_at, completed_at, json_deck_data
            FROM limited_arena_runs
            WHERE status = 'completed' AND wins = 4 AND losses <= 2
            ORDER BY completed_at DESC
@@ -532,10 +532,12 @@ def get_trophy_runs(limit=20):
     )
     rows = cur.fetchall()
     conn.close()
+    from services.limited_run_art import run_art
+
     return [
         {
             "run_id": r[0],
-            "user_id": r[1],
+            "user_id": str(r[1]),
             "user_display_name": r[2],
             "deck_url": r[3],
             "wins": r[4],
@@ -543,9 +545,80 @@ def get_trophy_runs(limit=20):
             "starting_elo": r[6],
             "created_at": r[7],
             "completed_at": r[8],
+            **run_art(r[9]),
         }
         for r in rows
     ]
+
+
+def get_trophy_summary_by_user(include_archived=True):
+    """{user_id (str): {"trophies": n, "last_trophy": run art or None}}.
+
+    A trophy is a completed run with 4 wins, counted like the stats tile.
+    ``last_trophy`` is the Avatar and background art of the player's newest
+    trophy run that still has its deck (archived runs keep no deck).
+    """
+    create_limited_tables()
+    conn = _match_conn()
+    cur = conn.cursor()
+    counts = {}
+    cur.execute(
+        """SELECT user_id, COUNT(*) FROM limited_arena_runs
+           WHERE status = 'completed' AND wins = 4 GROUP BY user_id"""
+    )
+    for uid, n in cur.fetchall():
+        counts[str(uid)] = counts.get(str(uid), 0) + n
+    if include_archived:
+        try:
+            cur.execute(
+                """SELECT user_id, COUNT(*) FROM limited_arena_runs_archive
+                   WHERE status = 'completed' AND wins = 4 GROUP BY user_id"""
+            )
+            for uid, n in cur.fetchall():
+                counts[str(uid)] = counts.get(str(uid), 0) + n
+        except sqlite3.OperationalError:
+            pass
+    # Every run with a deck, newest first: the newest trophy run wins, and a
+    # player whose trophy runs kept no deck falls back to their newest run.
+    # Only two decks per player are read: the newest trophy run and the
+    # newest run of any kind. The run ids are picked first so the sort never
+    # carries the deck JSON (sorting every deck made this take seconds).
+    cur.execute(
+        """SELECT r.user_id, r.json_deck_data, t.is_trophy
+           FROM limited_arena_runs r JOIN (
+               SELECT run_id, is_trophy, sort_at FROM (
+                   SELECT run_id, (status = 'completed' AND wins = 4) AS is_trophy,
+                          COALESCE(completed_at, created_at) AS sort_at,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY user_id, (status = 'completed' AND wins = 4)
+                              ORDER BY COALESCE(completed_at, created_at) DESC, run_id DESC
+                          ) AS rn
+                   FROM limited_arena_runs
+                   WHERE json_deck_data IS NOT NULL AND json_deck_data NOT IN ('', '{}'))
+               WHERE rn = 1) t ON t.run_id = r.run_id
+           ORDER BY t.sort_at DESC, r.run_id DESC"""
+    )
+    runs = cur.fetchall()
+    conn.close()
+
+    from services.limited_run_art import run_art
+
+    summary = {uid: {"trophies": n, "last_trophy": None} for uid, n in counts.items()}
+    trophy_art, any_art = {}, {}
+    for uid, deck_json, is_trophy in runs:
+        uid = str(uid)
+        if uid in trophy_art or (not is_trophy and uid in any_art):
+            continue
+        art = run_art(deck_json)
+        if not (art["avatar"] or art["art_card"]):
+            continue
+        if is_trophy:
+            trophy_art[uid] = art
+        any_art.setdefault(uid, art)
+    for uid, art in {**any_art, **trophy_art}.items():
+        entry = summary.setdefault(uid, {"trophies": 0, "last_trophy": None})
+        entry["last_trophy"] = {**art, "from_trophy": uid in trophy_art}
+    return summary
 
 
 def get_run_matchups(run_id):

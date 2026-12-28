@@ -6,6 +6,7 @@ const MIN_GAMES_OPTIONS = [1, 3, 5, 10]
 const QUEUE_OPTIONS = [
   { value: 'all', label: 'All' },
   { value: 'ranked', label: 'Ranked' },
+  { value: 'unranked', label: 'Unranked' },
   { value: 'casual', label: 'Casual' },
 ]
 
@@ -128,7 +129,7 @@ export default function CardStats({ playerId, eventFilter, isOwner, isPublic }) 
     return [...list].sort((a, b) => key(b) - key(a) || a.name.localeCompare(b.name))
   }, [data, query, minGames, sort])
 
-  const queueLabel = { ranked: 'Ranked ', casual: 'Casual ' }[queue] || ''
+  const queueLabel = { ranked: 'Ranked ', unranked: 'Unranked ', casual: 'Casual ' }[queue] || ''
   const header = (
     <div className="flex flex-wrap items-center gap-3">
       <p className="text-sm text-text-muted mr-auto">

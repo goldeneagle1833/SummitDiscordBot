@@ -338,6 +338,21 @@ def top8_card_search():
         return jsonify({"error": "Failed to search decks"}), 500
 
 
+def _event_articles(event_folder: str) -> list[dict]:
+    """Published player articles (tournament reports) tied to this event."""
+    try:
+        from repositories.articles import ArticleRepository
+        return [
+            {k: a.get(k) for k in ("id", "slug", "title", "summary", "author_name",
+                                   "author_avatar", "published_at", "external_url",
+                                   "external_site", "header_image")}
+            for a in ArticleRepository().list_for_event(event_folder)
+        ]
+    except Exception:
+        logger.exception("Could not load articles for event %s", event_folder)
+        return []
+
+
 @events_bp.route("/events/<event_folder>")
 def get_event_detail(event_folder: str):
     """Return deck tables, card stats, and element charts for a single event."""
@@ -365,6 +380,7 @@ def get_event_detail(event_folder: str):
             "top8_card_data": stats["top8_card_data"] if stats else [],
             "element_stats": element_stats,
             "element_stats_by_group": element_stats_by_group,
+            "articles": _event_articles(event_folder),
             "is_admin": is_admin(),
         })
     except Exception as e:

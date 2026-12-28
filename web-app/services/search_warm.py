@@ -5,6 +5,7 @@ Called once in the background when the search pool's worker starts
 """
 
 import logging
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,10 @@ def warm_search_caches() -> None:
         ("player profiles", lambda: get_player_finder()._card_profiles(get_finder(), get_affinity())),
     ]
     for name, step in steps:
+        started = time.monotonic()
         try:
             step()
         except Exception:
             logger.warning("search warm-up: %s failed", name, exc_info=True)
+        # Each step's time, so a slow one shows in search-error.log
+        logger.info("search warm-up: %s took %.1fs", name, time.monotonic() - started)

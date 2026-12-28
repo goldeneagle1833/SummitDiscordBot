@@ -104,6 +104,196 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/admin/queue-wait-times:
+    get:
+      tags:
+      - admin
+      summary: How long players wait in each LFG queue before a game (admin only).
+      operationId: admin_queue_wait_times
+      description: Admin access required (admin session or API key). Median, 90% and average wait for matched waits, left/expired counts, per queue, by hour of day and by day, from the bot's queue_waits log.
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      parameters:
+      - name: days
+        in: query
+        schema:
+          type: integer
+          default: 30
+        description: Days back to include (0 = all time)
+      - name: queue
+        in: query
+        schema:
+          type: string
+        description: One queue type (ranked, unranked, testing, limited, points, rumble, precon); all queues when left out
+      - name: tz
+        in: query
+        schema:
+          type: integer
+          default: 0
+        description: Viewer's offset east of UTC in minutes, for hour of day and days
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/deploys:
+    get:
+      tags:
+      - admin
+      summary: Site deploys and the canary rollout in progress (admin only).
+      operationId: admin_deploys
+      description: Admin access required (admin session or API key). Read from the files deploy/summit-deploy.sh writes on the server; available is false before the cutover to release images. rollout is the current or last deploy (kind web, rollback or canary; state running, done or failed; for a canary the finished steps with requests, errors and p95 seconds for the new and the live release, and current for the step in progress). history is the last 30 deploys, newest first.
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Deploy status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                  release:
+                    type: string
+                    nullable: true
+                  rollout:
+                    type: object
+                    nullable: true
+                  history:
+                    type: array
+                    items:
+                      type: object
+                  now:
+                    type: integer
+        '403':
+          description: Not an admin
+  /api/admin/deck-builder-usage:
+    get:
+      tags:
+      - admin
+      summary: Deck builder usage - visits, saved decks and builder actions (admin only).
+      operationId: admin_deck_builder_usage
+      description: Admin access required (admin session or API key). Counts only, never deck lists. Visits come from the site's page tracking and saved decks from saved_decks (both include the past); actions come from builder_events (from deploy on). Admins are left out unless admins=1.
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      parameters:
+      - name: days
+        in: query
+        schema:
+          type: integer
+          enum: [0, 1, 7, 30, 90]
+          default: 7
+        description: Days back to include (0 = all time)
+      - name: admins
+        in: query
+        schema:
+          type: string
+          enum: ['0', '1']
+        description: 1 to count admins too
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/pilots:
+    get:
+      tags:
+      - admin
+      summary: List pilots (feature flags) with label, description and on/off (admin only).
+      operationId: pilots_list_pilots
+      description: Admin access required (admin session or API key)
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pilots:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: {type: string}
+                        enabled: {type: boolean}
+                        saved: {type: boolean}
+                        label: {type: string}
+                        description: {type: string}
+                        where: {type: string, enum: [website, bot, unknown]}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - admin
+      summary: Turn a pilot on or off; a new name creates it (admin only).
+      operationId: pilots_set_pilot
+      description: Admin access required (admin session or API key)
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, enabled]
+              properties:
+                name: {type: string, pattern: '^[A-Za-z][A-Za-z0-9_]{1,63}$'}
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: Saved; returns the updated list
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Bad name or enabled value
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/pilots:
+    get:
+      tags:
+      - misc
+      summary: On/off for the website's front-end pilots (no login needed).
+      operationId: pilots_public_pilots
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pilots:
+                    type: object
+                    additionalProperties: {type: boolean}
   /api/admin/avatar-image-settings:
     get:
       tags:
@@ -946,6 +1136,67 @@ paths:
                 type: object
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/analytics/page-visit:
+    post:
+      tags:
+      - analytics
+      summary: Time on page, scroll depth, next page and clicks for one page visit (public endpoint).
+      operationId: analytics_page_visit
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: visit_id, sid, page, device, seconds, scroll_pct, next_page, left_site, clicks [{x, vw, y, h, label}]. See `services/page_activity.py`.
+      responses:
+        '204':
+          description: Saved (or ignored for bots and private pages)
+  /api/admin/page-activity:
+    get:
+      tags:
+      - analytics
+      summary: Pages by visits with average time, exits, scroll and clicks (admin only).
+      operationId: analytics_page_activity_pages
+      parameters:
+      - name: days
+        in: query
+        schema: {type: integer, enum: [0, 1, 7, 30, 90]}
+      - name: device
+        in: query
+        schema: {type: string, enum: [desktop, tablet, phone]}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/admin/page-activity/page:
+    get:
+      tags:
+      - analytics
+      summary: One page's time on page, next pages, most clicked and heat map points (admin only).
+      operationId: analytics_page_activity_detail
+      parameters:
+      - name: page
+        in: query
+        required: true
+        schema: {type: string}
+      - name: days
+        in: query
+        schema: {type: integer, enum: [0, 1, 7, 30, 90]}
+      - name: device
+        in: query
+        schema: {type: string, enum: [desktop, tablet, phone]}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/analytics/stats:
     get:
       tags:
@@ -1045,6 +1296,27 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/avatar/{avatar_name}/guide-cards:
+    get:
+      tags:
+      - avatars
+      summary: Cards most often in this Avatar's ranked decks (last 90 days of released data), with play rate and win rate. Totals only, never a deck list.
+      operationId: avatars_get_avatar_guide_cards
+      parameters:
+      - name: avatar_name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '202':
+          description: Still being worked out; try again shortly
   /api/avatar/{avatar_name}/matchups:
     get:
       tags:
@@ -1733,6 +2005,28 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/deck-builder/track:
+    post:
+      tags:
+      - deck_builder
+      summary: Count a deck builder action for Admin > Deck Builder Usage.
+      operationId: deck_builder_track_usage
+      description: No login needed. Allow-listed events only (copy_to_builder, export, full_stats); unknown events are ignored. Bots are not counted. Stores no deck data.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event:
+                  type: string
+                  enum: [copy_to_builder, export, full_stats]
+                detail:
+                  type: string
+                  description: Where from (deck-rec, top-8, player ...), copy / download, or builder / deck_page
+      responses:
+        '204':
+          description: Counted (or ignored)
   /api/deck-builder/{deck_id}:
     delete:
       tags:
@@ -2149,6 +2443,50 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/rainbow-foils:
+    get:
+      tags:
+      - events
+      summary: Rainbow Foil Winners (Top 8 page tab). Every rainbow foil prize per paper event, with the Summit profile behind each winner when known.
+      operationId: paper_finishes_get_rainbow_foils
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  total_foils:
+                    type: integer
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: {type: string}
+                        name: {type: string}
+                        year: {type: integer, nullable: true}
+                        folder: {type: string, nullable: true, description: Top 8 event folder when the event is on the Top 8 page}
+                        source: {type: string, enum: [sheet, badges]}
+                        foils: {type: integer}
+                        winners:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              avatar: {type: string}
+                              player: {type: string, nullable: true, description: null when the winner is not recorded}
+                              user_id: {type: string, nullable: true}
+                              profile_name: {type: string, nullable: true}
+                              matched_by: {type: string, nullable: true}
+                        extra_players:
+                          type: array
+                          description: Players who won a foil at the event whose avatar is not recorded
+                          items:
+                            type: object
   /api/events:
     get:
       tags:
@@ -2833,6 +3171,35 @@ paths:
           type: integer
           minimum: 1
         description: Cap each avatar's list.
+      - name: rank_by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - elo
+          - avatar_score
+          default: elo
+        description: elo (default) keeps the season leaderboard's order and rank;
+          avatar_score orders by Avatar Score.
+      - name: min_games
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+        description: Entries with fewer games rank after the rest. Default 0 for
+          elo, 10 for avatar_score.
+      - name: scope
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - season
+          - lifetime
+          default: season
+        description: season (default) or lifetime avatar ladders.
       responses:
         '200':
           description: Success
@@ -3231,6 +3598,158 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/queue/status:
+    get:
+      tags:
+      - matchmaking
+      summary: The logged-in player's LFG queues (joined, waiting counts, voice choices) and any match.
+      operationId: website_queue_status
+      description: Relays the bot's /users/{id}/status for the session's player.
+        Discord accounts only (403 for Google / email-only logins). Each queue also has uses_page_deck
+        (false for Limited and precon, whose deck does not come from the page).
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Same shape as /api/matchmaking/users/{user_id}/status
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Not logged in
+        '503':
+          description: Bot unavailable (membership "unavailable")
+  /api/queue/join:
+    post:
+      tags:
+      - matchmaking
+      summary: Join one LFG queue with the page's deck (Try this Deck > Join a queue).
+      operationId: website_queue_join
+      description: Send one of deck_id (Deck Rec / Top 8 deck, resolved to the same
+        link Try this Deck loads into Play Sorcery Online), summit_deck_id (a saved
+        deck builder deck, by its link id) or pso_deck_id (a Play Sorcery Online
+        deck). The server builds the deck link. The bot's own checks apply
+        (bans, new-player gate, one-Avatar queues); its refusals come back as error.
+        Discord accounts only.
+      security:
+      - SessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - queue_type
+              properties:
+                queue_type:
+                  type: string
+                deck_id:
+                  type: string
+                summit_deck_id:
+                  type: string
+                pso_deck_id:
+                  type: string
+                voice:
+                  type: string
+                  enum:
+                  - voice
+                  - no_voice
+                voice_flexible:
+                  type: boolean
+                duration_minutes:
+                  type: integer
+                  minimum: 5
+                  maximum: 240
+      responses:
+        '200':
+          description: Queue status after joining
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Bad input or the bot refused the join
+        '403':
+          description: Not a Discord account, banned, not allowed in this queue yet, or not a member
+        '404':
+          description: Deck has no loadable link
+  /api/queue:
+    delete:
+      tags:
+      - matchmaking
+      summary: Leave every LFG queue (same as Leave in Discord).
+      operationId: website_queue_leave
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Queue status after leaving
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/internal/meta-deck-check:
+    post:
+      tags:
+      - matchmaking
+      summary: How alike a Spellbook is to recent public Top 8 decks (bot, Casual pairings).
+      operationId: check_meta_deck
+      description: API key required. Compares card names (Jaccard, like Deck Rec)
+        against the meta from Deck Archetypes (tournament decks only) over the last
+        META_DECK_WINDOW_DAYS days (default 90) - the META_DECK_TOP_AVATARS (10)
+        Avatars with the most Top 8 finishes and the Top 8 decks of their best
+        META_DECK_ARCHETYPES_PER_AVATAR (2) archetypes; meta when at least
+        META_DECK_THRESHOLD (default 0.8).
+      security:
+      - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - cards
+              properties:
+                cards:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Result; match is null when not meta
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    type: boolean
+                  threshold:
+                    type: number
+                  match:
+                    type: object
+                    nullable: true
+                    properties:
+                      similarity:
+                        type: number
+                      percent:
+                        type: integer
+                      avatar:
+                        type: string
+                      archetype:
+                        type: string
+                      event:
+                        type: string
+                      deck_name:
+                        type: string
+        '400':
+          description: cards missing or not a list of names
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/match-history:
     get:
       tags:
@@ -3587,6 +4106,113 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/player/{player_id}/no-contests:
+    get:
+      tags:
+      - players
+      summary: The player's no contest games (Play Sorcery Online tables with no result), newest first.
+      operationId: players_get_no_contests
+      description: Public like Match History. reported_by ("you"/"opponent"/null) and both Avatars are included only for the player, admins and moderators. Never rated.
+      parameters:
+      - name: player_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 10
+          maximum: 50
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  games:
+                    type: array
+                    items:
+                      type: object
+                  pagination:
+                    type: object
+  /api/mod-tools/no-contests:
+    get:
+      tags:
+      - mod_tools
+      summary: No contest games with who reported each one and how soon each player queued again, plus per-player totals.
+      operationId: mod_tools_no_contest_summary
+      description: Moderator or admin access required (session or API key)
+      parameters:
+      - name: days
+        in: query
+        description: Last N days, 0 = all time
+        schema:
+          type: integer
+          default: 30
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/mod-tools/no-contests/{no_contest_id}/winner:
+    post:
+      tags:
+      - mod_tools
+      summary: Pick the winner of a no contest game; the bot records it as a normal rated result within about 30 seconds.
+      operationId: mod_tools_no_contest_pick_winner
+      description: Admin access required. One pick per game; a pick that failed can be tried again.
+      parameters:
+      - name: no_contest_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [winner_id, confirm]
+              properties:
+                winner_id:
+                  type: string
+                confirm:
+                  type: boolean
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '201':
+          description: Pick queued
+        '400':
+          description: Missing confirmation or winner not in the game
+        '404':
+          description: No contest game not found
+        '409':
+          description: A winner was already picked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/player/{player_id}/blocked-users:
     get:
       tags:
@@ -4758,6 +5384,60 @@ paths:
                 type: object
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/store/admin/orders/{order_id}/messages:
+    get:
+      tags:
+      - store
+      summary: Messages this order's buyer has been sent (emails + Discord DMs), plus which ways they can be reached.
+      operationId: store_admin_order_messages
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/store/admin/orders/{order_id}/message:
+    post:
+      tags:
+      - store
+      summary: Send the buyer an order update (email from the store address and/or website + Discord message).
+      operationId: store_admin_message_buyer
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subject:
+                  type: string
+                body:
+                  type: string
+                email:
+                  type: boolean
+                in_app:
+                  type: boolean
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/store/admin/orders/export:
     get:
       tags:
@@ -5285,6 +5965,17 @@ components:
           description: Duration in seconds
         match_comment:
           type: string
+        voiceType:
+          type: string
+          enum: [voice, no_voice]
+          description: >-
+            Send "voice" when a Summit queue game matched as no-voice was played with
+            voice after all (also accepted as voice_type or voice: true). Summit only
+            upgrades no-voice to voice. Ignored for Limited and for games with no
+            Summit pairing.
+        voiceSource:
+          type: string
+          description: Optional, logged only. Why PSO reports voice, e.g. pso_voice.
     MatchReportSubmission:
       type: object
       required:

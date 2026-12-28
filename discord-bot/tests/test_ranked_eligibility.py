@@ -103,3 +103,26 @@ async def test_established_player_joins_ranked_as_before(mock_bot, mock_interact
     await _process_queue_join(mock_bot, mock_interaction, "ranked", 30, None)
 
     lfg_cog.add_to_lfg_queue.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queue_type", ["unranked", "limited"])
+async def test_new_player_is_not_gated_out_of_unranked_or_limited(mock_bot, mock_interaction, queue_type):
+    """Only Ranked needs the first two games (Bruce, 2026-12-08)."""
+    with patch("cogs.lfg.queue.queue_is_enabled", return_value=True), \
+            patch("cogs.lfg.queue.ranked_block_message", wraps=ranked_block_message) as gate:
+        await JoinQueueButtons(mock_bot)._handle_join(mock_interaction, queue_type)
+    gate.assert_not_called()
+    mock_interaction.response.send_modal.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_new_player_can_join_unranked_queue(mock_bot, mock_interaction):
+    lfg_cog = mock_bot.get_cog.return_value
+    lfg_cog.check_if_someone_is_lfg.return_value = None
+    lfg_cog.update_lfg_status = AsyncMock()
+
+    with patch("cogs.lfg.queue.ranked_block_message", wraps=ranked_block_message) as gate:
+        await _process_queue_join(mock_bot, mock_interaction, "unranked", 30, None)
+    gate.assert_not_called()
+    lfg_cog.add_to_lfg_queue.assert_called_once()

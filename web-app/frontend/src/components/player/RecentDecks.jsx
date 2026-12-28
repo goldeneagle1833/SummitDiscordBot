@@ -4,6 +4,9 @@ import { getDeckLinkPreviews } from '@/api/community'
 import { getDeckSourceLabel } from '@/utils/deckLinks'
 import { HiddenChange } from '@/components/common/Provisional'
 import { isHidden, signed } from '@/utils/provisional'
+import { getWinRateColor } from '@/utils/winRateColor'
+import AvatarArtCard from './AvatarArtCard'
+import { useAvatarImageFiles } from './ProfileDecks'
 
 function EloDelta({ value, hidden = false }) {
   if (hidden) return <HiddenChange />
@@ -48,9 +51,58 @@ function DeckPreview({ url, preview }) {
   )
 }
 
-export default function RecentDecks({ decks, playerId, showLinks = false, open, onToggle }) {
+/** Recent decks as tiles in the Featured Deck style (Decks tab). Tapping one opens its stats. */
+function RecentDeckTiles({ decks, playerId, showLinks }) {
+  const imageFiles = useAvatarImageFiles()
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      {decks.map((deck) => {
+        const statsHref = `/deck-stats/${playerId}?url=${encodeURIComponent(deck.url)}`
+        const seasonHidden = isHidden(deck, 'elo_season')
+        const hasSeason = seasonHidden || (deck.elo_season !== null && deck.elo_season !== undefined)
+        return (
+          <section key={deck.url} aria-label={deck.deck_name} className="relative">
+            <a href={statsHref} className="block h-full" aria-label={`Stats for ${deck.deck_name}`}>
+              <AvatarArtCard name={deck.avatar || ''} imageFiles={imageFiles} className="h-full min-h-[170px] hover:border-secondary/60 transition-colors">
+                <div className="text-xs font-bold uppercase tracking-wider text-gray-300">Recent Deck</div>
+                <h3 className="text-xl font-bold text-white leading-tight mt-1 break-words">{deck.deck_name}</h3>
+                <div className="text-sm text-gray-300 mt-0.5">
+                  {deck.avatar}
+                  {hasSeason && (
+                    <> · Season <EloDelta value={deck.elo_season} hidden={seasonHidden} /></>
+                  )}
+                </div>
+                <div className="mt-auto pt-4 flex items-end justify-between gap-3">
+                  <div>
+                    <div className="text-3xl font-extrabold tabular-nums leading-none" style={{ color: getWinRateColor(deck.win_rate) }}>
+                      {Math.round(deck.win_rate)}%
+                    </div>
+                    <div className="text-sm text-gray-200 mt-1 tabular-nums">{deck.wins}W · {deck.losses}L</div>
+                  </div>
+                  <span className="text-sm font-semibold text-secondary">Stats &rarr;</span>
+                </div>
+              </AvatarArtCard>
+            </a>
+            {showLinks && (
+              <a
+                href={deck.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="absolute top-3 right-3 z-10 h-8 px-3 inline-flex items-center rounded-lg border border-white/20 bg-black/60 text-xs text-gray-200 hover:border-secondary hover:text-secondary"
+              >
+                {getDeckSourceLabel(deck.url)} &#8599;
+              </a>
+            )}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+export default function RecentDecks({ decks, playerId, showLinks = false, open, onToggle, tiles = false }) {
   const [previews, setPreviews] = useState({})
-  const urlKey = showLinks ? (decks || []).map((d) => d.url).join('\n') : ''
+  const urlKey = showLinks && !tiles ? (decks || []).map((d) => d.url).join('\n') : ''
 
   useEffect(() => {
     if (!urlKey) return undefined
@@ -64,6 +116,15 @@ export default function RecentDecks({ decks, playerId, showLinks = false, open, 
   }, [urlKey])
 
   if (!decks?.length) return null
+
+  if (tiles) {
+    return (
+      <div className="space-y-3">
+        <h2 className="text-lg font-display text-text-primary">Recent Decks</h2>
+        <RecentDeckTiles decks={decks} playerId={playerId} showLinks={showLinks} />
+      </div>
+    )
+  }
 
   return (
     <CollapsibleSection title="Recent Decks" open={open} onToggle={onToggle}>

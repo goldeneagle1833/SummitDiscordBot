@@ -272,6 +272,27 @@ def precon_admin_update_season(season_id):
     return _admin_call(work, "precon_season_edit")
 
 
+@precon_bp.route("/precon/admin/seasons/<int:season_id>/reopen", methods=["POST"])
+@require_admin
+def precon_admin_reopen_season(season_id):
+    """Bring a finished ladder back with a new end date. Body: ends_at (ISO),
+    open_queue (optional bool: also switch the queue on)."""
+    data = _body()
+
+    def work(conn):
+        if not data.get("ends_at"):
+            raise ValueError("Pick a new end date")
+        season = precon_ladder.reopen_season(conn, season_id, data["ends_at"])
+        if data.get("open_queue"):
+            precon_ladder.update_settings(conn, {"queue_enabled": True}, updated_by=_admin()[0])
+        return _public_season(season), {
+            "target_id": season_id, "target_name": season["name"],
+            "details": f"reopened until {season['ends_at']}",
+        }
+
+    return _admin_call(work, "precon_season_reopen")
+
+
 @precon_bp.route("/precon/admin/seasons/end", methods=["POST"])
 @require_admin
 def precon_admin_end_season():

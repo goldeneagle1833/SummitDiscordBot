@@ -24,6 +24,18 @@ _INDEXES = {
         "idx_match_records_timestamp": "timestamp",
         "idx_match_records_pairing": "pairing_id",
     },
+    # The live Season 9+ table. It copies match_records' indexes (see
+    # services/glicko2_season.sync_season_match_table); these two are its own.
+    # Each row carries ~30 KB of deck lists and the columns added later
+    # (avatars, voice, ...) sit after them, so a season scan that reads them
+    # walks every deck (~340 ms for 19k games). The covering index answers the
+    # season leaderboard queries without touching the rows (~40 ms).
+    "season_match_records": {
+        "idx_season_match_records_season_stats":
+            "timestamp, winner_id, losser_id, winner_avatar, loser_avatar, match_type, voice, source",
+        # PSO reports look up the replay link to catch repeats (was a full scan).
+        "idx_season_match_records_replay": "replay_url",
+    },
     "match_records_archive": {
         "idx_match_records_archive_event": "event_id",
         "idx_match_records_archive_winner": "winner_id",

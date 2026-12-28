@@ -240,7 +240,7 @@ class MatchRepository:
             for key, raw in [("winner_deck", raw_w), ("loser_deck", raw_l)]:
                 if raw and raw != "{}":
                     try:
-                        d[key] = _json.loads(raw)
+                        d[key] = _load_deck(raw)
                     except (ValueError, TypeError):
                         d[key] = None
                 else:
@@ -1772,3 +1772,13 @@ class MatchRepository:
             row = None  # Table doesn't exist yet
         conn.close()
         return row[0] if row else 1500
+
+
+def _load_deck(text):
+    """json.loads for a game's deck column, stubs filled in from decks.db.
+
+    Imported here, not at the top: importing the services package from a
+    repository module would be circular.
+    """
+    from services import deck_store
+    return deck_store.loads(text)

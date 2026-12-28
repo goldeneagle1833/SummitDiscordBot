@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import webapp_config
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ OWNED_TABLES = [
     ("settings", "voice_only_players", ("user_id",)),
     ("settings", "no_tag_players", ("user_id",)),
     ("settings", "skill_match_players", ("user_id",)),
+    ("settings", "skill_match_ranges", ("user_id",)),
     ("settings", "creator_access", ("user_id",)),
     ("settings", "ticket_holders", ("user_id",)),
     ("settings", "meta_report_dm_subscribers", ("discord_id",)),
@@ -158,7 +160,8 @@ def _clean(value):
         return str(value)  # Discord ids: JSON readers would round them
     if isinstance(value, str) and value[:1] in "[{":
         try:
-            return json.loads(value)
+            # A game's deck stub comes back as the whole saved deck
+            return deck_store.loads(value)
         except ValueError:
             return value
     return value

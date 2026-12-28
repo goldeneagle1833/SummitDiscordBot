@@ -19,7 +19,7 @@ logger = logging.getLogger("discord_bot")
 # ("testing", "rumble") because Omens ("points") still requires a deck.
 # "precon" games never reach match_records (they have their own Glicko-2 ladder);
 # listing it here keeps ranked ELO safe if one ever does.
-NON_ELO_MATCH_TYPES = ("testing", "rumble", "points", "precon")
+NON_ELO_MATCH_TYPES = ("testing", "rumble", "points", "precon", "unranked", "dragonlord")
 NON_ELO_MATCH_TYPES_SQL = ", ".join(f"'{t}'" for t in NON_ELO_MATCH_TYPES)
 
 # Sources that are rated but are not season games. Postseason bracket matches
@@ -1262,18 +1262,70 @@ def get_pairing_voice(pairing_id: int) -> bool:
     return bool(row and row[0])
 
 
+def upgrade_pairing_to_voice(pairing_id: int) -> str:
+    """Mark a no-voice queue pairing as a voice game, as reported by Play Sorcery Online.
+
+    Only ever goes no-voice -> voice. Play Sorcery Online reports it when the
+    players agreed to voice or talked in its built-in voice chat, so Summit
+    takes its word (no check of what the players ticked when queueing). Also
+    updates the match record when the result was recorded first, so counts
+    (top-cut voice games, admin voice stats) follow. Re-sending the report for
+    an already-recorded game applies it too.
+
+    Returns one of: "updated", "already_voice", "not_found", "limited".
+    """
+    if not pairing_id:
+        return "not_found"
+    create_active_pairings_table()
+    create_db()
+    conn = sqlite3.connect("match_records.db")
+    try:
+        row = conn.execute(
+            "SELECT match_type, voice FROM active_pairings WHERE pairing_id = ?",
+            (pairing_id,),
+        ).fetchone()
+        if not row:
+            return "not_found"
+        match_type, voice = row
+        if (match_type or "ranked") == "limited":
+            return "limited"
+        if voice:
+            return "already_voice"
+        conn.execute("UPDATE active_pairings SET voice = 1 WHERE pairing_id = ?", (pairing_id,))
+        conn.execute(
+            f"UPDATE {live_matches()} SET voice = 1 "
+            "WHERE pairing_id = ? AND COALESCE(match_type, 'ranked') != 'limited'",
+            (pairing_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    logger.info("Pairing %s changed from no-voice to voice by Play Sorcery Online report", pairing_id)
+    return "updated"
+
+
 REPLAY_HOSTS = ("playsorceryonline.com",)
+# Schemes that would run code if a "Watch" link were clicked; never saved
+_UNSAFE_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
 
 
 def clean_replay_url(url) -> str | None:
-    """A Play Sorcery Online replay link, or None for anything else."""
-    url = str(url or "").strip()
+    """PSO's replay link, saved as sent (whatever host or format).
+
+    Bruce (2026-12-22): save whatever PSO sends rather than checking its
+    format, so a change on PSO's side never loses replays again. Only a
+    value that would run code in a browser when clicked is refused. A bare
+    path ("/replay/<id>") gets PSO's host so the Watch link opens.
+    """
+    if url is None or isinstance(url, (dict, list, bool)):
+        return None
+    url = str(url).strip()
     if not url:
         return None
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-    if parsed.scheme not in ("http", "https") or host not in REPLAY_HOSTS:
+    if url.lower().replace(" ", "").startswith(_UNSAFE_SCHEMES):
         return None
+    if url.startswith("/") and not url.startswith("//"):
+        url = f"https://{REPLAY_HOSTS[0]}{url}"
     return url[:500]
 
 

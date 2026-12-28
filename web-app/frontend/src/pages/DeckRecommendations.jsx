@@ -128,7 +128,7 @@ function DeckCard({ deck, imageFiles, imageSettings, isAdmin, onEdit, onRemove, 
           <div className="text-xs text-text-primary/70">
             Community: <span className="text-text-primary font-medium">{clusterLabel}</span>
           </div>
-          <TryDeckButton deckId={deck.deck_id} size="sm" />
+          <TryDeckButton deckId={deck.deck_id} avatarName={deck.avatar_name} size="sm" />
         </div>
         {isAdmin && (
           <div className="flex justify-end gap-2 mt-2 flex-wrap" onClick={(e) => e.stopPropagation()}>

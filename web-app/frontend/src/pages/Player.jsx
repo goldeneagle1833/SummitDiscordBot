@@ -18,7 +18,8 @@ import { FavoriteCardBox, ProfileBio, RivalBox, useShowcase } from '@/components
 import LimitedArena from '@/components/player/LimitedArena'
 import { PreconMatchHistory, PreconStandings, usePreconPlayer, withPreconFilters } from '@/components/player/PlayerPrecon'
 import MatchHistoryTable from '@/components/player/MatchHistoryTable'
-import MatchFilters from '@/components/player/MatchFilters'
+import NoContestGames from '@/components/player/NoContestGames'
+import MatchFilters, { unratedGamesNote } from '@/components/player/MatchFilters'
 import RecordedGames from '@/components/player/RecordedGames'
 import ExternalMatches from '@/components/player/ExternalMatches'
 import PendingMatches from '@/components/player/PendingMatches'
@@ -33,12 +34,20 @@ import { AvatarHonoursSection, useAvatarHonours } from '@/components/player/Avat
 import { PaperFinishesSection, usePaperFinishes } from '@/components/player/PaperFinishes'
 import { EventAvatarBadgesSection, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
 import ManageBadgesModal from '@/components/player/ManageBadgesModal'
+import CoachingMarker from '@/components/player/CoachingMarker'
 import { profileBadges } from '@/components/player/profileBadges'
 import PrivacySettingsModal from '@/components/player/PrivacySettingsModal'
 import BlockListModal from '@/components/player/BlockListModal'
 import QueueSettingsModal from '@/components/player/QueueSettingsModal'
 import DataExportModal from '@/components/player/DataExportModal'
 import SorceryAccountModal from '@/components/player/SorceryAccountModal'
+import FourCoresAccountModal from '@/components/player/FourCoresAccountModal'
+import YearReviewBanner from '@/components/player/YearReviewBanner'
+import FourCoresLinkBanner from '@/components/player/FourCoresLinkBanner'
+import ProfileDecks, { useProfileDecks, hasProfileDecksTab } from '@/components/player/ProfileDecks'
+import MyBuilderDecks, { useMyBuilderDecks, usePublicBuilderDecks, PublicBuilderDecks } from '@/components/player/MyBuilderDecks'
+import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
+import { getFourCoresAccount } from '@/api/fourCores'
 import PaperEvents, { usePaperEvents } from '@/components/player/PaperEvents'
 import { resetPaperFinishesCache } from '@/components/player/PaperFinishes'
 import CardStats from '@/components/player/CardStats'
@@ -85,6 +94,15 @@ export default function Player() {
   const [showBadgesModal, setShowBadgesModal] = useState(false)
   // Link Sorcery TCG account: null when closed, else { event: folder or null }
   const [sorceryLink, setSorceryLink] = useState(null)
+  // Four Cores account link: null when closed, else { result: ?fourcores= value or null }
+  const [fourCoresModal, setFourCoresModal] = useState(null)
+  // Only offered once linking is switched on (keys set on the server)
+  const [fourCoresOn, setFourCoresOn] = useState(false)
+  const [fourCoresAccount, setFourCoresAccount] = useState(null)
+  // "Linked accounts" chooser (Sorcery TCG + Four Cores) from the gear menu
+  const [showLinkedAccounts, setShowLinkedAccounts] = useState(false)
+  // Bumped after a Four Cores link / unlink so the Decks tab reloads
+  const [profileDecksKey, setProfileDecksKey] = useState(0)
   const [paperEventsKey, setPaperEventsKey] = useState(0)
   const [showPictureModal, setShowPictureModal] = useState(false)
   // The hero card badges the player just picked; undefined = use the player data
@@ -135,11 +153,39 @@ export default function Player() {
     next.delete('event')
     setSearchParams(next, { replace: true })
   }, [openPanel, data]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Back from Four Cores' approve screen: ?fourcores=linked|denied|error|off
+  const fourCoresResult = searchParams.get('fourcores')
+  useEffect(() => {
+    if (!fourCoresResult || !data) return
+    if (data.is_owner) setFourCoresModal({ result: fourCoresResult })
+    setProfileDecksKey((k) => k + 1)
+    const next = new URLSearchParams(searchParams)
+    next.delete('fourcores')
+    setSearchParams(next, { replace: true })
+  }, [fourCoresResult, data]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!isSelf) return undefined
+    let active = true
+    getFourCoresAccount()
+      .then((a) => {
+        if (!active) return
+        setFourCoresOn(Boolean(a?.enabled || a?.linked))
+        setFourCoresAccount(a || null)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [isSelf])
   const avatarHonours = useAvatarHonours(playerId)
   const paperFinishes = usePaperFinishes(playerId)
   const eventAvatarBadges = useEventAvatarBadges(playerId)
   const paperEvents = usePaperEvents(playerId, paperEventsKey)
   const precon = usePreconPlayer(playerId)
+  const profileDecks = useProfileDecks(playerId, profileDecksKey)
+  const [myDecksKey, setMyDecksKey] = useState(0)
+  const myDecks = useMyBuilderDecks(isSelf, myDecksKey)
+  const publicDecks = usePublicBuilderDecks(playerId, isSelf)
+  const builderOn = useDeckBuilderPilot()
+  const showMyDecks = isSelf && (myDecks?.length > 0 || builderOn)
   const bracketMarks = useBracketMarks(playerId)
   const hasPostseason =
     Boolean(bracketMarks?.entries?.length) || avatarHonours.length > 0 || paperFinishes.length > 0
@@ -244,6 +290,9 @@ export default function Player() {
   const vis = data.profile_visibility || {}
   const sectionVisible = (key) => data.is_owner || vis[key]
 
+  // Recent ranked decks follow the same privacy settings wherever they show
+  const showRecentDecks = sectionVisible('recent_decks') && data.recent_decks?.length > 0
+
   // A tab shows only when the viewer can see something on it
   const tabs = [
     { id: 'overview', label: 'Overview' },
@@ -254,18 +303,24 @@ export default function Player() {
     data.limited?.has_data && { id: 'limited', label: 'Limited' },
     precon?.seasons?.length > 0 && { id: 'precon', label: 'LM / FM' },
     { id: 'matches', label: 'Matches' },
+    (showMyDecks || publicDecks?.length > 0 || hasProfileDecksTab(profileDecks) || showRecentDecks) && { id: 'decks', label: 'Decks' },
     hasPostseason && { id: 'postseason', label: 'Postseason' },
   ].filter(Boolean)
   const activeTab = tabs.some((t) => t.id === tab) ? tab : 'matches'
 
   const settingsItems = [
-    { label: 'Profile picture', onClick: () => setShowPictureModal(true) },
-    { label: 'Featured deck', onClick: () => setShowFeaturedModal(true) },
-    { label: 'Profile showcase', onClick: () => setShowcaseFocus('bio') },
+    // Picture, featured deck, bio, favorite cards and rival each have their own
+    // Edit button on the profile itself, so they are not repeated here. The theme
+    // has no button once picked, and its editor also holds the bio, cards and rival.
     { label: 'Profile theme', onClick: () => setShowcaseFocus('elements') },
     { label: 'Privacy settings', onClick: () => setShowPrivacyModal(true) },
     { label: 'Profile badges', onClick: () => setShowBadgesModal(true) },
-    { label: 'Sorcery TCG account', onClick: () => setSorceryLink({ event: null }) },
+    // One entry for every outside account. Four Cores belongs to whoever is signed in,
+    // so it only shows on their own profile; with nothing else to pick, open Sorcery TCG.
+    {
+      label: 'Linked accounts',
+      onClick: () => (isSelf && fourCoresOn ? setShowLinkedAccounts(true) : setSorceryLink({ event: null })),
+    },
     { label: 'Block list', onClick: () => setShowBlockListModal(true) },
     /^\d+$/.test(String(playerId)) && { label: 'Queue settings', onClick: () => setShowQueueSettingsModal(true) },
     { label: data.profile_reset_at ? 'Undo Fresh Start' : 'Fresh Start', onClick: () => setShowResetModal(true) },
@@ -296,7 +351,7 @@ export default function Player() {
 
       {/* Admin Controls (admin only) */}
       {data.is_admin && (
-        <div className="ph-no-capture">
+        <div>
           <AdminControls
             playerId={playerId}
             playerName={data.name}
@@ -305,12 +360,16 @@ export default function Player() {
         </div>
       )}
 
+      {isSelf && <YearReviewBanner />}
+      {isSelf && <FourCoresLinkBanner playerId={playerId} account={fourCoresAccount} />}
+
       {/* Display name: a banner until the owner picks one, then a change link */}
       {data.is_owner && (
         <DisplayNameBanner
           playerId={playerId}
           defaultName={data.name}
           hasCustomName={data.has_custom_display_name}
+          promptDismissed={data.display_name_prompt_dismissed}
           onNameChange={handleNameChange}
         />
       )}
@@ -325,12 +384,15 @@ export default function Player() {
         onEventChange={(val) => refetch(val, 1, undefined, 1)}
         canSeeLifetime={canSeeLifetime}
         onReport={data.is_owner ? () => setShowReportModal(true) : undefined}
+        createDeckHref={isSelf && builderOn ? '/deck-builder/new' : null}
         views={profileViews}
         viewsAreOwn={isSelf}
         settingsItems={data.is_owner ? settingsItems : []}
         onEditPicture={data.is_owner ? () => setShowPictureModal(true) : undefined}
         onResetPicture={canResetPicture ? resetPicture : undefined}
         onPostseason={() => setTab('postseason')}
+        limitedRuns={data.limited}
+        onLimited={data.limited?.has_data ? () => setTab('limited') : undefined}
         hiddenBadges={data.hidden_badges || []}
         shownBadges={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
         bio={showcase && (
@@ -376,6 +438,8 @@ export default function Player() {
           </>
         )}
       />
+
+      <CoachingMarker playerId={playerId} isSelf={isSelf} />
 
       <PendingMatches
         matches={data.pending_matches}
@@ -428,7 +492,7 @@ export default function Player() {
             />
           )}
           {sectionVisible('recent_decks') && (
-            <div className="ph-no-capture">{/* ranked deck links: never in session replays */}
+            <div>
               <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open />
             </div>
           )}
@@ -479,7 +543,7 @@ export default function Player() {
       )}
 
       {activeTab === 'cards' && (
-        <div className="ph-no-capture">{/* private Card Stats: never in session replays */}
+        <div>
           <CardStats
             playerId={playerId}
             eventFilter={eventFilter}
@@ -502,13 +566,26 @@ export default function Player() {
 
       {activeTab === 'precon' && <PreconStandings data={precon} />}
 
+      {activeTab === 'decks' && (
+        <div className="space-y-6">
+          {showMyDecks && <MyBuilderDecks decks={myDecks} onChanged={() => setMyDecksKey((k) => k + 1)} />}
+          {!isSelf && <PublicBuilderDecks decks={publicDecks} />}
+          {hasProfileDecksTab(profileDecks) && <ProfileDecks playerId={playerId} data={profileDecks} />}
+          {showRecentDecks && (
+            <div>
+              <RecentDecks decks={data.recent_decks} playerId={playerId} showLinks={sectionVisible('deck_urls')} open tiles />
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === 'matches' && (
         <div className="space-y-6">
           <MatchFilters filters={matchFilters} data={withPreconFilters(data.match_filters, precon, matchFilters)} onChange={changeMatchFilters} />
 
           <MatchHistoryTable
             title="Match History"
-            subtitle={data.match_filters?.casual?.wins + data.match_filters?.casual?.losses > 0 ? 'Casual games do not affect ratings.' : undefined}
+            subtitle={unratedGamesNote(data.match_filters)}
             matches={data.matches}
             emptyText={Object.keys(data.match_filters?.active || {}).length ? 'No matches fit these filters.' : undefined}
             pagination={data.pagination}
@@ -522,6 +599,8 @@ export default function Player() {
             onEditDeck={data.is_owner ? (matchId, url) => setEditDeck({ matchId, url }) : undefined}
             onMatchUpdate={refreshCurrentPage}
           />
+
+          <NoContestGames playerId={playerId} />
 
           <PreconMatchHistory data={precon} filters={matchFilters} />
 
@@ -605,6 +684,59 @@ export default function Player() {
           shown={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
           onClose={() => setShowBadgesModal(false)}
           onSaved={setShownBadgesState}
+        />
+      )}
+
+      {showLinkedAccounts && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowLinkedAccounts(false)}>
+          <div
+            role="dialog"
+            aria-label="Linked accounts"
+            className="bg-bg-surface border border-border rounded-lg p-6 max-w-md w-full mx-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-semibold text-text-primary mb-1">Linked accounts</h3>
+            <p className="text-sm text-text-muted mb-4">Connect the other places you play to your Summit profile.</p>
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => { setShowLinkedAccounts(false); setSorceryLink({ event: null }) }}
+                className="w-full text-left rounded-lg border border-border bg-bg-raised px-4 py-3 hover:border-secondary"
+              >
+                <span className="block font-semibold text-text-primary">Sorcery TCG account</span>
+                <span className="block text-sm text-text-muted">Your sorcerytcg.com name, so paper event results show on your profile.</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowLinkedAccounts(false); setFourCoresModal({ result: null }) }}
+                className="w-full text-left rounded-lg border border-border bg-bg-raised px-4 py-3 hover:border-secondary"
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-text-primary">Four Cores account</span>
+                  {fourCoresAccount?.linked && <span className="text-xs font-semibold text-accent-green">Linked</span>}
+                </span>
+                <span className="block text-sm text-text-muted">Bring your Four Cores decks into Summit.</span>
+              </button>
+            </div>
+            <div className="flex justify-end mt-4">
+              <button
+                type="button"
+                onClick={() => setShowLinkedAccounts(false)}
+                className="px-4 py-2 text-sm rounded border border-border text-text-muted hover:text-text-primary transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {fourCoresModal && (
+        <FourCoresAccountModal
+          returnPath={`/player/${encodeURIComponent(playerId)}`}
+          result={fourCoresModal.result}
+          onClose={() => setFourCoresModal(null)}
+          onChanged={() => setProfileDecksKey((k) => k + 1)}
         />
       )}
 

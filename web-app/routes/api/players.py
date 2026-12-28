@@ -33,6 +33,7 @@ from utils.profile_pictures import (
     save as save_picture_file,
 )
 from utils.card_images import attach_images, resolve_card_image
+from utils.card_thresholds import add_card_thresholds
 from utils.profile_pictures import picture_url
 from services.curiosa import deck_url_source, is_deck_url, normalize_deck_url
 from services.avatar_elo import (
@@ -44,6 +45,7 @@ from services import provisional
 from services import recent_elements as recent_elements_service
 from services.elo_gap import current_ratings, pre_match_select, ratings_then
 from services.summit_player_numbers import account_id, bot_player_id
+from services import deck_store
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +135,7 @@ def _extract_deck_info(deck_json):
     if not deck_json or deck_json in ("{}", ""):
         return avatar_name, elements
     try:
-        deck_data = json.loads(deck_json)
+        deck_data = deck_store.loads(deck_json)
         avatar_list = deck_data.get("avatar", [])
         if avatar_list:
             for av in avatar_list:
@@ -378,6 +380,7 @@ def deck_snapshot(match_id, player_id):
             for card in deck.get(section, []) or []:
                 if card and card.get("name"):
                     card["image"] = _resolve_card_image(card["name"])
+        add_card_thresholds(deck)
 
         # Find similar tournament decks
         result["similar_decks"] = _find_similar_seeds(deck)
@@ -526,7 +529,7 @@ def get_deck_stats(player_id):
             if av:
                 avatar = av
             try:
-                d = json.loads(player_json)
+                d = deck_store.loads(player_json)
                 if d.get("name"):
                     deck_name = d["name"]
             except (json.JSONDecodeError, TypeError):
@@ -593,11 +596,12 @@ def get_deck_stats(player_id):
     deck_data_response = {}
     if stored_deck_json:
         try:
-            deck_data = json.loads(stored_deck_json)
+            deck_data = deck_store.loads(stored_deck_json)
             for section in ("spellbook", "atlas", "sideboard", "avatar"):
                 for card in deck_data.get(section, []) or []:
                     if card and card.get("name"):
                         card["image"] = _resolve_card_image(card["name"])
+            add_card_thresholds(deck_data)
             deck_data_response = deck_data
         except Exception:
             pass
@@ -801,7 +805,7 @@ def player_avatar_stats(player_id, avatar_name):
         if not deck_json or deck_json in ("{}", ""):
             return None
         try:
-            deck_data = json.loads(deck_json)
+            deck_data = json.loads(deck_json)  # the avatar is on the stub too
             avatar_list = deck_data.get("avatar", [])
             if not avatar_list:
                 return None
@@ -1147,7 +1151,7 @@ def _limited_deck_snapshot(match_id, player_id):
     if not _has_deck_json(deck_json):
         return {"error": "No deck data available for this match"}
     try:
-        deck = json.loads(deck_json)
+        deck = deck_store.loads(deck_json)
     except (json.JSONDecodeError, TypeError):
         return {"error": "Invalid deck data"}
     return {
@@ -1159,6 +1163,48 @@ def _limited_deck_snapshot(match_id, player_id):
         "deck": deck,
         "mode": "limited",
     }
+
+
+def _limited_career_runs(cur, player_id: str) -> dict:
+    """Perfect (4-0) and trophy (4 wins) Limited runs across every season.
+
+    ``last_perfect`` / ``last_trophy`` are the newest such run's art (its
+    Avatar, or for Spellslinger the costliest spell), from live runs that
+    still keep their deck; archived runs keep none.
+    """
+    counts = {"perfect_runs": 0, "trophy_runs": 0, "last_perfect": None, "last_trophy": None}
+    for table in ("limited_arena_runs", "limited_arena_runs_archive"):
+        try:
+            cur.execute(
+                f"""SELECT COALESCE(SUM(CASE WHEN losses = 0 THEN 1 ELSE 0 END), 0), COUNT(*)
+                    FROM {table}
+                    WHERE user_id = ? AND status = 'completed' AND wins = 4""",
+                (player_id,),
+            )
+            perfect, trophies = cur.fetchone()
+            counts["perfect_runs"] += perfect or 0
+            counts["trophy_runs"] += trophies or 0
+        except sqlite3.OperationalError:
+            pass
+    from services.limited_run_art import run_art
+
+    for key, extra in (("last_perfect", "AND losses = 0"), ("last_trophy", "")):
+        try:
+            cur.execute(
+                f"""SELECT json_deck_data FROM limited_arena_runs
+                    WHERE user_id = ? AND status = 'completed' AND wins = 4 {extra}
+                      AND json_deck_data IS NOT NULL AND json_deck_data NOT IN ('', '{{}}')
+                    ORDER BY completed_at DESC, run_id DESC LIMIT 1""",
+                (player_id,),
+            )
+            row = cur.fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        if row:
+            art = run_art(row[0])
+            if art["avatar"] or art["art_image"]:
+                counts[key] = art
+    return counts
 
 
 def _get_limited_stats(player_id: str, event_filter: str = "current", is_owner: bool = False,
@@ -1178,6 +1224,12 @@ def _get_limited_stats(player_id: str, event_filter: str = "current", is_owner: 
         "total_losses": 0,
         "total_matches": 0,
         "win_rate": 0,
+        # Career run counts (every season, whatever the period picker says),
+        # shown on the profile hero: perfect = 4-0, trophy = 4 wins.
+        "perfect_runs": 0,
+        "trophy_runs": 0,
+        "last_perfect": None,
+        "last_trophy": None,
     }
 
     # Limited ELO from elo.db
@@ -1218,6 +1270,8 @@ def _get_limited_stats(player_id: str, event_filter: str = "current", is_owner: 
                 all_runs += list(cur.fetchall())
             except sqlite3.OperationalError:
                 pass
+
+        result.update(_limited_career_runs(cur, player_id))
 
         if all_runs:
             result["has_data"] = True
@@ -2176,11 +2230,17 @@ def player_api(player_id):
         solo_rows = [r for r in solo_rows if r[6] and str(r[6]) >= reset_cutoff]
         all_rows = rows + solo_rows
 
-    # Split all_rows into ranked and casual for stats computation
+    # Split all_rows into ranked and casual for stats computation.
+    # Competitive Unranked games count toward neither: they never touch a
+    # player's stats (they only show in Match History).
     def _is_casual_row(row):
         return len(row) > 19 and row[19] in ("casual", "testing")
 
-    ranked_stat_rows = [r for r in all_rows if not _is_casual_row(r)]
+    def _is_unranked_row(row):
+        # Competitive Unranked and Dragonlord Only: no rating, no player stats
+        return len(row) > 19 and row[19] in ("unranked", "dragonlord")
+
+    ranked_stat_rows = [r for r in all_rows if not _is_casual_row(r) and not _is_unranked_row(r)]
     casual_stat_rows = [r for r in all_rows if _is_casual_row(r)]
 
     # Calculate stats (ranked by default)
@@ -2542,8 +2602,13 @@ def player_api(player_id):
     casual_match_history = []
     sorted_rows = sorted(rows, key=lambda x: x[6] if x[6] else "", reverse=True)
 
-    ranked_rows = [r for r in sorted_rows if not (len(r) > 19 and r[19] in ("casual", "testing"))]
-    casual_rows = [r for r in sorted_rows if len(r) > 19 and r[19] in ("casual", "testing")]
+    # Competitive Unranked ("unranked") goes with the non-ranked list, so it
+    # never shows as a Ranked game; the Type filter can pick it out on its own.
+    # Dragonlord Only ("dragonlord") works the same way.
+    NON_RANKED_LIST_TYPES = ("casual", "testing", "unranked", "dragonlord")
+    OWN_FILTER_TYPES = ("unranked", "dragonlord")
+    ranked_rows = [r for r in sorted_rows if not (len(r) > 19 and r[19] in NON_RANKED_LIST_TYPES)]
+    casual_rows = [r for r in sorted_rows if len(r) > 19 and r[19] in NON_RANKED_LIST_TYPES]
 
     def _player_on_play(row):
         """True on the play, False on the draw, None when the match never recorded it."""
@@ -2654,12 +2719,17 @@ def player_api(player_id):
         ranked_rows = [r for r in ranked_rows if _passes_filters(r)]
         casual_rows = [r for r in casual_rows if _passes_filters(r)]
 
-    # Game type filter (ranked includes Omens; casual includes testing)
+    # Game type filter (ranked includes Omens; casual includes testing;
+    # unranked = Competitive Unranked only)
     game_type = (request.args.get("game_type") or "").strip().lower()
     if game_type == "ranked":
         casual_rows = []
     elif game_type == "casual":
         ranked_rows = []
+        casual_rows = [r for r in casual_rows if r[19] not in OWN_FILTER_TYPES]
+    elif game_type in OWN_FILTER_TYPES:
+        ranked_rows = []
+        casual_rows = [r for r in casual_rows if r[19] == game_type]
     else:
         game_type = ""
     if game_type:
@@ -2743,6 +2813,18 @@ def player_api(player_id):
         if avatar_change is not None:
             elo_change = avatar_change[0] if did_win else avatar_change[1]
             change_hidden = avatar_change[2] if did_win else avatar_change[3]
+        # Avatar ratings at game time, so the table can explain the change:
+        # ours before -> after and the opponent's going in (Avatar-mode games only)
+        rating_info = {}
+        if avatar_change is not None and len(avatar_change) >= 8:
+            me, opp = (0, 1) if did_win else (1, 0)
+            if not change_hidden and avatar_change[4 + me] is not None:
+                rating_info["rating_before"] = avatar_change[4 + me]
+                rating_info["rating_after"] = avatar_change[6 + me]
+            if avatar_change[2 + opp]:
+                rating_info["opponent_rating_provisional"] = True
+            elif avatar_change[4 + opp] is not None:
+                rating_info["opponent_rating"] = avatar_change[4 + opp]
 
         player_deck_url = None
         opponent_deck_url = None
@@ -2793,6 +2875,7 @@ def player_api(player_id):
             # Glicko-2: null (with elo_change_hidden) while the player was provisional
             "elo_change": None if change_hidden else (elo_change if elo_change else 0),
             **({"elo_change_hidden": True} if change_hidden else {}),
+            **rating_info,
             "date": row[6],
             "first_player": "Play"
             if player_on_play
@@ -3032,7 +3115,7 @@ def player_api(player_id):
             deck_name = "Unnamed Deck"
             if player_deck_json and player_deck_json not in ("", "{}"):
                 try:
-                    deck_data = json.loads(player_deck_json)
+                    deck_data = deck_store.loads(player_deck_json)
                     if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                         avatar_name = deck_data["avatar"][0].get("name", "Unknown")
                     if deck_data.get("name"):
@@ -3062,7 +3145,7 @@ def player_api(player_id):
             deck_name = "Unnamed Deck"
             if player_deck_json and player_deck_json not in ("", "{}"):
                 try:
-                    deck_data = json.loads(player_deck_json)
+                    deck_data = deck_store.loads(player_deck_json)
                     if deck_data.get("avatar") and len(deck_data["avatar"]) > 0:
                         avatar_name = deck_data["avatar"][0].get("name", "Unknown")
                     if deck_data.get("name"):
@@ -3126,6 +3209,7 @@ def player_api(player_id):
 
     # Check if user has set a custom display name (reuse profile fetched earlier)
     has_custom_display_name = bool(profile and profile.get("custom_display_name")) if profile else False
+    display_name_prompt_dismissed = bool(profile and profile.get("display_name_prompt_dismissed_at"))
 
     # Fetch limited arena stats
     limited_stats = _get_limited_stats(player_id_normalized, event_filter, is_owner=is_owner, visibility=visibility)
@@ -3310,6 +3394,8 @@ def player_api(player_id):
             # The hero card badges the player picked; None = their best 3
             "shown_badges": shown_badges,
             "has_custom_display_name": has_custom_display_name,
+            # Owner closed the "Set a custom display name" bar: it stays closed
+            "display_name_prompt_dismissed": display_name_prompt_dismissed if is_owner else False,
             "elo_vs_brackets": elo_vs_brackets if _section_visible("elo_brackets") else [],
             "profile_visibility": visibility,
             "pagination": {
@@ -3324,7 +3410,9 @@ def player_api(player_id):
                 "options": filter_options,
                 "active": match_filters,
                 "ranked": _record(ranked_rows),
-                "casual": _record(casual_rows),
+                "casual": _record([r for r in casual_rows if r[19] not in OWN_FILTER_TYPES]),
+                "unranked": _record([r for r in casual_rows if r[19] == "unranked"]),
+                "dragonlord": _record([r for r in casual_rows if r[19] == "dragonlord"]),
             },
             "casual_pagination": {
                 "current_page": casual_page,
@@ -3346,6 +3434,21 @@ def player_api(player_id):
             "profile_reset_at": profile_reset_at if is_owner else None,
         }
     )
+
+
+@players_bp.route("/player/<player_id>/display-name-prompt/dismiss", methods=["POST"])
+@require_auth
+def dismiss_display_name_prompt(player_id):
+    """The owner closed the "Set a custom display name" bar: don't show it again."""
+    logged_in_user_id = session.get("user_id")
+    if logged_in_user_id is None:
+        return jsonify({"error": "Authentication required"}), 401
+    from services.summit_player_numbers import same_player
+
+    if not same_player(str(logged_in_user_id), player_id):
+        return jsonify({"error": "Only the profile owner can do that"}), 403
+    UserProfileRepository().dismiss_display_name_prompt(str(logged_in_user_id))
+    return jsonify({"success": True}), 200
 
 
 @players_bp.route("/player/<player_id>/set-display-name", methods=["POST"])
@@ -3686,6 +3789,7 @@ def _featured_deck_payload(featured: dict) -> dict:
     # Card images resolve against the site's own image set, as in brackets
     for section in ("avatar", "spellbook", "atlas", "sideboard"):
         attach_images(deck.get(section))
+    add_card_thresholds(deck)
     avatar = deck.get("avatar") or []
     return {
         "url": featured["url"],
@@ -3990,6 +4094,35 @@ def get_profile_views(player_id):
         return jsonify({"total": 0, "last_7_days": 0, "since": None})
 
 
+@players_bp.route("/player/<player_id>/no-contests", methods=["GET"])
+def get_no_contests(player_id):
+    """The player's no contest games (Play Sorcery Online tables with no result), newest first.
+
+    Public like Match History. Who reported each one is shown only to the
+    player, admins and moderators. ``page``, ``per_page`` (max 50).
+    """
+    from services.no_contests import player_games
+
+    profile_id = bot_player_id(player_id)
+    if not profile_id or len(str(profile_id)) > 64:
+        return jsonify({"error": "Player not found"}), 404
+    viewer = session.get("user_id")
+    show_reporter = (
+        (viewer is not None and bot_player_id(viewer) == profile_id)
+        or is_admin() or is_moderator()
+    )
+    try:
+        return jsonify(player_games(
+            profile_id,
+            show_reporter=show_reporter,
+            page=request.args.get("page", 1, type=int),
+            per_page=request.args.get("per_page", 10, type=int),
+        ))
+    except Exception as e:
+        logger.warning("Could not load no contest games for %s: %s", profile_id, e)
+        return jsonify({"games": [], "pagination": None})
+
+
 @players_bp.route("/player/<player_id>/rival-options", methods=["GET"])
 def get_rival_options(player_id):
     """Players this player has played (most games first), to pick a rival from. Owner or admin."""
@@ -4219,7 +4352,7 @@ def player_card_stats(player_id):
     Private by default: the owner and admins always see it, everyone else
     only when the player turned on the "card_stats" profile section.
     Query parameters: event = 'lifetime' (default), 'current', or an event id;
-    queue = 'all' (default), 'ranked', or 'casual'.
+    queue = 'all' (default), 'ranked', 'unranked', or 'casual'.
     """
     from routes.api.cards import (
         _build_card_image_lookup, _find_card_image, _get_event_date_range, _load_card_elements,
@@ -4397,7 +4530,22 @@ def get_queue_settings(player_id):
         "voice_only": VoiceOnlyRepository().is_voice_only(key),
         "tag_me": TagMeRepository().wants_tag(key),
         "skill_match": SkillMatchRepository().wants_skill_match(key),
+        **_skill_range_json(SkillMatchRepository().get_range(key)),
     })
+
+
+def _skill_range_json(rng):
+    from repositories import skill_match_repo as r
+
+    return {
+        "skill_start_gap": rng[0],
+        "skill_max_gap": rng[1],
+        "skill_range_limits": {
+            "min_start": r.MIN_START_GAP, "max_start": r.MAX_START_GAP,
+            "largest_max": r.LARGEST_MAX_GAP, "step": r.RANGE_STEP,
+            "default_start": r.DEFAULT_START_GAP, "default_max": r.DEFAULT_MAX_GAP,
+        },
+    }
 
 
 _QUEUE_SETTINGS = ("voice_only", "tag_me", "skill_match")
@@ -4407,7 +4555,9 @@ _QUEUE_SETTINGS = ("voice_only", "tag_me", "skill_match")
 def set_queue_settings(player_id):
     """Save a player's Discord queue settings (owner only).
 
-    Send any of voice_only / tag_me / skill_match; settings left out are unchanged.
+    Send any of voice_only / tag_me / skill_match, and skill_start_gap +
+    skill_max_gap (whole numbers, both together) for the Skill matching range;
+    settings left out are unchanged.
     """
     if session.get("user_id") is None:
         return jsonify({"error": "Authentication required"}), 401
@@ -4416,8 +4566,13 @@ def set_queue_settings(player_id):
         return jsonify({"error": error}), 403
     data = request.get_json(silent=True) or {}
     sent = [name for name in _QUEUE_SETTINGS if name in data]
-    if not sent:
-        return jsonify({"error": "Send voice_only, tag_me or skill_match"}), 400
+    range_sent = "skill_start_gap" in data or "skill_max_gap" in data
+    if not sent and not range_sent:
+        return jsonify({"error": "Send voice_only, tag_me, skill_match or a skill range"}), 400
+    if range_sent:
+        gaps = (data.get("skill_start_gap"), data.get("skill_max_gap"))
+        if not all(isinstance(g, int) and not isinstance(g, bool) for g in gaps):
+            return jsonify({"error": "skill_start_gap and skill_max_gap must both be whole numbers"}), 400
     for name in sent:
         if not isinstance(data[name], bool):
             return jsonify({"error": f"{name} must be true or false"}), 400
@@ -4428,7 +4583,33 @@ def set_queue_settings(player_id):
         result["tag_me"] = TagMeRepository().set_tag_me(key, data["tag_me"])
     if "skill_match" in data:
         result["skill_match"] = SkillMatchRepository().set_skill_match(key, data["skill_match"])
+    if range_sent:
+        start, top = SkillMatchRepository().set_range(key, data["skill_start_gap"], data["skill_max_gap"])
+        result["skill_start_gap"], result["skill_max_gap"] = start, top
     return jsonify(result)
+
+
+@players_bp.route("/player/<player_id>/queue-settings/wait-estimate", methods=["GET"])
+def skill_match_wait_estimate(player_id):
+    """Estimated queue wait for a Skill matching range (owner only), from the real queue log.
+
+    ``start`` and ``max`` (default: the player's saved range), ``queue``
+    (ranked / unranked / testing, default ranked). See services/skill_match_estimate.
+    """
+    if session.get("user_id") is None:
+        return jsonify({"error": "Authentication required"}), 401
+    key, error = _queue_settings_key(player_id)
+    if key is None:
+        return jsonify({"error": error}), 403
+    from repositories.skill_match_repo import clean_range
+    from services.skill_match_estimate import estimate_wait
+
+    saved = SkillMatchRepository().get_range(key)
+    start = request.args.get("start", saved[0], type=int)
+    top = request.args.get("max", saved[1], type=int)
+    start, top = clean_range(start, top)
+    queue = (request.args.get("queue") or "ranked").strip().lower()
+    return jsonify({"success": True, **estimate_wait(key, start, top, queue)})
 
 
 @players_bp.route("/nav-prefs", methods=["GET"])

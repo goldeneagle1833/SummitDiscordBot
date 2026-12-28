@@ -413,7 +413,9 @@ class ReactionRolesCog(commands.Cog):
     async def _process_queue(self):
         """Apply admin-page changes (queued by the web app) within seconds."""
         try:
-            jobs = _take_queue()
+            # Off the event loop: a locked match_records.db would otherwise
+            # freeze the bot (and its PSO matchmaking API) for 5 s every 5 s.
+            jobs = await asyncio.to_thread(_take_queue)
         except sqlite3.Error:
             logger.exception("ReactionRoles: could not read job queue")
             return

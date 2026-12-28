@@ -6,7 +6,64 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from cogs import ask_bot
-from services import ask_knowledge, feedback_intake
+from services import ask_knowledge, ask_live_season, feedback_intake
+
+
+GLICKO_S9 = {"event_id": 9, "event_name": "Season 9", "elo_mode": "avatar",
+             "rating_system": "glicko2", "scheduled_end_at": None}
+
+
+@pytest.fixture(autouse=True)
+def _no_live_db(monkeypatch):
+    """Questions read the running season from elo.db; tests hand it one instead."""
+    monkeypatch.setattr(ask_live_season, "_active_event", lambda: GLICKO_S9)
+
+
+def _eastern(*args):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime(*args, tzinfo=ZoneInfo("America/New_York"))
+
+
+class TestLiveSeason:
+    def test_glicko_season_says_so_and_rules_out_k_factor_maths(self):
+        text = ask_live_season.live_season_text(_eastern(2026, 12, 27, 11, 14), GLICKO_S9)
+        assert "GLICKO-2, not Elo" in text
+        assert "never explain points with Elo or K-factor math" in text
+        assert "Avatar mode" in text
+
+    def test_points_table_comes_from_the_real_formula(self):
+        rows = dict((gap, (won, lost)) for gap, won, lost in ask_live_season.points_table(80.0))
+        assert rows[0][0] == rows[0][1]           # even game: win = loss
+        assert rows[100][0] > rows[200][0] > rows[400][0]  # bigger gap, smaller win
+        assert rows[200][1] > rows[100][1]       # ...and bigger upset loss
+        text = ask_live_season.live_season_text(_eastern(2026, 12, 27, 11, 14), GLICKO_S9)
+        assert f"200 apart: +{rows[200][0]} / -{rows[200][1]}" in text
+
+    def test_season_9_ends_tomorrow_night_on_dec_27(self):
+        # The bot said "Season 9 ends tonight" on Dec 27; the calendar says Dec 28.
+        text = ask_live_season.live_season_text(_eastern(2026, 12, 27, 11, 14), GLICKO_S9)
+        assert "Season 9 ends Monday, December 28, 2026 at 11:59 PM Eastern (tomorrow night)" in text
+        assert "Season 10 starts 2027-01-01" in text
+
+    def test_scheduled_end_from_the_database_wins(self):
+        end = int(_eastern(2026, 12, 27, 23, 59).timestamp())
+        text = ask_live_season.live_season_text(
+            _eastern(2026, 12, 27, 11, 14), dict(GLICKO_S9, scheduled_end_at=end))
+        assert "It ends Sunday, December 27, 2026 at 11:59 PM Eastern (tonight)" in text
+
+    def test_elo_season_points_to_the_k_rules(self):
+        text = ask_live_season.live_season_text(
+            _eastern(2026, 10, 10, 12, 0), dict(GLICKO_S9, rating_system="elo"))
+        assert "rated with ELO" in text and "GLICKO-2" not in text
+
+    def test_no_season_running(self):
+        text = ask_live_season.live_season_text(_eastern(2026, 12, 30, 12, 0), {})
+        assert "No season is running" in text and "Season 10, starting 2027-01-01" in text
+
+    def test_calendar_is_read_from_the_format_page(self):
+        seasons = [row["season"] for row in ask_live_season.calendar()]
+        assert 9 in seasons and 10 in seasons
 
 
 class TestKnowledge:
@@ -33,6 +90,17 @@ class TestKnowledge:
     def test_secret_looking_lines_are_hidden(self):
         assert ask_knowledge._clean('API_KEY = "sk-ant-abcdefghijklmnop"') == "[line hidden]"
         assert ask_knowledge._clean("rating = 1500") == "rating = 1500"
+
+    def test_pack_has_the_season_calendar(self):
+        pack = ask_knowledge.knowledge_pack()
+        assert "SEASON_CALENDAR" in pack
+        assert "season: 10, start: '2027-01-01', end: '2027-02-12T23:59:00-05:00'" in pack
+
+    def test_today_line_gives_the_eastern_date(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        line = ask_bot.today_line(datetime(2026, 12, 5, 9, 5, tzinfo=ZoneInfo("America/New_York")))
+        assert line.startswith("Today is Saturday, December 5, 2026 (9:05 AM Eastern)")
 
     def test_pack_has_the_curated_files(self):
         pack = ask_knowledge.knowledge_pack()
@@ -111,6 +179,10 @@ class TestAskBot:
         assert kwargs["allowed_mentions"].everyone is False
         # Replying to the answer continues the conversation.
         assert 777 in cog._answers
+        # The live season facts go with the question, outside the cached block.
+        system = client.beta.messages.create.await_args.kwargs["system"]
+        assert "cache_control" not in system[-1]
+        assert "GLICKO-2, not Elo" in system[-1]["text"]
 
     async def test_tool_round_trip(self, monkeypatch):
         tool_call = SimpleNamespace(

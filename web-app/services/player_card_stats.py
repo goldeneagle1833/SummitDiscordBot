@@ -18,14 +18,15 @@ def _bare(player_id) -> str:
     return bot_player_id(player_id)
 
 
-QUEUE_FILTERS = ("all", "ranked", "casual")
+QUEUE_FILTERS = ("all", "ranked", "unranked", "casual")
 
 
 def load_player_games(db_path, player_id, start=None, end=None, queue="all") -> list[tuple[bool, list[str]]]:
     """Return ``(won, cards_played)`` for each decided PSO game the player has card data for.
 
-    ``queue``: 'ranked' keeps only Ranked queue games, 'casual' every other
-    queue (Casual, Rumble, Limited), 'all' both.
+    ``queue``: 'ranked' keeps only Ranked queue games, 'unranked' only
+    Competitive Unranked, 'casual' every other queue (Casual, Rumble,
+    Limited), 'all' every game.
     """
     pid = _bare(player_id)
     where = [
@@ -36,8 +37,10 @@ def load_player_games(db_path, player_id, start=None, end=None, queue="all") -> 
     params: list = [pid, pid]
     if queue == "ranked":
         where.append("queue_type = 'ranked'")
+    elif queue == "unranked":
+        where.append("queue_type = 'unranked'")
     elif queue == "casual":
-        where.append("queue_type != 'ranked'")
+        where.append("queue_type NOT IN ('ranked', 'unranked')")
     if start:
         where.append("created_at >= ?")
         params.append(start)

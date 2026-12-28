@@ -65,10 +65,35 @@ class TestLeaderboardRoutes:
             "losses": 0,
             "voice_games": 0,
             "top_cut_eligible": True,  # Elo season: no game minimum
+            "is_ticket_holder": False,  # no ticket roster in tests
         }
+        assert data["ticket_roster"] is False
         assert data["voice_requirement"] == {"min_games": 5, "enforced": False}
         assert data["leaderboard"][1]["wins"] == 0
         assert data["leaderboard"][1]["losses"] == 1
+
+    def test_event_leaderboard_flags_ticket_holders(self, client, elo_db, match_db, monkeypatch):
+        """The home page's Filtered view shows ticket holders only."""
+        import services.ticket_holders as ticket_holders
+
+        monkeypatch.setattr(ticket_holders, "ensure_roster_fresh", lambda repo: None)
+        monkeypatch.setattr(ticket_holders, "ticket_holder_ids", lambda repo: {"2"})
+        seed_elo_data(elo_db, [
+            {"user_id": "1", "name": "Alice", "online_event_elo": 1620},
+            {"user_id": "2", "name": "Bob", "online_event_elo": 1580},
+        ])
+        conn = sqlite3.connect(str(elo_db))
+        conn.execute("INSERT INTO events (event_name, start_date, is_active) VALUES ('Season 7', '2025-01-01', 1)")
+        conn.commit()
+        conn.close()
+        seed_matches(match_db, [
+            {"winner_id": "1", "loser_id": "2", "timestamp": "2025-01-15 12:00:00"},
+        ])
+
+        data = client.get("/api/leaderboard/event").get_json()
+
+        assert data["ticket_roster"] is True
+        assert {r["id"]: r["is_ticket_holder"] for r in data["leaderboard"]} == {"1": False, "2": True}
 
     def test_get_events(self, client, elo_db):
         conn = sqlite3.connect(str(elo_db))
@@ -500,3 +525,14 @@ class TestSetDisplayName:
     def test_rename_requires_login(self, client):
         resp = client.post("/api/player/phil_1/set-display-name", json={"display_name": "Phil"})
         assert resp.status_code == 401
+
+    def test_closing_the_name_bar_is_remembered(self, client):
+        from repositories.user_profiles import UserProfileRepository
+        self._login(client)
+        assert not UserProfileRepository().get_by_user_id("phil_1").get("display_name_prompt_dismissed_at")
+        assert client.post("/api/player/phil_1/display-name-prompt/dismiss").status_code == 200
+        assert UserProfileRepository().get_by_user_id("phil_1")["display_name_prompt_dismissed_at"]
+        assert client.post("/api/player/someone_else/display-name-prompt/dismiss").status_code == 403
+        with client.session_transaction() as sess:
+            sess.clear()
+        assert client.post("/api/player/phil_1/display-name-prompt/dismiss").status_code == 401

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 
 import numpy as np
 from types import SimpleNamespace
@@ -101,6 +102,7 @@ class PlayerFinder:
         self._name_lookup = name_lookup
         self._profiles: dict[str, DeckProfile | None] = {}
         self._built_for = None
+        self._rebuild_lock = threading.Lock()
 
     def _sources(self):
         finder = self._finder or get_finder()
@@ -111,18 +113,39 @@ class PlayerFinder:
 
     def _card_profiles(self, finder, affinity) -> dict[str, DeckProfile | None]:
         # Rebuilt only when the affinity data was rebuilt (every 30 minutes).
-        stamp = (id(affinity.players), len(affinity.players))
-        if self._built_for != stamp:
-            facts = finder._facts_loader()
-            self._profiles = {}
-            for uid, pl in affinity.players.items():
-                try:
-                    self._profiles[uid] = card_profile(pl, facts)
-                except Exception:
-                    logger.debug("player finder: profile failed for %s", uid, exc_info=True)
-                    self._profiles[uid] = None
-            self._built_for = stamp
+        # The first build runs here; later ones run in the background and
+        # searches keep the previous profiles meanwhile.
+        players = affinity.players
+        stamp = (id(players), len(players))
+        if self._built_for == stamp:
+            return self._profiles
+        if self._built_for is not None:
+            if self._rebuild_lock.acquire(blocking=False):
+                def run():
+                    try:
+                        self._rebuild(finder, players, stamp)
+                    except Exception:
+                        logger.warning("player finder: profile rebuild failed", exc_info=True)
+                    finally:
+                        self._rebuild_lock.release()
+                threading.Thread(target=run, name="player-finder-profiles", daemon=True).start()
+            return self._profiles
+        with self._rebuild_lock:
+            if self._built_for is None:
+                self._rebuild(finder, players, stamp)
         return self._profiles
+
+    def _rebuild(self, finder, players: dict, stamp) -> None:
+        facts = finder._facts_loader()
+        profiles = {}
+        for uid, pl in players.items():
+            try:
+                profiles[uid] = card_profile(pl, facts)
+            except Exception:
+                logger.debug("player finder: profile failed for %s", uid, exc_info=True)
+                profiles[uid] = None
+        # Swap both together so a search never pairs new profiles with an old stamp.
+        self._profiles, self._built_for = profiles, stamp
 
     def search(self, query: str, limit: int = 10) -> dict:
         query = (query or "").strip()[:300]

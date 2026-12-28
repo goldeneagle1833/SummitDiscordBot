@@ -467,6 +467,30 @@ def update_season(conn, season_id, name=None, starts_at=None, ends_at=None, now=
     return _with_open(get_season(conn, season_id), now)
 
 
+def reopen_season(conn, season_id, ends_at, now=None) -> dict:
+    """Bring a finished season back: clear its early end, give it a new end date
+    in the future, and let its final standings post again when it finishes.
+    Ratings carry on from where the season stopped."""
+    season = get_season(conn, season_id)
+    if not season:
+        raise ValueError("No such precon season")
+    end = parse_when(ends_at, "End")
+    if _now_iso(end) <= _now_iso(now):
+        raise ValueError("Pick an end date in the future")
+    running = open_season(conn, now)
+    if running and running["season_id"] != season_id:
+        raise ValueError(f"Another precon season is running ({running['name']})")
+    try:
+        conn.execute(
+            "UPDATE precon_seasons SET ended_at = NULL, final_posted_at = NULL WHERE season_id = ?",
+            (season_id,),
+        )
+        return update_season(conn, season_id, ends_at=end, now=now)
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def _reassign_games(conn, season_id, start_iso, end_iso, ended_at):
     """After a date change: games outside the window leave the season, games
     inside it with no season join it, then the season is re-rated."""

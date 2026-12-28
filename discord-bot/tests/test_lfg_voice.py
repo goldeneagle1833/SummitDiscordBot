@@ -131,18 +131,20 @@ class TestVoiceMatching:
         assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked", voice=VOICE) == 111
         assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked", voice=NO_VOICE) is None
 
-    @pytest.mark.parametrize("queue_type", ["points", "ranked", "testing", "rumble"])
+    @pytest.mark.parametrize("queue_type", ["points", "ranked", "testing", "rumble", "limited"])
     def test_every_queue_respects_voice(self, lfg_cog, ctx, queue_type):
         lfg_queue[111] = entry(queue_type, 10, NO_VOICE)
         lfg_queue[222] = entry(queue_type, 5, VOICE)
         assert lfg_cog.check_if_someone_is_lfg(ctx, queue_type, voice=VOICE) == 222
         assert lfg_cog.check_if_someone_is_lfg(ctx, queue_type, voice=NO_VOICE) == 111
 
-    def test_limited_pairs_anyone_regardless_of_voice(self, lfg_cog, ctx):
+    def test_limited_voice_and_no_voice_players_do_not_pair(self, lfg_cog, ctx):
         lfg_queue[111] = entry("limited", 10, NO_VOICE)
-        assert lfg_cog.check_if_someone_is_lfg(ctx, "limited", voice=VOICE) == 111
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "limited", voice=VOICE) is None
         lfg_queue[111] = entry("limited", 10, VOICE)
-        assert lfg_cog.check_if_someone_is_lfg(ctx, "limited", voice=NO_VOICE) == 111
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "limited", voice=NO_VOICE) is None
+        # Ticking both boxes pairs with either
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "limited", voice=NO_VOICE, voice_flexible=True) == 111
 
     def test_waiting_old_either_entry_only_pairs_with_voice(self, lfg_cog, ctx):
         lfg_queue[111] = entry("ranked", 10, LEGACY_EITHER)
@@ -314,9 +316,9 @@ class TestVoiceModal:
         self.assert_voice_dropdown(modal)
         assert modal.children[0] is modal.deck_url
 
-    def test_limited_modal_has_no_voice_choice(self):
+    def test_limited_modal_has_voice_dropdown(self):
         modal = LimitedQueueModal(MagicMock())
-        assert not [item for item in modal.children if isinstance(item, discord.ui.Label)]
+        self.assert_voice_dropdown(modal)
         assert modal.children[0] is modal.draft_url
         assert modal.children[-1] is modal.timeframe
 

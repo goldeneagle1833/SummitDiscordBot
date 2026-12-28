@@ -369,7 +369,9 @@ class MatchConfirmationJobs(commands.Cog):
 
         confirmation_id = confirmation["id"]
         try:
-            url = f"http://127.0.0.1:5000/api/match-report/auto-confirm/{confirmation_id}"
+            from services.local_web import local_web_session
+            session, base_url = local_web_session()
+            url = f"{base_url}/api/match-report/auto-confirm/{confirmation_id}"
             headers = {}
             # Use API key if available
             try:
@@ -378,7 +380,7 @@ class MatchConfirmationJobs(commands.Cog):
             except AttributeError:
                 pass
 
-            async with aiohttp.ClientSession() as session:
+            async with session:
                 async with session.post(url, headers=headers, timeout=aiohttp.ClientTimeout(total=30)) as resp:
                     if resp.status == 200:
                         data = await resp.json()

@@ -23,6 +23,7 @@ from pathlib import Path
 from services.curiosa import get_curiosa_deck_id, get_pso_deck_id, normalize_deck_url
 from utils.formatting import extract_year_from_name
 from webapp_config import BASE_DIR, MATCH_RECORDS_DB_PATH, TOP_8_DIR
+from utils.match_tables import DATA_MATCH_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -390,7 +391,8 @@ class ArchetypeDeckRepository:
             return
         timestamp = "timestamp" if "timestamp" in columns else "NULL"
         # Older archives have no match_type column; everything there was ranked.
-        ranked_only = " AND (match_type = 'ranked' OR match_type IS NULL)" if "match_type" in columns else ""
+        # Ranked + Competitive Unranked (same rules, no rating change)
+        ranked_only = f" AND {DATA_MATCH_FILTER}" if "match_type" in columns else ""
         cur.execute(f"""
             SELECT json_deck_data_winner, json_deck_data_loser,
                    curiosa_url_winner, curiosa_url_loser,
@@ -435,7 +437,7 @@ class ArchetypeDeckRepository:
                         if deck is None:
                             # Only parse a deck's JSON the first time it is seen.
                             try:
-                                raw = json.loads(raw_json)
+                                raw = _load_deck(raw_json)
                             except (TypeError, ValueError):
                                 continue
                             if not key:
@@ -452,3 +454,13 @@ class ArchetypeDeckRepository:
         finally:
             conn.close()
         return decks, games
+
+
+def _load_deck(text):
+    """json.loads for a game's deck column, stubs filled in from decks.db.
+
+    Imported here, not at the top: importing the services package from a
+    repository module would be circular.
+    """
+    from services import deck_store
+    return deck_store.loads(text)

@@ -47,7 +47,7 @@ def publish(client, confirm="publish"):
 
 
 class TestApplicantSeesOnlyPublishedDecisions:
-    @pytest.mark.parametrize("status", ["pre_approved", "approved", "rejected"])
+    @pytest.mark.parametrize("status", ["pre_approved", "flagged", "approved", "rejected"])
     def test_an_unpublished_status_reads_as_pending(self, client, app, status):
         make_application(status=status)
         application = as_applicant(client).get(
@@ -144,6 +144,26 @@ class TestPublishing:
         assert store.list_web_notifications("111")[0]["type"] == "explorer_application"
         assert store.list_web_notifications("333") == []
 
+    def test_flagged_is_never_sent_and_does_not_hold_up_others(self, admin_session, app, store):
+        make_application("111", status="approved")
+        flagged = make_application("555", status="flagged")
+
+        preview = admin_session.get("/api/explorer/applications/publish").get_json()["pending"]
+        assert preview["total"] == 1
+
+        result = publish(admin_session).get_json()["published"]
+        assert result["approved"] == 1
+        assert {n["recipient"] for n in queued_dms(store)} == {"111"}
+        assert store.list_web_notifications("555") == []
+        stored = ExplorerApplicationRepository().get_application(flagged)
+        assert stored["status"] == "flagged"
+        assert stored["published_status"] is None
+
+        # Clearing the flag later and approving sends it on the next publish.
+        ExplorerApplicationRepository().update_status(flagged, "approved")
+        publish(admin_session)
+        assert {n["recipient"] for n in queued_dms(store)} == {"111", "555"}
+
     def test_publishing_twice_does_not_message_twice(self, admin_session, app, store):
         make_application(status="approved")
         publish(admin_session)
@@ -197,5 +217,81 @@ class TestPublishing:
         make_application("333", status="pre_approved")
         preview = admin_session.get("/api/explorer/applications/publish").get_json()["pending"]
         assert preview == {
-            "approved": 1, "rejected": 1, "withdrawn": 0, "no_account": 0, "total": 2,
+            "approved": 1, "rejected": 1, "withdrawn": 0, "no_account": 0, "with_email": 0, "total": 2,
         }
+
+
+class TestDecisionMessages:
+    def test_default_approval_message_is_the_navigator_invite(self, admin_session, app, store):
+        make_application("111", status="approved")
+        publish(admin_session)
+        dm = queued_dms(store)[0]
+        assert "approved to host an Explorer Series event in 2027" in dm["body"]
+        assert "https://discord.gg/" in dm["body"]
+
+    def test_admins_can_read_and_set_the_messages(self, admin_session, app, store):
+        data = admin_session.get("/api/explorer/applications/messages").get_json()
+        assert set(data["messages"]) == {"approved", "rejected"}
+        assert data["placeholders"] == ["first_name", "store", "link"]
+
+        resp = admin_session.put("/api/explorer/applications/messages", json={
+            "approved": {"subject": "Welcome aboard {first_name}", "body": "Hi {first_name} from {store}! {link} {unknown}"},
+            "rejected": {"subject": "Sorry", "body": "Not this time, {first_name}."},
+        })
+        assert resp.status_code == 200
+
+        make_application("111", status="approved")
+        make_application("222", status="rejected")
+        publish(admin_session)
+        dms = {n["recipient"]: n for n in queued_dms(store)}
+        assert dms["111"]["subject"] == "Welcome aboard Ruben"
+        assert dms["111"]["body"].startswith("Hi Ruben from Waterloo Games! http")
+        assert dms["111"]["body"].endswith("/explorer-series/host {unknown}")
+        assert dms["222"]["body"] == "Not this time, Ruben."
+
+    def test_blank_or_too_long_messages_are_refused(self, admin_session, app, store):
+        ok = {"subject": "s", "body": "b"}
+        resp = admin_session.put("/api/explorer/applications/messages", json={
+            "approved": {"subject": "", "body": "x"}, "rejected": ok,
+        })
+        assert resp.status_code == 400
+        resp = admin_session.put("/api/explorer/applications/messages", json={
+            "approved": {"subject": "s", "body": "x" * 2000}, "rejected": ok,
+        })
+        assert resp.status_code == 400
+
+    def test_only_explorer_admins_can_set_messages(self, user_session, app, store):
+        assert user_session.get("/api/explorer/applications/messages").status_code == 403
+        assert user_session.put("/api/explorer/applications/messages", json={}).status_code == 403
+
+
+class TestDecisionEmails:
+    def test_applicants_with_an_email_also_get_it_by_email(self, admin_session, app, store):
+        make_application("111", status="approved", email="ruben@example.com")
+        make_application("222", status="rejected", email="not-an-email")
+        make_application(None, status="approved", email="candidate@example.com")
+
+        preview = admin_session.get("/api/explorer/applications/publish").get_json()["pending"]
+        assert preview["with_email"] == 1
+
+        sent = []
+        with patch("services.explorer_publish._send_emails", lambda s, q: sent.extend(q)), \
+                patch("services.explorer_publish.threading.Thread") as thread:
+            thread.side_effect = lambda target, args, daemon: type(
+                "T", (), {"start": lambda self: target(*args)})()
+            result = publish(admin_session).get_json()["published"]
+
+        assert result["emails_queued"] == 1
+        assert [to for _, to, _, _ in sent] == ["ruben@example.com"]
+        dm = next(n for n in queued_dms(store) if n["recipient"] == "111")
+        email = store.fetch_pending_notifications(("email",))[0]
+        assert email["recipient"] == "ruben@example.com"
+        assert email["subject"] == dm["subject"]
+        assert email["body"] == dm["body"]
+
+    def test_email_is_sent_through_smtp(self, app, store):
+        from services import explorer_publish
+        nid = store.enqueue_notification(None, "email", "a@b.co", "Subj", "Body")
+        with patch("services.store_notifications.StoreNotificationService._try_send_email") as send:
+            explorer_publish._send_emails(store, [(nid, "a@b.co", "Subj", "Body")])
+        send.assert_called_once_with(nid, "a@b.co", "Subj", "Body")

@@ -26,7 +26,7 @@ JOINER = 999
 BLOCKED = 111
 OTHER = 222
 
-ALL_QUEUES = ["ranked", "testing", "rumble", "limited", "points", "precon"]
+ALL_QUEUES = ["ranked", "unranked", "testing", "rumble", "limited", "points", "precon"]
 
 
 @pytest.fixture(autouse=True)
@@ -242,3 +242,13 @@ async def test_ladder_resolve_never_picks_blocked_joiner():
             await _resolve_ladder_challenge(Mock(), JOINER)
 
     assert picked == [OTHER]
+
+
+def test_omens_queue_stays_hidden_even_with_pilot_on(monkeypatch):
+    """Omens (points) was hidden for good on 2026-12-28: the pilot can't open it."""
+    from cogs.lfg import queue_definitions
+
+    monkeypatch.setattr(queue_definitions, "is_pilot_active", lambda name: True)
+    assert not queue_definitions.queue_is_enabled("points")
+    assert "points" not in [d["type"] for d in queue_definitions.enabled_queue_definitions()]
+    assert queue_definitions.queue_is_enabled("ranked")

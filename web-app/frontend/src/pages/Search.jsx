@@ -246,7 +246,7 @@ function DeckFinder({ q, onSearch }) {
     let alive = true
     setState((s) => ({ ...s, loading: true, error: '' }))
     findDecks(q, 12)
-      .then((d) => { if (alive) setState({ loading: false, more: !!d.more, decks: d.decks || [], error: '', understood: d.mode === 'claude' ? d.understood : null }) })
+      .then((d) => { if (alive) setState({ loading: false, more: !!d.more, decks: d.decks || [], error: '', hint: d.hint, understood: d.mode === 'claude' ? d.understood : null }) })
       .catch((err) => {
         if (!alive) return
         const msg = err?.status === 429 ? 'Too many searches, try again in a minute.' : 'Search failed, try again.'
@@ -315,7 +315,7 @@ function DeckFinder({ q, onSearch }) {
       {!state.loading && <Understood spec={state.understood} />}
       {state.error && <p className="text-sm text-accent-red">{state.error}</p>}
       {!state.loading && !state.error && q.length >= 3 && state.decks.length === 0 && (
-        <p className="text-sm text-text-muted">No decks matched. Try different words.</p>
+        <p className="text-sm text-text-muted">{state.hint || 'No decks matched. Try different words.'}</p>
       )}
       {!state.loading && state.decks.length > 0 && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

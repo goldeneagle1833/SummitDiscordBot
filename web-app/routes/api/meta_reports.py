@@ -113,6 +113,21 @@ def get_report(slug):
     return jsonify(meta_report.public_report(meta_report.with_even_matches(meta_report.with_top_players(meta_report.with_deck_types(report, repo), repo), repo)))
 
 
+@meta_reports_bp.route("/meta-reports/limited")
+def get_limited():
+    """Limited tab: All time (?range=all, default) or one report period
+    (?range=2026-12-a), optionally one format (?format=Gothic). Totals only,
+    from our own Limited match records; nothing after the latest data release."""
+    range_key = request.args.get("range") or "all"
+    if range_key != "all" and not _SLUG_RE.match(range_key):
+        return jsonify({"error": "Unknown range"}), 400
+    fmt = (request.args.get("format") or "").strip()[:40] or None
+    try:
+        return jsonify(meta_report.cached_limited_stats(range_key, fmt))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
+
+
 MAP_HISTORY_LIMIT = 12
 
 
@@ -145,6 +160,11 @@ def get_map_history(slug):
         elif view == "even":
             # Evenly matched view: the same, from games between players rated within 100.
             payload = ((meta_report.with_even_matches(r, repo).get("payload") or {}).get("even") or {})
+            if not payload.get("available"):
+                continue
+        elif view == "limited":
+            # Limited tab: that report's saved Limited colour pair totals (from our own Limited games).
+            payload = ((meta_report.with_limited(r, repo).get("payload") or {}).get("limited") or {})
             if not payload.get("available"):
                 continue
         rows = (payload.get("ranked") or {}).get("archetypes") or []

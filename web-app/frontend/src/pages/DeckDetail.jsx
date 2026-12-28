@@ -1,57 +1,22 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { getDeckInfo, getDeckRecommendations, recordDeckRecView } from '@/api/decks'
+import { getProfileDeckInfo, getProfileDeckRecommendations } from '@/api/fourCores'
+import { getWinRateColor } from '@/utils/winRateColor'
 import { getAvatarImageFiles } from '@/api/cards'
 import ViewCount from '@/components/ui/ViewCount'
 import Spinner from '@/components/ui/Spinner'
 import CardImagePopup from '@/components/deck/CardImagePopup'
-import DeckVisualizer from '@/components/deck/DeckVisualizer'
+import DeckDisplay from '@/components/deck/DeckDisplay'
+import MoreFromEvent from '@/components/deck/MoreFromEvent'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
-import CuriosaCopyButton from '@/components/deck/CuriosaCopyButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
 import ShareLinkButton from '@/components/ui/ShareLinkButton'
-import DeckCardStats from '@/components/deck/DeckCardStats'
+import { ThresholdIcons, deckThreshold, splitDeck } from '@/components/deck/DeckList'
 import usePageTitle from '@/hooks/usePageTitle'
 import { sizedImage } from '../utils/sizedImage'
-
-const TCGPLAYER_IMPACT_LINK = 'https://partner.tcgplayer.com/c/5746741/1780961/21018'
-const CARD_TYPE_ORDER = ['Minion', 'Magic', 'Artifact', 'Aura', 'Site', 'Other']
-
-function normalize(str) {
-  return str.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
-function getAvatarImagePath(name, files) {
-  if (!name || !files?.length) return null
-  const norm = normalize(name)
-  for (const img of files) {
-    if (normalize(img.replace(/\.(png|jpg|jpeg|webp)$/i, '')) === norm) return img
-  }
-  for (const img of files) {
-    if (normalize(img.replace(/\.(png|jpg|jpeg|webp)$/i, '')).includes(norm)) return img
-  }
-  return null
-}
-
-function buildTcgPlayerUrl(seedCards) {
-  if (!seedCards?.length) return null
-  const cardList = seedCards.map((c) => `${c.qty} ${c.name}`).join('||')
-  const massEntryUrl =
-    'https://www.tcgplayer.com/massentry?productline=Sorcery+Contested+Realm&c=' +
-    encodeURIComponent(cardList)
-  return TCGPLAYER_IMPACT_LINK + '?u=' + encodeURIComponent(massEntryUrl)
-}
-
-function getSeedCardType(typeStr) {
-  const t = (typeStr || '').toLowerCase()
-  if (t.includes('minion')) return 'Minion'
-  if (t.includes('magic')) return 'Magic'
-  if (t.includes('artifact')) return 'Artifact'
-  if (t.includes('aura')) return 'Aura'
-  if (t.includes('site')) return 'Site'
-  return 'Other'
-}
+import { getAvatarImagePath, buildTcgPlayerUrl } from '@/components/deck/deckPageHelpers'
 
 /* ---- Card Row ---- */
 function CardRow({ card, onHover, onLeave }) {
@@ -91,73 +56,6 @@ function TierSection({ title, badge, badgeColor, cards, onHover, onLeave }) {
           <CardRow key={card.card_name} card={card} onHover={onHover} onLeave={onLeave} />
         ))}
       </ul>
-    </div>
-  )
-}
-
-/* ---- Seed Card Item ---- */
-function SeedCardItem({ card, onHover, onLeave }) {
-  const ref = useRef(null)
-  return (
-    <li
-      ref={ref}
-      className="flex items-center gap-2 text-sm hover:bg-bg-raised rounded px-1 py-0.5 transition-colors"
-      style={{ cursor: card.image ? 'pointer' : 'default' }}
-      onMouseEnter={() => {
-        if (card.image && ref.current) onHover(card.image, ref.current.getBoundingClientRect())
-      }}
-      onMouseLeave={onLeave}
-    >
-      <span className="text-text-muted w-5 text-right">{card.qty}x</span>
-      <span className="text-text-primary flex-1">{card.name}</span>
-      {card.threshold > 0 && <span className="text-text-muted text-xs">{card.threshold}</span>}
-    </li>
-  )
-}
-
-/* ---- Seed Deck Contents ---- */
-function SeedDeckContents({ cards, sideboard, onHover, onLeave }) {
-  if (!cards?.length) return null
-
-  const groups = {}
-  CARD_TYPE_ORDER.forEach((t) => { groups[t] = [] })
-  cards.forEach((card) => {
-    const type = getSeedCardType(card.type)
-    groups[type].push(card)
-  })
-  Object.values(groups).forEach((group) => {
-    group.sort((a, b) => (a.threshold || 0) - (b.threshold || 0) || a.name.localeCompare(b.name))
-  })
-
-  return (
-    <div className="mb-8">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {CARD_TYPE_ORDER.map((type) => {
-          const group = groups[type]
-          if (!group.length) return null
-          const heading = type === 'Site' ? 'Atlas' : type + 's'
-          return (
-            <div key={type} className="bg-bg-surface rounded-lg p-3 border border-border">
-              <h4 className="text-xs text-secondary font-semibold mb-2 uppercase tracking-wide">{heading}</h4>
-              <ul className="space-y-1">
-                {group.map((card) => (
-                  <SeedCardItem key={card.name} card={card} onHover={onHover} onLeave={onLeave} />
-                ))}
-              </ul>
-            </div>
-          )
-        })}
-        {sideboard?.length > 0 && (
-          <div className="bg-bg-surface rounded-lg p-3 border border-border">
-            <h4 className="text-xs text-secondary font-semibold mb-2 uppercase tracking-wide">Collection</h4>
-            <ul className="space-y-1">
-              {sideboard.map((card) => (
-                <SeedCardItem key={card.name} card={card} onHover={onHover} onLeave={onLeave} />
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
     </div>
   )
 }
@@ -203,8 +101,12 @@ function SimilarSeeds({ seeds, imageFiles }) {
 }
 
 /* ---- Main Page ---- */
+/* Deck page (/deck-rec/<deck> and profile Four Cores decks /player/<id>/decks/<id>) */
 export default function DeckDetail() {
-  const { deckId } = useParams()
+  const { deckId: recDeckId, playerId, fcDeckId } = useParams()
+  // A player's own Four Cores deck shown on their profile: same page, its own data
+  const fourCores = Boolean(playerId && fcDeckId)
+  const deckId = fourCores ? fcDeckId : recDeckId
   const [info, setInfo] = useState(null)
   const [recs, setRecs] = useState(null)
   const [imageFiles, setImageFiles] = useState([])
@@ -212,12 +114,13 @@ export default function DeckDetail() {
   const [recsLoading, setRecsLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showFringe, setShowFringe] = useState(false)
-  const [viewMode, setViewMode] = useState('visual')
   const [popup, setPopup] = useState({ image: null, rect: null })
   const [views, setViews] = useState(null)
 
   // Combine info + recs into a single data object for rendering
-  const data = info ? { ...info, ...(recs || {}) } : null
+  // The recommendations reply carries its own shorter copy of the deck
+  // (no event links); keep the deck info's fields so they don't vanish.
+  const data = info ? { ...info, ...(recs || {}), seed: { ...(recs?.seed || {}), ...info.seed } } : null
 
   usePageTitle(info?.seed?.deck_name || 'Deck Archetype')
 
@@ -231,10 +134,11 @@ export default function DeckDetail() {
     setViews(null)
 
     // Fast: load deck info + avatar images
-    Promise.all([getDeckInfo(deckId), getAvatarImageFiles()])
+    Promise.all([fourCores ? getProfileDeckInfo(playerId, deckId) : getDeckInfo(deckId), getAvatarImageFiles()])
       .then(([infoData, imgs]) => {
         setInfo(infoData)
         setImageFiles(imgs || [])
+        if (fourCores) return
         recordDeckRecView(deckId, infoData?.seed?.deck_name)
           .then((r) => setViews(typeof r?.views === 'number' ? r.views : null))
           .catch(() => {})
@@ -243,11 +147,11 @@ export default function DeckDetail() {
       .finally(() => setLoading(false))
 
     // Slow: load recommendations in background
-    getDeckRecommendations(deckId)
+    ;(fourCores ? getProfileDeckRecommendations(playerId, deckId) : getDeckRecommendations(deckId))
       .then(setRecs)
       .catch(() => {}) // info already loaded, non-critical
       .finally(() => setRecsLoading(false))
-  }, [deckId])
+  }, [deckId, playerId, fourCores])
 
   const handleHover = useCallback((image, rect) => setPopup({ image, rect }), [])
   const handleLeave = useCallback(() => setPopup({ image: null, rect: null }), [])
@@ -257,7 +161,11 @@ export default function DeckDetail() {
     return (
       <div className="text-center py-8">
         <p className="text-accent-red mb-4">{error}</p>
-        <Link to="/deck-rec" className="text-secondary hover:underline">&larr; Back to Deck Rec</Link>
+        {fourCores ? (
+          <Link to={`/player/${encodeURIComponent(playerId)}?tab=decks`} className="text-secondary hover:underline">&larr; Back to profile</Link>
+        ) : (
+          <Link to="/deck-rec" className="text-secondary hover:underline">&larr; Back to Deck Rec</Link>
+        )}
       </div>
     )
   }
@@ -267,126 +175,157 @@ export default function DeckDetail() {
   const avatarImg = getAvatarImagePath(seed.avatar_name, imageFiles)
   const tcgUrl = buildTcgPlayerUrl(data.seed_cards)
 
+  const { spellbook: spellCards, atlas: atlasCards } = splitDeck(data.seed_spellbook)
+  const spellTotal = spellCards.reduce((n, c) => n + (Number(c.qty) || 0), 0)
+  const atlasTotal = atlasCards.reduce((n, c) => n + (Number(c.qty) || 0), 0)
+  const collectionTotal = (data.seed_sideboard || []).reduce((n, c) => n + (Number(c.qty) || 0), 0)
+  const threshold = deckThreshold(data.seed_spellbook)
+  const heroArt = avatarImg ? sizedImage(`/avatar-images/${avatarImg}`, 800) : null
+  const hasList = data.seed_spellbook?.length > 0
+  const actionBtn = 'text-sm px-3 py-1.5'
+
   return (
     <div>
-      <Link to="/deck-rec" className="text-sm text-text-muted hover:text-secondary mb-4 inline-block">
-        &larr; Back to Sorcery Deck Recs
-      </Link>
-
-      {/* Header */}
-      <div className="bg-bg-surface rounded-lg p-5 border border-border mb-6">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-display text-secondary mb-2">{seed.deck_name || 'Unnamed Deck'}</h1>
-            <div className="flex items-center gap-2 text-sm text-text-muted mb-1">
-              Avatar:
-              <span className="inline-flex items-center gap-1.5 font-semibold text-text-primary">
-                {avatarImg && (
-                  <img src={sizedImage(`/avatar-images/${avatarImg}`, 96)} alt={seed.avatar_name} className="w-5 h-5 rounded-full object-cover" loading="lazy" />
-                )}
-                {seed.avatar_name}
-              </span>
-            </div>
-            <div className="text-sm text-text-muted mb-1">Event: <span className="text-text-primary">{seed.event_name}</span></div>
-            <div className="text-sm text-text-muted mb-2">Player: <span className="text-text-primary">{seed.player_name}</span></div>
-            {views != null && <div className="mb-2"><ViewCount count={views} title="Each visitor counts once a day." /></div>}
-            {(seed.curiosa_url || seed.event_deck_url) ? (
-              <a
-                href={seed.curiosa_url || seed.event_deck_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm text-secondary hover:underline"
-              >
-                View on Curiosa ↗
-              </a>
-            ) : (
-              <CuriosaCopyButton
-                avatarName={seed.avatar_name}
-                cards={data.seed_cards}
-                eventUrl={seed.event_url}
-              />
-            )}
-            <div className="mt-1">
-              <PsoDeckBuilderLink
-                deckName={seed.deck_name}
-                avatarName={seed.avatar_name}
-                cards={data.seed_spellbook}
-                collection={data.seed_sideboard}
-              />
-            </div>
-          </div>
-          <div className="flex flex-wrap items-start gap-2">
-            {/* Decks kept from an event's frozen lists have no deck page to load */}
-            {seed.curiosa_url && <TryDeckButton deckId={seed.deck_id} />}
-            {tcgUrl && (
-              <a
-                href={tcgUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white text-sm px-4 py-2 rounded transition-colors whitespace-nowrap"
-                onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
-                  new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
-              >
-                Buy on TCGPlayer ↗
-              </a>
-            )}
-            <CardmarketButton cards={data.seed_cards} />
-            <ShareLinkButton
-              path={`/deck-rec/${encodeURIComponent(seed.deck_id || deckId)}`}
-              hint="Share a link to this deck"
-              nativeShare
-              shareTitle={seed.deck_name || 'Sorcery deck'}
-              shareText={[seed.avatar_name, seed.player_name && `by ${seed.player_name}`].filter(Boolean).join(' ')}
-              className="text-sm bg-bg-raised text-text-primary px-4 py-2 border border-border hover:text-secondary"
-            />
-          </div>
-        </div>
-        {seed.primer && (
-          <div className="mt-3 text-sm text-text-muted italic border-t border-border pt-3">{seed.primer}</div>
+      {/* Hero: blurred avatar art behind the deck name */}
+      <div className="relative -mx-4 sm:mx-0 sm:rounded-xl overflow-hidden border-y sm:border border-border mb-4" data-testid="deck-hero">
+        {heroArt && (
+          <img
+            src={heroArt}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-[center_30%] scale-105 blur-sm opacity-70"
+          />
         )}
+        <div className="absolute inset-0 bg-gradient-to-b from-bg-base/10 via-bg-base/55 to-bg-base" />
+        <div className="relative px-4 sm:px-6 pt-4 pb-5 sm:pt-5 sm:pb-6">
+          {fourCores ? (
+            <Link to={`/player/${encodeURIComponent(playerId)}?tab=decks`} className="text-sm text-text-muted hover:text-secondary inline-block mb-6 sm:mb-10">
+              &larr; Back to profile
+            </Link>
+          ) : (
+            <Link to="/deck-rec" className="text-sm text-text-muted hover:text-secondary inline-block mb-6 sm:mb-10">
+              &larr; Back to Sorcery Deck Recs
+            </Link>
+          )}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-4xl font-display text-text-primary leading-tight break-words drop-shadow">
+                <span>{seed.deck_name || 'Unnamed Deck'}</span>
+                {/* One icon per element the deck uses, right after the name */}
+                <span className="inline-flex align-middle ml-3 -mt-1" data-testid="deck-elements">
+                  <ThresholdIcons
+                    thresholds={Object.fromEntries(Object.entries(threshold).map(([el, n]) => [el, n > 0 ? 1 : 0]))}
+                    size="w-5 h-5 sm:w-6 sm:h-6"
+                  />
+                </span>
+              </h1>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">
+                <span className="inline-flex items-center gap-1.5 text-text-primary font-semibold">
+                  {avatarImg && (
+                    <img src={sizedImage(`/avatar-images/${avatarImg}`, 96)} alt="" className="w-5 h-5 rounded-full object-cover" loading="lazy" />
+                  )}
+                  {seed.avatar_name}
+                </span>
+                {!fourCores && seed.player_name && <span>by <span className="text-text-primary">{seed.player_name}</span></span>}
+                {!fourCores && seed.event_name && <span className="min-w-0">{seed.event_name}</span>}
+                <span className="tabular-nums">{spellTotal} / {atlasTotal}{collectionTotal > 0 ? ` / ${collectionTotal}` : ''}</span>
+                {views != null && <ViewCount count={views} title="Each visitor counts once a day." />}
+              </div>
+              {fourCores && seed.record?.games > 0 && (
+                <div className="mt-1 text-sm text-text-muted" data-testid="deck-record">
+                  Record with this deck:{' '}
+                  <strong className="tabular-nums" style={{ color: getWinRateColor(seed.record.win_rate) }}>{Math.round(seed.record.win_rate)}%</strong>
+                  <span className="tabular-nums"> ({seed.record.wins}W · {seed.record.losses}L)</span>
+                </div>
+              )}
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                {/* Decks with no Curiosa deck page of their own (event decks kept
+                    from the locked-in list) offer only the PSO deck builder link. */}
+                {!fourCores && (seed.curiosa_url || seed.event_deck_url) && (
+                  <a
+                    href={seed.curiosa_url || seed.event_deck_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm text-secondary hover:underline"
+                  >
+                    View on Curiosa ↗
+                  </a>
+                )}
+                <PsoDeckBuilderLink
+                  deckName={seed.deck_name}
+                  avatarName={seed.avatar_name}
+                  cards={data.seed_spellbook}
+                  collection={data.seed_sideboard}
+                  source={fourCores || typeof window === 'undefined' ? undefined : window.location.origin + window.location.pathname}
+                  fourCoresUrl={fourCores ? seed.fourcores_url : undefined}
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-start lg:justify-end gap-2 shrink-0">
+              {/* Decks kept from an event's frozen lists have no deck page to load */}
+              {seed.curiosa_url && <TryDeckButton deckId={seed.deck_id} avatarName={seed.avatar_name} />}
+              {tcgUrl && (
+                <a
+                  href={tcgUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`inline-flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white rounded transition-colors whitespace-nowrap ${actionBtn}`}
+                  onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
+                    new Blob([JSON.stringify({ banner_type: 'tcgplayer_buy' })], { type: 'application/json' }))}
+                >
+                  Buy on TCGPlayer ↗
+                </a>
+              )}
+              <CardmarketButton cards={data.seed_cards} />
+              <ShareLinkButton
+                path={fourCores
+                  ? `/player/${encodeURIComponent(playerId)}/decks/${encodeURIComponent(deckId)}`
+                  : `/deck-rec/${encodeURIComponent(seed.deck_id || deckId)}`}
+                hint="Share a link to this deck"
+                nativeShare
+                shareTitle={seed.deck_name || 'Sorcery deck'}
+                shareText={[seed.avatar_name, !fourCores && seed.player_name && `by ${seed.player_name}`].filter(Boolean).join(' ')}
+                className={`bg-bg-raised/80 text-text-primary border border-border hover:text-secondary ${actionBtn}`}
+              />
+            </div>
+          </div>
+          {seed.primer && (
+            <div className="mt-4 text-sm text-text-muted italic border-t border-border/70 pt-3">{seed.primer}</div>
+          )}
+        </div>
       </div>
 
-      {/* Seed Deck Contents */}
-      {data.seed_spellbook?.length > 0 && (
-        <>
-          <div className="flex flex-wrap items-center gap-3 mb-3">
-            <h3 className="font-display text-text-primary">Deck Contents</h3>
-            <div className="inline-flex bg-bg-raised border border-border rounded-lg overflow-hidden">
-              <button
-                onClick={() => setViewMode('list')}
-                className={`px-3 py-1 text-xs font-medium transition-colors ${
-                  viewMode === 'list' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-                }`}
+      {/* Deck: the shared deck display (Visual / List / Card stats) */}
+      {hasList && (
+        <DeckDisplay
+          cards={data.seed_spellbook}
+          sideboard={data.seed_sideboard}
+          avatarName={seed.avatar_name}
+          deckName={seed.deck_name}
+          imageFiles={imageFiles}
+          listNote={(
+            <p className="rounded-lg border border-secondary/50 bg-secondary/10 px-3 py-2 text-xs text-text-muted" data-testid="layout-credit">
+              This deck page layout was inspired by{' '}
+              <a
+                href="https://compendium.sadkinglabs.com/explore"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-secondary hover:underline"
               >
-                List
-              </button>
-              <button
-                onClick={() => setViewMode('visual')}
-                className={`px-3 py-1 text-xs font-medium transition-colors ${
-                  viewMode === 'visual' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                Visual
-              </button>
-              <button
-                onClick={() => setViewMode('stats')}
-                className={`px-3 py-1 text-xs font-medium transition-colors ${
-                  viewMode === 'stats' ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                Card stats
-              </button>
-            </div>
-          </div>
-          {viewMode === 'list' ? (
-            <SeedDeckContents cards={data.seed_spellbook} sideboard={data.seed_sideboard} onHover={handleHover} onLeave={handleLeave} />
-          ) : viewMode === 'stats' ? (
-            <DeckCardStats cards={data.seed_spellbook} avatarName={seed.avatar_name} />
-          ) : (
-            <DeckVisualizer cards={data.seed_spellbook} sideboard={data.seed_sideboard} />
+                Compendium ↗
+              </a>
+              .
+            </p>
           )}
-        </>
+        />
       )}
+
+      <MoreFromEvent
+        decks={data.event_decks}
+        eventName={seed.event_name}
+        currentId={seed.deck_id || deckId}
+        imageFiles={imageFiles}
+      />
 
       {/* Community Recommendations — lazy loaded */}
       {recsLoading ? (

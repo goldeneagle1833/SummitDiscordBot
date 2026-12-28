@@ -149,3 +149,26 @@ describe('DeckVisualizer stats ignore the Collection', () => {
     expect(screen.getByText(/collection \(5\)/i)).toBeInTheDocument()
   })
 })
+
+describe('DeckVisualizer tap to enlarge', () => {
+  it('opens a full size card when a card is tapped and closes it again', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    render(<DeckVisualizer spellbook={[spell('Bolt', 'Ordinary'), spell('Fireball', 'Elite')]} atlas={[site('Island', 'Ordinary')]} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Enlarge Fireball' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('img', { name: 'Fireball' })).toHaveAttribute('src', '/card-images/Fireball.png')
+    // Next arrow steps through the rest of the deck
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next image' }))
+    expect(within(dialog).getByRole('img')).not.toHaveAttribute('src', '/card-images/Fireball.png')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close image viewer' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('collection cards open too', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    render(<DeckVisualizer spellbook={[spell('Bolt', 'Ordinary')]} sideboard={[spell('Spare', 'Ordinary')]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enlarge Spare' }))
+    expect(within(screen.getByRole('dialog')).getByRole('img', { name: 'Spare' })).toBeInTheDocument()
+  })
+})

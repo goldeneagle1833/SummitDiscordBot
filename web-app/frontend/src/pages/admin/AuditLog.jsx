@@ -13,9 +13,10 @@ import ApiUsageSection from '@/components/admin/ApiUsageSection'
 import McpUsageSection from '@/components/admin/McpUsageSection'
 import QueueSettingsSection from '@/components/admin/QueueSettingsSection'
 import QueueVoiceChoicesSection from '@/components/admin/QueueVoiceChoicesSection'
+import QueueWaitTimesSection from '@/components/admin/QueueWaitTimesSection'
+import NoContestsSection from '@/components/admin/NoContestsSection'
 import NavPicksSection from '@/components/admin/NavPicksSection'
 import FavoriteCardPicksSection from '@/components/admin/FavoriteCardPicksSection'
-import CardPointsSection from '@/components/admin/CardPointsSection'
 import ReactionRolesSection from '@/components/admin/ReactionRolesSection'
 import AuditLogTable from '@/components/admin/AuditLogTable'
 import FeedbackKanban from '@/components/admin/FeedbackKanban'
@@ -54,9 +55,7 @@ export default function AuditLog() {
       <AdminCollapsible title="Transfer Account History" subtitle="Move all match history, ratings, and data from one account to another">
         <TransferHistorySection />
       </AdminCollapsible>
-      <AdminCollapsible title="Card Points" subtitle="Assign point values to cards for deck budget restrictions">
-        <CardPointsSection />
-      </AdminCollapsible>
+      {/* Card Points (Omens budget) hidden with Omens (Bruce, 2026-12-28) */}
       <AdminCollapsible title="Reaction Roles" subtitle="Manage emoji reaction role assignments on Discord messages">
         <ReactionRolesSection />
       </AdminCollapsible>
@@ -84,6 +83,12 @@ export default function AuditLog() {
       </AdminCollapsible>
       <AdminCollapsible title="Queue Settings" subtitle="How many players have Voice-only, Tag me and Skill matching on or off">
         <QueueSettingsSection />
+      </AdminCollapsible>
+      <AdminCollapsible title="Queue Wait Times" subtitle="How long players wait in each queue before they get a game, by queue, hour of day and day">
+        <QueueWaitTimesSection />
+      </AdminCollapsible>
+      <AdminCollapsible title="No Contest Games" subtitle="Play Sorcery Online no contests, who reported them and who queued again right away">
+        <NoContestsSection />
       </AdminCollapsible>
       <AdminCollapsible title="Queue Voice Choices" subtitle="Which voice boxes players tick when they join a queue (both boxes count for both)">
         <QueueVoiceChoicesSection />

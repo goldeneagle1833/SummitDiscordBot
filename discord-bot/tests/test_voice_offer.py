@@ -99,10 +99,10 @@ class TestSendingOffers:
         assert bot.users[2].send.await_count == 1
 
     @pytest.mark.asyncio
-    async def test_limited_never_asks(self, bot):
+    async def test_limited_asks_like_other_queues(self, bot):
         queue(1, "limited", entry(5, VOICE))
         await offer_no_voice_game(bot, "limited", NO_VOICE_ID)
-        assert not bot.users
+        bot.users[1].send.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_a_failed_dm_does_not_stop_the_others(self, bot):

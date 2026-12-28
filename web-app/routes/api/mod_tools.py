@@ -217,6 +217,89 @@ def mod_player_search():
     return jsonify({"success": True, "players": players}), 200
 
 
+COUNT_SORTS = ("blocks_made", "reports_made", "blocked_by", "reported", "name")
+
+
+@mod_tools_bp.route("/mod/player-counts", methods=["GET"])
+@require_moderator
+def mod_player_counts():
+    """Every player who has blocked, reported, been blocked or been reported,
+    with a count for each (moderators and admins).
+
+    Query: sort (blocks_made | reports_made | blocked_by | reported | name),
+    q (name or Discord ID), limit, offset. Counts only: no profile, deck or
+    match data, and not who blocked whom.
+    """
+    from repositories.blocked_users_repo import BlockedUsersRepository
+    from repositories.moderation_repo import ModerationRepository
+    from services.discord_moderation import is_discord_id
+    import sqlite3
+    import webapp_config
+
+    sort = request.args.get("sort", "blocks_made")
+    sort = sort if sort in COUNT_SORTS else "blocks_made"
+    q = (request.args.get("q") or "").strip().lower()
+    limit = min(max(1, request.args.get("limit", 50, type=int)), 200)
+    offset = max(0, request.args.get("offset", 0, type=int))
+
+    keys = ("blocks_made", "reports_made", "blocked_by", "reported")
+    counts: dict[str, dict[str, int]] = {}
+    names: dict[str, str] = {}
+
+    def bump(uid, key, n=1):
+        row = counts.setdefault(str(uid), dict.fromkeys(keys, 0))
+        row[key] += n
+
+    for r in _all_reports():
+        bump(r["reporter_id"], "reports_made")
+        bump(r["reported_id"], "reported")
+        if r.get("reporter_name"):
+            names.setdefault(str(r["reporter_id"]), r["reporter_name"])
+        if r.get("reported_name"):
+            names.setdefault(str(r["reported_id"]), r["reported_name"])
+
+    BlockedUsersRepository(db_path=webapp_config.MATCH_RECORDS_DB_PATH)  # makes sure the table exists
+    conn = sqlite3.connect(str(webapp_config.MATCH_RECORDS_DB_PATH))
+    try:
+        for uid, n in conn.execute("SELECT user_id, COUNT(*) FROM blocked_users GROUP BY user_id"):
+            bump(uid, "blocks_made", n)
+        for uid, n in conn.execute("SELECT blocked_user_id, COUNT(*) FROM blocked_users GROUP BY blocked_user_id"):
+            bump(uid, "blocked_by", n)
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        conn.close()
+
+    resolve = _resolver()
+    players = [
+        {"user_id": uid, "name": resolve(uid, names.get(uid)) or uid, **row}
+        for uid, row in counts.items()
+    ]
+    totals = {
+        "blocks": sum(p["blocks_made"] for p in players),
+        "blockers": sum(1 for p in players if p["blocks_made"]),
+        "reports": sum(p["reports_made"] for p in players),
+        "reporters": sum(1 for p in players if p["reports_made"]),
+    }
+
+    if q:
+        players = [p for p in players if q in str(p["name"]).lower() or q == p["user_id"]]
+
+    if sort == "name":
+        players.sort(key=lambda p: (str(p["name"]).lower(), p["user_id"]))
+    else:
+        players.sort(key=lambda p: (-p[sort], str(p["name"]).lower(), p["user_id"]))
+
+    total = len(players)
+    page = players[offset: offset + limit]
+    ids = [p["user_id"] for p in page]
+    status = ModerationRepository().status_by_target(ids)
+    for p in page:
+        p["can_moderate"] = is_discord_id(p["user_id"])
+        p["status"] = status.get(p["user_id"])
+
+    return jsonify({"success": True, "players": page, "total": total, "totals": totals}), 200
+
 @mod_tools_bp.route("/mod/actions", methods=["GET"])
 @require_moderator
 def mod_recent_actions():
@@ -438,3 +521,55 @@ def remove_moderator(discord_id):
     AuditRepository().log_action(by_id, by_name, "remove_moderator", target_id=discord_id,
                                  target_name=_resolver()(discord_id))
     return jsonify({"success": True}), 200
+
+
+@mod_tools_bp.route("/mod-tools/no-contests", methods=["GET"])
+@require_moderator
+def no_contest_summary():
+    """No contest games over the last ``days`` (0 = all time, default 30), with who reported
+    each one and how soon each player queued again, plus per-player totals (moderators and admins)."""
+    from services.no_contests import admin_summary
+
+    return jsonify({
+        "success": True,
+        **admin_summary(request.args.get("days", 30, type=int)),
+        "can_pick_winner": _role() == "admin",
+    })
+
+
+@mod_tools_bp.route("/mod-tools/no-contests/<int:no_contest_id>/winner", methods=["POST"])
+@require_admin
+def no_contest_pick_winner(no_contest_id):
+    """Pick the winner of a no contest game (admins only). Body: winner_id, confirm.
+
+    The bot records it like a normal result of that queue (rated and counted)
+    within about 30 seconds and DMs both players. One pick per game; a pick
+    that failed can be tried again.
+    """
+    from services.no_contests import PickWinnerError, pick_winner
+
+    data = request.get_json(silent=True) or {}
+    if data.get("confirm") is not True:
+        return jsonify({"success": False, "error": "Confirmation required"}), 400
+    by_id, by_name = _me()
+    try:
+        pick, created = pick_winner(no_contest_id, data.get("winner_id"), by_id, by_name)
+    except PickWinnerError as e:
+        status = 404 if "not found" in str(e) else 400
+        return jsonify({"success": False, "error": str(e)}), status
+    if not created:
+        return jsonify({
+            "success": False,
+            "error": "A winner was already picked for this game.",
+            "winner_pick": pick,
+        }), 409
+    try:
+        from repositories.audit import AuditRepository
+        AuditRepository().log_action(
+            by_id, by_name, "web_no_contest_winner", target_id=str(no_contest_id),
+            new_state={"winner_id": pick["winner_id"]},
+            details=f"Picked {pick['winner_name']} as the winner of no contest game #{no_contest_id}",
+        )
+    except Exception as e:
+        logger.warning(f"No contest winner pick not audit-logged: {e}")
+    return jsonify({"success": True, "winner_pick": pick}), 201

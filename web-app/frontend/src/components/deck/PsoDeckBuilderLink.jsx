@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import useMediaQuery from '@/hooks/useMediaQuery'
+import { fourCoresLink } from './FourCoresDeckLink'
 
 // Play Sorcery Online's deck link: opening it saves an editable copy of the
 // deck in the visitor's PSO "My Decks" and opens it in PSO's deck builder.
@@ -63,8 +65,22 @@ export async function psoCompactLink(decklist) {
   return PSO_DECK_BUILDER_URL + '?' + new URLSearchParams({ decklist: 'z.' + toBase64Url(bytes) })
 }
 
+const beacon = (bannerType) => navigator.sendBeacon?.('/api/analytics/banner-click',
+  new Blob([JSON.stringify({ banner_type: bannerType })], { type: 'application/json' }))
+
+/** Phones and tablets open decks in Four Cores first; computers in PSO first. */
+export const PHONE_QUERY = '(max-width: 767px), (hover: none) and (pointer: coarse)'
+
+/**
+ * "Open this deck elsewhere" links. On a computer the main link is Play
+ * Sorcery Online's deck builder with a small Four Cores link beside it; on a
+ * phone it is the other way round. `source` (the page's own https link) is
+ * passed to Four Cores only on public Top 8 pages. `fourCoresUrl` is for a
+ * deck that already lives on Four Cores: the Four Cores link opens it there
+ * instead of importing a copy.
+ */
 export default function PsoDeckBuilderLink({
-  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label = 'Open in PSO deck builder ↗',
+  deckName, avatarName, cards, spellbook, atlas, collection, className = '', label, source, fourCores = true, fourCoresUrl,
 }) {
   const decklist = useMemo(
     () => psoDecklist({ deckName, avatarName, cards, spellbook, atlas, collection }),
@@ -73,6 +89,11 @@ export default function PsoDeckBuilderLink({
   const hasCards = Boolean(decklist.avatar) || decklist.atlas.length > 0 || decklist.spellbook.length > 0
   const plain = useMemo(() => psoPlainLink(decklist), [decklist])
   const [href, setHref] = useState(plain)
+  const fourCoresHref = useMemo(
+    () => (fourCoresUrl && fourCoresUrl.startsWith('https://fourcores.gg/') ? fourCoresUrl : fourCoresLink(decklist, { source })),
+    [decklist, source, fourCoresUrl],
+  )
+  const isPhone = useMediaQuery(PHONE_QUERY)
 
   useEffect(() => {
     setHref(plain)
@@ -85,18 +106,41 @@ export default function PsoDeckBuilderLink({
   }, [decklist, plain, hasCards])
 
   if (!hasCards) return null
+  // Decks already on Four Cores link there themselves; only offer PSO
+  const showFourCores = fourCores
 
-  return (
+  const mainClass = className || 'text-sm text-secondary hover:underline'
+  const smallClass = 'text-xs text-text-muted hover:text-secondary hover:underline whitespace-nowrap'
+  const pso = (main) => (
     <a
+      key="pso"
       href={href}
       target="_blank"
       rel="noopener noreferrer"
       title="Saves a copy in your Play Sorcery Online My Decks and opens it in the deck builder"
-      className={className || 'text-sm text-secondary hover:underline'}
-      onClick={() => navigator.sendBeacon?.('/api/analytics/banner-click',
-        new Blob([JSON.stringify({ banner_type: 'pso_deck_builder' })], { type: 'application/json' }))}
+      className={main ? mainClass : smallClass}
+      onClick={() => beacon('pso_deck_builder')}
     >
-      {label}
+      {main ? (label || 'Open in PSO deck builder ↗') : 'or PSO ↗'}
     </a>
+  )
+  const fourCoresLinkEl = (main) => (
+    <a
+      key="fourcores"
+      href={fourCoresHref}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={fourCoresUrl ? 'Opens this deck on Four Cores' : 'Opens this list in Four Cores, where you can save it to your decks'}
+      className={main ? mainClass : smallClass}
+      onClick={() => beacon('four_cores_deck')}
+    >
+      {main ? 'Open in Four Cores ↗' : 'or Four Cores ↗'}
+    </a>
+  )
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      {!showFourCores ? pso(true) : isPhone ? [fourCoresLinkEl(true), pso(false)] : [pso(true), fourCoresLinkEl(false)]}
+    </span>
   )
 }

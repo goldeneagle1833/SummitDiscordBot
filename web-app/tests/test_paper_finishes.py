@@ -72,6 +72,19 @@ def test_exact_name_earns_badge_and_rules(setup, elo_db):
     assert list(finishes) == ["1"]
     assert finishes["1"][0]["label"] == "Winner"
     assert finishes["1"][0]["title"].lower() == "winner · scg con atlanta"
+    # No pairings imported, so the field size isn't known
+    assert finishes["1"][0]["players"] is None
+
+
+def test_finish_carries_the_field_size(setup, elo_db):
+    from services.paper_finishes import get_finishes_by_player
+
+    _player(elo_db, "1", "Peter The Great")
+    _event(
+        setup, "Store Champs", [_deck("d1", "PeterTheGreat"), _deck("d2", "Other")],
+        history=[{"deck_id": "d1", "username": "PeterTheGreat"}, {"deck_id": "d2"}, {"username": "x"}],
+    )
+    assert get_finishes_by_player()["1"][0]["players"] == 3
 
 
 def test_registered_name_beats_deck_owner_and_shared_uploader_skipped(setup, elo_db):

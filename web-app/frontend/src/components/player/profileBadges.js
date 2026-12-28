@@ -9,6 +9,37 @@
 
 export const DEFAULT_SHOWN = 3
 
+const CUTS = [4, 8, 16, 32, 64, 128, 256]
+
+function ordinal(n) {
+  const tens = n % 100
+  if (tens >= 11 && tens <= 13) return `${n}th`
+  return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'}`
+}
+
+/** The top cut a place falls in: 3 -> 4, 5 -> 8, 9 -> 16 (null for 1st and 2nd). */
+export function cutOf(place) {
+  if (!place || place <= 2) return null
+  return CUTS.find((c) => place <= c) || null
+}
+
+/**
+ * Where a player finished, in words: "1st of 48 players", "5th-8th of 16
+ * players", or "1st place" when the field size isn't known. Places that
+ * share a cut share a range (both semi-final losers finished 3rd-4th).
+ */
+export function finishPlace(place, players = null) {
+  if (!place) return null
+  const cut = cutOf(place)
+  let text = ordinal(place)
+  if (cut) {
+    const lo = cut / 2 + 1
+    const hi = players ? Math.min(cut, players) : cut
+    text = hi > lo ? `${ordinal(lo)}\u2013${ordinal(hi)}` : ordinal(lo)
+  }
+  return players ? `${text} of ${players} players` : `${text} place`
+}
+
 const FINISH_WEIGHT = { Champion: 10, Winner: 12, Finalist: 20, 'Top 4': 30, 'Top 8': 40, 'Top 16': 50 }
 const finishWeight = (label) => FINISH_WEIGHT[label] ?? (/^Top \d+/.test(label || '') ? 55 : 60)
 

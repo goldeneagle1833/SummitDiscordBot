@@ -98,11 +98,12 @@ class TestAdminSetsLink:
 
 
 class TestUpcomingEvents:
-    def test_lists_only_approved_published_with_link_and_no_personal_details(self, client, app):
+    def test_lists_every_approved_published_event_and_no_personal_details(self, client, app):
         repo = ExplorerApplicationRepository()
-        linked = make_application()
+        linked = make_application(store_address="123 Main St, Waterloo, IA 50701")
         repo.set_event_link(linked, EVENT, "2027-04-10")
-        no_link = make_application("222")  # approved, no link yet
+        repo.set_confirmed_date(linked, "2027-04-17", "admin")
+        no_link = make_application("222")  # approved, no link yet: still listed
         unpublished = make_application("333", published=False)
         repo.set_event_link(unpublished, "https://sorcerytcg.com/events/x", "2027-05-10")
         taken_back = make_application("444")
@@ -110,11 +111,16 @@ class TestUpcomingEvents:
         repo.update_status(taken_back, "pending")
 
         events = client.get("/api/explorer/applications/upcoming-events").get_json()["events"]
-        assert [e["id"] for e in events] == [linked]
+        assert [e["id"] for e in events] == [linked, no_link]  # confirmed first
         event = events[0]
         assert event["store"] == "Waterloo Games"
         assert event["event_url"] == EVENT
+        assert event["confirmed_date"] == "2027-04-17"
+        assert event["address"] == "123 Main St, Waterloo, IA 50701"
         assert event["latitude"] == 42.49
-        for private in ("first_name", "last_name", "email", "discord_user_id", "discord_handle"):
+        for private in ("first_name", "last_name", "email", "discord_user_id", "discord_handle",
+                        "confirmed_date_set_by"):
             assert private not in event
-        assert no_link not in [e["id"] for e in events]
+        assert events[1]["event_url"] is None
+        assert events[1]["confirmed_date"] is None
+        assert events[1]["address"] == "Waterloo Games, Waterloo, IA"

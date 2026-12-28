@@ -11,8 +11,8 @@ import UpcomingEvents from '../UpcomingEvents'
 import EventLinkForm from '../EventLinkForm'
 
 const EVENTS = [
-  { id: 1, store: 'Waterloo Games', city: 'Waterloo', state: 'IA', event_url: 'https://sorcerytcg.com/events/a', event_date: '2099-04-10' },
-  { id: 2, store: 'Dragon Den', city: 'Columbus', state: 'OH', event_url: 'https://sorcerytcg.com/events/b', event_date: '2099-05-02' },
+  { id: 1, store: 'Waterloo Games', city: 'Waterloo', state: 'IA', event_url: 'https://sorcerytcg.com/events/a', confirmed_date: '2099-04-10' },
+  { id: 2, store: 'Dragon Den', city: 'Columbus', state: 'OH', event_url: 'https://sorcerytcg.com/events/b', confirmed_date: '2099-05-02' },
 ]
 
 describe('UpcomingEvents', () => {
@@ -50,7 +50,7 @@ describe('EventLinkForm', () => {
   })
 
   it('saves the link with the first-choice date prefilled', async () => {
-    setMyEventLink.mockResolvedValue({ event: { event_url: 'https://sorcerytcg.com/events/a', event_date: '2099-04-10' } })
+    setMyEventLink.mockResolvedValue({ event: { event_url: 'https://sorcerytcg.com/events/a', confirmed_date: '2099-04-10' } })
     const save = (url, date) => setMyEventLink(1, url, date)
     renderWithRouter(<EventLinkForm application={{ id: 1, proposed_date_list: ['2099-04-10'] }} save={save} />)
     expect(screen.getByLabelText('Event date')).toHaveValue('2099-04-10')

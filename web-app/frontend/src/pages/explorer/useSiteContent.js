@@ -16,6 +16,8 @@ export const DEFAULT_SITE_CONTENT = {
   host_text: 'Each Explorer Series event is run by a local tournament organizer with their community of Sorcery players.',
   hero_image: '',
   sections: [],
+  membership_sections: [],
+  past_seasons_sections: [],
 }
 
 export default function useSiteContent() {

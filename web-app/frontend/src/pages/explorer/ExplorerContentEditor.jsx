@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
 import { saveSiteContent, uploadSiteImages } from '@/api/explorer'
@@ -72,29 +72,112 @@ function PictureList({ images, onChange, max = 12, single = false }) {
   )
 }
 
+// The pages an admin can edit here: the About page (everything) and the
+// pages that are only sections.
+const EDIT_PAGES = [
+  { value: 'about', label: 'About', path: ES_PATHS.home },
+  { value: 'membership', label: 'Membership', path: ES_PATHS.membership, key: 'membership_sections',
+    hint: 'Present the membership program: what members get and why to join. The donate button sits under these sections once it is switched on.' },
+  { value: 'past_seasons', label: 'Past Seasons', path: ES_PATHS.pastSeasons, key: 'past_seasons_sections',
+    hint: 'Write up past seasons: winners, finales, pictures. Each section is one block on the page.' },
+]
+
 const FORMAT_HELP = 'Blank line = new paragraph. "- " starts a bullet, "## " a subheading, **bold**, [link text](https://…).'
 
-/** Explorer admins edit the words on their site's home page. */
+/** Add, order, hide, preview and edit one page's title/text/picture sections. */
+function SectionsEditor({ sections, onChange, hint }) {
+  const [preview, setPreview] = useState(null) // section index
+  const setSection = (i, patch) => onChange(sections.map((s, j) => (j === i ? { ...s, ...patch } : s)))
+  const moveSection = (i, by) => {
+    const next = [...sections]
+    const [item] = next.splice(i, 1)
+    next.splice(i + by, 0, item)
+    onChange(next)
+  }
+  return (
+    <section className="es-card p-4 sm:p-5 space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="es-heading text-xl font-bold">Sections</h2>
+          <p className="text-xs es-muted">{hint}</p>
+        </div>
+        <button
+          type="button"
+          className="es-btn-ghost text-sm shrink-0"
+          disabled={sections.length >= 20}
+          onClick={() => onChange([...sections, { title: '', body: '', images: [], hidden: false }])}
+        >
+          + Add section
+        </button>
+      </div>
+      {sections.length === 0 && <p className="text-sm es-muted">No sections yet.</p>}
+      {sections.map((sec, i) => (
+        <div key={i} className="rounded-lg border border-[color:var(--es-rule)] bg-[color:var(--es-card-2)] p-3 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs es-kicker">Section {i + 1}</span>
+            <div className="ml-auto flex flex-wrap gap-1.5 text-sm">
+              <button type="button" className="es-btn-ghost !px-2 !py-1" disabled={i === 0} onClick={() => moveSection(i, -1)} aria-label="Move up">↑</button>
+              <button type="button" className="es-btn-ghost !px-2 !py-1" disabled={i === sections.length - 1} onClick={() => moveSection(i, 1)} aria-label="Move down">↓</button>
+              <button type="button" className="es-btn-ghost !px-2 !py-1" onClick={() => setPreview(preview === i ? null : i)}>{preview === i ? 'Edit' : 'Preview'}</button>
+              <label className="es-btn-ghost !px-2 !py-1 cursor-pointer">
+                <input type="checkbox" className="mr-1.5" checked={!!sec.hidden} onChange={(e) => setSection(i, { hidden: e.target.checked })} />
+                Hidden
+              </label>
+              <button
+                type="button"
+                className="es-btn-ghost !px-2 !py-1 text-red-400"
+                onClick={() => { if (window.confirm('Delete this section?')) onChange(sections.filter((_, j) => j !== i)) }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+          {preview === i ? (
+            <div className="es-card p-4">
+              {sec.title && <h3 className="es-heading text-2xl font-bold mb-3">{sec.title}</h3>}
+              <SiteText text={sec.body} />
+              {sec.images?.length > 0 && (
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  {sec.images.map((src) => <img key={src} src={src} alt="" className="w-full aspect-[4/3] object-cover rounded" />)}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <Field label="Heading">
+                <input className={inputCls} value={sec.title} onChange={(e) => setSection(i, { title: e.target.value })} />
+              </Field>
+              <Field label="Text" hint={FORMAT_HELP}>
+                <textarea rows={6} className={inputCls} value={sec.body} onChange={(e) => setSection(i, { body: e.target.value })} />
+              </Field>
+              <div>
+                <span className="block text-sm font-semibold mb-1">Pictures</span>
+                <span className="block text-xs es-muted mb-1.5">One picture sits beside the text; more make a gallery.</span>
+                <PictureList images={sec.images || []} onChange={(urls) => setSection(i, { images: urls })} />
+              </div>
+            </>
+          )}
+        </div>
+      ))}
+    </section>
+  )
+}
+
+/** Explorer admins edit the words on their site's pages. */
 export default function ExplorerContentEditor() {
   usePageTitle('Edit Explorer Series site')
   const { content, loaded } = useSiteContent()
   const [form, setForm] = useState(null)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState(null)
-  const [preview, setPreview] = useState(null) // section index
+  const [params, setParams] = useSearchParams()
+  const page = EDIT_PAGES.find((p) => p.value === params.get('page')) || EDIT_PAGES[0]
 
   useEffect(() => { if (loaded && !form) setForm(JSON.parse(JSON.stringify(content))) }, [loaded, content, form])
 
   if (!form) return <Spinner className="py-20" />
 
   const set = (key, value) => { setForm((f) => ({ ...f, [key]: value })); setMessage(null) }
-  const setSection = (i, patch) => set('sections', form.sections.map((s, j) => (j === i ? { ...s, ...patch } : s)))
-  const moveSection = (i, by) => {
-    const next = [...form.sections]
-    const [item] = next.splice(i, 1)
-    next.splice(i + by, 0, item)
-    set('sections', next)
-  }
 
   const save = async () => {
     setSaving(true)
@@ -115,10 +198,30 @@ export default function ExplorerContentEditor() {
         <div>
           <Link to={ES_PATHS.admin} className="text-sm es-link">← Admin</Link>
           <h1 className="es-heading text-3xl font-bold mt-1">Edit site content</h1>
-          <p className="text-sm es-muted mt-1">These words appear on the Explorer Series home page. Standings, events and points come from the results you import.</p>
+          <p className="text-sm es-muted mt-1">Pick a page, edit it, then save. Standings, events and points come from the results you import.</p>
         </div>
-        <Link to={ES_PATHS.home} className="es-btn-ghost text-sm" target="_blank">View the page ↗</Link>
+        <Link to={page.path} className="es-btn-ghost text-sm" target="_blank">View the page ↗</Link>
       </div>
+
+      <div role="tablist" aria-label="Page to edit" className="flex flex-wrap gap-1 border-b es-rule">
+        {EDIT_PAGES.map((p) => (
+          <button
+            key={p.value}
+            type="button"
+            role="tab"
+            aria-selected={page.value === p.value}
+            onClick={() => setParams(p.value === 'about' ? {} : { page: p.value }, { replace: true })}
+            className={`px-4 py-2 text-sm rounded-t border-b-2 ${page.value === p.value ? 'border-[color:var(--es-rust)] font-semibold' : 'border-transparent es-muted'}`}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      {page.key ? (
+        <SectionsEditor sections={form[page.key] || []} onChange={(next) => set(page.key, next)} hint={page.hint} />
+      ) : (
+      <>
 
       <section className="es-card p-4 sm:p-5 space-y-4">
         <h2 className="es-heading text-xl font-bold">Top of the page</h2>
@@ -152,71 +255,11 @@ export default function ExplorerContentEditor() {
         </div>
       </section>
 
-      <section className="es-card p-4 sm:p-5 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="es-heading text-xl font-bold">Sections</h2>
-            <p className="text-xs es-muted">Your own blocks, shown under the standings: who's behind the Series, prizes, the finale, rules, FAQs.</p>
-          </div>
-          <button
-            type="button"
-            className="es-btn-ghost text-sm shrink-0"
-            disabled={form.sections.length >= 20}
-            onClick={() => set('sections', [...form.sections, { title: '', body: '', images: [], hidden: false }])}
-          >
-            + Add section
-          </button>
-        </div>
-        {form.sections.length === 0 && <p className="text-sm es-muted">No sections yet.</p>}
-        {form.sections.map((sec, i) => (
-          <div key={i} className="rounded-lg border border-[color:var(--es-rule)] bg-[color:var(--es-card-2)] p-3 sm:p-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs es-kicker">Section {i + 1}</span>
-              <div className="ml-auto flex flex-wrap gap-1.5 text-sm">
-                <button type="button" className="es-btn-ghost !px-2 !py-1" disabled={i === 0} onClick={() => moveSection(i, -1)} aria-label="Move up">↑</button>
-                <button type="button" className="es-btn-ghost !px-2 !py-1" disabled={i === form.sections.length - 1} onClick={() => moveSection(i, 1)} aria-label="Move down">↓</button>
-                <button type="button" className="es-btn-ghost !px-2 !py-1" onClick={() => setPreview(preview === i ? null : i)}>{preview === i ? 'Edit' : 'Preview'}</button>
-                <label className="es-btn-ghost !px-2 !py-1 cursor-pointer">
-                  <input type="checkbox" className="mr-1.5" checked={!!sec.hidden} onChange={(e) => setSection(i, { hidden: e.target.checked })} />
-                  Hidden
-                </label>
-                <button
-                  type="button"
-                  className="es-btn-ghost !px-2 !py-1 text-red-400"
-                  onClick={() => { if (window.confirm('Delete this section?')) set('sections', form.sections.filter((_, j) => j !== i)) }}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-            {preview === i ? (
-              <div className="es-card p-4">
-                {sec.title && <h3 className="es-heading text-2xl font-bold mb-3">{sec.title}</h3>}
-                <SiteText text={sec.body} />
-                {sec.images?.length > 0 && (
-                  <div className="mt-3 grid grid-cols-3 gap-2">
-                    {sec.images.map((src) => <img key={src} src={src} alt="" className="w-full aspect-[4/3] object-cover rounded" />)}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <>
-                <Field label="Heading">
-                  <input className={inputCls} value={sec.title} onChange={(e) => setSection(i, { title: e.target.value })} />
-                </Field>
-                <Field label="Text" hint={FORMAT_HELP}>
-                  <textarea rows={6} className={inputCls} value={sec.body} onChange={(e) => setSection(i, { body: e.target.value })} />
-                </Field>
-                <div>
-                  <span className="block text-sm font-semibold mb-1">Pictures</span>
-                  <span className="block text-xs es-muted mb-1.5">One picture sits beside the text; more make a gallery.</span>
-                  <PictureList images={sec.images || []} onChange={(urls) => setSection(i, { images: urls })} />
-                </div>
-              </>
-            )}
-          </div>
-        ))}
-      </section>
+      <SectionsEditor
+        sections={form.sections}
+        onChange={(next) => set('sections', next)}
+        hint="Your own blocks, shown right under the top of the page and above the standings: who's behind the Series, prizes, the finale, rules, FAQs."
+      />
 
       <section className="es-card p-4 sm:p-5 space-y-4">
         <h2 className="es-heading text-xl font-bold">Bottom of the page</h2>
@@ -231,6 +274,9 @@ export default function ExplorerContentEditor() {
           <textarea rows={2} className={inputCls} value={form.host_text} onChange={(e) => set('host_text', e.target.value)} />
         </Field>
       </section>
+
+      </>
+      )}
 
       <div className="sticky bottom-3 es-card px-4 py-3 flex flex-wrap items-center gap-3 justify-between">
         {message ? (

@@ -9,6 +9,7 @@ import csv
 import datetime
 import io
 import logging
+import re
 import threading
 
 from flask import Blueprint, Response, jsonify, request, session
@@ -453,14 +454,26 @@ def set_my_event_link(application_id):
     return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
 
 
+def _public_address(row: dict) -> str:
+    """The store's street address for the public event card, or its town."""
+    for key in ("store_address", "lgs_address"):
+        value = (row.get(key) or "").strip()
+        if value:
+            return value
+    return ", ".join(p for p in (row.get("lgs_name"), row.get("city"), row.get("state")) if p)
+
+
 @explorer_applications_bp.route("/upcoming-events", methods=["GET"])
 def upcoming_events():
-    """Approved Navigators' events with links, for the public map and calendar.
+    """Every approved Series event, for the public map, calendar and lists.
 
-    Store and town only, never the Navigator's name or contact details.
+    Store and place details only, never the Navigator's name or contact
+    details. ``confirmed_date`` is the admin-confirmed date (None until set);
+    ``event_url`` is the sorcerytcg.com page (None until the Navigator adds
+    it). ``event_date`` is the date the Navigator typed beside their link.
     """
     try:
-        rows = ExplorerApplicationRepository().list_linked_events()
+        rows = ExplorerApplicationRepository().list_public_events()
     except Exception:
         logger.exception("Could not list Explorer upcoming events")
         rows = []
@@ -468,13 +481,15 @@ def upcoming_events():
         {
             "id": r["id"],
             "store": r.get("lgs_name") or "",
+            "address": _public_address(r),
             "city": r.get("city") or "",
             "state": r.get("state") or "",
             "country": r.get("country") or "",
             "latitude": r.get("latitude"),
             "longitude": r.get("longitude"),
-            "event_url": r["event_url"],
-            "event_date": r.get("event_date"),
+            "event_url": r.get("event_url") or None,
+            "event_date": r.get("event_date") or None,
+            "confirmed_date": r.get("confirmed_date") or None,
         }
         for r in rows
     ]
@@ -651,6 +666,66 @@ def set_event_link(application_id):
     _, admin_name = _current_user()
     logger.info("Explorer application %s event link set by %s: %s", application_id, admin_name, url)
     return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
+
+
+# ── Confirmed date (Explorer admins only) ─────────────────────────────────
+
+CONFIRMED_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CONFIRMED_DATE_FIRST_YEAR = 2026
+CONFIRMED_DATE_YEARS_AHEAD = 2
+
+
+def clean_confirmed_date(value) -> tuple[str | None, str | None]:
+    """Returns (date, error). Blank clears the date.
+
+    Only a real calendar day in YYYY-MM-DD form, from 2026 up to two years
+    past the current one, is accepted.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None, None
+    if not CONFIRMED_DATE_RE.match(text):
+        return None, "The confirmed date must be a date in YYYY-MM-DD form."
+    try:
+        day = datetime.date.fromisoformat(text)
+    except ValueError:
+        return None, "That day doesn't exist. Check the month and day."
+    last_year = datetime.date.today().year + CONFIRMED_DATE_YEARS_AHEAD
+    if not CONFIRMED_DATE_FIRST_YEAR <= day.year <= last_year:
+        return None, f"The confirmed date must be between {CONFIRMED_DATE_FIRST_YEAR} and {last_year}."
+    return day.isoformat(), None
+
+
+@explorer_applications_bp.route("/<int:application_id>/confirmed-date", methods=["PUT"])
+@require_explorer_admin
+def set_confirmed_date(application_id):
+    """An Explorer admin sets or clears an approved event's confirmed date.
+
+    Navigators can't reach this: their own endpoints never write it.
+    """
+    repo = ExplorerApplicationRepository()
+    application = repo.get_application(application_id)
+    if not application:
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    data = request.get_json(silent=True) or {}
+    day, error = clean_confirmed_date(data.get("confirmed_date"))
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    if day and application.get("status") != "approved":
+        return jsonify({
+            "success": False,
+            "error": "Approve the application before confirming its date.",
+        }), 409
+    _, admin_name = _current_user()
+    repo.set_confirmed_date(application_id, day, admin_name if day else None)
+    logger.info("Explorer application %s confirmed date set to %s by %s", application_id, day, admin_name)
+    saved = repo.get_application(application_id)
+    return jsonify({
+        "success": True,
+        "confirmed_date": saved.get("confirmed_date") or None,
+        "confirmed_date_set_at": saved.get("confirmed_date_set_at") or None,
+        "confirmed_date_set_by": saved.get("confirmed_date_set_by") or None,
+    }), 200
 
 
 # ── Message a group of applicants ───────────────────────────────────────────

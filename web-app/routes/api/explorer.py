@@ -224,6 +224,24 @@ def get_leaderboard(season_id):
         return jsonify({"error": str(e)}), 500
 
 
+# The "This Season" box on the About page counts Season 3 events only.
+SEASON_STATS_START = "2027-03-01"
+SEASON_STATS_END = "2027-11-30"
+
+
+@explorer_bp.route("/season-stats")
+def get_season_stats():
+    """Events, Explorers and stores for events dated in the current Series
+    window (Mar 1 - Nov 30, 2027), whatever season they were imported into.
+    Public."""
+    try:
+        stats = ExplorerRepository().window_stats(SEASON_STATS_START, SEASON_STATS_END)
+    except Exception as e:
+        logger.error(f"Error computing explorer season stats: {e}", exc_info=True)
+        stats = {"events": 0, "explorers": 0, "stores": 0}
+    return jsonify({"start": SEASON_STATS_START, "end": SEASON_STATS_END, **stats})
+
+
 STANDINGS_CSV_COLUMNS = [
     ("rank", "Rank"),
     ("display_name", "Player"),
@@ -611,7 +629,11 @@ DEFAULT_SITE_CONTENT = {
     ),
     "hero_image": "",
     "sections": [],
+    # Free-form CMS pages beside the About page, same section format.
+    "membership_sections": [],
+    "past_seasons_sections": [],
 }
+SECTION_LIST_KEYS = ("sections", "membership_sections", "past_seasons_sections")
 
 _TEXT_LIMITS = {
     "announcement": 500, "kicker": 80, "title": 120, "intro": 1500,
@@ -666,36 +688,42 @@ def _clean_site_content(data: dict) -> dict:
         out["show_points_guide"] = bool(data.get("show_points_guide"))
     if "hero_image" in data:
         out["hero_image"] = _clean_image(data.get("hero_image"))
-    if "sections" in data:
-        sections = data.get("sections") or []
-        if not isinstance(sections, list):
-            raise ValueError("sections must be a list")
-        if len(sections) > MAX_SECTIONS:
-            raise ValueError(f"At most {MAX_SECTIONS} sections")
-        cleaned = []
-        for s in sections:
-            if not isinstance(s, dict):
-                raise ValueError("Each section needs a title and text")
-            title = str(s.get("title") or "").strip()
-            body = str(s.get("body") or "").strip()
-            images = s.get("images") or []
-            if not isinstance(images, list):
-                raise ValueError("Section pictures must be a list")
-            if len(images) > MAX_SECTION_IMAGES:
-                raise ValueError(f"At most {MAX_SECTION_IMAGES} pictures per section")
-            images = [u for u in (_clean_image(i) for i in images) if u]
-            if not title and not body and not images:
-                continue
-            if len(title) > MAX_SECTION_TITLE:
-                raise ValueError(f"Section titles max {MAX_SECTION_TITLE} characters")
-            if len(body) > MAX_SECTION_BODY:
-                raise ValueError(f"Section text max {MAX_SECTION_BODY} characters")
-            cleaned.append({
-                "title": title, "body": body, "images": images,
-                "hidden": bool(s.get("hidden")),
-            })
-        out["sections"] = cleaned
+    for key in SECTION_LIST_KEYS:
+        if key in data:
+            out[key] = _clean_sections(data.get(key))
     return out
+
+
+def _clean_sections(sections) -> list[dict]:
+    """Validate one page's list of title/text/picture sections."""
+    sections = sections or []
+    if not isinstance(sections, list):
+        raise ValueError("sections must be a list")
+    if len(sections) > MAX_SECTIONS:
+        raise ValueError(f"At most {MAX_SECTIONS} sections")
+    cleaned = []
+    for s in sections:
+        if not isinstance(s, dict):
+            raise ValueError("Each section needs a title and text")
+        title = str(s.get("title") or "").strip()
+        body = str(s.get("body") or "").strip()
+        images = s.get("images") or []
+        if not isinstance(images, list):
+            raise ValueError("Section pictures must be a list")
+        if len(images) > MAX_SECTION_IMAGES:
+            raise ValueError(f"At most {MAX_SECTION_IMAGES} pictures per section")
+        images = [u for u in (_clean_image(i) for i in images) if u]
+        if not title and not body and not images:
+            continue
+        if len(title) > MAX_SECTION_TITLE:
+            raise ValueError(f"Section titles max {MAX_SECTION_TITLE} characters")
+        if len(body) > MAX_SECTION_BODY:
+            raise ValueError(f"Section text max {MAX_SECTION_BODY} characters")
+        cleaned.append({
+            "title": title, "body": body, "images": images,
+            "hidden": bool(s.get("hidden")),
+        })
+    return cleaned
 
 
 def _load_site_content(repo) -> dict:

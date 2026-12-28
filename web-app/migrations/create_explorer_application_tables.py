@@ -149,6 +149,12 @@ def create_explorer_application_tables(db_path=None):
         "lgs_address": "TEXT",
         "lgs_latitude": "REAL",
         "lgs_longitude": "REAL",
+        # The event's final date, set by an Explorer admin only. Kept apart
+        # from the dates the applicant proposed and the Navigator's own
+        # event_date, and never editable by the Navigator.
+        "confirmed_date": "TEXT",
+        "confirmed_date_set_at": "TEXT",
+        "confirmed_date_set_by": "TEXT",
     }
     cursor.execute("PRAGMA table_info(explorer_applications)")
     existing = {row[1] for row in cursor.fetchall()}

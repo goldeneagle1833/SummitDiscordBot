@@ -87,3 +87,6 @@ export const uploadSiteImages = (files) => {
       return d
     })
 }
+
+// Events, Explorers and stores for events dated in the Season 3 window
+export const fetchSeasonStats = () => get('/api/explorer/season-stats')

@@ -445,6 +445,38 @@ class ExplorerApplicationRepository:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def set_confirmed_date(
+        self, application_id: int, confirmed_date: str | None, set_by: str | None
+    ) -> bool:
+        """Save (or clear, with None) the admin-confirmed event date."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                """UPDATE explorer_applications
+                   SET confirmed_date = ?, confirmed_date_set_at = datetime('now'),
+                       confirmed_date_set_by = ?, updated_at = datetime('now')
+                   WHERE id = ?""",
+                (confirmed_date, set_by, application_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_public_events(self) -> list[dict]:
+        """Every approved, published application, as a public Series event.
+
+        Store and place details only (no Navigator names or contact details):
+        this feeds the public map, calendar and lists.
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT id, lgs_name, lgs_url, city, state, country,
+                          store_address, lgs_address,
+                          latitude, longitude, event_url, event_date, confirmed_date
+                   FROM explorer_applications
+                   WHERE status = 'approved' AND published_status = 'approved'
+                   ORDER BY COALESCE(confirmed_date, '9999'), lgs_name""",
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     # ── Preferred event dates ────────────────────────────────────────────────
 
     def get_dates(self, application_id: int) -> list[dict]:

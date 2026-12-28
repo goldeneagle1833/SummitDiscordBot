@@ -12,7 +12,7 @@ import LoginGuard from '@/components/layout/LoginGuard'
 import ExplorerAdminGuard from '@/components/layout/ExplorerAdminGuard'
 import ArticleReviewerGuard from '@/components/layout/ArticleReviewerGuard'
 import Spinner from '@/components/ui/Spinner'
-import { ES_BASE, ES_PATHS, ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
+import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 
 /**
  * A page loaded on demand. After a deploy, a tab opened earlier still asks for
@@ -152,6 +152,8 @@ const ExplorerHome = lazyPage(() => import('@/pages/explorer/ExplorerHome'))
 const ExplorerEvents = lazyPage(() => import('@/pages/explorer/ExplorerEvents'))
 const ExplorerAdminHome = lazyPage(() => import('@/pages/explorer/ExplorerAdminHome'))
 const ExplorerContentEditor = lazyPage(() => import('@/pages/explorer/ExplorerContentEditor'))
+const ExplorerCmsPage = lazyPage(() => import('@/pages/explorer/ExplorerCmsPage'))
+const ExplorerShop = lazyPage(() => import('@/pages/explorer/ExplorerShop'))
 const SeasonFeedback = lazyPage(() => import('@/pages/SeasonFeedback'))
 
 // Error pages
@@ -429,8 +431,12 @@ const router = createBrowserRouter([
       { index: true, element: <ExplorerHome /> },
       { path: 'standings', element: <ExplorerStandings /> },
       { path: 'events', element: <ExplorerEvents /> },
-      { path: 'host', element: <ExplorerApply /> },
-      { path: 'shop', element: <Store storefrontSlug={ES_STOREFRONT_SLUG} /> },
+      { path: 'navigators', element: <ExplorerApply /> },
+      // Old "Host an event" address; Discord DMs and emails already sent link here
+      { path: 'host', element: <RedirectKeepQuery to={`${ES_BASE}/navigators`} /> },
+      { path: 'membership', element: <ExplorerCmsPage page="membership" /> },
+      { path: 'past-seasons', element: <ExplorerCmsPage page="past_seasons" /> },
+      { path: 'shop', element: <ExplorerShop /> },
       { path: 'admin', element: <ExplorerAdminGuard><ExplorerAdminHome /></ExplorerAdminGuard> },
       { path: 'admin/content', element: <ExplorerAdminGuard><ExplorerContentEditor /></ExplorerAdminGuard> },
       { path: 'admin/applications', element: <ExplorerAdminGuard><ExplorerApplications /></ExplorerAdminGuard> },

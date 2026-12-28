@@ -78,3 +78,7 @@ export const sendBroadcast = (payload) => post('/api/explorer/applications/broad
 export const getApplicationsOpen = () => get('/api/explorer/applications/open')
 
 export const setApplicationsOpen = (open) => post('/api/explorer/applications/open', { open })
+
+// Explorer admins only. Blank clears it.
+export const setConfirmedDate = (id, confirmedDate) =>
+  put(`/api/explorer/applications/${id}/confirmed-date`, { confirmed_date: confirmedDate || '' })

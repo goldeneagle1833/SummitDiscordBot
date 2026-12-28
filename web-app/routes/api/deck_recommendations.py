@@ -139,7 +139,10 @@ def _enrich_card(card_dict: dict) -> dict:
 # keeps being served, so no visitor waits behind a rebuild.
 
 _SEED_CACHE_TTL = 300      # 5 minutes
-_CORPUS_CACHE_TTL = 900    # 15 minutes
+# The full corpus took 55-80 s of CPU per build and was rebuilt every 15
+# minutes (Dec 2026 server check). New community decks can wait a few hours;
+# admin edits still show at once everywhere (see _corpus_edited_at).
+_CORPUS_CACHE_TTL = 6 * 3600  # 6 hours
 
 _seed_cache: tuple[DeckRecRepository, list[DeckRecord]] | None = None
 _seed_cache_time = 0.0
@@ -274,6 +277,30 @@ def _discard_saved_corpus() -> None:
         pass
 
 
+def _edit_stamp_path():
+    from services import shared_stats_cache
+    return shared_stats_cache.CACHE_DIR / "deck-corpus-edited.stamp"
+
+
+def _corpus_edited_at() -> float:
+    """Wall-clock time of the last admin deck edit on any worker, or 0.
+
+    With a 6-hour TTL other workers (and the other containers) would keep
+    showing a deck list from before an edit, so an edit touches this stamp and
+    every worker refreshes a snapshot built before it."""
+    try:
+        return _edit_stamp_path().stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _snapshot_stale() -> bool:
+    age = time.monotonic() - _corpus_cache_time
+    if age >= _CORPUS_CACHE_TTL:
+        return True
+    return _corpus_edited_at() > time.time() - age
+
+
 def _obtain_corpus() -> tuple[DeckCorpus, float]:
     """A fresh corpus and its age: another worker's saved one when it is
     newer than the TTL, otherwise built here and saved for the others.
@@ -283,7 +310,7 @@ def _obtain_corpus() -> tuple[DeckCorpus, float]:
     with open(path.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         saved = _load_saved_corpus(max_age=_CORPUS_CACHE_TTL)
-        if saved is not None:
+        if saved is not None and saved[1] < time.time() - _corpus_edited_at():
             return saved
         corpus = _build_corpus()
         _save_corpus(corpus)
@@ -326,7 +353,7 @@ def _load_and_cluster() -> DeckCorpus:
 
     snapshot = _corpus_cache
     if snapshot is not None:
-        if (time.monotonic() - _corpus_cache_time) >= _CORPUS_CACHE_TTL:
+        if _snapshot_stale():
             _refresh_corpus_async()
         return snapshot
 
@@ -343,7 +370,7 @@ def _load_and_cluster() -> DeckCorpus:
             _corpus_cache, age = _obtain_corpus()
             _corpus_cache_time = time.monotonic() - age
             return _corpus_cache
-    if age >= _CORPUS_CACHE_TTL:
+    if _snapshot_stale():
         _refresh_corpus_async()
     return _corpus_cache
 
@@ -360,6 +387,13 @@ def _invalidate_cluster_cache():
     _corpus_cache_time = 0.0
     # Admin edits must not come back from another worker's saved copy.
     _discard_saved_corpus()
+    # ...and the other workers must drop the snapshot they hold in memory.
+    try:
+        stamp = _edit_stamp_path()
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+    except OSError as e:
+        logger.warning("Could not mark deck corpus as edited: %s", e)
     _seed_cache = None
     _seed_cache_time = 0.0
 

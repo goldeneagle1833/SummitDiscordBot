@@ -337,7 +337,7 @@ describe('EventDetail phone layout', () => {
     const decks = await screen.findByRole('button', { name: /All 2 decks/ })
     expect(decks).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: /Avatar win rates/ })).toHaveTextContent('3 Avatars · best: Druid 67%')
-    expect(screen.getByRole('button', { name: /Elements/ })).toHaveTextContent('Fire leads')
+    expect(screen.getByRole('button', { name: /Fire leads/ })).toHaveTextContent('Elements')
     expect(screen.getByRole('button', { name: /Card usage/ })).toHaveTextContent('2 cards · Toolbox in 84% of decks')
     expect(screen.queryByText('Search player or deck')).toBeNull()
     expect(screen.queryByText('Card Usage Statistics')).toBeNull()
@@ -356,6 +356,18 @@ describe('EventDetail phone layout', () => {
     expect(await screen.findByRole('button', { name: /Avatar win rates/ })).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('jumps to a section from the pill row, opening it', async () => {
+    window.scrollTo = vi.fn()
+    mockPhoneApi()
+    renderWithRouter(<EventDetail />)
+
+    const pills = await screen.findByRole('navigation', { name: 'Event sections' })
+    expect([...pills.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Top 8', 'Decks', 'Avatars', 'Elements', 'Cards'])
+    await userEvent.click(screen.getByRole('button', { name: 'Cards' }))
+    expect(screen.getByRole('button', { name: /Card usage/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-current', 'true')
+  })
+
   it('keeps every section open on desktop', async () => {
     setViewport(true)
     mockPhoneApi()
@@ -364,5 +376,6 @@ describe('EventDetail phone layout', () => {
     expect(await screen.findByText('Card Usage Statistics')).toBeInTheDocument()
     expect(screen.queryByTestId('top8-grid')).toBeNull()
     expect(screen.queryByRole('button', { name: /Card usage/ })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Event sections' })).toBeNull()
   })
 })

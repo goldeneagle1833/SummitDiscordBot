@@ -10,6 +10,7 @@ import EventArticlesNotice from '@/components/events/EventArticlesNotice'
 import Top8Profile from '@/components/deck/Top8Profile'
 import PhoneFold from '@/components/events/PhoneFold'
 import Top8Grid from '@/components/events/Top8Grid'
+import EventPills from '@/components/events/EventPills'
 import ParticipantFilters, { EMPTY_PARTICIPANT_FILTERS, filterParticipants, hasParticipantFilters } from '@/components/events/ParticipantFilters'
 import AwardAvatarBadgesModal from '@/components/admin/AwardAvatarBadgesModal'
 import Spinner from '@/components/ui/Spinner'
@@ -1408,7 +1409,17 @@ export default function EventDetail() {
         </>
       ) : (
         <>
-          {top8Section}
+          <EventPills
+            items={[
+              top8_decks?.length > 0 && { id: 'event-top8', label: 'Top 8' },
+              (all_decks?.length > 0 || is_admin) && { id: 'all-participants', label: 'Decks', fold: 'decks' },
+              matchHistory?.avatar_stats?.length > 0 && { id: 'avatar-win-rates', label: 'Avatars', fold: 'avatars' },
+              element_stats && { id: 'event-elements', label: 'Elements', fold: 'elements' },
+              card_data?.length > 0 && { id: 'card-usage', label: 'Cards', fold: 'cards' },
+            ].filter(Boolean)}
+            onPick={(item) => item.fold && openFold(item.fold)}
+          />
+          <div id="event-top8" className="scroll-mt-32">{top8Section}</div>
           <div className="space-y-2">
           {(all_decks?.length > 0 || is_admin) && (
             <PhoneFold id="all-participants" title={all_decks?.length ? `All ${all_decks.length} decks` : 'All Participants'} summary={summaries.decks} open={openFolds.includes('decks')} onToggle={() => toggleFold('decks')}>

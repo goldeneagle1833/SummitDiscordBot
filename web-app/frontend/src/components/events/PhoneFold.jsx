@@ -6,7 +6,7 @@
 export default function PhoneFold({ id, title, summary, open, onToggle, children }) {
   const bodyId = `${id}-body`
   return (
-    <section id={id} className="scroll-mt-20">
+    <section id={id} className="scroll-mt-32">
       <button
         type="button"
         onClick={onToggle}

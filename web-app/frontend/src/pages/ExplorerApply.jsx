@@ -115,7 +115,7 @@ const isUnfinishedCandidate = (application) =>
   !application.read_navigator_role
 
 export default function ExplorerApply() {
-  usePageTitle('Apply to Host an Explorer Event')
+  usePageTitle('Explorer Series Navigators')
 
   const { user, loading } = useAuth()
   // All of the user's applications, newest first. One person may apply more
@@ -287,20 +287,19 @@ export default function ExplorerApply() {
     return (
       <div className="max-w-content mx-auto px-4 py-8 space-y-4">
         <h1 className="text-2xl font-display text-text-primary">
-          Apply to Host an Explorer Event
+          Navigator Login
         </h1>
-        {!acceptingNew && closedNotice}
         <p className="text-sm text-text-muted">
-          {acceptingNew
-            ? 'Please log in with Discord to apply. We use your Discord account so the Explorer Series council can reach you about your application.'
-            : 'Already applied? Log in to see your application.'}
+          Navigators run Explorer Series events at their stores. Log in with Discord to manage
+          your event{acceptingNew ? ', or to apply to host one' : ''}.
         </p>
-        <Link
-          to={`/login?next=${encodeURIComponent(ES_PATHS.host)}`}
-          className="inline-block px-4 py-2 text-sm bg-secondary text-black font-medium rounded hover:bg-secondary/80 transition-colors"
+        {!acceptingNew && closedNotice}
+        <a
+          href={`/auth/discord?next=${encodeURIComponent(window.location.origin + ES_PATHS.navigators)}`}
+          className="inline-block px-5 py-2.5 text-sm bg-[#5865F2] text-white font-medium rounded hover:bg-[#4752C4] transition-colors"
         >
           Log in with Discord
-        </Link>
+        </a>
       </div>
     )
   }
@@ -360,7 +359,7 @@ export default function ExplorerApply() {
     return (
       <div className="max-w-content mx-auto px-4 py-8 space-y-4">
         <h1 className="text-2xl font-display text-text-primary">
-          Apply to Host an Explorer Event
+          Navigator page
         </h1>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-text-primary font-medium">
@@ -412,7 +411,18 @@ export default function ExplorerApply() {
                       with next steps.
                     </p>
                     <div className="mt-3 pt-3 border-t border-border space-y-2">
-                      <p className="text-sm text-text-primary font-medium">Your Explorer Series event</p>
+                      <p className="text-sm text-text-primary font-medium">Your Explorer Series Event</p>
+                      <p className="text-sm text-text-muted">
+                        Confirmed date:{' '}
+                        <span className="text-text-primary font-medium">
+                          {app.confirmed_date
+                            ? new Date(`${app.confirmed_date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+                            : 'Not confirmed yet'}
+                        </span>
+                      </p>
+                      <p className="text-xs text-text-muted">
+                        The Explorer Series admins set the confirmed date. Message them if it needs to change.
+                      </p>
                       <p className="text-xs text-text-muted">
                         Once you&apos;ve made your event on sorcerytcg.com, paste its link here. It goes on
                         the Explorer Series map and calendar so players can find it.

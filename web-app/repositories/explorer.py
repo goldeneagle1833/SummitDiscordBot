@@ -252,6 +252,32 @@ class ExplorerRepository:
 
     # ── Settings ──────────────────────────────────────────────────────────────
 
+    def window_stats(self, start: str, end: str) -> dict:
+        """Events, distinct players and distinct stores for events dated
+        start..end (YYYY-MM-DD, both days included), across every season.
+
+        Merged player aliases count once.
+        """
+        alias_map = self.get_alias_map()
+        with self._conn() as conn:
+            events = conn.execute(
+                """SELECT id, venue_name FROM explorer_events
+                   WHERE substr(event_date, 1, 10) BETWEEN ? AND ?""",
+                (start, end),
+            ).fetchall()
+            ids = [e["id"] for e in events]
+            players: set[str] = set()
+            if ids:
+                marks = ",".join("?" * len(ids))
+                for row in conn.execute(
+                    f"SELECT cardeio_user_id FROM explorer_results WHERE event_id IN ({marks})",
+                    ids,
+                ):
+                    uid = row["cardeio_user_id"]
+                    players.add(alias_map.get(uid, uid))
+        venues = {(e["venue_name"] or "").strip().lower() for e in events} - {""}
+        return {"events": len(events), "explorers": len(players), "stores": len(venues)}
+
     def get_setting(self, key: str, default: str | None = None) -> str | None:
         with self._conn() as conn:
             try:

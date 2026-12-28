@@ -33,6 +33,7 @@ import RequestedDatesCalendar from '@/components/explorer/RequestedDatesCalendar
 import DecisionMessagesModal from '@/components/explorer/DecisionMessagesModal'
 import MessageApplicantsModal from '@/components/explorer/MessageApplicantsModal'
 import EventLinkForm from '@/components/explorer/EventLinkForm'
+import ConfirmedDateForm from '@/components/explorer/ConfirmedDateForm'
 
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
@@ -415,7 +416,12 @@ function ApplicationCard({ application, onOpen }) {
         <div className="text-xs text-text-muted truncate">{application.lgs_name}</div>
       )}
       {application.status === 'approved' && (
-        <div className="text-[11px]">
+        <div className="text-[11px] flex flex-wrap gap-1">
+          {application.confirmed_date ? (
+            <span className="px-1.5 py-0.5 rounded border border-accent-green/40 text-accent-green">Confirmed {application.confirmed_date}</span>
+          ) : (
+            <span className="px-1.5 py-0.5 rounded border border-amber-400/40 text-amber-300">Date not confirmed</span>
+          )}
           {application.event_url ? (
             <span className="px-1.5 py-0.5 rounded border border-accent-green/40 text-accent-green">
               Event linked{application.event_date ? ` · ${application.event_date}` : ''}
@@ -567,6 +573,15 @@ function ApplicationDetail({ applicationId, currentUserId, onClose, onChanged })
                   {application.latitude == null ? 'Find on map' : 'Re-place pin'}
                 </button>
               </div>
+
+              {application.status === 'approved' && (
+                <ConfirmedDateForm
+                  key={`${application.id}-${application.confirmed_date || ''}`}
+                  application={application}
+                  onSaved={() => { load(); onChanged?.() }}
+                  inputClass={inputClass}
+                />
+              )}
 
               {application.status === 'approved' && (
                 <section className="rounded border border-border p-3 space-y-2" aria-label="Event link section">

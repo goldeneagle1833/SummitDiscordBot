@@ -39,14 +39,16 @@ function weeksOf(key) {
 function EventRow({ event }) {
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 border-t es-rule first:border-t-0">
-      <span className="w-28 shrink-0 text-sm es-muted">{longDate(event.event_date)}</span>
+      <span className="w-28 shrink-0 text-sm es-muted">{longDate(event.confirmed_date)}</span>
       <div className="flex-1 min-w-[10rem]">
         <p className="font-medium">{event.store || 'Explorer Series event'}</p>
         {place(event) && <p className="text-xs es-muted">{place(event)}</p>}
       </div>
-      <a href={event.event_url} target="_blank" rel="noopener noreferrer" className="text-sm es-link whitespace-nowrap">
-        Event page ↗
-      </a>
+      {event.event_url && (
+        <a href={event.event_url} target="_blank" rel="noopener noreferrer" className="text-sm es-link whitespace-nowrap">
+          Register now ↗
+        </a>
+      )}
     </li>
   )
 }
@@ -66,7 +68,7 @@ export default function UpcomingEvents({ showMap = true, title = 'Upcoming event
   }, [])
 
   const months = useMemo(
-    () => [...new Set((events || []).map((e) => monthOf(e.event_date)).filter(Boolean))].sort(),
+    () => [...new Set((events || []).map((e) => monthOf(e.confirmed_date)).filter(Boolean))].sort(),
     [events]
   )
 
@@ -90,25 +92,25 @@ export default function UpcomingEvents({ showMap = true, title = 'Upcoming event
       color: EVENT_COLOR,
       radius: 9,
       title: e.store || 'Explorer Series event',
-      lines: [place(e), longDate(e.event_date)],
-      url: e.event_url,
-      linkLabel: 'Open event page',
+      lines: [place(e), longDate(e.confirmed_date)],
+      url: e.event_url || undefined,
+      linkLabel: 'Register now',
     }))
 
   const byDay = {}
   events.forEach((e) => {
-    if (e.event_date) (byDay[e.event_date] ||= []).push(e)
+    if (e.confirmed_date) (byDay[e.confirmed_date] ||= []).push(e)
   })
   const idx = months.indexOf(month)
-  const inMonth = events.filter((e) => monthOf(e.event_date) === month)
-  const undated = events.filter((e) => !e.event_date)
+  const inMonth = events.filter((e) => monthOf(e.confirmed_date) === month)
+  const undated = events.filter((e) => !e.confirmed_date)
   const today = todayIso()
 
   return (
     <section className="es-card p-4 sm:p-5 space-y-4" aria-label={title}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="es-heading text-xl font-bold">{title}</h2>
-        <span className="text-sm es-muted">{events.length} event{events.length === 1 ? '' : 's'} with sign-up pages</span>
+        <span className="text-sm es-muted">{events.length} approved event{events.length === 1 ? '' : 's'}</span>
       </div>
 
       {showMap && points.length > 0 && (
@@ -116,7 +118,7 @@ export default function UpcomingEvents({ showMap = true, title = 'Upcoming event
           <Suspense fallback={<div className="h-80 rounded-lg border border-[color:var(--es-rule)]" />}>
             <SeriesMap points={points} height="h-80" fitToPoints storageKey="explorer-site-map-style" defaultStyle="street" />
           </Suspense>
-          <p className="text-xs es-muted">Tap a dot to open that event&apos;s page.</p>
+          <p className="text-xs es-muted">Tap a dot for the store and its sign-up page.</p>
         </div>
       )}
 
@@ -172,7 +174,7 @@ export default function UpcomingEvents({ showMap = true, title = 'Upcoming event
                             {list.slice(0, 2).map((e) => (
                               <a
                                 key={e.id}
-                                href={e.event_url}
+                                href={e.event_url || undefined}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title={`${e.store} · ${place(e)}`}

@@ -50,7 +50,7 @@ describe('ExplorerStandings apply call-to-action', () => {
     renderWithRouter(<ExplorerStandings />)
 
     const link = await screen.findByRole('link', { name: APPLY_LABEL })
-    expect(link).toHaveAttribute('href', '/explorer-series/host')
+    expect(link).toHaveAttribute('href', '/explorer-series/navigators')
   })
 
   it('shows the apply button to ordinary logged-in players', async () => {
@@ -58,7 +58,7 @@ describe('ExplorerStandings apply call-to-action', () => {
     renderWithRouter(<ExplorerStandings />)
 
     const link = await screen.findByRole('link', { name: APPLY_LABEL })
-    expect(link).toHaveAttribute('href', '/explorer-series/host')
+    expect(link).toHaveAttribute('href', '/explorer-series/navigators')
   })
 
   it('shows the apply button to Explorer admins', async () => {
@@ -69,7 +69,7 @@ describe('ExplorerStandings apply call-to-action', () => {
     renderWithRouter(<ExplorerStandings />)
 
     const link = await screen.findByRole('link', { name: APPLY_LABEL })
-    expect(link).toHaveAttribute('href', '/explorer-series/host')
+    expect(link).toHaveAttribute('href', '/explorer-series/navigators')
   })
 
   it('shows the apply button to global admins', async () => {

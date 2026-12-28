@@ -7,6 +7,7 @@ vi.mock('@/api/explorer', () => ({
   fetchSeasonEvents: vi.fn(),
   fetchEventsMap: vi.fn(),
   fetchSiteContent: vi.fn(),
+  fetchSeasonStats: vi.fn(() => Promise.resolve({ events: 5, explorers: 41, stores: 3 })),
 }))
 vi.mock('@/context/AuthContext', () => ({ useAuth: vi.fn() }))
 vi.mock('@/api/explorerApplications', () => ({
@@ -50,15 +51,16 @@ beforeEach(() => {
 })
 
 describe('Explorer Series home', () => {
-  it('shows the newest series, its leaders, recent events and the points guide', async () => {
+  it('shows the newest series, its leaders, Season 3 stats and the points guide', async () => {
     renderWithRouter(<ExplorerHome />)
     expect(await screen.findByText('Ada')).toBeInTheDocument()
     expect(fetchLeaderboard).toHaveBeenCalledWith(7)
     expect(screen.getByText('Explorer Series 2026')).toBeInTheDocument()
-    expect(screen.getByText('Sample Cards')).toBeInTheDocument()
+    expect(await screen.findByText('41')).toBeInTheDocument()
+    expect(screen.getByText(/March 1 to November 30, 2027/)).toBeInTheDocument()
     expect(screen.getByText('3rd – 4th in any event')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Full standings →' })).toHaveAttribute('href', '/explorer-series/standings')
-    expect(screen.getAllByRole('link', { name: /host an event|Apply to host/i })[0]).toHaveAttribute('href', '/explorer-series/host')
+    expect(screen.getByRole('link', { name: 'Become a Navigator' })).toHaveAttribute('href', '/explorer-series/navigators')
     expect(screen.queryByTestId('events-map')).toBeNull()
   })
 
@@ -66,6 +68,30 @@ describe('Explorer Series home', () => {
     fetchEventsMap.mockResolvedValue({ enabled: true, events: [{ id: 1, latitude: 40, longitude: -83 }] })
     renderWithRouter(<ExplorerHome />)
     expect(await screen.findByTestId('events-map')).toHaveTextContent('1 events')
+  })
+})
+
+describe('Explorer Series home: Upcoming events', () => {
+  it('lists only confirmed events in the next 8 weeks with a Register link', async () => {
+    const { getUpcomingEvents } = await import('@/api/explorerApplications')
+    const iso = (days) => {
+      const d = new Date()
+      d.setDate(d.getDate() + days)
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    }
+    getUpcomingEvents.mockResolvedValueOnce({
+      events: [
+        { id: 1, store: 'Soon Games', city: 'Waterloo', state: 'IA', confirmed_date: iso(10), event_url: 'https://sorcerytcg.com/events/a' },
+        { id: 2, store: 'Far Games', city: 'Ames', state: 'IA', confirmed_date: iso(70) },
+        { id: 3, store: 'Unconfirmed Games', city: 'Ames', state: 'IA', confirmed_date: null, event_date: iso(5) },
+      ],
+    })
+    renderWithRouter(<ExplorerHome />)
+    expect(await screen.findByText('Soon Games')).toBeInTheDocument()
+    expect(screen.getByText('Waterloo, IA')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Register ↗' })).toHaveAttribute('href', 'https://sorcerytcg.com/events/a')
+    expect(screen.queryByText('Far Games')).toBeNull()
+    expect(screen.queryByText('Unconfirmed Games')).toBeNull()
   })
 })
 

@@ -37,6 +37,29 @@ def get_leaderboard():
         return jsonify({"error": str(e)}), 500
 
 
+def _flag_ticket_holders(event_data: dict) -> None:
+    """Mark each row with `is_ticket_holder` for the home page's Filtered view.
+
+    Ticket holders are the players with this season's ticket role (or Patreon),
+    the same roster the Discord leaderboard and the top cut seed from.
+    `ticket_roster` is False when no roster could be read, so the page shows
+    everyone instead of an empty list.
+    """
+    from repositories.brackets import BracketRepository
+    from services.ticket_holders import ensure_roster_fresh, ticket_holder_ids
+
+    try:
+        repo = BracketRepository()
+        ensure_roster_fresh(repo)
+        holders = ticket_holder_ids(repo)
+    except Exception as e:
+        logger.warning(f"Ticket roster unavailable for event leaderboard: {e!r}")
+        holders = set()
+    event_data["ticket_roster"] = bool(holders)
+    for row in event_data.get("leaderboard") or []:
+        row["is_ticket_holder"] = str(row.get("id")) in holders
+
+
 @leaderboard_bp.route("/leaderboard/event")
 @shared_json_response(_season_cache)
 def get_event_leaderboard():
@@ -44,6 +67,7 @@ def get_event_leaderboard():
     try:
         service = LeaderboardService()
         event_data = service.get_event_leaderboard()
+        _flag_ticket_holders(event_data)
         return jsonify(event_data)
     except Exception as e:
         logger.error(f"Error fetching event leaderboard: {e}", exc_info=True)

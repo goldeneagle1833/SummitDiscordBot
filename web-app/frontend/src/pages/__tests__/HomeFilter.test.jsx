@@ -71,6 +71,7 @@ vi.mock('@/api/brackets', async (importOriginal) => ({
 }))
 
 import Home, { bestEntryPerPlayer } from '../Home'
+import { getEventLeaderboard } from '@/api/leaderboard'
 
 const bodyRows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1)
 
@@ -110,6 +111,43 @@ describe('Home leaderboard Filtered toggle', () => {
     ])
     expect(bodyRows()).toHaveLength(0)
     expect(localStorage.getItem('home_leaderboard_best_only')).toBe('1')
+  })
+
+  it('shows only ticket holders when Filtered is on, with an Everyone switch', async () => {
+    getEventLeaderboard.mockResolvedValueOnce({
+      event: { event_name: 'Gothic Season 9', elo_mode: 'avatar' },
+      ticket_roster: true,
+      leaderboard: [
+        { id: '1', entry_id: '1:Pathfinder', name: 'Alice', avatar: 'Pathfinder', event_elo: 1700, is_ticket_holder: true },
+        { id: '2', entry_id: '2:Sorcerer', name: 'Bob', avatar: 'Sorcerer', event_elo: 1650, is_ticket_holder: false },
+        { id: '1', entry_id: '1:Seer', name: 'Alice', avatar: 'Seer', event_elo: 1600, is_ticket_holder: true },
+        { id: '3', entry_id: '3:Pathfinder', name: 'Cara', avatar: 'Pathfinder', event_elo: 1550, is_ticket_holder: true },
+        { id: '4', entry_id: '4:Witch', name: 'Dan', avatar: 'Witch', event_elo: 1500, is_ticket_holder: true },
+      ],
+    })
+    renderWithRouter(<Home />)
+    const podiumNames = () => [1, 2, 3].map((n) => screen.getByTestId(`season-podium-${n}`).textContent)
+    fireEvent.click(await screen.findByRole('button', { name: 'Filtered' }))
+    const tickets = screen.getByRole('button', { name: 'Ticket holders' })
+    expect(tickets).toHaveAttribute('aria-pressed', 'true')
+    expect(podiumNames()).toEqual([
+      expect.stringMatching(/Alice.*Pathfinder.*1700/),
+      expect.stringMatching(/Cara.*Pathfinder.*1550/),
+      expect.stringMatching(/Dan.*Witch.*1500/),
+    ])
+    expect(screen.getByText(/ticket holders only/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Everyone' }))
+    expect(podiumNames()).toEqual([
+      expect.stringMatching(/Alice.*Pathfinder.*1700/),
+      expect.stringMatching(/Bob.*Sorcerer.*1650/),
+      expect.stringMatching(/Cara.*Pathfinder.*1550/),
+    ])
+    expect(localStorage.getItem('home_leaderboard_filter_who')).toBe('everyone')
+
+    // Turning Filtered off hides the switch
+    fireEvent.click(screen.getByRole('button', { name: 'Filtered' }))
+    expect(screen.queryByRole('button', { name: 'Ticket holders' })).not.toBeInTheDocument()
   })
 
   it('shows record bars and win % in the table and switches how many entries show', async () => {

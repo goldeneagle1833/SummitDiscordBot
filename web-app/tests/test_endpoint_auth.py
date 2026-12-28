@@ -311,6 +311,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.explorer.get_settings",
     "api.explorer.events_map",
     "api.explorer_applications.upcoming_events",
+    "api.explorer_applications.locate_place",
     "api.explorer.get_season_stats",
     "api.explorer_applications.applications_open",
     "api.explorer.get_site_content",

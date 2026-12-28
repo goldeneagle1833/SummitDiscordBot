@@ -496,6 +496,22 @@ def upcoming_events():
     return jsonify({"success": True, "events": events}), 200
 
 
+@explorer_applications_bp.route("/locate", methods=["GET"])
+def locate_place():
+    """Coordinates for a typed ZIP code or "City, State", for the Events page
+    "within X miles" filter. Uses the bundled ZIP list, never an outside
+    service, so a visitor's search can't hit anyone else's API."""
+    from services.explorer_locate import locate
+
+    found = locate(request.args.get("q"))
+    if not found:
+        return jsonify({
+            "success": False,
+            "error": "Couldn't find that place. Try a 5-digit ZIP code or City, State.",
+        }), 404
+    return jsonify({"success": True, **found}), 200
+
+
 # ── Explorer admin review ─────────────────────────────────────────────────────
 
 

@@ -29,7 +29,6 @@ export const TAB_SECTIONS = {
     { to: '/brackets', label: 'Season Top Cut' },
     { to: '/match-history', label: 'Match History' },
     { to: '/rumble', label: 'Rumble' },
-    { to: '/card-points', label: 'Omens' },
     { to: '/life-counter', label: 'Life Counter' },
   ],
 }

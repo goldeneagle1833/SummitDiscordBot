@@ -45,6 +45,7 @@ const ADMIN_LINKS = [
   { to: ES_PATHS.content, label: 'Edit site content' },
   { to: ES_PATHS.applications, label: 'Review Explorer Series Applications' },
   { to: ES_PATHS.calendar, label: 'Events calendar' },
+  { to: ES_PATHS.fees, label: 'Navigator fees' },
 ]
 
 function AdminMenu({ onNavigate }) {

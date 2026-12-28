@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { ES_PATHS } from '@/utils/explorerSite'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import { useAuth } from '@/context/AuthContext'
 import {
@@ -11,6 +11,7 @@ import {
   getApplicationsOpen,
 } from '@/api/explorerApplications'
 import EventLinkForm from '@/components/explorer/EventLinkForm'
+import NavigatorFee from '@/components/explorer/NavigatorFee'
 
 const NAVIGATOR_INFO_URL = 'https://jamesboo.com/explorer-series-2027-application'
 
@@ -116,6 +117,9 @@ const isUnfinishedCandidate = (application) =>
 
 export default function ExplorerApply() {
   usePageTitle('Explorer Series Navigators')
+  // Back from paying the event fee on Stripe: ?fee=<application>&session_id=
+  const [searchParams] = useSearchParams()
+  const feeReturn = { id: searchParams.get('fee'), session: searchParams.get('session_id') }
 
   const { user, loading } = useAuth()
   // All of the user's applications, newest first. One person may apply more
@@ -436,6 +440,10 @@ export default function ExplorerApply() {
                         buttonClass="px-4 py-2 text-sm bg-secondary text-black font-medium rounded hover:bg-secondary/80 disabled:opacity-40"
                       />
                     </div>
+                    <NavigatorFee
+                      applicationId={app.id}
+                      returnSessionId={feeReturn.id === String(app.id) ? feeReturn.session : null}
+                    />
                   </>
                 )}
                 {status === 'rejected' && (

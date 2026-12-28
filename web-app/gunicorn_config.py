@@ -140,6 +140,12 @@ def post_worker_init(worker):
         start_coaching_payouts()
     except Exception as e:
         worker.log.warning("Could not start the coaching payout scheduler: %s", e)
+    try:
+        from services.explorer_fees import start_scheduler as start_explorer_fees
+
+        start_explorer_fees()
+    except Exception as e:
+        worker.log.warning("Could not start the Explorer fee reminders: %s", e)
 
 
 def worker_exit(server, worker):

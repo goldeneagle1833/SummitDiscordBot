@@ -429,6 +429,17 @@ class ExplorerApplicationRepository:
             conn.commit()
             return cur.rowcount > 0
 
+    def event_link_taken(self, event_url: str, application_id: int) -> bool:
+        """Whether another approved application already uses this event link."""
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM explorer_applications
+                   WHERE event_url = ? AND id != ? AND status = 'approved'
+                   LIMIT 1""",
+                (event_url, application_id),
+            ).fetchone()
+        return row is not None
+
     def list_linked_events(self) -> list[dict]:
         """Approved, published applications that have an event link.
 

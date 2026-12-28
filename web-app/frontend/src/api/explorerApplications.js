@@ -85,3 +85,21 @@ export const setConfirmedDate = (id, confirmedDate) =>
 
 // { latitude, longitude, label } for a ZIP code or "City, State" (bundled ZIP list, no outside calls)
 export const locatePlace = (q) => get(`/api/explorer/applications/locate?q=${encodeURIComponent(q)}`)
+
+// Navigator event fee ($10 per player). sessionId: back from Stripe Checkout.
+export const getMyFee = (id, sessionId) =>
+  get(`/api/explorer/applications/mine/${id}/fee${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`)
+
+export const payMyFee = (id) => post(`/api/explorer/applications/mine/${id}/fee/checkout`)
+
+// Explorer admins: every fee due or paid, confirm, and who checks Stripe.
+export const getFees = () => get('/api/explorer/applications/fees')
+
+export const confirmFee = (id, note) =>
+  post(`/api/explorer/applications/fees/${id}/confirm`, { note })
+
+export const undoConfirmFee = (id) =>
+  post(`/api/explorer/applications/fees/${id}/confirm`, { undo: true })
+
+export const setFeeCheckers = (checkers) =>
+  put('/api/explorer/applications/fees/checkers', { checkers })

@@ -152,6 +152,7 @@ const ExplorerHome = lazyPage(() => import('@/pages/explorer/ExplorerHome'))
 const ExplorerEvents = lazyPage(() => import('@/pages/explorer/ExplorerEvents'))
 const ExplorerAdminHome = lazyPage(() => import('@/pages/explorer/ExplorerAdminHome'))
 const ExplorerContentEditor = lazyPage(() => import('@/pages/explorer/ExplorerContentEditor'))
+const ExplorerFees = lazyPage(() => import('@/pages/explorer/ExplorerFees'))
 const ExplorerCmsPage = lazyPage(() => import('@/pages/explorer/ExplorerCmsPage'))
 const ExplorerShop = lazyPage(() => import('@/pages/explorer/ExplorerShop'))
 const SeasonFeedback = lazyPage(() => import('@/pages/SeasonFeedback'))
@@ -441,6 +442,7 @@ const router = createBrowserRouter([
       { path: 'admin/content', element: <ExplorerAdminGuard><ExplorerContentEditor /></ExplorerAdminGuard> },
       { path: 'admin/applications', element: <ExplorerAdminGuard><ExplorerApplications /></ExplorerAdminGuard> },
       { path: 'admin/calendar', element: <ExplorerAdminGuard><ExplorerCalendar /></ExplorerAdminGuard> },
+      { path: 'admin/fees', element: <ExplorerAdminGuard><ExplorerFees /></ExplorerAdminGuard> },
       { path: '*', element: <Navigate to={ES_BASE} replace /> },
     ],
   },

@@ -14,7 +14,7 @@ from flask import Blueprint, jsonify, request
 from services import avatar_honours
 from services.brackets import BracketService
 from services.shared_stats_cache import SharedStatsCache
-from utils.api_auth import require_integration_api_key
+from utils.api_auth import require_integration_api_key, require_reporting_api_key
 from utils.response_cache import shared_json_response
 
 logger = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ def _player_payload(user_id, brackets, avatars) -> dict:
 
 
 @season_badges_bp.route("/partner/season-badges", methods=["GET"])
-@require_integration_api_key
+@require_reporting_api_key  # PSO keys, or Four Cores' key
 def get_partner_season_badges():
     """Every season badge a player holds: bracket finishes and avatar top three.
 

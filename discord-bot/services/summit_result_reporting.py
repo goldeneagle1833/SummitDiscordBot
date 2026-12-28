@@ -565,6 +565,8 @@ async def record_standalone_result(
     match_comment="",
     played_cards=None,
     played_on="Play Sorcery Online",
+    winner_avatar=None,
+    loser_avatar=None,
 ):
     """Record a ranked game that had no Summit pairing.
 
@@ -578,6 +580,10 @@ async def record_standalone_result(
 
     ``report_key`` is the website's confirmation id; a repeat delivery of
     the same key answers with the match it already created.
+
+    ``winner_avatar`` / ``loser_avatar`` are the avatars the reporting
+    platform named (Four Cores sends them). In an Avatar-mode season they
+    win over reading the deck links; in player mode they are ignored.
     """
     report_key = int(report_key)
     winner_id = int(winner_id)
@@ -613,6 +619,8 @@ async def record_standalone_result(
             "pairing_id": None,
             "notify_reporter": False,
             "dedupe_key": f"standalone:{report_key}",
+            "winner_avatar": str(winner_avatar).strip() if winner_avatar else None,
+            "loser_avatar": str(loser_avatar).strip() if loser_avatar else None,
         }
         match_id = await _execute_match_confirmation(
             ApiInteraction(bot), 0, data, interaction_valid=False,

@@ -116,7 +116,10 @@ function DeckCard({ deck, imageFiles, imageSettings, isAdmin, onEdit, onRemove, 
         </div>
       )}
       <div className="relative p-4 flex flex-col h-full" style={{ textShadow: imgSrc ? '0 1px 3px rgba(0,0,0,0.8)' : 'none' }}>
-        <h3 className="text-base font-semibold leading-tight truncate mb-2 text-text-primary" title={deck.deck_name}>
+        <h3
+          className={`text-base font-semibold leading-tight truncate mb-2 text-text-primary ${(isAdminRec || deck.is_hidden) ? 'pr-20' : ''}`}
+          title={deck.deck_name}
+        >
           {deck.deck_name}
         </h3>
         <div className="text-sm text-text-primary/90 mb-1">{deck.avatar_name}</div>
@@ -634,8 +637,19 @@ export default function DeckRecommendations() {
                     onReload={fetchData}
                   />
                 ) : adminDecks.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  <>
+                  {/* Phones: one swipeable row instead of a 5,000 px stack */}
+                  {adminDecks.length > 1 && (
+                    <p className="sm:hidden mb-2 text-xs text-text-muted">
+                      Swipe for all {adminDecks.length} staff picks &rarr;
+                    </p>
+                  )}
+                  <div
+                    data-testid="staff-picks"
+                    className="flex overflow-x-auto snap-x snap-mandatory gap-3 -mx-4 px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:px-0 sm:pb-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 sm:gap-4"
+                  >
                     {adminDecks.map((deck) => (
+                      <div key={deck.deck_id} className="w-[85%] flex-shrink-0 snap-start flex [&>*]:w-full sm:w-auto sm:block">
                       <DeckCard
                         key={deck.deck_id}
                         deck={deck}
@@ -649,8 +663,10 @@ export default function DeckRecommendations() {
                         onUnhide={handleUnhide}
                         onImageSettingsSaved={handleImageSettingsSaved}
                       />
+                      </div>
                     ))}
                   </div>
+                  </>
                 ) : (
                   <p className="text-text-muted text-sm">No admin recommendations yet.</p>
                 )}
@@ -688,9 +704,9 @@ export default function DeckRecommendations() {
 
         {/* Pagination */}
         {!decksLoading && totalPages > 1 && (
-          <div className="flex items-center justify-center gap-4 mt-6">
+          <div className="flex items-center justify-center gap-1 sm:gap-4 mt-6">
             <button
-              className="text-sm text-text-primary hover:text-secondary disabled:opacity-30 disabled:hover:text-text-primary"
+              className="px-3 py-2.5 text-sm text-text-primary hover:text-secondary disabled:opacity-30 disabled:hover:text-text-primary"
               disabled={page <= 1}
               onClick={() => setPage((p) => p - 1)}
             >
@@ -700,7 +716,7 @@ export default function DeckRecommendations() {
               Page {page} of {totalPages} <span className="text-text-muted">({filtered.length} decks)</span>
             </span>
             <button
-              className="text-sm text-text-primary hover:text-secondary disabled:opacity-30 disabled:hover:text-text-primary"
+              className="px-3 py-2.5 text-sm text-text-primary hover:text-secondary disabled:opacity-30 disabled:hover:text-text-primary"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => p + 1)}
             >

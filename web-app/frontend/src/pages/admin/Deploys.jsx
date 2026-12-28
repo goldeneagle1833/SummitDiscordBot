@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
@@ -82,7 +82,8 @@ function Steps({ rollout }) {
 }
 
 /**
- * What changed in a release: one bullet per merged PR (linked to GitHub), plus
+ * What changed in a release: one bullet per merged PR (linked to GitHub) with
+ * links to the site pages it changed, plus
  * a link to the full GitHub compare. The list is open on the rollout card and
  * folded on earlier deploys.
  */
@@ -108,6 +109,14 @@ export function Changes({ deploy, repoUrl, open = false }) {
         {items.map((c, i) => (
           <li key={c.number ?? `c${i}`}>
             {c.title}
+            {(c.links || []).map((href) => (
+              <Fragment key={href}>
+                {' '}
+                <Link to={href} className="text-xs text-secondary hover:underline whitespace-nowrap">
+                  {href === '/' ? 'Home page' : href} ↗
+                </Link>
+              </Fragment>
+            ))}
             {c.number != null && repoUrl && (
               <>
                 {' '}

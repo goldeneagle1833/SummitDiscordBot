@@ -147,3 +147,4 @@ web-app/data/search_history.db
 /GIT_LOG.txt
 /GIT_FILES.txt
 /GIT_TAGS.txt
+/GIT_CHANGED.txt

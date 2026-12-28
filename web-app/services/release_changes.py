@@ -139,7 +139,7 @@ def changes_between(old: str | None, new: str | None, commits: list[dict], tags:
         return None  # newer than this image, older than a month, or a rollback
     items, seen = [], set()
     for commit in commits[i_new:i_old]:
-        item = describe(commit)
+        item = {**describe(commit), "sha": commit["sha"]}
         if item["number"] is not None:
             if item["number"] in seen:
                 continue
@@ -154,13 +154,18 @@ def compare_url(old: str | None, new: str | None) -> str | None:
     return f"{REPO_URL}/compare/{old}...{new}"
 
 
-def add_changes(deploy: dict | None, facts=None) -> dict | None:
-    """Copy of a rollout / history entry with `changes` and `compare_url`."""
+def add_changes(deploy: dict | None, facts=None, page_facts=None) -> dict | None:
+    """Copy of a rollout / history entry with `changes` (each with site `links`) and `compare_url`."""
     if not isinstance(deploy, dict):
         return deploy
     commits, tags = facts if facts is not None else _facts()
     old, new = deploy.get("from"), deploy.get("tag")
     out = dict(deploy)
-    out["changes"] = None if deploy.get("kind") == "rollback" else changes_between(old, new, commits, tags)
+    changes = None if deploy.get("kind") == "rollback" else changes_between(old, new, commits, tags)
+    if changes:
+        from services.release_pages import links_for_commit
+        for item in changes:
+            item["links"] = links_for_commit(item["sha"], page_facts)
+    out["changes"] = changes
     out["compare_url"] = compare_url(old, new)
     return out

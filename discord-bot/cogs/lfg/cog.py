@@ -111,6 +111,7 @@ from services.postseason import (
     TOP_CUT_SIZE,
     bracket_name,
     create_draft_bracket,
+    create_underdog_draft,
     extract_end_time,
     final_ladder,
     limited_bracket_name,
@@ -137,6 +138,20 @@ def _active_limited_run_id(user_id):
         logger.warning(f"Could not read active Limited run for {user_id}: {e}")
         return None
     return run["run_id"] if run else None
+
+
+def _side_log(side) -> dict:
+    """The Underdog/Limited results, small enough for the audit log."""
+    side = side or {}
+    underdog = side.get("underdog") or {}
+    limited = side.get("limited")
+    return {
+        "underdog_bracket": underdog.get("bracket"),
+        "underdog_error": underdog.get("error"),
+        "limited_season": (limited or {}).get("season_name"),
+        "limited_bracket": (limited or {}).get("bracket"),
+        "limited_error": (limited or {}).get("error"),
+    }
 
 
 def _season_end_text(scheduled_end_at) -> str:
@@ -823,12 +838,14 @@ class LFGCog(commands.Cog):
                 return
 
             logger.info("Scheduled end reached for event '%s'; ending the season", active_event["event_name"])
+            side_fields = await self._read_side_fields(active_event)
             summary, seeded, bracket, bracket_error = await self._end_season_with_top_cut(active_event)
             if not summary:
                 raise RuntimeError("end_current_event returned no summary")
             self._season_end_retry_after = None
 
-            await self._announce_season_end(summary, seeded, bracket, bracket_error)
+            side = await self._draft_side_brackets(active_event, side_fields)
+            await self._announce_season_end(summary, seeded, bracket, bracket_error, side)
             await self.update_leaderboard()
             log_admin_action(
                 self.bot.user.id,
@@ -846,6 +863,7 @@ class LFGCog(commands.Cog):
                     "bracket": bracket,
                     "bracket_error": bracket_error,
                     "top_cut_role": summary.get("top_cut_role"),
+                    "side_brackets": _side_log(side),
                 },
                 details=(
                     f"Season '{summary['event_name']}' ended on schedule; "
@@ -1045,7 +1063,113 @@ class LFGCog(commands.Cog):
         except Exception as e:
             logger.error(f"Could not post the Limited top cut: {e}", exc_info=True)
 
-    def _season_end_embed(self, summary, seeded, bracket, bracket_error) -> discord.Embed:
+    async def _read_side_fields(self, active_event) -> dict:
+        """Read the Underdog and Limited fields before the season is archived.
+
+        Never raises: whatever can't be read is noted and the season still
+        ends. Returns {underdog, underdog_left_out, limited_event, limited_seeded}.
+        """
+        from services.underdog_standings import fetch_standings, left_out_for
+
+        fields = {"underdog": None, "underdog_left_out": [], "limited_event": None, "limited_seeded": []}
+        try:
+            fields["underdog_left_out"] = left_out_for(active_event.get("event_name"))
+            fields["underdog"] = await fetch_standings(
+                active_event["event_id"], fields["underdog_left_out"]
+            )
+        except Exception as e:
+            logger.error(f"Season end: could not read the underdog field: {e}", exc_info=True)
+        try:
+            from repositories.limited_repo import get_active_limited_event
+
+            limited = get_active_limited_event()
+            if limited:
+                fields["limited_event"] = limited
+                fields["limited_seeded"] = limited_top_cut()
+        except Exception as e:
+            logger.error(f"Season end: could not read the Limited season: {e}", exc_info=True)
+        return fields
+
+    async def _draft_side_brackets(self, active_event, fields, created_by=None) -> dict:
+        """Draft the Underdog bracket and end the Limited season with its top 8.
+
+        Runs after the constructed season has ended. Each part is on its own:
+        one failing never stops the other or the season end. Returns
+        {underdog: {bracket, error}, limited: drafted-dict or {error} or None}.
+        """
+        from services.underdog_standings import fetch_standings
+
+        event_name = active_event["event_name"]
+        side = {"underdog": {"bracket": None, "error": None}, "limited": None}
+
+        standings = fields.get("underdog")
+        if not standings:
+            # One more try: the season's games keep their event id once archived
+            try:
+                standings = await fetch_standings(active_event["event_id"], fields.get("underdog_left_out") or [])
+            except Exception as e:
+                logger.error(f"Season end: underdog field retry failed: {e}", exc_info=True)
+        if not standings:
+            side["underdog"]["error"] = "the website's underdog standings could not be read"
+        else:
+            try:
+                side["underdog"]["bracket"] = create_underdog_draft(
+                    event_name, standings, created_by=created_by
+                )
+            except Exception as e:
+                side["underdog"]["error"] = str(e)
+                logger.error(f"Could not draft the underdog bracket: {e}", exc_info=True)
+
+        limited = fields.get("limited_event")
+        if limited:
+            try:
+                from services.limited_service import archive_limited_for_event
+
+                archive_limited_for_event(limited["event_id"], limited["event_name"])
+                drafted = await self._draft_limited_bracket(
+                    limited["event_name"], fields.get("limited_seeded") or [], created_by=created_by
+                )
+                side["limited"] = drafted
+                await self._announce_limited_top_cut(drafted)
+            except Exception as e:
+                side["limited"] = {"season_name": limited["event_name"], "error": str(e), "bracket": None, "seeded": []}
+                logger.error(f"Season end: Limited season end failed: {e}", exc_info=True)
+        return side
+
+    @staticmethod
+    def _side_brackets_text(side, admin=False) -> str:
+        """One line each for the Underdog and Limited brackets."""
+        lines = []
+        underdog = (side or {}).get("underdog") or {}
+        if underdog.get("bracket"):
+            lines.append(
+                f"The **{underdog['bracket']['name']}** ({underdog['bracket']['entrant_count']} players) "
+                "has been drafted."
+            )
+        elif underdog.get("error"):
+            lines.append(
+                f"The underdog bracket could not be drafted automatically ({underdog['error']})"
+                + ("; make it in Admin → Brackets." if admin else "; an admin will set it up.")
+            )
+        limited = (side or {}).get("limited")
+        if limited is None:
+            lines.append("No Limited season was running, so there is no Limited top 8.")
+        elif limited.get("bracket"):
+            lines.append(
+                f"The Limited season **{limited['season_name']}** has ended and the "
+                f"**{limited['bracket']['name']}** has been drafted."
+            )
+        else:
+            lines.append(
+                f"The Limited season **{limited.get('season_name')}** "
+                f"top 8 bracket could not be drafted ({limited.get('error')})"
+                + ("; check `!end_limited_season` and Admin → Brackets." if admin else "; an admin will set it up.")
+            )
+        if admin and (underdog.get("bracket") or (limited or {}).get("bracket")):
+            lines.append("Review and publish drafts in Admin → Brackets.")
+        return "\n".join(lines)
+
+    def _season_end_embed(self, summary, seeded, bracket, bracket_error, side=None) -> discord.Embed:
         """The public season-end message: final numbers and the seeded top cut."""
 
         def line(seed, entry):
@@ -1088,13 +1212,15 @@ class LFGCog(commands.Cog):
                 f"The **{bracket_name(summary['event_name'])}** could not be drafted automatically; "
                 "an admin will set it up on the website."
             )
+        if side:
+            parts.append(self._side_brackets_text(side))
         return discord.Embed(
             title=f"🏁 {summary['event_name']} has ended",
             description="\n\n".join(parts),
             color=discord.Color.orange(),
         )
 
-    async def _announce_season_end(self, summary, seeded, bracket, bracket_error):
+    async def _announce_season_end(self, summary, seeded, bracket, bracket_error, side=None):
         """Post the season-end message in the leaderboard channel."""
         channel = self.bot.get_channel(config.LEADERBOARD_CHANNEL_ID)
         if not channel:
@@ -1102,7 +1228,7 @@ class LFGCog(commands.Cog):
             return
         try:
             await channel.send(
-                embed=self._season_end_embed(summary, seeded, bracket, bracket_error),
+                embed=self._season_end_embed(summary, seeded, bracket, bracket_error, side),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except Exception as e:
@@ -3753,6 +3879,8 @@ class LFGCog(commands.Cog):
 
         The top 32 ticket holders make top cut and the postseason bracket is
         drafted on the website, the same as when a season ends on schedule.
+        The underdog bracket is drafted too, and a running Limited season
+        ends with its top 8 bracket drafted.
         """
         from utils.database import get_active_event
 
@@ -3762,6 +3890,8 @@ class LFGCog(commands.Cog):
             return
 
         try:
+            # The Underdog and Limited fields are read before anything is archived
+            side_fields = await self._read_side_fields(active_event)
             # End and archive the current event, take top cut, draft the bracket
             summary, seeded, bracket, bracket_error = await self._end_season_with_top_cut(
                 active_event, created_by=ctx.author.id
@@ -3770,6 +3900,8 @@ class LFGCog(commands.Cog):
             if not summary:
                 await ctx.send("Failed to end event - no data returned.")
                 return
+
+            side = await self._draft_side_brackets(active_event, side_fields, created_by=ctx.author.id)
 
             # Build response embed
             embed = discord.Embed(
@@ -3829,12 +3961,17 @@ class LFGCog(commands.Cog):
             embed.add_field(
                 name="Top Cut Role", value=_top_cut_role_text(summary.get("top_cut_role")), inline=False
             )
+            embed.add_field(
+                name="Underdog and Limited Brackets",
+                value=self._side_brackets_text(side, admin=True)[:1024],
+                inline=False,
+            )
 
             embed.set_footer(text=f"Ended by {ctx.author.display_name}")
             await ctx.send(embed=embed)
 
             # Tell the server who made top cut
-            await self._announce_season_end(summary, seeded, bracket, bracket_error)
+            await self._announce_season_end(summary, seeded, bracket, bracket_error, side)
 
             # Update leaderboard
             await self.update_leaderboard()
@@ -3854,6 +3991,7 @@ class LFGCog(commands.Cog):
                     "bracket": bracket,
                     "bracket_error": bracket_error,
                     "top_cut_role": summary.get("top_cut_role"),
+                    "side_brackets": _side_log(side),
                 },
                 details=f"Ended event '{summary['event_name']}' ({summary['total_matches']} matches, {summary['total_players']} players archived)",
             )

@@ -10,7 +10,10 @@ publishes it on the site.
 
 A Limited season gets its own bracket the same way: its top 8 on the Limited
 season ladder, seeded in ladder order, drafted when the Limited season is
-ended. No ticket is needed for Limited.
+ended. No ticket is needed for Limited. When the constructed season ends
+(on schedule or by !end_event) the running Limited season ends with it, and
+the underdog bracket (best player on each of the 8 weakest avatars, picked
+by the web app) is drafted too.
 
 The site's bracket tables live in match_records.db next to the bot's own
 tables, so the draft is written directly; the site builds the match tree when
@@ -37,6 +40,7 @@ DEFAULT_TOP_CUT_ROLE_ID = 1342136670866374706
 # Where new bracket pairings are posted. config.TOP_CUT_CHANNEL_ID overrides it.
 DEFAULT_TOP_CUT_CHANNEL_ID = 1365487028115996692
 BRACKET_NAME_SUFFIX = "Post Season Bracket"
+UNDERDOG_NAME_SUFFIX = "Underdog Bracket"
 
 LIMITED_TOP_CUT_SIZE = 8
 # Where Limited bracket pairings are posted. config.LIMITED_TOP_CUT_CHANNEL_ID
@@ -183,6 +187,53 @@ def create_draft_bracket(event_name: str, seeded, created_by=None, db_path: str 
             f"Seeds 1-{min(TOP_CUT_LADDER_SEEDS, len(seeded))} by ladder rank; the rest drawn at random."
         )
         seeded_from = "ticket_holders"
+    rows = [
+        (
+            str(entry.user_id), entry.display_name or f"User#{entry.user_id}",
+            entry.event_elo, entry.games_played, 0 if limited else 1,
+        )
+        for entry in seeded
+    ]
+    return _write_draft(
+        name, description, seeded_from, format, event_name, rows, created_by, db_path
+    )
+
+
+def underdog_bracket_name(event_name: str) -> str:
+    return f"{event_name} {UNDERDOG_NAME_SUFFIX}"
+
+
+def create_underdog_draft(event_name: str, standings: dict, created_by=None,
+                          db_path: str = "match_records.db") -> dict:
+    """Write the season's underdog bracket as a draft for the website.
+
+    ``standings`` is the web app's underdog pick (GET
+    /api/brackets/underdog-standings): the best player on each of the
+    season's weakest avatars, in seeding order. The draft matches what
+    Admin > Brackets makes from the "underdog" seed source.
+    """
+    players = list((standings or {}).get("players") or [])
+    if len(players) < 2:
+        raise PostseasonError("Fewer than 2 avatars have a player with enough games.")
+    description = "Best player on each of the {} weakest avatars by Avatar Score: {}.".format(
+        len(players),
+        "; ".join(f"{i}. {p['display_name']} ({p['avatar']})" for i, p in enumerate(players, 1)),
+    )
+    left_out = [a["avatar"] for a in (standings.get("avatars") or []) if a.get("excluded")]
+    if left_out:
+        description += f" Left out: {', '.join(left_out)}."
+    rows = [
+        (str(p["user_id"]), p.get("display_name") or f"User#{p['user_id']}", None, p.get("games"), 0)
+        for p in players
+    ]
+    return _write_draft(
+        underdog_bracket_name(event_name), description, "underdog", "underdog",
+        event_name, rows, created_by, db_path,
+    )
+
+
+def _write_draft(name, description, seeded_from, format, event_name, rows, created_by, db_path) -> dict:
+    """Insert a draft bracket and its seeded entrants (rows in seed order)."""
     now = datetime.datetime.now().isoformat()
     conn = sqlite3.connect(db_path)
     try:
@@ -210,12 +261,12 @@ def create_draft_bracket(event_name: str, seeded, created_by=None, db_path: str 
                ) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, 48, ?, ?, ?)""",
             (
                 slug, name, description,
-                len(seeded), _bracket_size_for(len(seeded)), seeded_from, event_name,
+                len(rows), _bracket_size_for(len(rows)), seeded_from, event_name,
                 str(created_by) if created_by else None, now, now,
             ),
         )
         bracket_id = cur.lastrowid
-        if limited:
+        if format != "constructed":
             # The site adds this column on startup; add it here too in case
             # the bot gets there first.
             columns = {row[1] for row in conn.execute("PRAGMA table_info(brackets)")}
@@ -223,19 +274,12 @@ def create_draft_bracket(event_name: str, seeded, created_by=None, db_path: str 
                 conn.execute(
                     "ALTER TABLE brackets ADD COLUMN format TEXT NOT NULL DEFAULT 'constructed'"
                 )
-            conn.execute("UPDATE brackets SET format = 'limited' WHERE bracket_id = ?", (bracket_id,))
+            conn.execute("UPDATE brackets SET format = ? WHERE bracket_id = ?", (format, bracket_id))
         conn.executemany(
             """INSERT INTO bracket_entrants
                    (bracket_id, seed, user_id, display_name, elo, games, is_ticket_holder)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            [
-                (
-                    bracket_id, seed, str(entry.user_id),
-                    entry.display_name or f"User#{entry.user_id}",
-                    entry.event_elo, entry.games_played, 0 if limited else 1,
-                )
-                for seed, entry in enumerate(seeded, start=1)
-            ],
+            [(bracket_id, seed, *row) for seed, row in enumerate(rows, start=1)],
         )
         conn.commit()
     except Exception:
@@ -244,8 +288,8 @@ def create_draft_bracket(event_name: str, seeded, created_by=None, db_path: str 
     finally:
         conn.close()
 
-    logger.info("Drafted %s bracket %s (%s) with %d entrants", format, bracket_id, slug, len(seeded))
-    return {"bracket_id": bracket_id, "slug": slug, "name": name, "entrant_count": len(seeded)}
+    logger.info("Drafted %s bracket %s (%s) with %d entrants", format, bracket_id, slug, len(rows))
+    return {"bracket_id": bracket_id, "slug": slug, "name": name, "entrant_count": len(rows)}
 
 
 def final_ladder(event) -> list:

@@ -16,6 +16,7 @@ from services.postseason import (
     PostseasonError,
     bracket_name,
     create_draft_bracket,
+    create_underdog_draft,
     extract_end_time,
     limited_bracket_name,
     limited_top_cut,
@@ -165,6 +166,8 @@ def _cog_stub(ticket_holders):
     })
     cog._season_end_retry_after = None
     cog._announce_season_end = AsyncMock()
+    cog._read_side_fields = AsyncMock(return_value={})
+    cog._draft_side_brackets = AsyncMock(return_value={"underdog": {"bracket": None, "error": None}, "limited": None})
     cog.update_leaderboard = AsyncMock()
     cog.bot.user.id = 1
     return cog
@@ -417,3 +420,118 @@ async def test_a_limited_season_with_too_few_players_says_so():
     drafted = await LFGCog._draft_limited_bracket(MagicMock(), "Limited Season 3", [_entry(1, 1600)])
     assert drafted["bracket"] is None
     assert "could not be drafted" in LFGCog._limited_top_cut_text(drafted)
+
+
+# ── Underdog + Limited brackets at season end ──
+
+
+def _underdog_standings(count=8, left_out=()):
+    return {
+        "success": True,
+        "event": {"event_id": 1, "event_name": "Season 9"},
+        "players": [
+            {"user_id": str(100 + i), "display_name": f"U{i}", "avatar": f"Avatar{i}",
+             "games": 12, "wins": 8, "losses": 4, "avatar_score": 1.2}
+            for i in range(1, count + 1)
+        ],
+        "avatars": [{"avatar": a, "excluded": True} for a in left_out],
+        "min_games": 10,
+    }
+
+
+def test_underdog_draft_is_written_like_the_admin_page_makes_it():
+    _bracket_tables()
+
+    bracket = create_underdog_draft("Season 9", _underdog_standings(left_out=["Frostmage"]), created_by=5)
+
+    assert bracket["name"] == "Season 9 Underdog Bracket" and bracket["entrant_count"] == 8
+    conn = sqlite3.connect("match_records.db")
+    row = conn.execute(
+        "SELECT status, bracket_size, seeded_from, elo_event_name, format, description FROM brackets"
+    ).fetchone()
+    entrants = conn.execute(
+        "SELECT seed, user_id, display_name, elo, games, is_ticket_holder FROM bracket_entrants ORDER BY seed"
+    ).fetchall()
+    conn.close()
+    assert row[:5] == ("draft", 8, "underdog", "Season 9", "underdog")
+    assert "1. U1 (Avatar1)" in row[5] and "Left out: Frostmage." in row[5]
+    assert entrants[0] == (1, "101", "U1", None, 12, 0)
+    assert [e[1] for e in entrants] == [str(100 + i) for i in range(1, 9)]
+
+
+def test_underdog_draft_needs_two_players():
+    _bracket_tables()
+    with pytest.raises(PostseasonError):
+        create_underdog_draft("Season 9", _underdog_standings(count=1))
+
+
+@pytest.mark.asyncio
+async def test_season_end_drafts_underdog_and_ends_the_limited_season():
+    from repositories.limited_repo import get_active_limited_event, start_limited_event
+
+    _bracket_tables()
+    start_limited_event("Limited Season 9")
+    _limited_season([(i, f"L{i}", 1600 - i, 3) for i in range(1, 11)])
+    start_new_event("Season 9", elo_mode="avatar")
+    cog = MagicMock()
+    cog._assign_top_cut_role = AsyncMock()
+    cog._announce_limited_top_cut = AsyncMock()
+    cog._draft_limited_bracket = lambda *a, **k: LFGCog._draft_limited_bracket(cog, *a, **k)
+
+    with patch("services.underdog_standings.fetch_standings", AsyncMock(return_value=_underdog_standings())):
+        fields = await LFGCog._read_side_fields(cog, get_active_event())
+        side = await LFGCog._draft_side_brackets(cog, get_active_event(), fields)
+
+    assert [e.user_id for e in fields["limited_seeded"]] == list(range(1, 9))
+    assert side["underdog"]["bracket"]["name"] == "Season 9 Underdog Bracket"
+    assert side["limited"]["bracket"]["name"] == "Limited Season 9 Top 8"
+    assert get_active_limited_event() is None
+    cog._announce_limited_top_cut.assert_awaited_once()
+    conn = sqlite3.connect("match_records.db")
+    formats = sorted(r[0] for r in conn.execute("SELECT format FROM brackets"))
+    conn.close()
+    assert formats == ["limited", "underdog"]
+    text = LFGCog._side_brackets_text(side)
+    assert "Season 9 Underdog Bracket" in text and "Limited Season 9 Top 8" in text
+
+
+@pytest.mark.asyncio
+async def test_side_brackets_failing_never_stop_the_season_end():
+    start_new_event("Season 9", elo_mode="avatar")
+    cog = MagicMock()
+
+    with patch("services.underdog_standings.fetch_standings", AsyncMock(return_value=None)):
+        fields = await LFGCog._read_side_fields(cog, get_active_event())
+        side = await LFGCog._draft_side_brackets(cog, get_active_event(), fields)
+
+    assert side["underdog"]["bracket"] is None and side["underdog"]["error"]
+    assert side["limited"] is None  # no Limited season running
+    text = LFGCog._side_brackets_text(side, admin=True)
+    assert "could not be drafted" in text and "Admin → Brackets" in text
+    assert "No Limited season was running" in text
+
+
+@pytest.mark.asyncio
+async def test_scheduled_end_drafts_side_brackets_and_puts_them_in_the_announcement():
+    start_new_event("Season 9", scheduled_end_at=int(time.time()) - 5)
+    cog = _cog_stub(ticket_holders=set())
+    cog._end_season_with_top_cut = AsyncMock(return_value=(
+        {"event_name": "Season 9", "total_matches": 0, "total_players": 0}, [], None, None,
+    ))
+    side = {"underdog": {"bracket": {"name": "Season 9 Underdog Bracket", "entrant_count": 8}, "error": None},
+            "limited": None}
+    cog._draft_side_brackets = AsyncMock(return_value=side)
+
+    with patch("cogs.lfg.cog.log_admin_action") as log:
+        await LFGCog.check_scheduled_event_end.coro(cog)
+
+    cog._read_side_fields.assert_awaited_once()
+    cog._draft_side_brackets.assert_awaited_once()
+    assert cog._announce_season_end.await_args.args[4] is side
+    assert log.call_args.kwargs["new_state"]["side_brackets"]["underdog_bracket"]["name"] == "Season 9 Underdog Bracket"
+
+    summary = {"event_name": "Season 9", "total_matches": 10, "total_players": 4}
+    stub = MagicMock()
+    stub._side_brackets_text = LFGCog._side_brackets_text
+    embed = LFGCog._season_end_embed(stub, summary, [], None, None, side)
+    assert "Season 9 Underdog Bracket" in embed.description

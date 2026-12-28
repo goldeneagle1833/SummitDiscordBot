@@ -593,6 +593,15 @@ class StoreCheckoutService:
         else:
             obj = raw
 
+        if (obj.get("metadata") or {}).get("kind") == "explorer_fee":
+            # A Navigator's event fee (services/explorer_fees.py), not an
+            # order. Only the Explorer Series' own account can settle one.
+            from services.explorer_fees import STRIPE_KEY_ENV, handle_stripe_event
+            if payee != f"key:{STRIPE_KEY_ENV}":
+                logger.error(f"Explorer fee event {etype} from the wrong account: {account}")
+                return {"handled": False, "reason": "explorer fee from wrong account"}
+            return handle_stripe_event(etype, obj)
+
         if etype == "checkout.session.completed":
             return self._handle_completed(obj, account)
         if etype == "checkout.session.expired":

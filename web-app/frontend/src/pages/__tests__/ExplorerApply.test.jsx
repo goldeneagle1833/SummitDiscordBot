@@ -7,6 +7,8 @@ vi.mock('@/api/explorerApplications', () => ({
   updateMyApplication: vi.fn(),
   setMyEventLink: vi.fn(),
   getApplicationsOpen: vi.fn(() => Promise.resolve({ open: true })),
+  getMyFee: vi.fn(() => Promise.resolve({ fee: { due: false } })),
+  payMyFee: vi.fn(),
 }))
 
 vi.mock('@/context/AuthContext', () => ({ useAuth: vi.fn() }))

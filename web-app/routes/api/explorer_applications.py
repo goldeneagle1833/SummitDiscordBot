@@ -449,6 +449,18 @@ def set_my_event_link(application_id):
     url, day, error = _clean_event_link(request.get_json(silent=True) or {})
     if error:
         return jsonify({"success": False, "error": error}), 400
+    from services import explorer_fees
+    if explorer_fees.is_locked(application_id):
+        return jsonify({
+            "success": False,
+            "error": "Your event is over and its fee is under way, so the link can't change. "
+                     "Message an Explorer admin if it's wrong.",
+        }), 409
+    if url and repo.event_link_taken(url, application_id):
+        return jsonify({
+            "success": False,
+            "error": "Another Navigator already linked that event. Check the link, or message an Explorer admin.",
+        }), 409
     repo.set_event_link(application_id, url, day)
     logger.info("Explorer application %s event link set by %s: %s", application_id, username, url)
     return jsonify({"success": True, "event": _event_view(repo.get_application(application_id))}), 200
@@ -678,6 +690,18 @@ def set_event_link(application_id):
     url, day, error = _clean_event_link(request.get_json(silent=True) or {})
     if error:
         return jsonify({"success": False, "error": error}), 400
+    from services import explorer_fees
+    if explorer_fees.is_locked(application_id):
+        return jsonify({
+            "success": False,
+            "error": "Your event is over and its fee is under way, so the link can't change. "
+                     "Message an Explorer admin if it's wrong.",
+        }), 409
+    if url and repo.event_link_taken(url, application_id):
+        return jsonify({
+            "success": False,
+            "error": "Another Navigator already linked that event. Check the link, or message an Explorer admin.",
+        }), 409
     repo.set_event_link(application_id, url, day)
     _, admin_name = _current_user()
     logger.info("Explorer application %s event link set by %s: %s", application_id, admin_name, url)
@@ -952,3 +976,126 @@ def export_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=explorer-applications.csv"},
     )
+
+
+# ── Navigator event fees ($10 per player, services/explorer_fees.py) ─────────
+
+def _own_approved_application(application_id: int):
+    user_id, _ = _current_user()
+    application = ExplorerApplicationRepository().get_application(application_id)
+    if not application or str(application.get("discord_user_id") or "") != user_id:
+        return None
+    return application
+
+
+@explorer_applications_bp.route("/mine/<int:application_id>/fee", methods=["GET"])
+@require_auth
+def my_event_fee(application_id):
+    """The Navigator's own event fee. ?session_id= after Stripe Checkout
+    asks Stripe straight away instead of waiting for the webhook."""
+    from services import explorer_fees
+
+    if not _own_approved_application(application_id):
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    session_id = (request.args.get("session_id") or "").strip()
+    if session_id:
+        explorer_fees.check_session(application_id, session_id[:255])
+    row = explorer_fees.fee_for(application_id)
+    return jsonify({"success": True, "fee": explorer_fees.navigator_view(row)}), 200
+
+
+@explorer_applications_bp.route("/mine/<int:application_id>/fee/checkout", methods=["POST"])
+@require_auth
+def pay_my_event_fee(application_id):
+    """Start Stripe Checkout for the fee. The amount comes from the imported
+    results, never from the browser."""
+    from services import explorer_fees
+
+    if not _own_approved_application(application_id):
+        return jsonify({"success": False, "error": "Application not found"}), 404
+    row = explorer_fees.fee_for(application_id)
+    if not row:
+        return jsonify({
+            "success": False,
+            "error": "Your fee shows here once your event's results are in.",
+        }), 409
+    try:
+        url = explorer_fees.start_checkout(row)
+    except LookupError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 409
+    except Exception:
+        logger.exception("Explorer fee checkout failed for application %s", application_id)
+        return jsonify({"success": False, "error": "Couldn't reach Stripe. Try again in a minute."}), 502
+    return jsonify({"success": True, "url": url}), 200
+
+
+def _admin_fee_view(row: dict) -> dict:
+    view = {k: v for k, v in row.items() if k not in ("email", "stripe_session_id")}
+    view["has_stripe_payment"] = bool(row.get("stripe_session_id"))
+    return view
+
+
+@explorer_applications_bp.route("/fees", methods=["GET"])
+@require_explorer_admin
+def list_event_fees():
+    """Every Navigator fee that is due or paid, plus who checks Stripe."""
+    from repositories.explorer import ExplorerRepository
+    from services import explorer_fees
+
+    admins = [
+        {"discord_user_id": str(a.get("discord_user_id")), "display_name": a.get("display_name")}
+        for a in ExplorerRepository().get_explorer_admins()
+    ]
+    return jsonify({
+        "success": True,
+        "fees": [_admin_fee_view(r) for r in explorer_fees.fee_rows()],
+        "admins": admins,
+        "checkers": explorer_fees.chosen_checker_ids(),
+        "per_player_cents": explorer_fees.FEE_PER_PLAYER_CENTS,
+        "stripe_ready": explorer_fees.is_configured(),
+    }), 200
+
+
+@explorer_applications_bp.route("/fees/<int:application_id>/confirm", methods=["POST"])
+@require_explorer_admin
+def confirm_event_fee(application_id):
+    """An admin checked Stripe (or took cash/check) and confirms the fee.
+    {"undo": true} puts a fee confirmed by mistake back."""
+    from services import explorer_fees
+
+    data = request.get_json(silent=True) or {}
+    _, username = _current_user()
+    if data.get("undo"):
+        changed = explorer_fees.undo_confirm(application_id)
+    else:
+        note = _clean(data.get("note"))[:300]
+        fee = explorer_fees.fee_for(application_id)
+        user_id, _ = _current_user()
+        if fee and user_id and str(fee.get("discord_user_id") or "") == user_id:
+            return jsonify({
+                "success": False,
+                "error": "You can't confirm your own fee. Ask another Explorer admin.",
+            }), 403
+        changed = explorer_fees.confirm(application_id, username or "admin", note)
+    row = explorer_fees.fee_for(application_id)
+    if not row:
+        return jsonify({"success": False, "error": "No fee for that event"}), 404
+    if not changed:
+        return jsonify({"success": False, "error": "That fee already changed. Reload the page."}), 409
+    logger.info("Explorer fee %s %s by %s", application_id,
+                "unconfirmed" if data.get("undo") else "confirmed", username)
+    return jsonify({"success": True, "fee": _admin_fee_view(row)}), 200
+
+
+@explorer_applications_bp.route("/fees/checkers", methods=["PUT"])
+@require_explorer_admin
+def set_fee_checkers():
+    """Which Explorer admins are DMed to check Stripe when a fee comes in."""
+    from services import explorer_fees
+
+    ids = (request.get_json(silent=True) or {}).get("checkers")
+    if not isinstance(ids, list):
+        return jsonify({"success": False, "error": "checkers must be a list"}), 400
+    return jsonify({"success": True, "checkers": explorer_fees.set_checkers(ids[:50])}), 200

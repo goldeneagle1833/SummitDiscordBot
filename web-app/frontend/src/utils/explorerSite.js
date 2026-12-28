@@ -15,6 +15,7 @@ export const ES_PATHS = {
   content: `${ES_BASE}/admin/content`,
   applications: `${ES_BASE}/admin/applications`,
   calendar: `${ES_BASE}/admin/calendar`,
+  fees: `${ES_BASE}/admin/fees`,
 }
 
 // The Explorer team's storefront (repositories/store.py KEY_STOREFRONTS). It

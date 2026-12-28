@@ -369,6 +369,36 @@ function FilterToggle({ active, onChange }) {
   )
 }
 
+const WHO_STORAGE_KEY = 'home_leaderboard_filter_who'
+const WHO_OPTIONS = [
+  { key: 'tickets', label: 'Ticket holders', title: 'Only players with this season\'s ticket role (Patreon counts): the players who can make top cut' },
+  { key: 'everyone', label: 'Everyone', title: 'Every player, ticket or not' },
+]
+
+/** Shown while Filtered is on: ticket holders only (default) or everyone. */
+function WhoToggle({ value, onChange }) {
+  return (
+    <div className="inline-flex bg-bg-surface border border-border rounded-soft" role="group" aria-label="Who to show">
+      {WHO_OPTIONS.map((o) => (
+        <button
+          key={o.key}
+          type="button"
+          onClick={() => onChange(o.key)}
+          aria-pressed={value === o.key}
+          title={o.title}
+          className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium transition-colors ${
+            value === o.key
+              ? 'bg-brand-blue text-white'
+              : 'text-text-muted hover:bg-bg-elevated hover:text-primary'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 // ── Leaderboard Table ─────────────────────────────────────────
 
 /** Each player's first (highest) row only; the ladder is already sorted best first. */
@@ -469,7 +499,7 @@ const SHOW_OPTIONS = [
 // podium: the Online ladder's look. Top three as podium cards (profile
 // picture, Avatar art behind), a record bar and win % per row, and a
 // Top 16/32/50/All switch. Other ladders keep the plain table.
-function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, topCutMinGames = 0, championMode = false, podium = false }) {
+function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, ticketOnly = false, topCutMinGames = 0, championMode = false, podium = false }) {
   const navigate = useNavigate()
   const [showCount, setShowCount] = useState(50)
   if (!leaderboard.length) {
@@ -485,7 +515,10 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
   // Filtered keeps each player's best avatar entry and renumbers ranks; the
   // "#n of m" avatar place still counts every entry on that avatar.
   const allRows = leaderboard.map((player, index) => ({ player, avatarRank: avatarRanks?.[index] }))
-  const rows = bestOnly ? bestEntryPerPlayer(allRows) : allRows
+  // Ticket holders only (Filtered view): drop everyone without a ticket after
+  // the avatar places are counted, so "#n of m" still counts every entry.
+  const holderRows = ticketOnly ? allRows.filter(({ player }) => player.is_ticket_holder) : allRows
+  const rows = bestOnly ? bestEntryPerPlayer(holderRows) : holderRows
   // The viewer's own entries (one per avatar in avatar mode) repeat above #1
   // so they never have to scroll to find themselves.
   const pinned = rows
@@ -732,6 +765,13 @@ export default function Home() {
       return false
     }
   })
+  const [filterWho, setFilterWho] = useState(() => {
+    try {
+      return localStorage.getItem(WHO_STORAGE_KEY) === 'everyone' ? 'everyone' : 'tickets'
+    } catch {
+      return 'tickets'
+    }
+  })
   const [eventData, setEventData] = useState(null)
   const [loading, setLoading] = useState(true)
   const titleClickCount = useRef(0)
@@ -823,6 +863,15 @@ export default function Home() {
     }
   }
 
+  const handleFilterWhoChange = (who) => {
+    setFilterWho(who)
+    try {
+      localStorage.setItem(WHO_STORAGE_KEY, who)
+    } catch {
+      // Preference just won't persist
+    }
+  }
+
   const handleTitleClick = () => {
     titleClickCount.current += 1
     if (titleClickCount.current === 3) {
@@ -846,6 +895,9 @@ export default function Home() {
   // Limited already lists each player once, so Filtered only applies to avatar seasons
   const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && avatarMode
   const filtered = canFilter && bestOnly
+  // Ticket holders only needs the roster; without it Filtered shows everyone
+  const canFilterTickets = filtered && source === 'online' && eventData?.ticket_roster === true
+  const ticketOnly = canFilterTickets && filterWho === 'tickets'
 
   return (
     <div className="space-y-10">
@@ -955,6 +1007,7 @@ export default function Home() {
             <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
               <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
               {canFilter && <FilterToggle active={bestOnly} onChange={handleBestOnlyChange} />}
+              {canFilterTickets && <WhoToggle value={filterWho} onChange={handleFilterWhoChange} />}
             </div>
           </div>
           {isUnderdog ? (
@@ -1006,7 +1059,9 @@ export default function Home() {
                 {(avatarMode || endsText || eventData.top_cut_min_games > 0) && (
                   <p className="max-w-lg text-[13px] leading-relaxed text-text-muted md:text-right">
                     {avatarMode && (filtered
-                      ? 'Filtered: each player appears once, on their best avatar. Top cut still gives each player one invite. '
+                      ? (ticketOnly
+                        ? 'Filtered: ticket holders only (Patreon counts), each once on their best avatar. This is the race for top cut. '
+                        : 'Filtered: each player appears once, on their best avatar. Top cut still gives each player one invite. ')
                       : 'Each avatar is rated separately, so a player can appear once per avatar. Top cut still gives each player one invite. ')}
                     {eventData.top_cut_min_games > 0 && source === 'online' &&
                       `An entry needs ${eventData.top_cut_min_games} ranked games to count for top cut. `}
@@ -1021,6 +1076,7 @@ export default function Home() {
                 avatarMode={avatarMode}
                 userId={user ? user.user_id : null}
                 bestOnly={filtered}
+                ticketOnly={ticketOnly}
                 topCutMinGames={source === 'online' ? eventData.top_cut_min_games || 0 : 0}
                 podium={source === 'online'}
               />

@@ -61,6 +61,27 @@ def test_season_leaderboard_endpoints_answer_twice_the_same(client):
         assert second.get_json() == first.get_json(), url
 
 
+def test_avatar_top_players_is_saved_per_filter(client, monkeypatch):
+    import routes.api.avatars as avatars
+
+    calls = {"n": 0}
+    real = avatars._collect_discord_rows_with_players
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(avatars, "_collect_discord_rows_with_players", counting)
+    url = "/api/avatars/top-players?source=discord&event=current&min_games=10&limit=16"
+    first = client.get(url)
+    second = client.get(url)
+    assert first.status_code == second.status_code == 200
+    assert second.get_json() == first.get_json()
+    assert calls["n"] == 1
+    # Unknown args still work, just without the saved copy
+    assert client.get("/api/avatars/top-players?x=1").status_code == 200
+
+
 def test_season_table_gets_covering_and_replay_indexes(tmp_path):
     from migrations.add_match_records_indexes import migrate
 

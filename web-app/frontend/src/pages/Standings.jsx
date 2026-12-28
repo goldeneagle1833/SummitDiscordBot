@@ -4,6 +4,7 @@ import { getStandingsHub } from '@/api/standings'
 import { useAuth } from '@/context/AuthContext'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
+import useMediaQuery from '@/hooks/useMediaQuery'
 
 /**
  * `/standings`: one page for every automatically run ladder, bracket and
@@ -219,6 +220,16 @@ export default function Standings() {
   const { user } = useAuth()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
+  // Phones show one ladder or bracket at a time, picked from a pill row,
+  // starting on the live season ladder; desktop keeps every card on show.
+  const isWide = useMediaQuery('(min-width: 768px)')
+  const [picked, setPicked] = useState(() => (typeof window !== 'undefined' ? window.location.hash.slice(1) : '') || null)
+
+  useEffect(() => {
+    const onHash = () => setPicked(window.location.hash.slice(1) || null)
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   useEffect(() => {
     getStandingsHub()
@@ -231,6 +242,13 @@ export default function Standings() {
 
   const systems = data.systems || []
   const loggedIn = Boolean(data.logged_in)
+  const ordered = GROUPS.flatMap((g) => systems.filter((sys) => sys.group === g))
+  const current = ordered.find((sys) => sys.group === 'Ladders' && sys.status === 'live') || ordered[0]
+  const shownKey = ordered.some((sys) => sys.key === picked) ? picked : current?.key
+  const pick = (key) => {
+    setPicked(key)
+    if (typeof window !== 'undefined') window.history.replaceState(null, '', `#${key}`)
+  }
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
@@ -251,12 +269,32 @@ export default function Standings() {
         </div>
       )}
 
+      {!isWide && ordered.length > 1 && (
+        <nav aria-label="Ladders and brackets" className="sticky top-16 z-[890] -mx-4 px-4 py-2 bg-bg-base/95 backdrop-blur border-b border-border flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
+          {ordered.map((sys) => (
+            <button
+              key={sys.key}
+              type="button"
+              onClick={() => pick(sys.key)}
+              aria-current={shownKey === sys.key ? 'true' : undefined}
+              data-track-label={`Standings pill: ${sys.title}`}
+              className={`flex-shrink-0 rounded-full border px-3 py-1.5 min-h-[36px] text-[13px] whitespace-nowrap ${
+                shownKey === sys.key ? 'bg-brand-blue border-brand-blue text-white' : 'bg-bg-surface border-border text-text-secondary'
+              }`}
+            >
+              {sys.title}
+              {sys.status === 'live' && <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-green align-middle" aria-label="live" />}
+            </button>
+          ))}
+        </nav>
+      )}
+
       {GROUPS.map((group) => {
-        const inGroup = systems.filter((s) => s.group === group)
+        const inGroup = systems.filter((s) => s.group === group && (isWide || s.key === shownKey))
         if (!inGroup.length) return null
         return (
           <div key={group} className="space-y-3">
-            <h2 className="text-sm uppercase tracking-wider text-secondary">{group}</h2>
+            {isWide && <h2 className="text-sm uppercase tracking-wider text-secondary">{group}</h2>}
             <div className="grid gap-4 grid-cols-1 lg:grid-cols-2">
               {inGroup.map((s) => (
                 <div key={s.key} id={s.key} className="scroll-mt-20 flex">

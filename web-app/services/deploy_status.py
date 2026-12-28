@@ -51,11 +51,15 @@ def deploy_status() -> dict:
     release = os.environ.get("SUMMIT_RELEASE", "").strip() or None
     if folder is None or not folder.is_dir():
         return {"available": False, "release": release, "rollout": None, "history": [], "now": int(time.time())}
+    from services.release_changes import REPO_URL, add_changes, _facts
+
     rollout = _read_json(folder / "rollout.json")
+    facts = _facts()
     return {
         "available": True,
         "release": release,
-        "rollout": rollout if isinstance(rollout, dict) else None,
-        "history": _read_history(folder / "history.jsonl"),
+        "rollout": add_changes(rollout, facts) if isinstance(rollout, dict) else None,
+        "history": [add_changes(h, facts) for h in _read_history(folder / "history.jsonl")],
+        "repo_url": REPO_URL,
         "now": int(time.time()),
     }

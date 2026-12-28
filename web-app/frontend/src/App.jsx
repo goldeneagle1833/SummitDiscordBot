@@ -92,7 +92,6 @@ const FunStats = lazyPage(() => import('@/pages/FunStats'))
 const YearInReview = lazyPage(() => import('@/pages/YearInReview'))
 const FartLeaderboard = lazyPage(() => import('@/pages/FartLeaderboard'))
 const Rumble = lazyPage(() => import('@/pages/Rumble'))
-const CardPoints = lazyPage(() => import('@/pages/CardPoints'))
 const DeckBuilder = lazyPage(() => import('@/pages/DeckBuilder'))
 const Login = lazyPage(() => import('@/pages/Login'))
 const Store = lazyPage(() => import('@/pages/Store'))
@@ -122,7 +121,6 @@ const ActiveConnections = lazyPage(() => import('@/pages/admin/ActiveConnections
 const UniqueUsers = lazyPage(() => import('@/pages/admin/UniqueUsers'))
 const SessionAnalytics = lazyPage(() => import('@/pages/admin/SessionAnalytics'))
 const ExternalMatchesAdmin = lazyPage(() => import('@/pages/admin/ExternalMatches'))
-const OmensMatchesAdmin = lazyPage(() => import('@/pages/admin/OmensMatches'))
 const ChartDetail = lazyPage(() => import('@/pages/admin/ChartDetail'))
 const Monitoring = lazyPage(() => import('@/pages/admin/Monitoring'))
 const BotTraffic = lazyPage(() => import('@/pages/admin/BotTraffic'))
@@ -359,7 +357,8 @@ const router = createBrowserRouter([
       { path: '/fun-stats', element: <FunStats /> },
       { path: '/year-in-review', element: <LoginGuard><YearInReview /></LoginGuard> },
       { path: '/rumble', element: <Rumble /> },
-      { path: '/card-points', element: <CardPoints /> },
+      // Omens hidden (Bruce, 2026-12-28): pages kept in the code, links send people home
+      { path: '/card-points', element: <Navigate to="/" replace /> },
       { path: '/deck-builder', element: <DeckBuilder /> },
       { path: '/deck-builder/build', element: <DeckBuilderBuild /> },
       { path: '/deck-builder/new', element: <DeckBuilderNew /> },
@@ -399,7 +398,7 @@ const router = createBrowserRouter([
       { path: '/admin/unique-users', element: <AdminGuard><UniqueUsers /></AdminGuard> },
       { path: '/admin/session-analytics', element: <AdminGuard><SessionAnalytics /></AdminGuard> },
       { path: '/admin/external-matches', element: <AdminGuard><ExternalMatchesAdmin /></AdminGuard> },
-      { path: '/admin/omens-matches', element: <AdminGuard><OmensMatchesAdmin /></AdminGuard> },
+      { path: '/admin/omens-matches', element: <Navigate to="/admin" replace /> },
       { path: '/admin/chart/:chartType', element: <AdminGuard><ChartDetail /></AdminGuard> },
       { path: '/admin/monitoring', element: <AdminGuard><Monitoring /></AdminGuard> },
       { path: '/admin/bots', element: <AdminGuard><BotTraffic /></AdminGuard> },

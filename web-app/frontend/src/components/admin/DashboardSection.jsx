@@ -563,7 +563,7 @@ function MatchesTab({ days, stats }) {
         <StatTile label="Total Matches" value={summary.total_matches?.toLocaleString()} />
         <StatTile label="Online Matches" value={summary.total_bot_matches?.toLocaleString()} />
         <StatTile label="Website Matches" value={summary.total_web_matches?.toLocaleString()} />
-        <StatTile label="Omens Matches" value={(summary.total_points_matches || 0).toLocaleString()} link="/admin/omens-matches" />
+        {/* Omens hidden (Bruce, 2026-12-28): Omens Matches tile removed */}
         <StatTile label="External Matches" value={(summary.total_external_matches || 0).toLocaleString()} link="/admin/external-matches" />
         <StatTile label="Avg Games/Week (12wk)" value={summary.avg_weekly_games} />
       </TileGroup>

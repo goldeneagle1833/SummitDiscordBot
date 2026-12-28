@@ -1119,6 +1119,10 @@ def chart_stats_daily():
 @require_admin
 def omens_matches():
     """Get all Omens (points) matches with card point breakdowns."""
+    from routes.api.card_points import OMENS_HIDDEN
+
+    if OMENS_HIDDEN:  # Omens hidden (Bruce, 2026-12-28)
+        return jsonify({"success": False, "error": "Not found"}), 404
     import json as _json
     from repositories.card_points import CardPointsRepository
 

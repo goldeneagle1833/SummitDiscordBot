@@ -4,7 +4,9 @@ from services.pilots_service import is_pilot_active
 
 
 QUEUE_DEFINITIONS = (
-    {"type": "points", "label": "Rumble (Omens)", "emoji": "📊", "pilot": "PointsQueue", "deck_mode": "required"},
+    # Omens hidden for good (Bruce, 2026-12-28): off even if the PointsQueue
+    # pilot is still on. Drop "hidden" to bring the queue back.
+    {"type": "points", "label": "Rumble (Omens)", "emoji": "📊", "pilot": "PointsQueue", "deck_mode": "required", "hidden": True},
     {
         "type": "ranked",
         "label": "Ranked",
@@ -66,6 +68,8 @@ def _definition_enabled(definition):
         from services.precon_service import queue_is_open
 
         return queue_is_open()
+    if definition.get("hidden"):
+        return False
     return is_pilot_active(definition["pilot"])
 
 

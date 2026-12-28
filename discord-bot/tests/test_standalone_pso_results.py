@@ -92,6 +92,35 @@ async def test_unknown_turn_order_stays_unknown(mock_bot):
 
 
 @pytest.mark.asyncio
+async def test_reported_avatars_ride_along_to_the_ladder(mock_bot):
+    """Four Cores names each player's avatar; record_match uses them before the deck links."""
+    execute = AsyncMock(return_value=903)
+    with patch("services.summit_result_reporting._execute_match_confirmation", new=execute), \
+         patch("services.summit_result_reporting._notify_sorcery_online_match_recorded", new=AsyncMock()):
+        await record_standalone_result(
+            mock_bot, report_key=48, winner_id=DISCORD, loser_id=NUMBER,
+            winner_name="Dee", loser_name="Gee",
+            winner_avatar="Imposter", loser_avatar=" Pathfinder ",
+        )
+    data = execute.await_args.args[2]
+    assert data["winner_avatar"] == "Imposter"
+    assert data["loser_avatar"] == "Pathfinder"
+
+
+@pytest.mark.asyncio
+async def test_no_reported_avatars_leaves_them_to_the_deck_links(mock_bot):
+    execute = AsyncMock(return_value=904)
+    with patch("services.summit_result_reporting._execute_match_confirmation", new=execute), \
+         patch("services.summit_result_reporting._notify_sorcery_online_match_recorded", new=AsyncMock()):
+        await record_standalone_result(
+            mock_bot, report_key=49, winner_id=DISCORD, loser_id=NUMBER,
+            winner_name="Dee", loser_name="Gee",
+        )
+    data = execute.await_args.args[2]
+    assert data["winner_avatar"] is None and data["loser_avatar"] is None
+
+
+@pytest.mark.asyncio
 async def test_failed_recording_raises_so_the_website_retries(mock_bot):
     with patch("services.summit_result_reporting._execute_match_confirmation", new=AsyncMock(return_value=None)):
         with pytest.raises(RuntimeError):

@@ -75,3 +75,50 @@ def test_unreadable_file_is_rebuilt(fresh):
     path.write_bytes(b"not a pickle")
     rec._load_and_cluster()
     assert len(fresh) == 1
+
+
+def test_corpus_lasts_hours_not_minutes(fresh):
+    assert rec._CORPUS_CACHE_TTL >= 3600
+    rec._load_and_cluster()
+    rec._corpus_cache_time -= 30 * 60  # half an hour later
+    assert not rec._snapshot_stale()
+    rec._load_and_cluster()
+    assert len(fresh) == 1
+
+
+def test_edit_on_another_worker_refreshes_this_one(fresh, monkeypatch):
+    import os
+    import time
+
+    rec._load_and_cluster()
+    built_at = time.time()
+    # This worker's snapshot is ten minutes old when another worker edits.
+    rec._corpus_cache_time -= 600
+    os.utime(rec._corpus_path(), (built_at - 600, built_at - 600))
+    stamp = rec._edit_stamp_path()
+    stamp.touch()
+    rec._discard_saved_corpus()
+    assert rec._snapshot_stale()
+
+    started = []
+    monkeypatch.setattr(rec, "_refresh_corpus_async", lambda: started.append(1))
+    rec._load_and_cluster()
+    assert started == [1]
+
+    # The rebuild after the edit is not stale again
+    corpus, age = rec._obtain_corpus()
+    rec._corpus_cache, rec._corpus_cache_time = corpus, time.monotonic() - age
+    assert len(fresh) == 2
+    assert not rec._snapshot_stale()
+
+
+def test_saved_copy_from_before_an_edit_is_not_reused(fresh):
+    import os
+    import time
+
+    rec._load_and_cluster()
+    old = time.time() - 120
+    os.utime(rec._corpus_path(), (old, old))
+    rec._edit_stamp_path().touch()  # edit after the file was saved
+    rec._obtain_corpus()
+    assert len(fresh) == 2

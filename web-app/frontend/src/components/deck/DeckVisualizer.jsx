@@ -353,6 +353,7 @@ export function DeckStatsBar({ cards, spellbookCards, compact = false, onOpen = 
     <div
       className={`bg-bg-surface border border-border rounded-lg p-4 ${compact ? '' : 'mb-4'} ${onOpen ? 'cursor-pointer hover:border-secondary/60 transition-colors' : ''}`}
       data-testid="deck-stats"
+      data-pill="Stats"
       onClick={onOpen || undefined}
       title={onOpen ? 'Open full stats' : undefined}
       data-track-label={onOpen ? 'Deck stats box' : undefined}
@@ -543,7 +544,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
         const totalQty = groupCards.reduce((sum, c) => sum + (c.quantity || c.qty || 1), 0)
         return (
           <div key={key}>
-            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
+            <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2" data-pill={groupBy === 'type' ? label : undefined}>
               {label} ({totalQty})
             </h4>
             <div className={gridCls}>
@@ -622,7 +623,7 @@ export default function DeckVisualizer({ cards, spellbook, atlas, sideboard, sho
       {/* Collection / Sideboard */}
       {sideboardCards.length > 0 && (
         <div>
-          <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
+          <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2" data-pill="Collection">
             Collection ({sideboardCards.reduce((sum, c) => sum + (c.quantity || c.qty || 1), 0)})
           </h4>
           <div className={gridCls}>

@@ -129,7 +129,7 @@ function Section({ title, total, groups, showCost, section = 'main', narrow = fa
   return (
     <section className="mb-6">
       <div className="flex items-center gap-3 mb-3">
-        <h3 className="font-display text-lg sm:text-xl uppercase tracking-[0.25em] text-secondary">{title}</h3>
+        <h3 className="font-display text-lg sm:text-xl uppercase tracking-[0.25em] text-secondary" data-pill={title}>{title}</h3>
         <span className="flex-1 h-px bg-secondary/30" />
         <span className="text-sm tabular-nums text-secondary font-semibold">{total}</span>
       </div>

@@ -16,6 +16,18 @@ logger = logging.getLogger(__name__)
 
 card_points_bp = Blueprint("card_points", __name__)
 
+# Omens (the card points queue) is hidden everywhere (Bruce, 2026-12-28).
+# Every card points endpoint answers 404 while this is True. The code, tables
+# and point values stay, so setting it back to False brings Omens back.
+OMENS_HIDDEN = True
+
+
+@card_points_bp.before_request
+def _omens_hidden():
+    if OMENS_HIDDEN:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    return None
+
 
 @card_points_bp.route("/search-cards", methods=["GET"])
 @require_card_points_admin

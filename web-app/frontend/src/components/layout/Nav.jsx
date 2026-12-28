@@ -52,7 +52,6 @@ export const ALL_NAV_OPTIONS = [
   { to: '/match-history', label: 'Match History' },
   { to: '/rumble', label: 'Rumble' },
   { to: '/fun-stats', label: 'Fun Stats' },
-  { to: '/card-points', label: 'Omens' },
   { to: ES_BASE, label: 'Explorer Series' },
   { to: '/life-counter', label: 'Life Counter' },
   { to: '/help', label: 'Help' },
@@ -934,7 +933,6 @@ export default function Nav() {
           )}
 
           <SidebarHeading label="Events" />
-          <SidebarLink to="/card-points" dot={isNew('/card-points')} label="Omens" location={location} onClick={close} />
           {/* Its own mini-site with its own menu; this is just the way in */}
           <SidebarLink to={ES_BASE} dot={isNew(ES_BASE)} label="Explorer Series ↗" location={location} onClick={close} />
 

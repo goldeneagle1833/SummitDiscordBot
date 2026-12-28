@@ -47,7 +47,6 @@ KNOWN_PILOTS = {
                        "Dragonlord ladder (home page tab), not season ratings, and stay out of the Meta Report.",
         "where": "bot",
     },
-    "PointsQueue": {"label": "Rumble (Omens) queue", "description": "Discord LFG points queue is open.", "where": "bot"},
     "RumbleQueue": {"label": "Rumble queue", "description": "Discord LFG Rumble queue is open.", "where": "bot"},
     "GrewWolves": {"label": "Limited queue", "description": "Discord LFG Limited queue is open.", "where": "bot"},
 }
@@ -57,7 +56,8 @@ PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout", "token_creator")
 
 # Pilots whose feature is now live for everyone and whose switch is gone.
 # A leftover row in the pilots table is not listed on Admin > Pilots.
-RETIRED_PILOTS = ("deck_page_layout", "deck_stats_layout")
+# PointsQueue: Omens hidden for good (Bruce, 2026-12-28); the bot keeps it off too.
+RETIRED_PILOTS = ("deck_page_layout", "deck_stats_layout", "PointsQueue")
 
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,63}$")
 

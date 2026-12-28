@@ -82,3 +82,6 @@ export const setApplicationsOpen = (open) => post('/api/explorer/applications/op
 // Explorer admins only. Blank clears it.
 export const setConfirmedDate = (id, confirmedDate) =>
   put(`/api/explorer/applications/${id}/confirmed-date`, { confirmed_date: confirmedDate || '' })
+
+// { latitude, longitude, label } for a ZIP code or "City, State" (bundled ZIP list, no outside calls)
+export const locatePlace = (q) => get(`/api/explorer/applications/locate?q=${encodeURIComponent(q)}`)

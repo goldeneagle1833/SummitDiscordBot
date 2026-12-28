@@ -136,10 +136,10 @@ describe('Explorer Series home: admin-written content', () => {
 })
 
 describe('Explorer Series events page', () => {
-  it('opens on Season 3 and says Navigators will add events', async () => {
+  it('opens on Season 3 and says events will appear as they are approved', async () => {
     renderWithRouter(<ExplorerEvents />)
     expect(await screen.findByRole('tab', { name: 'Season 3', selected: true })).toBeInTheDocument()
-    expect(await screen.findByText(/as our Navigators post their event pages/)).toBeInTheDocument()
+    expect(await screen.findByText(/as the Council approves them/)).toBeInTheDocument()
   })
 
   it('lists a past season month by month with result links', async () => {

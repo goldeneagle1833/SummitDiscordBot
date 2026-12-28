@@ -79,12 +79,14 @@ function FitToPoints({ points, fitKey }) {
  * Shared pin map for the Explorer Series.
  *
  * `points` are already-geocoded items: { id, latitude, longitude, color,
- * title, lines[], url?, linkLabel? }. Anything without coordinates should be filtered out by
+ * title, lines[], url?, linkLabel? }. `popups={false}` with `onSelect` lets the
+ * caller open its own details instead of the pin's popup. Anything without coordinates should be filtered out by
  * the caller, which can then say so in its own words.
  */
 export default function SeriesMap({
   points = [],
   onSelect,
+  popups = true,
   height = 'h-80',
   storageKey,
   center = DEFAULT_CENTER,
@@ -143,7 +145,7 @@ export default function SeriesMap({
               }}
               eventHandlers={onSelect ? { click: () => onSelect(point) } : undefined}
             >
-              <Popup>
+              {popups && <Popup>
                 <div className="text-sm">
                   <div className="font-semibold">{point.title}</div>
                   {(point.lines || []).filter(Boolean).map((line) => (
@@ -160,7 +162,7 @@ export default function SeriesMap({
                     </a>
                   )}
                 </div>
-              </Popup>
+              </Popup>}
             </CircleMarker>
           ))}
         </MapContainer>

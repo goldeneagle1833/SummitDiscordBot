@@ -29,3 +29,39 @@ export function mapsUrl(e) {
   const q = e.address || [e.store, e.city, e.state].filter(Boolean).join(', ')
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`
 }
+
+/** Great-circle distance in miles. */
+export function milesBetween(a, b) {
+  const rad = (d) => (d * Math.PI) / 180
+  const dLat = rad(b.latitude - a.latitude)
+  const dLng = rad(b.longitude - a.longitude)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLng / 2) ** 2
+  return 2 * 3958.8 * Math.asin(Math.sqrt(h))
+}
+
+export const monthOf = (iso) => (iso || '').slice(0, 7)
+
+export function monthLabel(key) {
+  const [y, m] = key.split('-').map(Number)
+  return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })
+}
+
+export function longDate(iso, opts = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) {
+  if (!iso) return 'Date to be confirmed'
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', opts)
+}
+
+/**
+ * The Events page filters. `near` = { latitude, longitude } and `miles`
+ * keep events within that distance (events with no pin drop out).
+ */
+export function filterEvents(events, { states = [], month = '', near = null, miles = null } = {}) {
+  return events
+    .map((e) => (near && typeof e.latitude === 'number' && typeof e.longitude === 'number'
+      ? { ...e, miles: milesBetween(near, e) }
+      : { ...e, miles: null }))
+    .filter((e) => !states.length || states.includes(e.state))
+    .filter((e) => !month || monthOf(e.confirmed_date) === month)
+    .filter((e) => !near || !miles || (e.miles != null && e.miles <= miles))
+}

@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
 import useExplorerSeason, { formatEventDate } from './useExplorerSeason'
-import UpcomingEvents from '@/components/explorer/UpcomingEvents'
+import EventsBrowser from '@/components/explorer/EventsBrowser'
 
 const EventsMap = lazy(() => import('@/components/explorer/EventsMap'))
 
@@ -12,21 +12,21 @@ function monthKey(value) {
   return new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleString('en-US', { month: 'long', year: 'numeric' })
 }
 
-// Tab for this season's events, which approved Navigators link themselves
-// from their application page (no admin-entered results yet).
+// Tab for this season's events: every approved, published application, with
+// the admin-confirmed date and the Navigator's sign-up link.
 const LINKED_TAB = 'linked'
 const LINKED_LABEL = 'Season 3'
 
 /**
- * One tab per series: past seasons an admin entered (results, month by month,
- * with the map when it's switched on), then Season 3 from Navigators' links.
+ * Season 3 first (map, calendar and list of approved events), then one tab
+ * per past series an admin entered, newest first.
  */
 export default function ExplorerEvents() {
   usePageTitle('Explorer Series events')
   const { seasons, setActiveId, events, mapEvents, loading, error } = useExplorerSeason()
   const [tab, setTab] = useState(LINKED_TAB)
-  // The API lists newest first; tabs read Season 1, 2, 3 left to right.
-  const pastSeasons = [...seasons].reverse()
+  // The API lists newest first, which is the order the tabs read after Season 3.
+  const pastSeasons = seasons
   const pickSeason = (id) => { setActiveId(id); setTab(id) }
   const tabClass = (on) => `px-4 py-2 text-sm rounded-t border-b-2 transition-colors ${
     on ? 'border-[color:var(--es-rust)] font-semibold text-[color:var(--es-ink)]' : 'border-transparent es-muted hover:text-[color:var(--es-ink)]'
@@ -48,6 +48,15 @@ export default function ExplorerEvents() {
       </div>
 
       <div role="tablist" aria-label="Series" className="flex flex-wrap gap-1 border-b es-rule">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === LINKED_TAB}
+          onClick={() => setTab(LINKED_TAB)}
+          className={tabClass(tab === LINKED_TAB)}
+        >
+          {LINKED_LABEL}
+        </button>
         {pastSeasons.map((s) => (
           <button
             key={s.id}
@@ -60,21 +69,12 @@ export default function ExplorerEvents() {
             {s.name}
           </button>
         ))}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === LINKED_TAB}
-          onClick={() => setTab(LINKED_TAB)}
-          className={tabClass(tab === LINKED_TAB)}
-        >
-          {LINKED_LABEL}
-        </button>
       </div>
 
       {tab === LINKED_TAB ? (
-        <UpcomingEvents
+        <EventsBrowser
           title={`${LINKED_LABEL} events`}
-          emptyText="Season 3 events will appear here as our Navigators post their event pages."
+          emptyText="Season 3 events will appear here as the Council approves them."
         />
       ) : (
       <>

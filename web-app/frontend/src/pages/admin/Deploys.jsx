@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import usePageTitle from '@/hooks/usePageTitle'
 import Spinner from '@/components/ui/Spinner'
@@ -81,7 +81,64 @@ function Steps({ rollout }) {
   )
 }
 
-function Rollout({ rollout, now }) {
+/**
+ * What changed in a release: one bullet per merged PR (linked to GitHub) with
+ * links to the site pages it changed, plus
+ * a link to the full GitHub compare. The list is open on the rollout card and
+ * folded on earlier deploys.
+ */
+export function Changes({ deploy, repoUrl, open = false }) {
+  const items = deploy.changes
+  const link = deploy.compare_url
+  if (!link && !items?.length) return null
+  if (!items?.length) {
+    return (
+      <p className="text-xs mt-1">
+        <a href={link} target="_blank" rel="noopener noreferrer" className="text-secondary hover:underline">
+          See what changed on GitHub
+        </a>
+      </p>
+    )
+  }
+  return (
+    <details className="text-sm mt-1" open={open} data-testid="changes">
+      <summary className="cursor-pointer text-text-muted">
+        What changed ({items.length} {items.length === 1 ? 'change' : 'changes'})
+      </summary>
+      <ul className="list-disc pl-5 mt-1 space-y-0.5 text-text-primary">
+        {items.map((c, i) => (
+          <li key={c.number ?? `c${i}`}>
+            {c.title}
+            {(c.links || []).map((href) => (
+              <Fragment key={href}>
+                {' '}
+                <Link to={href} className="text-xs text-secondary hover:underline whitespace-nowrap">
+                  {href === '/' ? 'Home page' : href} ↗
+                </Link>
+              </Fragment>
+            ))}
+            {c.number != null && repoUrl && (
+              <>
+                {' '}
+                <a href={`${repoUrl}/pull/${c.number}`} target="_blank" rel="noopener noreferrer"
+                  className="text-xs text-text-muted hover:text-secondary hover:underline">#{c.number}</a>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {link && (
+        <p className="text-xs mt-1">
+          <a href={link} target="_blank" rel="noopener noreferrer" className="text-secondary hover:underline">
+            Full compare on GitHub
+          </a>
+        </p>
+      )}
+    </details>
+  )
+}
+
+function Rollout({ rollout, now, repoUrl }) {
   const cur = rollout.current
   const left = cur && rollout.minutes ? cur.since + rollout.minutes * 60 - now : null
   return (
@@ -93,6 +150,7 @@ function Rollout({ rollout, now }) {
           {KIND[rollout.kind] || rollout.kind} · from {rollout.from || '–'} · started {when(rollout.started)}
         </span>
       </div>
+      <Changes deploy={rollout} repoUrl={repoUrl} open />
       {rollout.kind === 'canary' && <Steps rollout={rollout} />}
       {rollout.state === 'running' && cur && (
         <div>
@@ -181,7 +239,7 @@ export default function Deploys() {
               No deploys yet. The next canary, all-at-once release or rollback will show here.
             </p>
           )}
-          {data.rollout && <Rollout rollout={data.rollout} now={data.now} />}
+          {data.rollout && <Rollout rollout={data.rollout} now={data.now} repoUrl={data.repo_url} />}
           {past.length > 0 && (
             <section className="bg-bg-surface border border-border rounded-soft p-3 sm:p-4">
               <h2 className="font-semibold text-text-primary">Earlier deploys</h2>
@@ -197,6 +255,7 @@ export default function Deploys() {
                       </span>
                     </div>
                     {h.reason && <p className="text-xs text-accent-red mt-0.5">{h.reason}</p>}
+                    <Changes deploy={h} repoUrl={data.repo_url} />
                   </li>
                 ))}
               </ul>

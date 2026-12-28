@@ -1118,7 +1118,7 @@ export default function EventDetail() {
           </div>
           {top8_decks?.length > 0 && !isWide && (
             <div className="space-y-2">
-              <Top8Grid decks={top8_decks} historyFor={(deck) => matchHistory?.by_deck_id?.[deck.deck_id] || null} />
+              <Top8Grid decks={top8_decks} historyFor={(deck) => matchHistory?.by_deck_id?.[deck.deck_id] || null} avatarImage={(name) => getAvatarImagePath(name, imageFiles)} />
               <PhoneFold
                 id="top8-details"
                 title="Top 8 decks, rounds and players"

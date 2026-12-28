@@ -330,6 +330,22 @@ describe('EventDetail phone layout', () => {
     expect(grid).toHaveTextContent('2-0')
   })
 
+  it('shows each Avatar\'s art behind its tile', async () => {
+    mockPhoneApi()
+    get.mockImplementation((url) => {
+      if (url.includes('/avatars/image-files')) return Promise.resolve(['Druid.png'])
+      if (url.includes('/paper-finishes/event/')) return Promise.resolve({ entries: [] })
+      if (url.includes('/match-history')) return Promise.resolve(HISTORY)
+      if (url.includes('/api/events/')) return Promise.resolve(PHONE_EVENT)
+      return Promise.resolve({})
+    })
+    renderWithRouter(<EventDetail />)
+
+    const grid = await screen.findByTestId('top8-grid')
+    await waitFor(() => expect(grid.querySelectorAll('[data-testid="top8-tile-art"]').length).toBe(1))
+    expect(grid.querySelector('[data-testid="top8-tile-art"]').style.backgroundImage).toContain('Druid.png')
+  })
+
   it('folds the other sections under a one-line summary', async () => {
     mockPhoneApi()
     renderWithRouter(<EventDetail />)

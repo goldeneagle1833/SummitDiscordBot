@@ -1,8 +1,21 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/test/test-utils'
 import Brackets from '../Brackets'
 import { listBrackets, getBracket, getBracketDecks, getMyBracketMatches } from '@/api/brackets'
+
+// Desktop width by default (the phone round view has its own tests)
+const setBracketViewport = (wide) => {
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    matches: query.includes('min-width: 768px') ? wide : false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+}
+beforeEach(() => setBracketViewport(true))
+afterEach(() => { delete window.matchMedia })
+
 
 vi.mock('@/api/brackets', () => ({
   listBrackets: vi.fn(),

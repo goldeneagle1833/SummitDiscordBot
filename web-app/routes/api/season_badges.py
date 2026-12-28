@@ -13,6 +13,7 @@ from flask import Blueprint, jsonify, request
 
 from services import avatar_honours
 from services.brackets import BracketService
+from services.four_cores_players import FOUR_CORES_PREFIX, lookup_partner_player
 from services.shared_stats_cache import SharedStatsCache
 from utils.api_auth import require_integration_api_key, require_reporting_api_key
 from utils.response_cache import shared_json_response
@@ -114,6 +115,14 @@ def get_partner_season_badges():
     if wanted is None:
         wanted = sorted(set(brackets) | set(avatars))
     players = [_player_payload(u, brackets, avatars) for u in wanted]
+    for player in players:
+        # A player named by their linked Four Cores account
+        if str(player["user_id"]).lower().startswith(FOUR_CORES_PREFIX):
+            summit_id = lookup_partner_player(player["user_id"])
+            if summit_id:
+                player["brackets"] = brackets.get(summit_id, [])
+                player["avatar_honours"] = avatars.get(summit_id, [])
+            player["summit_user_id"] = summit_id
     return jsonify({"success": True, "players": players}), 200
 
 

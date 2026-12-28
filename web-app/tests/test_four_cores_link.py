@@ -93,6 +93,22 @@ def test_link_flow_saves_token_and_returns_to_profile(client, fc):
     assert "token" not in acct
 
 
+def test_link_tells_four_cores_the_summit_id(client, fc):
+    _link(client)
+    post = next(c for c in fc["calls"] if c[0] == "POST")
+    assert post[3]["summit_user_id"] == "123"
+
+
+def test_google_login_link_sends_its_player_number(client, fc):
+    from services.summit_player_numbers import is_summit_player_number
+    _login(client, "google_998877665544332211")
+    start = client.get("/auth/fourcores/start?next=/")
+    q = parse_qs(urlparse(start.headers["Location"]).query)
+    client.get(f"/auth/fourcores/callback?code=good&state={q['state'][0]}")
+    post = next(c for c in fc["calls"] if c[0] == "POST")
+    assert is_summit_player_number(post[3]["summit_user_id"])
+
+
 def test_callback_rejects_bad_state(client, fc):
     _login(client)
     client.get("/auth/fourcores/start?next=/player/123")

@@ -25,6 +25,26 @@ def four_cores_key(monkeypatch):
     monkeypatch.setattr(webapp_config, "FOUR_CORES_API_KEY", FOUR_CORES_KEY)
 
 
+def _sign_in(match_db, user_id, name="Player"):
+    """A Summit website login (Four Cores reports only accept known Discord ids)."""
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        """INSERT OR IGNORE INTO user_profiles (user_id, provider, display_name, first_login_at, last_login_at)
+           VALUES (?, 'discord', ?, '2026-12-01T00:00:00', '2026-12-01T00:00:00')""",
+        (str(user_id), name),
+    )
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture(autouse=True)
+def known_players(match_db, monkeypatch):
+    import repositories.four_cores_links as links_mod
+    monkeypatch.setattr(links_mod, "MATCH_RECORDS_DB_PATH", match_db)
+    _sign_in(match_db, WINNER, "Alice")
+    _sign_in(match_db, LOSER, "Bob")
+
+
 def _confirmations(match_db):
     conn = sqlite3.connect(str(match_db))
     conn.row_factory = sqlite3.Row
@@ -240,7 +260,7 @@ def test_after_24_hours_the_bot_records_it_as_a_four_cores_game(client, match_db
 def test_four_cores_can_look_up_a_player_by_email(client, match_db):
     conn = sqlite3.connect(str(match_db))
     conn.execute(
-        """INSERT INTO user_profiles (user_id, provider, display_name, email, email_verified,
+        """INSERT OR REPLACE INTO user_profiles (user_id, provider, display_name, email, email_verified,
                                       first_login_at, last_login_at)
            VALUES (?, 'discord', 'Alice', 'alice@example.com', 1, '2026-11-01', '2026-11-01')""",
         (WINNER,),
@@ -542,3 +562,92 @@ def test_test_flag_is_four_cores_only(client, match_db):
     resp, _ = _report(client, headers=PSO_HEADERS, test=True, source="PSO Ranked")
     assert resp.status_code == 400
     assert _confirmations(match_db) == []
+
+
+# ── players named by their linked Four Cores account ─────────────────────
+
+GOOGLE_PLAYER = "google_998877665544332211"
+
+
+def _link(match_db, user_id, fc_user_id):
+    from repositories.four_cores_links import FourCoresLinkRepository
+    FourCoresLinkRepository(db_path=match_db).save_link(user_id, "fcp_tok", fc_user_id, "someone")
+
+
+def test_report_names_players_by_four_cores_account(client, match_db):
+    _link(match_db, WINNER, "fc-alice")
+    _link(match_db, LOSER, "fc-bob")
+    resp, _ = _report(
+        client, winner_id="fourcores:fc-alice", loser_id="fourcores:fc-bob",
+        players=[{"player_id": "fourcores:fc-alice", "played_cards": ["Spire"]}],
+    )
+    assert resp.status_code == 200, resp.get_json()
+    [held] = _confirmations(match_db)
+    assert (held["winner_discord_id"], held["loser_discord_id"]) == (WINNER, LOSER)
+    assert WINNER in held["played_cards"]
+
+
+def test_google_login_linked_to_four_cores_is_reported_by_player_number(client, match_db):
+    _sign_in(match_db, GOOGLE_PLAYER, "Gee")
+    _link(match_db, GOOGLE_PLAYER, "fc-gee")
+    resp, _ = _report(client, winner_id="fourcores:fc-gee")
+    assert resp.status_code == 200, resp.get_json()
+    [held] = _confirmations(match_db)
+    from services.summit_player_numbers import is_summit_player_number
+    assert is_summit_player_number(held["winner_discord_id"])
+
+
+def test_unlinked_four_cores_account_is_refused(client, match_db):
+    resp, _ = _report(client, winner_id="fourcores:nobody")
+    assert resp.status_code == 404
+    assert resp.get_json()["code"] == "UNKNOWN_PLAYER"
+    assert _confirmations(match_db) == []
+
+
+def test_discord_id_summit_has_never_seen_is_refused(client, match_db):
+    resp, _ = _report(client, loser_id="333333333333333333")
+    assert resp.status_code == 404
+    assert resp.get_json()["code"] == "UNKNOWN_PLAYER"
+    assert _confirmations(match_db) == []
+
+
+def test_discord_id_on_the_ladder_is_known_without_a_website_login(client, match_db, elo_db):
+    conn = sqlite3.connect(str(elo_db))
+    conn.execute("INSERT OR REPLACE INTO overall_standings (user_id) VALUES (?)", ("444444444444444444",))
+    conn.commit()
+    conn.close()
+    resp, _ = _report(client, loser_id="444444444444444444")
+    assert resp.status_code == 200, resp.get_json()
+
+
+def test_pso_reports_keep_accepting_any_discord_id(client, match_db):
+    with patch("routes.api.external_matches.relay_to_bot", return_value=({"sent": True}, 200)):
+        resp = client.post(
+            "/api/report-external-match",
+            json=_body(source="PSO Ranked", loser_id="333333333333333333"),
+            headers=PSO_HEADERS,
+        )
+    assert resp.status_code == 200, resp.get_json()
+
+
+def test_player_rating_says_whether_summit_knows_the_player(client, match_db):
+    _link(match_db, WINNER, "fc-alice")
+    resp = client.get(
+        "/api/partner/player-rating?user_id=fourcores:fc-alice,333333333333333333,fourcores:nobody",
+        headers=FC_HEADERS,
+    )
+    assert resp.status_code == 200, resp.get_json()
+    alice, stranger, unlinked = resp.get_json()["players"]
+    assert alice["user_id"] == "fourcores:fc-alice"
+    assert alice["summit_user_id"] == WINNER and alice["summit_account"] is True
+    assert stranger["summit_account"] is False and stranger["found"] is False
+    assert unlinked["summit_account"] is False and unlinked["summit_user_id"] is None
+
+
+def test_season_badges_accept_four_cores_accounts(client, match_db):
+    _link(match_db, WINNER, "fc-alice")
+    resp = client.get("/api/partner/season-badges?user_id=fourcores:fc-alice", headers=FC_HEADERS)
+    assert resp.status_code == 200, resp.get_json()
+    [player] = resp.get_json()["players"]
+    assert player["user_id"] == "fourcores:fc-alice"
+    assert player["summit_user_id"] == WINNER

@@ -27,6 +27,7 @@ import requests
 
 import webapp_config
 from repositories.four_cores_links import FourCoresLinkRepository
+from services.four_cores_players import summit_id_for_login
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,8 @@ def redeem_code(user_id: str, code: str) -> dict:
                 "client_id": webapp_config.FOUR_CORES_CLIENT_ID,
                 "client_secret": webapp_config.FOUR_CORES_CLIENT_SECRET,
                 "redirect_uri": webapp_config.FOUR_CORES_REDIRECT_URI,
+                # So Four Cores can report this player's games straight away
+                "summit_user_id": summit_id_for_login(user_id),
             },
             timeout=TIMEOUT_S,
         )

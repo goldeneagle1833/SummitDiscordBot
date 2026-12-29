@@ -1,8 +1,21 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithRouter } from '@/test/test-utils'
 import BracketTree from '../BracketTree'
+
+// Desktop width by default (the phone round view has its own tests)
+const setBracketViewport = (wide) => {
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    matches: query.includes('min-width: 768px') ? wide : false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+}
+beforeEach(() => setBracketViewport(true))
+afterEach(() => { delete window.matchMedia })
+
 
 function match(overrides = {}) {
   return {
@@ -443,5 +456,42 @@ describe('BracketTree following a player', () => {
     fireEvent.mouseEnter(screen.getAllByText('Ash')[0].closest('div'))
     expect(highlighted()).toHaveLength(0)
     expect(screen.queryByText(/follow their path/)).not.toBeInTheDocument()
+  })
+})
+
+describe('BracketTree on phones', () => {
+  const three = [
+    { round: 1, title: 'Quarterfinals', matches: [
+      match({ match_no: 1, state: 'complete', winner_seed: 1, playable: false }),
+      match({ match_no: 2, p1_seed: 4, p1_name: 'Four', p2_seed: 5, p2_name: 'Five', state: 'complete', winner_seed: 4, playable: false }),
+    ] },
+    { round: 2, title: 'Semifinals', matches: [
+      match({ match_no: 3, round: 2, p1_seed: 1, p1_name: 'One', p2_seed: 4, p2_name: 'Four' }),
+    ] },
+    { round: 3, title: 'Final', matches: [
+      match({ match_no: 4, round: 3, p1_seed: null, p1_name: null, p2_seed: null, p2_name: null, playable: false }),
+    ] },
+  ]
+
+  it('opens on the round being played, one round at a time', () => {
+    setBracketViewport(false)
+    renderWithRouter(<BracketTree rounds={three} />)
+    const nav = screen.getByRole('navigation', { name: 'Rounds' })
+    expect(nav).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Semifinals/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.queryByText('Five')).not.toBeInTheDocument()
+  })
+
+  it('switches rounds from the pills', async () => {
+    setBracketViewport(false)
+    renderWithRouter(<BracketTree rounds={three} />)
+    await userEvent.click(screen.getByRole('button', { name: /Quarterfinals/ }))
+    expect(screen.getByText('Five')).toBeInTheDocument()
+  })
+
+  it('keeps the full tree on desktop', () => {
+    renderWithRouter(<BracketTree rounds={three} />)
+    expect(screen.queryByRole('navigation', { name: 'Rounds' })).not.toBeInTheDocument()
+    expect(screen.getByText('Five')).toBeInTheDocument()
   })
 })

@@ -1,6 +1,6 @@
 """Avatar API routes."""
 
-from utils.match_tables import live_matches
+from utils.match_tables import SEASON_MATCH_TABLE, live_matches
 import json
 import logging
 import math
@@ -376,6 +376,19 @@ def _extract_avatar_from_deck(deck_str):
         return None
 
 
+# Where a past season's games live when read by event_id. Seasons 1-8 were
+# moved to match_records_archive at season end. From Season 9 (the first
+# Glicko-2 season) every game stays in season_match_records tagged with its
+# event_id and is never archived, so an ended Season 9 is only found there.
+# A season is in one table or the other, so reading both never double counts.
+# The season table also holds PSO/external games; keep it to Discord-queue
+# games like the live reads do.
+_PAST_EVENT_TABLES = (
+    ("match_records_archive", ""),
+    (SEASON_MATCH_TABLE, " AND (source = 'Discord' OR source IS NULL)"),
+)
+
+
 def _collect_discord_rows(cur, event_filter):
     """Collect deck data rows from Discord match tables based on event filter.
 
@@ -453,18 +466,21 @@ def _collect_discord_rows(cur, event_filter):
                 except sqlite3.OperationalError:
                     pass
         else:
-            # Specific past event - query archive by event_id
-            try:
-                cur.execute(f"""
-                    SELECT {AVATAR_DECKS}
-                    FROM match_records_archive
-                    WHERE event_id = ?
-                      AND ((json_deck_data_winner IS NOT NULL AND json_deck_data_winner != '' AND json_deck_data_winner != '{{}}')
-                        OR (json_deck_data_loser IS NOT NULL AND json_deck_data_loser != '' AND json_deck_data_loser != '{{}}'))
-                """, (int(event_filter),))
-                all_rows.extend(cur.fetchall())
-            except (sqlite3.OperationalError, ValueError):
-                pass
+            # Specific past event by event_id: Seasons 1-8 were archived;
+            # Season 9 on (Glicko-2) stays in season_match_records, tagged
+            # with its event (see _PAST_EVENT_TABLES).
+            for table, source_clause in _PAST_EVENT_TABLES:
+                try:
+                    cur.execute(f"""
+                        SELECT {AVATAR_DECKS}
+                        FROM {table}
+                        WHERE event_id = ?{source_clause}
+                          AND ((json_deck_data_winner IS NOT NULL AND json_deck_data_winner != '' AND json_deck_data_winner != '{{}}')
+                            OR (json_deck_data_loser IS NOT NULL AND json_deck_data_loser != '' AND json_deck_data_loser != '{{}}'))
+                    """, (int(event_filter),))
+                    all_rows.extend(cur.fetchall())
+                except (sqlite3.OperationalError, ValueError):
+                    pass
 
     return all_rows, use_new_columns
 
@@ -698,16 +714,19 @@ def _query_discord_rows_with_players(cur, event_filter, play_draw=False, pre_elo
                     except sqlite3.OperationalError:
                         pass
         else:
-            try:
-                event_id = int(event_filter)
-                cur.execute(f"""
-                    SELECT {cols_for("match_records_archive")}
-                    FROM match_records_archive
-                    WHERE {deck_where} AND event_id = ?
-                """, (event_id,))
-                all_rows.extend(cur.fetchall())
-            except (ValueError, sqlite3.OperationalError):
-                pass
+            # Past event by event_id: archive (Seasons 1-8) and
+            # season_match_records (Season 9 on, never archived).
+            for table, source_clause in _PAST_EVENT_TABLES:
+                try:
+                    event_id = int(event_filter)
+                    cur.execute(f"""
+                        SELECT {cols_for(table)}
+                        FROM {table}
+                        WHERE {deck_where} AND event_id = ?{source_clause}
+                    """, (event_id,))
+                    all_rows.extend(cur.fetchall())
+                except (ValueError, sqlite3.OperationalError):
+                    pass
 
     return all_rows, use_new_columns
 
@@ -1341,6 +1360,37 @@ def get_avatar(avatar_name):
                                              ELSE NULL END) as loser_went_first
                                 FROM match_records_archive
                                 WHERE (json_deck_data_winner IS NOT NULL OR json_deck_data_loser IS NOT NULL)
+                                  AND event_id = ?
+                                ORDER BY timestamp DESC
+                            """, (int(event_filter),))
+                            all_rows.extend(cur.fetchall())
+                        except (sqlite3.OperationalError, ValueError):
+                            pass
+                        # Season 9 on: never archived, read by event_id from
+                        # season_match_records (see _PAST_EVENT_TABLES).
+                        try:
+                            season_games = provisional.event_games_select(cur, SEASON_MATCH_TABLE)
+                            cur.execute(f"""
+                                SELECT
+                                    winner_id,
+                                    winner_display_name,
+                                    losser_id,
+                                    losser_display_name,
+                                    timestamp,
+                                    winner_elo_change,
+                                    loser_elo_change,
+                                    first_player,
+                                    match_time,
+                                    {AVATAR_DECKS},
+                                    curiosa_url_winner,
+                                    curiosa_url_loser,
+                                    rowid as match_id,
+                                    winner_went_first,
+                                    loser_went_first,
+                                    {season_games}
+                                FROM {SEASON_MATCH_TABLE}
+                                WHERE (json_deck_data_winner IS NOT NULL OR json_deck_data_loser IS NOT NULL)
+                                  {discord_source_clause}
                                   AND event_id = ?
                                 ORDER BY timestamp DESC
                             """, (int(event_filter),))

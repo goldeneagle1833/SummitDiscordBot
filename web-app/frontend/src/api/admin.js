@@ -107,3 +107,6 @@ export const pickNoContestWinner = (noContestId, winnerId) =>
 
 // Site deploys: { available, release, rollout, history, now } (Admin > Deploys)
 export const getDeploys = () => get('/api/admin/deploys')
+
+// Force deploy: put a rolling-out canary live now, or deploy all at once ({ bot } restarts the bot too)
+export const forceDeploy = ({ bot = false } = {}) => post('/api/admin/deploys/force', { bot })

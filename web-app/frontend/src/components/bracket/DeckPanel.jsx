@@ -203,7 +203,7 @@ export default function DeckPanel({ slug, roster, isAdmin = false, onChanged, li
                   <span className="w-6 h-6 rounded-sm bg-bg-elevated" />
                 )}
 
-                <span className="flex-1 min-w-0 truncate text-sm">
+                <span className="flex-1 min-w-[55%] sm:min-w-0 truncate text-sm">
                   {player.user_id ? (
                     <Link
                       to={`/player/${player.user_id}`}

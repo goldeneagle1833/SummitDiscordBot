@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithRouter } from '@/test/test-utils'
@@ -11,6 +11,19 @@ import {
   adminSwapBracketPlayers,
   adminPublishBracketToTop8,
 } from '@/api/brackets'
+
+// Desktop width by default (the phone round view has its own tests)
+const setBracketViewport = (wide) => {
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    matches: query.includes('min-width: 768px') ? wide : false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+}
+beforeEach(() => setBracketViewport(true))
+afterEach(() => { delete window.matchMedia })
+
 
 vi.mock('@/api/brackets', () => ({
   listBrackets: vi.fn(() => Promise.resolve({ brackets: [] })),

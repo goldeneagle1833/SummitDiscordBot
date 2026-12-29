@@ -4,8 +4,8 @@ An Avatar-mode season rates every player/avatar pair on its own Elo ladder
 (event_avatar_standings). Those entries stay in place when the season is
 archived, so once it ends, the first three entries on each avatar with at
 least 10 games earn "Gothic Season 9 Top Imposter", "... 2nd Imposter" and
-"... 3rd Imposter". Each player counts only on their highest-ranked avatar
-(10+ games) that season, so they hold at most one honour per season. Player-mode seasons have no per-avatar ladder and earn
+"... 3rd Imposter". A player earns an honour on every avatar where they
+finish in the top three, so one player can hold several in a season. Player-mode seasons have no per-avatar ladder and earn
 none.
 
 Nothing is stored: like the bracket marks, honours are read from the data
@@ -118,25 +118,21 @@ def _custom_names() -> dict:
         return {}
 
 
-def _season_honours(season: dict, names: dict, one_per_player: bool = True) -> list[dict]:
+def _season_honours(season: dict, names: dict) -> list[dict]:
     """Top three per avatar on the season's ladder (event Elo, 10+ games).
 
-    A player counts once per season, on their highest-ranked avatar: their
-    other avatar entries step aside, so the next player on that avatar moves up.
-    With one_per_player=False every avatar keeps its own plain ladder order
-    (a player can then top more than one avatar); honours never use that.
+    Each avatar's ladder stands on its own: a player earns an honour on every
+    avatar where they finish in the top three.
     """
     records = _season_records(season["id"])
     ladders = {}
-    placed = set()
     # Already best first: event Elo, then games played
     for entry in EloRepository(webapp_config.ELO_DB_PATH).get_avatar_standings(season["id"]):
         user_id = str(entry["user_id"])
         record = records.get((user_id, entry["avatar"]))
         games = entry["games_played"]
-        if games < HONOUR_MIN_GAMES or (one_per_player and user_id in placed):
+        if games < HONOUR_MIN_GAMES:
             continue
-        placed.add(user_id)
         ladders.setdefault(entry["avatar"], []).append(
             {
                 "player_id": user_id,
@@ -167,13 +163,9 @@ def _season_honours(season: dict, names: dict, one_per_player: bool = True) -> l
     return honours
 
 
-def get_all_honours(one_per_player: bool = True) -> list[dict]:
-    """Every honour from every ended Avatar-mode season, newest season first.
-
-    one_per_player=False is the plain per-avatar ladder (see _season_honours),
-    used only by the partner season-top-avatars API when asked for it.
-    """
-    key = (_db_signature(), one_per_player)
+def get_all_honours() -> list[dict]:
+    """Every honour from every ended Avatar-mode season, newest season first."""
+    key = _db_signature()
     with _cache_lock:
         if key in _cache:
             return _cache[key]
@@ -187,14 +179,12 @@ def get_all_honours(one_per_player: bool = True) -> list[dict]:
     names = _custom_names() if seasons else {}
     for season in reversed(seasons):
         try:
-            honours.extend(_season_honours(season, names, one_per_player))
+            honours.extend(_season_honours(season, names))
         except sqlite3.OperationalError as e:
             logger.warning("Could not read avatar honours for %s: %s", season["name"], e)
 
     with _cache_lock:
-        # Keep only entries for the current data (both modes may be cached)
-        for old in [k for k in _cache if k[0] != key[0]]:
-            del _cache[old]
+        _cache.clear()
         _cache[key] = honours
     return honours
 

@@ -146,3 +146,5 @@ web-app/data/search_history.db
 # Written by deploy/write-git-facts.sh for image builds
 /GIT_LOG.txt
 /GIT_FILES.txt
+/GIT_TAGS.txt
+/GIT_CHANGED.txt

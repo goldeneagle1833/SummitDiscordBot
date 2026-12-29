@@ -65,6 +65,7 @@ from repositories.moderation_repo import (
     get_group_chat_by_channel,
     get_history_counts,
     get_last_match_between,
+    get_last_pairing_between,
     get_new_ban_targets,
     get_open_group_chat,
     get_pending_match_flips,
@@ -1076,34 +1077,92 @@ def _history_line(target_id) -> str:
     return f"{counts['reports']} report(s) and {counts['blocks']} block(s) against them in total"
 
 
+_KIND_LABELS = {"testing": "Casual", "casual": "Casual", "precon": "Precon ladder"}
+
+_PAIRING_STATUS = {
+    "active": "Paired, no result reported yet",
+    "reported": "Result reported",
+    "cancelled": "Cancelled",
+    "expired": "Expired with no result",
+}
+
+
+def _kind(value) -> str:
+    value = str(value or "ranked").lower()
+    return _KIND_LABELS.get(value, value.capitalize())
+
+
+def _short_time(value) -> str:
+    """'2026-12-29 07:51' from an ISO timestamp (date only if no time)."""
+    text = str(value or "").replace("T", " ")
+    return text[:16] if len(text) >= 16 else (text[:10] or "?")
+
+
+def _pairing_lines(pairing: dict) -> list[str]:
+    lines = [f"**Pairing #{pairing['pairing_id']}** · {_kind(pairing.get('match_type'))} · "
+             f"{_short_time(pairing.get('created_at'))}"]
+    if pairing.get("no_contest"):
+        reason = no_contest_reason_label(pairing.get("no_contest_reason"))
+        lines.append("Reported as no contest" + (f" ({reason})" if reason else ""))
+    else:
+        status = str(pairing.get("status") or "").lower()
+        lines.append(_PAIRING_STATUS.get(status, status.capitalize() or "Status unknown"))
+    if pairing.get("replay_url"):
+        lines.append(f"[▶ Watch replay]({pairing['replay_url']})")
+    elif pairing.get("table_url") and str(pairing.get("status") or "").lower() == "active":
+        lines.append(f"[Open game table]({pairing['table_url']})")
+    return lines
+
+
 def last_match_field(player_a, player_b, names: dict, *, report_pairing_id=None, report_match_type=None) -> str:
     """The newest game two players played together: its id and replay link.
 
+    Recorded results come from every game table (season, past seasons,
+    Limited, precon). A queue pairing newer than that result (a game still
+    going, never reported, or a no contest) is shown too, so a block or
+    report sent during or right after a game still names that game.
     When the report came from a queue pairing whose result isn't recorded
     yet (or is a different game), that pairing's replay is shown too.
     """
     lines = []
-    match = None
+    match = pairing = None
     try:
         match = get_last_match_between(player_a, player_b)
     except Exception as e:
         logger.warning(f"Last-match lookup failed for {player_a}/{player_b}: {e}")
+    try:
+        pairing = get_last_pairing_between(player_a, player_b)
+    except Exception as e:
+        logger.warning(f"Last-pairing lookup failed for {player_a}/{player_b}: {e}")
     if match:
-        kind = str(match.get("match_type") or "ranked").capitalize()
         winner_id = str(match.get("winner_id"))
         winner = names.get(winner_id) or match.get("winner_display_name") or winner_id
-        lines.append(f"**Match #{match['match_id']}** · {kind} · {_short_date(match.get('timestamp'))}")
+        lines.append(f"**Match #{match['match_id']}** · {_kind(match.get('match_type'))} · "
+                     f"{_short_date(match.get('timestamp'))}")
         lines.append(f"Winner: {winner}")
         if match.get("replay_url"):
             lines.append(f"[▶ Watch replay]({match['replay_url']})")
         else:
             lines.append("No replay saved for this game.")
-    else:
-        lines.append("No recorded games between these two.")
+
+    # A pairing newer than the recorded result: that game has no result row
+    newer_pairing = bool(pairing) and (
+        not match
+        or (str(match.get("pairing_id") or "") != str(pairing["pairing_id"])
+            and str(pairing.get("created_at") or "").replace("T", " ")
+            > str(match.get("timestamp") or "").replace("T", " "))
+    )
+    if newer_pairing:
+        if lines:
+            lines.append("Newer pairing with no recorded result:")
+        lines.extend(_pairing_lines(pairing))
+    if not lines:
+        lines.append("No recorded games or pairings between these two.")
 
     pairing_id = report_pairing_id
     if (pairing_id and str(report_match_type or "ranked").lower() != "limited"
-            and not (match and str(match.get("pairing_id") or "") == str(pairing_id))):
+            and not (match and str(match.get("pairing_id") or "") == str(pairing_id))
+            and not (newer_pairing and str(pairing["pairing_id"]) == str(pairing_id))):
         try:
             replay = get_pairing_replay(int(pairing_id))
         except Exception:

@@ -25,6 +25,7 @@ import { ProvisionalTag } from '@/components/common/Provisional'
 import { isProvisional, provisionalOf } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
 import SiteSearch from '@/components/search/SiteSearch'
+import StreamBanner from '@/components/home/StreamBanner'
 import SeasonPodium, { RecordBar, Record, winPct } from '@/components/leaderboard/SeasonPodium'
 
 // A player article published this recently gets a slide in the carousel
@@ -318,8 +319,10 @@ function YouTubeVideos() {
 
 const STORAGE_KEY = 'home_elo_source_preference'
 
-// Paper is hidden: nobody plays on the paper ladder
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', precon: 'LM / FM', dragonlord: 'Dragonlord', underdog: 'Underdog' }
+// Paper is hidden: nobody plays on the paper ladder.
+// The LM / FM precon ladder tab is turned off too (2026-12-28). To show it again,
+// add `precon: 'LM / FM'` back after `limited` below; its loading code is still here.
+const SOURCE_LABELS = { online: 'Online', limited: 'Limited', dragonlord: 'Dragonlord', underdog: 'Underdog' }
 const SOURCE_TITLES = {
   dragonlord: 'Dragonlord ladder: one rating per player per champion dragon',
   precon: 'Lavamancer vs Frostmage precon ladder',
@@ -901,6 +904,9 @@ export default function Home() {
 
   return (
     <div className="space-y-10">
+      {/* Live stream banner (hides itself when there's no stream coming up) */}
+      <StreamBanner />
+
       {/* Hero */}
       <section className="grid lg:grid-cols-2 gap-8 items-center pt-2">
         <div className="flex flex-col gap-6 order-2 lg:order-1">

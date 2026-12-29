@@ -302,3 +302,83 @@ def test_home_underdog_endpoint_needs_no_login(dbs, monkeypatch):
     data = resp.get_json()
     assert data["success"] is True
     assert data["size"] == 8
+
+
+def _season_table(match_db, rows_from_archive_event):
+    """Move one event's games into season_match_records (Season 9 on, never archived)."""
+    conn = sqlite3.connect(str(match_db))
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS season_match_records (match_id INTEGER PRIMARY KEY, winner_id TEXT,"
+        " winner_display_name TEXT, losser_id TEXT, losser_display_name TEXT,"
+        " json_deck_data_winner TEXT, json_deck_data_loser TEXT, source TEXT, event_id INTEGER,"
+        " timestamp TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO season_match_records (winner_id, winner_display_name, losser_id,"
+        " losser_display_name, json_deck_data_winner, json_deck_data_loser, source, event_id)"
+        " SELECT winner_id, winner_display_name, losser_id, losser_display_name,"
+        " json_deck_data_winner, json_deck_data_loser, source, event_id"
+        " FROM match_records_archive WHERE event_id = ?",
+        (rows_from_archive_event,),
+    )
+    conn.execute("DELETE FROM match_records_archive WHERE event_id = ?", (rows_from_archive_event,))
+    conn.commit()
+    conn.close()
+
+
+def _add_event(elo_db, event_id, name, end_date, active):
+    conn = sqlite3.connect(str(elo_db))
+    conn.execute(
+        "INSERT INTO events VALUES (?, ?, '2026-11-14', ?, ?)", (event_id, name, end_date, int(active))
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_ended_glicko_season_reads_season_table(dbs):
+    """Season 9 games stay in season_match_records after the season ends."""
+    elo_db, match_db = dbs
+    _add_event(elo_db, 9, "Gothic Season 9", "2026-12-29", False)
+    build_season(match_db)
+    conn = sqlite3.connect(str(match_db))
+    conn.execute("UPDATE match_records_archive SET event_id = 9 WHERE event_id = ?", (ENDED,))
+    conn.commit()
+    conn.close()
+    _season_table(match_db, 9)
+
+    field = underdog_field(9)
+    assert field["event"]["event_name"] == "Gothic Season 9"
+    assert len(field["players"]) == 8
+    # No id: the last season to end
+    assert len(underdog_field()["players"]) == 8
+
+
+def test_running_glicko_season_ignores_earlier_seasons(dbs):
+    elo_db, match_db = dbs
+    _add_event(elo_db, 9, "Gothic Season 9", "2026-12-29", False)
+    _add_event(elo_db, 10, "Season 10", None, True)
+    build_season(match_db)
+    conn = sqlite3.connect(str(match_db))
+    conn.execute("UPDATE match_records_archive SET event_id = 9 WHERE event_id = ?", (ENDED,))
+    conn.commit()
+    conn.close()
+    _season_table(match_db, 9)
+    games(match_db, "50", "Druid", 6, 6, event_id=10)
+    _season_table(match_db, 10)
+
+    field = underdog_field("current")
+    assert field["event"]["event_name"] == "Season 10"
+    # Only Season 10's games: player 50 and the filler opponent, nobody from Season 9
+    assert {p["user_id"] for p in field["players"]} == {"50", "900"}
+
+
+def test_bracket_games_left_out_of_season_table(dbs):
+    elo_db, match_db = dbs
+    _add_event(elo_db, 9, "Gothic Season 9", "2026-12-29", False)
+    games(match_db, "1", "Druid", 6, 6, event_id=9)
+    games(match_db, "2", "Witch", 6, 6, event_id=9, source="Bracket")
+    _season_table(match_db, 9)
+
+    picked = {p["avatar"] for p in underdog_field(9)["players"]}
+    assert "Druid" in picked
+    assert "Witch" not in picked

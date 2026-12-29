@@ -127,6 +127,27 @@ def report_external_match():
             if match_time < 0 or match_time > MAX_MATCH_SECONDS:
                 match_time = None
 
+        # "test": true checks the whole report and answers what would happen,
+        # saving nothing and messaging nobody (Four Cores only).
+        test_mode = data.get("test", False)
+        if not isinstance(test_mode, bool):
+            return jsonify({"error": "test must be a boolean", "success": False}), 400
+        if test_mode and not four_cores:
+            return jsonify({"error": "test is only available with the Four Cores key", "success": False}), 400
+
+        # Four Cores names its own game id (or its replay link stands in for
+        # one) and may name each player's avatar.
+        game_id = winner_avatar = loser_avatar = None
+        if four_cores:
+            game_id, error = _four_cores_game_id(data)
+            if error:
+                return jsonify({"error": error, "success": False}), 400
+            try:
+                winner_avatar = _reported_avatar(data, "winner_avatar")
+                loser_avatar = _reported_avatar(data, "loser_avatar")
+            except ValueError as e:
+                return jsonify({"error": str(e), "code": "UNKNOWN_AVATAR", "success": False}), 400
+
         # Bracket (top cut) games never move ELO and must never reach a
         # ranked pipeline. They are recognised by the pairing id we gave the
         # table, or - when the report carries no pairing id - by the two
@@ -174,6 +195,11 @@ def report_external_match():
         # Standalone PSO Ranked games always go through the ranked pipeline as
         # pending confirmations (24h auto-confirm with ELO).
         ranked_source = FOUR_CORES_RANKED if four_cores else PSO_RANKED
+        if test_mode:
+            return _test_answer(
+                source, ranked_source, winner_id, loser_id, winner_name, loser_name,
+                game_id, winner_avatar, loser_avatar,
+            )
         if source == ranked_source:
             players = data.get("players") or data.get("played_cards") or data.get("playedCards")
             return _record_pso_ranked(
@@ -183,6 +209,9 @@ def report_external_match():
                 winner_went_first, match_time, match_comment,
                 players=players,
                 source=ranked_source,
+                game_id=game_id,
+                winner_avatar=winner_avatar,
+                loser_avatar=loser_avatar,
             )
 
         # No Summit pairing: keep it as a stats-only external match.
@@ -292,9 +321,12 @@ def _record_pso_ranked(
     match_comment: str | None,
     players: list | None = None,
     source: str = PSO_RANKED,
+    game_id: str | None = None,
+    winner_avatar: str | None = None,
+    loser_avatar: str | None = None,
 ):
     """Create a pending ranked confirmation for a PSO (or Four Cores) reported match."""
-    from services.match_confirmation import MatchConfirmationService
+    from services.match_confirmation import MatchConfirmationService, ReportedGameConflict
 
     # Extract per-player deck URLs from the players array (mirrors bot logic
     # in summit_result_reporting.py lines 366-377).
@@ -325,7 +357,13 @@ def _record_pso_ranked(
             match_comment=match_comment or "",
             players=players,
             source=source,
+            external_game_id=game_id,
+            winner_avatar=winner_avatar,
+            loser_avatar=loser_avatar,
         )
+        if result.get("duplicate"):
+            # Already reported: the players were told the first time
+            return jsonify(result)
 
         platform = PARTNER_NAMES[FOUR_CORES] if source == FOUR_CORES_RANKED else PARTNER_NAMES["pso"]
 
@@ -343,10 +381,180 @@ def _record_pso_ranked(
 
         return jsonify(result)
 
+    except ReportedGameConflict as e:
+        return jsonify({
+            "success": False,
+            "error": str(e),
+            "confirmation_id": e.confirmation["id"],
+            "pipeline": "four_cores_ranked" if source == FOUR_CORES_RANKED else "pso_ranked",
+        }), 409
     except RuntimeError as e:
         return jsonify({"success": False, "error": str(e), "pipeline": "pso_ranked"}), 409
     except ValueError as e:
         return jsonify({"success": False, "error": str(e), "pipeline": "pso_ranked"}), 400
+
+
+MAX_GAME_ID_LENGTH = 200
+
+
+def _four_cores_game_id(data: dict) -> tuple[str | None, str | None]:
+    """(game id, error): Four Cores' own game id, else its replay link."""
+    raw = data.get("game_id", data.get("gameId"))
+    if raw is None or raw == "":
+        replay = str(data.get("replay_url") or data.get("replayUrl") or "").strip()
+        return (replay[:MAX_GAME_ID_LENGTH] or None), None
+    if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+        return None, "game_id must be a string"
+    game_id = str(raw).strip()
+    if not game_id:
+        return None, None
+    if len(game_id) > MAX_GAME_ID_LENGTH:
+        return None, f"game_id is too long (at most {MAX_GAME_ID_LENGTH} characters)"
+    return game_id, None
+
+
+def _reported_avatar(data: dict, key: str) -> str | None:
+    """The official spelling of an avatar the report names, None when left out.
+
+    Raises ValueError for a name that isn't an avatar, so a typo can never
+    start a new ladder entry under a misspelt name.
+    """
+    raw = data.get(key)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"{key} must be a string")
+    from services.event_avatar_badges import KNOWN_AVATARS, _avatar_key, avatar_names
+
+    try:
+        names = avatar_names()
+    except Exception:
+        logger.exception("Could not read the avatar list; using the built-in one")
+        names = list(KNOWN_AVATARS)
+    wanted = _avatar_key(raw)
+    for name in names:
+        if _avatar_key(name) == wanted:
+            return name
+    raise ValueError(f"{key}: no avatar named '{raw.strip()}'")
+
+
+def _test_answer(source, ranked_source, winner_id, loser_id, winner_name, loser_name,
+                 game_id, winner_avatar, loser_avatar):
+    """What a Four Cores report would do, with nothing saved and nobody messaged."""
+    from repositories.match_confirmation import MatchConfirmationRepository
+    from services.match_confirmation import (
+        MatchConfirmationService, ReportedGameConflict, reported_game_answer,
+    )
+
+    service = MatchConfirmationService()
+    if source == ranked_source:
+        repo = MatchConfirmationRepository()
+        if game_id:
+            existing = repo.find_by_external_game(source, game_id)
+            if existing:
+                try:
+                    return jsonify({**reported_game_answer(existing, winner_id, loser_id), "test": True})
+                except ReportedGameConflict as e:
+                    return jsonify({
+                        "success": False, "test": True, "error": str(e),
+                        "confirmation_id": existing["id"], "pipeline": "four_cores_ranked",
+                    }), 409
+        elif repo.check_duplicate_pending(winner_id, loser_id):
+            return jsonify({
+                "success": False, "test": True, "pipeline": "four_cores_ranked",
+                "error": "There is already a pending match report between these players.",
+            }), 409
+        pipeline = "four_cores_ranked"
+        message = "Test only: this ranked report is valid. Nothing was saved and nobody was messaged."
+    else:
+        pipeline = "external"
+        message = "Test only: this unrated game is valid. Nothing was saved."
+    return jsonify({
+        "success": True,
+        "test": True,
+        "saved": False,
+        "pipeline": pipeline,
+        "game_id": game_id,
+        "winner": {
+            "user_id": winner_id,
+            "display_name": winner_name or service._get_display_name_for_user(winner_id),
+            "avatar": winner_avatar,
+        },
+        "loser": {
+            "user_id": loser_id,
+            "display_name": loser_name or service._get_display_name_for_user(loser_id),
+            "avatar": loser_avatar,
+        },
+        "message": message,
+    })
+
+
+# ── what became of a report ─────────────────────────────────────────────
+
+_PARTNER_RANKED_SOURCE = {FOUR_CORES: FOUR_CORES_RANKED, "pso": PSO_RANKED}
+
+
+def _report_status(confirmation: dict) -> dict:
+    match_id = confirmation.get("match_id")
+    return {
+        "confirmation_id": confirmation["id"],
+        "game_id": confirmation.get("external_game_id"),
+        "status": confirmation["status"],
+        "recorded": bool(match_id),
+        "match_id": int(match_id) if str(match_id or "").isdigit() else match_id,
+        "winner_id": confirmation["winner_discord_id"],
+        "loser_id": confirmation["loser_discord_id"],
+        "winner_avatar": confirmation.get("winner_avatar"),
+        "loser_avatar": confirmation.get("loser_avatar"),
+        "reported_at": confirmation["created_at"],
+        "expires_at": confirmation["expires_at"],
+        "decided_at": confirmation.get("confirmed_at"),
+    }
+
+
+def _own_report(confirmation: dict | None) -> dict | None:
+    """The report if the calling partner sent it (each sees only its own)."""
+    source = _PARTNER_RANKED_SOURCE.get(current_partner())
+    if confirmation and source and confirmation.get("source") == source:
+        return confirmation
+    return None
+
+
+@external_matches_bp.route("/partner/match-report/<int:confirmation_id>", methods=["GET"])
+@require_reporting_api_key
+def partner_match_report_status(confirmation_id):
+    """GET /api/partner/match-report/<confirmation_id>
+
+    What became of a ranked report: pending, confirmed, auto_confirmed or
+    disputed, and the Summit match id once it is on the ladder. A partner
+    only sees the reports it sent.
+    """
+    from repositories.match_confirmation import MatchConfirmationRepository
+
+    confirmation = _own_report(MatchConfirmationRepository().get_confirmation_by_id(confirmation_id))
+    if confirmation is None:
+        return jsonify({"success": False, "error": "Report not found"}), 404
+    return jsonify({"success": True, **_report_status(confirmation)})
+
+
+@external_matches_bp.route("/partner/match-report", methods=["GET"])
+@require_reporting_api_key
+def partner_match_report_by_game():
+    """GET /api/partner/match-report?game_id=<your game id>
+
+    The same answer looked up by the platform's own game id (or the replay
+    link it sent when it had no game id).
+    """
+    from repositories.match_confirmation import MatchConfirmationRepository
+
+    game_id = str(request.args.get("game_id") or "").strip()
+    if not game_id:
+        return jsonify({"success": False, "error": "game_id is required"}), 400
+    source = _PARTNER_RANKED_SOURCE.get(current_partner())
+    confirmation = MatchConfirmationRepository().find_by_external_game(source, game_id) if source else None
+    if confirmation is None:
+        return jsonify({"success": False, "error": "Report not found"}), 404
+    return jsonify({"success": True, **_report_status(confirmation)})
 
 
 def _notify_pso_match_players(winner_id: str, loser_id: str, result: dict, *,
@@ -411,6 +619,8 @@ def _notify_pso_loser_discord(loser_id: str, result: dict, *, winner_deck_url: s
                 "expires_at": result.get("expires_at"),
                 "source": source,
                 "platform": platform,
+                "winner_avatar": result.get("winner_avatar"),
+                "loser_avatar": result.get("loser_avatar"),
             },
             unavailable_body={"sent": False, "reason": "bot_unavailable"},
         )

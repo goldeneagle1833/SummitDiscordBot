@@ -11,6 +11,7 @@ import DeckDisplay from '@/components/deck/DeckDisplay'
 import MoreFromEvent from '@/components/deck/MoreFromEvent'
 import SectionPills from '@/components/ui/SectionPills'
 import useMediaQuery from '@/hooks/useMediaQuery'
+import WhereNext from '@/components/deck/WhereNext'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
 import PsoDeckBuilderLink from '@/components/deck/PsoDeckBuilderLink'
@@ -330,6 +331,13 @@ export default function DeckDetail() {
         decks={data.event_decks}
         eventName={seed.event_name}
         currentId={seed.deck_id || deckId}
+        imageFiles={imageFiles}
+      />
+
+      <WhereNext
+        avatarName={seed.avatar_name}
+        playerName={fourCores ? null : seed.player_name}
+        eventName={fourCores ? null : seed.event_name}
         imageFiles={imageFiles}
       />
 

@@ -623,6 +623,8 @@ async def start_matchmaking_api(bot):
                 match_comment=payload.get("match_comment") or "",
                 played_cards=payload.get("played_cards"),
                 played_on=payload.get("played_on") or "Play Sorcery Online",
+                winner_avatar=payload.get("winner_avatar"),
+                loser_avatar=payload.get("loser_avatar"),
             )
         except (KeyError, TypeError, ValueError) as exc:
             return web.json_response(
@@ -804,6 +806,19 @@ async def start_matchmaking_api(bot):
             embed.add_field(name="Winner's Deck", value=winner_deck_url, inline=False)
         if loser_deck_url:
             embed.add_field(name="Your Deck", value=loser_deck_url, inline=False)
+        # Avatars the platform named (Four Cores): the loser confirms them too
+        winner_avatar = payload.get("winner_avatar")
+        loser_avatar = payload.get("loser_avatar")
+        if winner_avatar or loser_avatar:
+            embed.add_field(
+                name="Avatars",
+                value=(
+                    f"{winner_name}: {winner_avatar or 'unknown'} · "
+                    f"{loser_name}: {loser_avatar or 'unknown'}\n"
+                    "If an avatar is wrong, **Dispute** instead of confirming."
+                ),
+                inline=False,
+            )
 
         if expires_at:
             embed.add_field(

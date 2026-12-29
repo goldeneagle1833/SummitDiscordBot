@@ -85,7 +85,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
   )
   // The badge on a row is also the keyboard way into the details popup
   const resultButton = (m) => (
-    <button type="button" onClick={() => setDetail(m)} title="Match details" aria-label={`${m.result}, match details`} className="hover:opacity-80">
+    <button type="button" onClick={() => setDetail(m)} title="Match details" aria-label={`${m.result}, match details`} className="hover:opacity-80 py-2 -my-2 pr-1 -mr-1">
       {resultBadge(m)}
     </button>
   )
@@ -136,7 +136,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
       <button
         type="button"
         onClick={() => setExplain(m)}
-        className={`bg-transparent border-none p-0 cursor-pointer underline decoration-dotted underline-offset-2 ${m.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}`}
+        className={`bg-transparent border-none py-2 -my-2 px-1.5 -mx-1.5 cursor-pointer underline decoration-dotted underline-offset-2 ${m.result === 'Win' ? 'text-accent-green' : 'text-accent-red'}`}
         title="Why this much? Tap to see"
         data-testid="rating-change"
       >
@@ -272,7 +272,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
         <button
           type="button"
           onClick={() => setExplain('general')}
-          className="text-xs text-secondary hover:underline bg-transparent border-none p-0 mb-2 cursor-pointer"
+          className="text-xs text-secondary hover:underline bg-transparent border-none px-0 py-2 -mt-2 cursor-pointer"
         >
           How is the rating number worked out?
         </button>
@@ -298,7 +298,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="text-text-muted text-xs">vs</span>
-                  <Link to={`/player/${m.opponent_id}`} className="text-secondary hover:underline font-medium">{m.opponent}</Link>
+                  <Link to={`/player/${m.opponent_id}`} className="text-secondary hover:underline font-medium py-1.5 -my-1.5">{m.opponent}</Link>
                   {isOwner && m.opponent_avatar && <span className="text-xs">({avatarLink(m.opponent_avatar)})</span>}
                   {isOwner && <ElementIcons elements={m.opponent_elements} small />}
                   <OpponentRating match={m} className="text-[11px] text-text-muted" />
@@ -424,7 +424,7 @@ export default function MatchHistoryTable({ title, subtitle, matches, pagination
             <button
               key={n}
               onClick={() => onPerPageChange(n)}
-              className={`px-2 py-1 rounded border ${perPage === n ? 'border-secondary text-secondary' : 'border-border hover:border-secondary'}`}
+              className={`px-3 py-2 sm:px-2 sm:py-1 rounded border ${perPage === n ? 'border-secondary text-secondary' : 'border-border hover:border-secondary'}`}
             >
               {n}
             </button>

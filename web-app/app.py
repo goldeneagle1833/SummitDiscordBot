@@ -147,7 +147,9 @@ def create_app() -> Flask:
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             recheck_pins_once()
             # Once: move pins from the town centre onto each store's address.
-            from services.explorer_pins import backfill_store_pins_once
+            from services.explorer_pins import backfill_store_pins_once, repair_bad_pins_once
+            # Once: pins at 0, 0 (or a US store outside the US) moved from the ZIP list.
+            repair_bad_pins_once()
             backfill_store_pins_once()
     except Exception as e:
         logger.error(f"Failed to tidy Explorer application locations: {e}")

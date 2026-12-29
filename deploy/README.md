@@ -136,6 +136,28 @@ Small traffic means 5% is only a few hundred requests an hour: enough to catch
 a crash or a broken page, not a rare bug. Nothing else can deploy the site while a
 canary runs. The bot can't be canaried (one Discord token).
 
+## Force deploy (button on Admin > Deploys)
+
+For when you can't wait for a merge, for example after changing the server's
+`.env`:
+
+- **While a canary rolls out** the button is "Put it live for everyone now": the
+  canary checks for it every 5 seconds, skips its remaining steps and switches
+  everyone to the new release.
+- **Otherwise** it is "Force deploy now": the site is deployed all at once (the
+  usual blue/green switch, no dropped requests), and the bot is restarted too if
+  that box is ticked. It deploys the release whose deploy just failed or was
+  stopped if that one is newer than live, else the live release again (fresh
+  processes read `.env` again). Only releases already on the server; nothing is
+  built or downloaded.
+
+How it works: the web app writes `deploy-requests/force` in the state folder.
+The `summit-deploy-force.path` systemd unit (installed and refreshed by every
+deploy) sees it and runs `summit-deploy force-request`. `summit-deploy` takes a
+lock (`/srv/summit/deploy.lock`), so a forced deploy and one from GitHub never
+run at the same time. Deploys show "forced by <admin>" and the admin audit log
+gets a `web_force_deploy` row.
+
 ## The bot
 
 Two bots can't run on one token, so the bot doesn't overlap: the image is

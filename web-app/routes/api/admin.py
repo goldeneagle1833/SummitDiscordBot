@@ -61,6 +61,28 @@ def deploys():
     return jsonify(deploy_status())
 
 
+@admin_bp.route("/admin/deploys/force", methods=["POST"])
+@require_admin
+def force_deploy():
+    """Force deploy: put a rolling-out canary live for everyone now, or deploy
+    all at once without waiting for a merge (picks up .env changes)."""
+    from services.deploy_status import request_force
+    data = request.get_json(silent=True) or {}
+    admin_id, admin_name = _get_admin_info()
+    body, status = request_force(admin_name, bool(data.get("bot", False)))
+    if status == 202:
+        try:
+            AuditRepository().log_action(
+                admin_id, admin_name, "web_force_deploy",
+                new_state={"mode": body["mode"], "bot": body["bot"]},
+                details="Force deploy: " + ("canary put live for everyone" if body["mode"] == "skip_canary"
+                                            else "deploy all at once" + (" + bot restart" if body["bot"] else "")),
+            )
+        except Exception:  # the request is written; a missing audit row must not undo it
+            pass
+    return jsonify(body), status
+
+
 @admin_bp.route("/admin/audit-log", methods=["GET"])
 @require_admin
 def audit_log():

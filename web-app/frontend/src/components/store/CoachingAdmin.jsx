@@ -4,11 +4,11 @@ import {
   adminCreateCoachingOption, adminUpdateCoachingOption, adminAddCoach,
   adminUpdateCoach, adminDeleteCoach, adminPayCoach, adminRefreshCoach, adminCoachingSessionAction,
   adminSetCoachingSettings, coachPayoutsCsvUrl, adminPartnerSetupLink, adminRefreshPartner,
-  adminPayPartner,
+  adminPayPartner, adminGetCoachApplications,
 } from '@/api/coaching'
 import { formatMoney } from '@/api/store'
 import Avatar from '@/components/ui/Avatar'
-import CoachApplicationsAdmin from '@/components/store/CoachApplicationsAdmin'
+import CoachApplicationsAdmin, { ApplicationCard, applicationForUser } from '@/components/store/CoachApplicationsAdmin'
 import CoachingStats from '@/components/store/CoachingStats'
 import Spinner from '@/components/ui/Spinner'
 import PlayerPicker from '@/components/admin/PlayerPicker'
@@ -342,8 +342,33 @@ function CoachEditor({ coach, options, onDone, onCancel, defaultPercent }) {
   )
 }
 
+/** The application this coach sent on /coaching (kept after approval). */
+function CoachApplicationPanel({ coach }) {
+  const [state, setState] = useState(null)
+  useEffect(() => {
+    adminGetCoachApplications()
+      .then((d) => setState({ app: applicationForUser(d.applications, coach.user_id), questions: d.questions }))
+      .catch((e) => setState({ error: e.message }))
+  }, [coach.user_id])
+  if (!state) return <Spinner className="py-4" />
+  if (state.error) return <p className="text-sm text-accent-red mt-3">{state.error}</p>
+  if (!state.app) {
+    return (
+      <p className="text-sm text-text-muted mt-3">
+        No application on file. {coach.display_name} was added by hand, not through the /coaching form.
+      </p>
+    )
+  }
+  return (
+    <div className="mt-3 pt-3 border-t border-border">
+      <ApplicationCard app={state.app} questions={state.questions} defaultOpen bare />
+    </div>
+  )
+}
+
 function CoachCard({ coach, options, onChanged }) {
   const [editing, setEditing] = useState(false)
+  const [showApp, setShowApp] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState(null)
 
@@ -407,6 +432,9 @@ function CoachCard({ coach, options, onChanged }) {
       </dl>
       <div className="flex flex-wrap gap-2 mt-3">
         <button type="button" className={btn} onClick={() => setEditing((x) => !x)}>Edit</button>
+        <button type="button" className={btn} aria-expanded={showApp} onClick={() => setShowApp((x) => !x)}>
+          {showApp ? 'Hide application' : 'Application'}
+        </button>
         <button
           type="button"
           className={`${btn} ${coach.ready_cents > 0 && coach.payouts_enabled ? 'border-secondary text-secondary' : ''}`}
@@ -453,6 +481,7 @@ function CoachCard({ coach, options, onChanged }) {
         </p>
       )}
       {message && <p className={`text-sm mt-2 ${message.ok ? 'text-accent-green' : 'text-accent-red'}`}>{message.text}</p>}
+      {showApp && <CoachApplicationPanel coach={coach} />}
       {editing && (
         <CoachEditor coach={coach} options={options} onCancel={() => setEditing(false)} onDone={() => { setEditing(false); onChanged() }} />
       )}

@@ -347,7 +347,7 @@ export default function Player() {
 
   return (
     <div className="space-y-6">
-      <Link to="/" className="text-sm text-secondary hover:underline">&larr; Back to Leaderboard</Link>
+      <Link to="/" className="inline-block py-2 -my-2 text-sm text-secondary hover:underline">&larr; Back to Leaderboard</Link>
 
       {/* Admin Controls (admin only) */}
       {data.is_admin && (

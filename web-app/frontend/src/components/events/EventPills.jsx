@@ -33,7 +33,7 @@ export default function EventPills({ items, onPick, label = 'Event sections' }) 
     requestAnimationFrame(() => {
       const el = document.getElementById(item.id)
       if (!el) return
-      window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - HEADER - 8, behavior: 'smooth' })
+      window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - HEADER + 4, behavior: 'smooth' })
     })
   }
 

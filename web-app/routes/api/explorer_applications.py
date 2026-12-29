@@ -489,6 +489,18 @@ def upcoming_events():
     except Exception:
         logger.exception("Could not list Explorer upcoming events")
         rows = []
+    from services.explorer_pins import bundled_point, plausible
+
+    def pin(r):
+        coords = (r.get("latitude"), r.get("longitude"))
+        if plausible(coords, r.get("country")):
+            return coords
+        # A pin that can't be right (0, 0 puts it off Africa): use the ZIP
+        # code or town from the bundled list, else leave it off the map.
+        fallback = bundled_point(r)
+        return fallback if plausible(fallback, r.get("country")) else (None, None)
+
+    pins = {r["id"]: pin(r) for r in rows}
     events = [
         {
             "id": r["id"],
@@ -497,8 +509,8 @@ def upcoming_events():
             "city": r.get("city") or "",
             "state": r.get("state") or "",
             "country": r.get("country") or "",
-            "latitude": r.get("latitude"),
-            "longitude": r.get("longitude"),
+            "latitude": pins[r["id"]][0],
+            "longitude": pins[r["id"]][1],
             "event_url": r.get("event_url") or None,
             "event_date": r.get("event_date") or None,
             "confirmed_date": r.get("confirmed_date") or None,

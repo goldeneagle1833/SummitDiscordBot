@@ -263,7 +263,8 @@ function Layout() {
   return (
     <AuthProvider>
       <TrackingProvider>
-        <div className="min-h-screen flex flex-col">
+        {/* Room at the bottom for the phone tab bar */}
+        <div className="min-h-screen flex flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
           <Nav />
           <WelcomeSetupModal />
           <QueueMatchWatcher />

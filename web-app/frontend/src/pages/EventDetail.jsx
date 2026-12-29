@@ -8,6 +8,10 @@ import { getEventProfiles } from '@/api/paperFinishes'
 import LinkEventBanner from '@/components/events/LinkEventBanner'
 import EventArticlesNotice from '@/components/events/EventArticlesNotice'
 import Top8Profile from '@/components/deck/Top8Profile'
+import PhoneFold from '@/components/events/PhoneFold'
+import Top8Grid from '@/components/events/Top8Grid'
+import PhoneElementChart from '@/components/events/PhoneElementChart'
+import EventPills from '@/components/events/EventPills'
 import ParticipantFilters, { EMPTY_PARTICIPANT_FILTERS, filterParticipants, hasParticipantFilters } from '@/components/events/ParticipantFilters'
 import AwardAvatarBadgesModal from '@/components/admin/AwardAvatarBadgesModal'
 import Spinner from '@/components/ui/Spinner'
@@ -267,7 +271,7 @@ function MatchHistory({ entry, imageFiles }) {
 }
 
 /* ---- Avatar Match Win % ---- */
-function AvatarWinRates({ stats, imageFiles }) {
+function AvatarWinRates({ stats, imageFiles, hideTitle = false }) {
   const [showAll, setShowAll] = useState(false)
   const [sortBy, setSortBy] = useState('win_rate')
 
@@ -296,9 +300,11 @@ function AvatarWinRates({ stats, imageFiles }) {
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+        {!hideTitle && (
         <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1">
           Avatar Match Win %
         </h2>
+        )}
         <div className="flex items-center gap-2">
           <label htmlFor="avatar-sort" className="text-sm text-text-muted">Sort by:</label>
           <select
@@ -779,6 +785,29 @@ function CardStatsTable({ cardData, top8CardData }) {
 }
 
 /* ---- Main Page ---- */
+/** One-line summaries shown on the folded sections on phones. */
+export function eventSummaries({ all_decks, card_data, element_stats, avatarStats }) {
+  const out = { decks: 'Search by player, deck, Avatar, Swiss record or element' }
+  const qualified = (avatarStats || []).filter((a) => a.matches >= 5 && a.players >= 2)
+  const best = [...(qualified.length ? qualified : avatarStats || [])].sort(AVATAR_SORTS.win_rate.compare)[0]
+  if (best) out.avatars = `${avatarStats.length} Avatars · best: ${best.name} ${Math.round(best.win_rate)}%`
+  const dominant = [...(element_stats?.dominant_element || [])].sort((a, b) => b.percent - a.percent)[0]
+  if (dominant) out.elements = `${dominant.name} leads · main element of ${dominant.percent}% of decks`
+  if (card_data?.length) {
+    const top = [...card_data].sort((a, b) => parseFloat(b.deck_percent) - parseFloat(a.deck_percent))[0]
+    out.cards = `${card_data.length} cards · ${top.name} in ${Math.round(parseFloat(top.deck_percent))}% of decks`
+  }
+  return out
+}
+
+function readFolds(key) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || '[]')
+    if (Array.isArray(saved)) return saved
+  } catch { /* ignore */ }
+  return typeof window !== 'undefined' && window.location.hash === '#all-participants' ? ['decks'] : []
+}
+
 export default function EventDetail() {
   const { folder } = useParams()
   const views = useViewCount('top8_event', folder)
@@ -809,6 +838,19 @@ export default function EventDetail() {
   const [historySaving, setHistorySaving] = useState(false)
   const [historyProgress, setHistoryProgress] = useState(null)
   const [historyError, setHistoryError] = useState(null)
+  // Phones fold every section except the Top 8 under a one-line summary.
+  // Which ones are open is kept for the visit, so coming back from a deck
+  // lands on the same view instead of everything folded again.
+  const isWide = useMediaQuery('(min-width: 768px)')
+  const foldKey = `event-folds:${folder}`
+  const [openFolds, setOpenFolds] = useState(() => readFolds(foldKey))
+  useEffect(() => { setOpenFolds(readFolds(foldKey)) }, [foldKey])
+  const toggleFold = (key) => setOpenFolds((prev) => {
+    const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    try { sessionStorage.setItem(foldKey, JSON.stringify(next)) } catch { /* private mode */ }
+    return next
+  })
+  const openFold = (key) => { if (!openFolds.includes(key)) toggleFold(key) }
 
   usePageTitle(data?.event_name || 'Event Detail')
 
@@ -1017,6 +1059,211 @@ export default function EventDetail() {
     )
   }
 
+
+  const notices = (
+    <>
+      <EventArticlesNotice folder={folder} articles={data?.articles} />
+      <LinkEventBanner folder={folder} />
+    </>
+  )
+  const top8Table = (
+    <div className="bg-bg-surface border border-border rounded-lg overflow-hidden">
+              <DeckTable
+                decks={top8_decks}
+                isAdmin={is_admin}
+                tableType="top8"
+                eventFolder={folder}
+                onReorder={handleReorder}
+                matchHistory={matchHistory}
+                imageFiles={imageFiles}
+                profiles={profiles}
+                onProfilesChange={loadProfiles}
+              />
+            </div>
+  )
+  const top8Section = (
+    <>
+    {(top8_decks?.length > 0 || is_admin) && (
+        <section>
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1">Top 8</h2>
+            <div className="flex gap-2">
+              {is_admin && (
+                <>
+                  <button
+                    className="text-xs bg-primary text-black px-2 py-1 rounded font-semibold"
+                    onClick={() => openDeckModal('top8', top8_decks?.length ? 'append' : 'replace')}
+                  >
+                    + Add Decks
+                  </button>
+                  {top8_decks?.length > 0 && (
+                    <button
+                      className="text-xs bg-bg-raised text-text-muted px-2 py-1 rounded border border-border hover:text-text"
+                      onClick={() => openDeckModal('top8', 'replace')}
+                    >
+                      Replace List
+                    </button>
+                  )}
+                </>
+              )}
+              {is_admin && reorderDirty.top8 && (
+                <button
+                  className="text-xs bg-secondary text-black px-3 py-1 rounded font-semibold disabled:opacity-50"
+                  onClick={() => saveOrder('top8')}
+                  disabled={saving === 'top8'}
+                >
+                  {saving === 'top8' ? 'Saving...' : 'Save Order'}
+                </button>
+              )}
+            </div>
+          </div>
+          {top8_decks?.length > 0 && !isWide && (
+            <div className="space-y-2">
+              <Top8Grid decks={top8_decks} historyFor={(deck) => matchHistory?.by_deck_id?.[deck.deck_id] || null} avatarImage={(name) => getAvatarImagePath(name, imageFiles)} />
+              <PhoneFold
+                id="top8-details"
+                title="Top 8 decks, rounds and players"
+                summary="Deck names, round by round results, Summit profiles"
+                open={openFolds.includes('top8')}
+                onToggle={() => toggleFold('top8')}
+              >
+                {top8Table}
+              </PhoneFold>
+            </div>
+          )}
+          {top8_decks?.length > 0 && isWide && top8Table}
+        
+        </section>
+      )}
+    </>
+  )
+  const elementCharts = (
+    <>
+    {element_stats && (
+        <div className="flex flex-col md:flex-row gap-4">
+          <ElementChart
+            title="Dominant Element"
+            subtitle="Element with the most cards in each deck's spellbook"
+            data={element_stats.dominant_element}
+            totalDecks={element_stats.total_decks}
+          />
+          <ElementChart
+            title="Element Presence"
+            subtitle="% of decks containing at least one card of each element"
+            data={element_stats.element_presence}
+            totalDecks={element_stats.total_decks}
+          />
+        </div>
+      )}
+    </>
+  )
+  const comparisonCharts = (
+    <>
+    {hasComparison && (
+        <section>
+          {isWide && <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1 mb-3">Top 8 vs All Participants</h2>}
+          <div className="flex flex-col md:flex-row gap-4">
+            <ComparisonChart
+              title="Dominant Element Comparison"
+              subtitle="Top 8 vs All Participants — element with most cards per deck"
+              top8Data={element_stats_by_group.top8.dominant_element}
+              allData={element_stats_by_group.all.dominant_element}
+              top8Total={element_stats_by_group.top8.total_decks}
+              allTotal={element_stats_by_group.all.total_decks}
+            />
+            <ComparisonChart
+              title="Element Presence Comparison"
+              subtitle="Top 8 vs All Participants — % of decks with at least one card"
+              top8Data={element_stats_by_group.top8.element_presence}
+              allData={element_stats_by_group.all.element_presence}
+              top8Total={element_stats_by_group.top8.total_decks}
+              allTotal={element_stats_by_group.all.total_decks}
+            />
+          </div>
+        </section>
+      )}
+    </>
+  )
+  const participantsSection = (
+    <>
+    {(all_decks?.length > 0 || is_admin) && (
+        <section id={isWide ? 'all-participants' : undefined} className="scroll-mt-20">
+          <div className="flex items-center justify-between mb-2">
+            {isWide ? <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1">All Participants</h2> : <span />}
+            <div className="flex gap-2">
+              {is_admin && (
+                <>
+                  <button
+                    className="text-xs bg-primary text-black px-2 py-1 rounded font-semibold"
+                    onClick={() => openDeckModal('all', all_decks?.length ? 'append' : 'replace')}
+                  >
+                    + Add Decks
+                  </button>
+                  {all_decks?.length > 0 && (
+                    <button
+                      className="text-xs bg-bg-raised text-text-muted px-2 py-1 rounded border border-border hover:text-text"
+                      onClick={() => openDeckModal('all', 'replace')}
+                    >
+                      Replace List
+                    </button>
+                  )}
+                </>
+              )}
+              {is_admin && reorderDirty.all && (
+                <button
+                  className="text-xs bg-secondary text-black px-3 py-1 rounded font-semibold disabled:opacity-50"
+                  onClick={() => saveOrder('all')}
+                  disabled={saving === 'all'}
+                >
+                  {saving === 'all' ? 'Saving...' : 'Save Order'}
+                </button>
+              )}
+            </div>
+          </div>
+          {all_decks?.length > 0 && (
+            <ParticipantFilters
+              decks={all_decks}
+              filters={participantFilters}
+              onChange={setParticipantFilters}
+              shown={shownParticipants.length}
+              hasHistory={Boolean(matchHistory?.by_deck_id)}
+            />
+          )}
+          {all_decks?.length > 0 && shownParticipants.length === 0 && (
+            <p className="text-sm text-text-muted py-4">No decks match these filters.</p>
+          )}
+          {shownParticipants.length > 0 && (
+            <div className="bg-bg-surface border border-border rounded-lg overflow-hidden">
+              <DeckTable
+                decks={shownParticipants}
+                // Drag-to-reorder works on the full list only
+                isAdmin={is_admin && !participantsFiltered}
+                tableType="all"
+                eventFolder={folder}
+                onReorder={handleReorder}
+                matchHistory={matchHistory}
+                imageFiles={imageFiles}
+              />
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  )
+  const cardUsageSection = (
+    <>
+    {card_data?.length > 0 && (
+        <section>
+          {isWide && <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1 mb-3">Card Usage Statistics</h2>}
+          <div className={isWide ? 'bg-bg-surface border border-border rounded-lg p-4' : ''}>
+            <CardStatsTable cardData={card_data} top8CardData={top8_card_data} />
+          </div>
+        </section>
+      )}
+    </>
+  )
+  const summaries = eventSummaries({ all_decks, card_data, element_stats, avatarStats: matchHistory?.avatar_stats })
+
   return (
     <div className="space-y-6">
       <Link to="/top-8" className="text-sm text-secondary hover:underline">&larr; Back to Events</Link>
@@ -1036,6 +1283,7 @@ export default function EventDetail() {
           {all_decks?.length > 0 && (
             <a
               href="#all-participants"
+              onClick={() => openFold('decks')}
               className="text-xs bg-bg-raised text-text-muted px-3 py-1.5 rounded border border-border hover:text-primary"
             >
               All {all_decks.length} decks ↓
@@ -1091,9 +1339,7 @@ export default function EventDetail() {
         {eventFormat || "Constructed"}
       </p>
 
-      <EventArticlesNotice folder={folder} articles={data?.articles} />
-
-      <LinkEventBanner folder={folder} />
+      {isWide && notices}
 
       {refreshResult && (
         <div className="p-3 bg-bg-surface rounded-lg border border-border">
@@ -1153,177 +1399,52 @@ export default function EventDetail() {
         </div>
       )}
 
-      {/* Element Charts */}
-      {element_stats && (
-        <div className="flex flex-col md:flex-row gap-4">
-          <ElementChart
-            title="Dominant Element"
-            subtitle="Element with the most cards in each deck's spellbook"
-            data={element_stats.dominant_element}
-            totalDecks={element_stats.total_decks}
+      {isWide ? (
+        <>
+          {elementCharts}
+          {comparisonCharts}
+          {top8Section}
+          <AvatarWinRates stats={matchHistory?.avatar_stats} imageFiles={imageFiles} />
+          {participantsSection}
+          {cardUsageSection}
+        </>
+      ) : (
+        <>
+          <EventPills
+            items={[
+              top8_decks?.length > 0 && { id: 'event-top8', label: 'Top 8' },
+              (all_decks?.length > 0 || is_admin) && { id: 'all-participants', label: 'Decks', fold: 'decks' },
+              matchHistory?.avatar_stats?.length > 0 && { id: 'avatar-win-rates', label: 'Avatars', fold: 'avatars' },
+              element_stats && { id: 'event-elements', label: 'Elements', fold: 'elements' },
+              card_data?.length > 0 && { id: 'card-usage', label: 'Cards', fold: 'cards' },
+            ].filter(Boolean)}
+            onPick={(item) => item.fold && openFold(item.fold)}
           />
-          <ElementChart
-            title="Element Presence"
-            subtitle="% of decks containing at least one card of each element"
-            data={element_stats.element_presence}
-            totalDecks={element_stats.total_decks}
-          />
-        </div>
-      )}
-
-      {/* Top 8 vs All Participants Comparison Charts */}
-      {hasComparison && (
-        <section>
-          <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1 mb-3">Top 8 vs All Participants</h2>
-          <div className="flex flex-col md:flex-row gap-4">
-            <ComparisonChart
-              title="Dominant Element Comparison"
-              subtitle="Top 8 vs All Participants — element with most cards per deck"
-              top8Data={element_stats_by_group.top8.dominant_element}
-              allData={element_stats_by_group.all.dominant_element}
-              top8Total={element_stats_by_group.top8.total_decks}
-              allTotal={element_stats_by_group.all.total_decks}
-            />
-            <ComparisonChart
-              title="Element Presence Comparison"
-              subtitle="Top 8 vs All Participants — % of decks with at least one card"
-              top8Data={element_stats_by_group.top8.element_presence}
-              allData={element_stats_by_group.all.element_presence}
-              top8Total={element_stats_by_group.top8.total_decks}
-              allTotal={element_stats_by_group.all.total_decks}
-            />
-          </div>
-        </section>
-      )}
-
-      {/* Top 8 */}
-      {(top8_decks?.length > 0 || is_admin) && (
-        <section>
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1">Top 8</h2>
-            <div className="flex gap-2">
-              {is_admin && (
-                <>
-                  <button
-                    className="text-xs bg-primary text-black px-2 py-1 rounded font-semibold"
-                    onClick={() => openDeckModal('top8', top8_decks?.length ? 'append' : 'replace')}
-                  >
-                    + Add Decks
-                  </button>
-                  {top8_decks?.length > 0 && (
-                    <button
-                      className="text-xs bg-bg-raised text-text-muted px-2 py-1 rounded border border-border hover:text-text"
-                      onClick={() => openDeckModal('top8', 'replace')}
-                    >
-                      Replace List
-                    </button>
-                  )}
-                </>
-              )}
-              {is_admin && reorderDirty.top8 && (
-                <button
-                  className="text-xs bg-secondary text-black px-3 py-1 rounded font-semibold disabled:opacity-50"
-                  onClick={() => saveOrder('top8')}
-                  disabled={saving === 'top8'}
-                >
-                  {saving === 'top8' ? 'Saving...' : 'Save Order'}
-                </button>
-              )}
-            </div>
-          </div>
-          {top8_decks?.length > 0 && (
-            <div className="bg-bg-surface border border-border rounded-lg overflow-hidden">
-              <DeckTable
-                decks={top8_decks}
-                isAdmin={is_admin}
-                tableType="top8"
-                eventFolder={folder}
-                onReorder={handleReorder}
-                matchHistory={matchHistory}
-                imageFiles={imageFiles}
-                profiles={profiles}
-                onProfilesChange={loadProfiles}
-              />
-            </div>
+          <div id="event-top8" className="scroll-mt-32">{top8Section}</div>
+          <div className="space-y-2">
+          {(all_decks?.length > 0 || is_admin) && (
+            <PhoneFold id="all-participants" title={all_decks?.length ? `All ${all_decks.length} decks` : 'All Participants'} summary={summaries.decks} open={openFolds.includes('decks')} onToggle={() => toggleFold('decks')}>
+              {participantsSection}
+            </PhoneFold>
           )}
-        </section>
-      )}
-
-      {/* Avatar Match Win % */}
-      <AvatarWinRates stats={matchHistory?.avatar_stats} imageFiles={imageFiles} />
-
-      {/* All Participants */}
-      {(all_decks?.length > 0 || is_admin) && (
-        <section id="all-participants" className="scroll-mt-20">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1">All Participants</h2>
-            <div className="flex gap-2">
-              {is_admin && (
-                <>
-                  <button
-                    className="text-xs bg-primary text-black px-2 py-1 rounded font-semibold"
-                    onClick={() => openDeckModal('all', all_decks?.length ? 'append' : 'replace')}
-                  >
-                    + Add Decks
-                  </button>
-                  {all_decks?.length > 0 && (
-                    <button
-                      className="text-xs bg-bg-raised text-text-muted px-2 py-1 rounded border border-border hover:text-text"
-                      onClick={() => openDeckModal('all', 'replace')}
-                    >
-                      Replace List
-                    </button>
-                  )}
-                </>
-              )}
-              {is_admin && reorderDirty.all && (
-                <button
-                  className="text-xs bg-secondary text-black px-3 py-1 rounded font-semibold disabled:opacity-50"
-                  onClick={() => saveOrder('all')}
-                  disabled={saving === 'all'}
-                >
-                  {saving === 'all' ? 'Saving...' : 'Save Order'}
-                </button>
-              )}
-            </div>
+          {matchHistory?.avatar_stats?.length > 0 && (
+            <PhoneFold id="avatar-win-rates" title="Avatar win rates" summary={summaries.avatars} open={openFolds.includes('avatars')} onToggle={() => toggleFold('avatars')}>
+              <AvatarWinRates stats={matchHistory?.avatar_stats} imageFiles={imageFiles} hideTitle={!isWide} />
+            </PhoneFold>
+          )}
+          {element_stats && (
+            <PhoneFold id="event-elements" title="Elements" summary={summaries.elements} open={openFolds.includes('elements')} onToggle={() => toggleFold('elements')}>
+              <PhoneElementChart stats={element_stats} byGroup={element_stats_by_group} />
+            </PhoneFold>
+          )}
+          {card_data?.length > 0 && (
+            <PhoneFold id="card-usage" title="Card usage" summary={summaries.cards} open={openFolds.includes('cards')} onToggle={() => toggleFold('cards')}>
+              {cardUsageSection}
+            </PhoneFold>
+          )}
           </div>
-          {all_decks?.length > 0 && (
-            <ParticipantFilters
-              decks={all_decks}
-              filters={participantFilters}
-              onChange={setParticipantFilters}
-              shown={shownParticipants.length}
-              hasHistory={Boolean(matchHistory?.by_deck_id)}
-            />
-          )}
-          {all_decks?.length > 0 && shownParticipants.length === 0 && (
-            <p className="text-sm text-text-muted py-4">No decks match these filters.</p>
-          )}
-          {shownParticipants.length > 0 && (
-            <div className="bg-bg-surface border border-border rounded-lg overflow-hidden">
-              <DeckTable
-                decks={shownParticipants}
-                // Drag-to-reorder works on the full list only
-                isAdmin={is_admin && !participantsFiltered}
-                tableType="all"
-                eventFolder={folder}
-                onReorder={handleReorder}
-                matchHistory={matchHistory}
-                imageFiles={imageFiles}
-              />
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Card Usage Statistics */}
-      {card_data?.length > 0 && (
-        <section>
-          <h2 className="text-lg font-semibold text-text-primary border-b-2 border-border pb-1 mb-3">Card Usage Statistics</h2>
-          <div className="bg-bg-surface border border-border rounded-lg p-4">
-            <CardStatsTable cardData={card_data} top8CardData={top8_card_data} />
-          </div>
-        </section>
+          {notices}
+        </>
       )}
 
       {/* No data at all */}

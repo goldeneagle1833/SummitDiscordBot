@@ -84,8 +84,24 @@ function mockApi({ history = HISTORY, profiles = [] } = {}) {
   })
 }
 
+// Desktop by default; the phone layout has its own tests below.
+const setViewport = (wide) => {
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    matches: query.includes('min-width: 768px') ? wide : false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  sessionStorage.clear()
+  setViewport(true)
+})
+
+afterEach(() => {
+  delete window.matchMedia
 })
 
 describe('EventDetail match history', () => {
@@ -223,25 +239,13 @@ describe('EventDetail avatar win rates', () => {
 })
 
 describe('EventDetail deck list layout', () => {
-  const setViewport = (wide) => {
-    window.matchMedia = vi.fn().mockImplementation((query) => ({
-      matches: query.includes('min-width: 768px') ? wide : false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }))
-  }
-
-  afterEach(() => {
-    delete window.matchMedia
-  })
-
   it('stacks each deck as a card on phones', async () => {
     setViewport(false)
     mockApi()
     renderWithRouter(<EventDetail />)
 
-    expect(await screen.findByText('Seeing Red')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /Top 8 decks, rounds and players/ }))
+    expect(screen.getByText('Seeing Red')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: 'Deck List' })
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/deck-rec/deck-1', '/deck-rec/deck-9'])
@@ -251,6 +255,7 @@ describe('EventDetail deck list layout', () => {
     setViewport(false)
     mockApi({ profiles: [{ deck_id: 'deck-1', place: 1, status: 'matched', player: { user_id: '42', name: 'Christian V' } }] })
     renderWithRouter(<EventDetail />)
+    await userEvent.click(await screen.findByRole('button', { name: /Top 8 decks, rounds and players/ }))
 
     const link = await screen.findByRole('link', { name: /Christian V/ })
     expect(link.getAttribute('href')).toBe('/player/42')
@@ -284,5 +289,109 @@ describe('EventDetail Curiosa event link', () => {
 
     await screen.findByRole('button', { name: /paladin_of_io/ })
     expect(screen.queryByRole('link', { name: 'Event on Curiosa ↗' })).toBeNull()
+  })
+})
+
+describe('EventDetail phone layout', () => {
+  const PHONE_EVENT = {
+    ...EVENT,
+    all_decks: [
+      { player: 'paladin_of_io', avatar: 'Druid', deck_name: 'Seeing Red', deck_id: 'deck-1', elements: ['Fire'] },
+      { player: 'other', avatar: 'Sorcerer', deck_name: 'Blue', deck_id: 'deck-3', elements: ['Water'] },
+    ],
+    card_data: [
+      { name: 'Toolbox', type: 'Artifact', element: 'None', rarity: 'Exceptional', total: 10, deck_percent: '84' },
+      { name: 'Vile Imp', type: 'Minion', element: 'Fire', rarity: 'Ordinary', total: 4, deck_percent: '33' },
+    ],
+    element_stats: { total_decks: 2, dominant_element: [{ name: 'Water', percent: 20, count: 1 }, { name: 'Fire', percent: 34.5, count: 1 }], element_presence: [] },
+  }
+
+  const mockPhoneApi = () => {
+    get.mockImplementation((url) => {
+      if (url.includes('/paper-finishes/event/')) return Promise.resolve({ entries: [] })
+      if (url.includes('/match-history')) return Promise.resolve(HISTORY)
+      if (url.includes('/avatars/image-files')) return Promise.resolve([])
+      if (url.includes('/api/events/')) return Promise.resolve(PHONE_EVENT)
+      return Promise.resolve({})
+    })
+  }
+
+  beforeEach(() => setViewport(false))
+
+  it('shows the Top 8 as a grid of tiles that open each deck', async () => {
+    mockPhoneApi()
+    renderWithRouter(<EventDetail />)
+
+    const grid = await screen.findByTestId('top8-grid')
+    const links = [...grid.querySelectorAll('a')]
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/deck-rec/deck-1', '/deck-rec/deck-9'])
+    expect(grid).toHaveTextContent('#1')
+    expect(grid).toHaveTextContent('Druid')
+    expect(grid).toHaveTextContent('2-0')
+  })
+
+  it('shows each Avatar\'s art behind its tile', async () => {
+    mockPhoneApi()
+    get.mockImplementation((url) => {
+      if (url.includes('/avatars/image-files')) return Promise.resolve(['Druid.png'])
+      if (url.includes('/paper-finishes/event/')) return Promise.resolve({ entries: [] })
+      if (url.includes('/match-history')) return Promise.resolve(HISTORY)
+      if (url.includes('/api/events/')) return Promise.resolve(PHONE_EVENT)
+      return Promise.resolve({})
+    })
+    renderWithRouter(<EventDetail />)
+
+    const grid = await screen.findByTestId('top8-grid')
+    await waitFor(() => expect(grid.querySelectorAll('[data-testid="top8-tile-art"]').length).toBe(1))
+    expect(grid.querySelector('[data-testid="top8-tile-art"]').style.backgroundImage).toContain('Druid.png')
+  })
+
+  it('folds the other sections under a one-line summary', async () => {
+    mockPhoneApi()
+    renderWithRouter(<EventDetail />)
+
+    const decks = await screen.findByRole('button', { name: /All 2 decks/ })
+    expect(decks).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: /Avatar win rates/ })).toHaveTextContent('3 Avatars · best: Druid 67%')
+    expect(screen.getByRole('button', { name: /Fire leads/ })).toHaveTextContent('Elements')
+    expect(screen.getByRole('button', { name: /Card usage/ })).toHaveTextContent('2 cards · Toolbox in 84% of decks')
+    expect(screen.queryByText('Search player or deck')).toBeNull()
+    expect(screen.queryByText('Card Usage Statistics')).toBeNull()
+  })
+
+  it('opens a section when its summary is tapped and remembers it for the visit', async () => {
+    mockPhoneApi()
+    const { unmount } = renderWithRouter(<EventDetail />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /Avatar win rates/ }))
+    expect(document.querySelector('a[href="/avatar/Druid"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Avatar win rates/ })).toHaveAttribute('aria-expanded', 'true')
+
+    unmount()
+    renderWithRouter(<EventDetail />)
+    expect(await screen.findByRole('button', { name: /Avatar win rates/ })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('jumps to a section from the pill row, opening it', async () => {
+    window.scrollTo = vi.fn()
+    mockPhoneApi()
+    renderWithRouter(<EventDetail />)
+
+    const pills = await screen.findByRole('navigation', { name: 'Event sections' })
+    expect([...pills.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Top 8', 'Decks', 'Avatars', 'Elements', 'Cards'])
+    await userEvent.click(screen.getByRole('button', { name: 'Cards' }))
+    expect(screen.getByRole('button', { name: /Card usage/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('keeps every section open on desktop', async () => {
+    setViewport(true)
+    mockPhoneApi()
+    renderWithRouter(<EventDetail />)
+
+    expect(await screen.findByText('Card Usage Statistics')).toBeInTheDocument()
+    expect(screen.queryByTestId('top8-grid')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Card usage/ })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Event sections' })).toBeNull()
   })
 })

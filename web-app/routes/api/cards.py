@@ -1,6 +1,6 @@
 """Card and element statistics API routes."""
 
-from utils.match_tables import live_matches
+from utils.match_tables import SEASON_MATCH_TABLE, current_season_clause, live_matches
 import fcntl
 import itertools
 import json
@@ -350,6 +350,11 @@ def _get_event_date_range(event_id):
             return None, None
         if event_id == "current":
             cur.execute("SELECT start_date, end_date FROM events WHERE is_active = 1 LIMIT 1")
+            if cur.fetchone() is None:
+                # Between seasons "current" is the season that just ended.
+                cur.execute("SELECT start_date, end_date FROM events ORDER BY event_id DESC LIMIT 1")
+            else:
+                cur.execute("SELECT start_date, end_date FROM events WHERE is_active = 1 LIMIT 1")
         else:
             cur.execute("SELECT start_date, end_date FROM events WHERE event_id = ?", (int(event_id),))
         row = cur.fetchone()
@@ -439,10 +444,13 @@ def _collect_element_rows(cur, source_filter, event_filter, with_timestamp=False
     if source_filter == "discord":
         if event_filter in ("all", "current"):
             try:
+                # Season 9 on every season stays in season_match_records,
+                # so "current" names its season.
+                season_clause = current_season_clause(cur) if event_filter == "current" else ""
                 run(f"""
                     SELECT json_deck_data_winner, json_deck_data_loser{ts}
                     FROM {live_matches()}
-                    WHERE {deck_where} {source_clause}
+                    WHERE {deck_where} {source_clause}{season_clause}
                 """)
             except sqlite3.OperationalError:
                 try:
@@ -491,15 +499,18 @@ def _collect_element_rows(cur, source_filter, event_filter, with_timestamp=False
                     except sqlite3.OperationalError:
                         pass
             else:
-                try:
-                    run(f"""
-                        SELECT json_deck_data_winner, json_deck_data_loser{ts}
-                        FROM match_records_archive
-                        WHERE event_id = ?
-                          AND {deck_where}
-                    """, (int(event_filter),))
-                except (sqlite3.OperationalError, ValueError):
-                    pass
+                # Past season by event id: archive (Seasons 1-8) or
+                # season_match_records (Season 9 on, never archived).
+                for table, extra in (("match_records_archive", ""), (SEASON_MATCH_TABLE, f" {source_clause}")):
+                    try:
+                        run(f"""
+                            SELECT json_deck_data_winner, json_deck_data_loser{ts}
+                            FROM {table}
+                            WHERE event_id = ?{extra}
+                              AND {deck_where}
+                        """, (int(event_filter),))
+                    except (sqlite3.OperationalError, ValueError):
+                        pass
 
     elif source_filter == "web":
         # Web/paper matches - filter by date range for specific events

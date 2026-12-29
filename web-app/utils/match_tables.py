@@ -34,3 +34,48 @@ def live_matches(db_path=None) -> str:
     finally:
         conn.close()
     return SEASON_MATCH_TABLE if found else LEGACY_MATCH_TABLE
+
+
+def current_season_id(conn) -> int | None:
+    """The season "current" means in ``season_match_records``, or None.
+
+    The running season (``events.is_active``); between seasons, the newest
+    season that has games in the table, so "current" keeps showing the season
+    that just ended until the next one starts. None when the connection has
+    no season table with event tags (Seasons 1-8 layout).
+    """
+    try:
+        columns = {row[1] for row in conn.execute(f"PRAGMA table_info({SEASON_MATCH_TABLE})")}
+    except sqlite3.Error:
+        return None
+    if "event_id" not in columns:
+        return None
+    try:
+        elo = sqlite3.connect(str(webapp_config.ELO_DB_PATH))
+        try:
+            row = elo.execute(
+                "SELECT event_id FROM events WHERE is_active = 1 ORDER BY event_id DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            elo.close()
+        if row and row[0] is not None:
+            return int(row[0])
+    except sqlite3.Error:
+        pass
+    row = conn.execute(f"SELECT MAX(event_id) FROM {SEASON_MATCH_TABLE}").fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
+def current_season_clause(conn, table: str | None = None) -> str:
+    """``" AND event_id = N"`` keeping a read of ``table`` to the current season.
+
+    From Season 9 every season stays in ``season_match_records`` (never
+    archived), so a "current season" read of the live table must name its
+    season or it counts every season since Season 9. Returns "" for the old
+    ``match_records`` table (one season at a time) or when there is no season
+    to name. N comes from the database as an int, so it is safe inline.
+    """
+    if (table or live_matches()) != SEASON_MATCH_TABLE:
+        return ""
+    event_id = current_season_id(conn)
+    return f" AND event_id = {int(event_id)}" if event_id is not None else ""

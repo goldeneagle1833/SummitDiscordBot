@@ -1,6 +1,6 @@
 """Player API routes."""
 
-from utils.match_tables import live_matches
+from utils.match_tables import SEASON_MATCH_TABLE, current_season_clause, current_season_id, live_matches
 import json
 import logging
 import sqlite3
@@ -681,7 +681,8 @@ def player_avatar_stats(player_id, avatar_name):
             archive_event_id = int(event_filter)
         except ValueError:
             return jsonify({"error": "Unknown period"}), 400
-        tables = ["match_records_archive"]
+        # Seasons 1-8 were archived; Season 9 on stays in season_match_records.
+        tables = ["match_records_archive", SEASON_MATCH_TABLE]
         try:
             elo_conn = sqlite3.connect(str(ELO_DB_PATH))
             ev_row = elo_conn.execute(
@@ -708,6 +709,9 @@ def player_avatar_stats(player_id, avatar_name):
         elif season_range:
             date_filter = " AND timestamp >= ? AND timestamp <= ?"
             params.extend(season_range)
+        elif event_filter == "current":
+            # Every season from 9 on shares the live table: name this one.
+            date_filter = current_season_clause(conn, table)
         games_select = provisional.table_games_select(conn, table)
         try:
             cur.execute(
@@ -1702,6 +1706,9 @@ def player_api(player_id):
         # Voice games have been flagged only since the voice queue preference shipped
         cur.execute(f"PRAGMA table_info({live_matches()})")
         record_cols = {c[1] for c in cur.fetchall()}
+        if live_event_id is None and event_filter == "current":
+            # Between seasons "current" is the season that just ended.
+            live_event_id = current_season_id(cur)
         if (live_event_id is not None and live_matches() == "season_match_records"
                 and "event_id" in record_cols):
             bot_date_filter += " AND event_id = ?"

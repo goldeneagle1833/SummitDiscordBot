@@ -22,7 +22,7 @@ Rules where two answers were possible:
   Lavamancer); the next weakest avatars take their places.
 """
 
-from utils.match_tables import live_matches
+from utils.match_tables import SEASON_MATCH_TABLE, live_matches
 import logging
 import sqlite3
 
@@ -90,6 +90,16 @@ def _season_rows(event: dict) -> list[tuple]:
     )
     conn = sqlite3.connect(str(webapp_config.MATCH_RECORDS_DB_PATH))
     try:
+        if _in_season_table(conn, event["event_id"]):
+            # Season 9 on (Glicko-2): every season stays in season_match_records,
+            # tagged with its event, and is never archived. Read it by event
+            # whether the season is running or over, the same games the
+            # running season's standings counted.
+            return conn.execute(
+                f"SELECT {cols} FROM {SEASON_MATCH_TABLE}"
+                " WHERE event_id = ? AND (source = 'Discord' OR source IS NULL)",
+                (event["event_id"],),
+            ).fetchall()
         if event["is_active"]:
             # The running season, as the Avatars page reads it.
             return conn.execute(
@@ -105,6 +115,21 @@ def _season_rows(event: dict) -> list[tuple]:
         return []
     finally:
         conn.close()
+
+
+def _in_season_table(conn, event_id) -> bool:
+    """Whether this season's games are in season_match_records (Season 9 on)."""
+    found = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (SEASON_MATCH_TABLE,)
+    ).fetchone()
+    if not found:
+        return False
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({SEASON_MATCH_TABLE})")}
+    if "event_id" not in columns:
+        return False
+    return conn.execute(
+        f"SELECT 1 FROM {SEASON_MATCH_TABLE} WHERE event_id = ? LIMIT 1", (event_id,)
+    ).fetchone() is not None
 
 
 def _tally(rows):

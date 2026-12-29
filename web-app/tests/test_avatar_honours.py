@@ -278,3 +278,22 @@ def test_glicko2_season_wins_losses_come_from_season_table(patched, elo_db, matc
 
     honour = get_honours_by_player()["1"][0]
     assert (honour["wins"], honour["losses"]) == (3, 1)
+
+
+def test_missing_top_three_on_best_avatar_does_not_block_another(patched, elo_db, match_db):
+    """kfc case: best rating on an avatar where three players are higher,
+    so they still earn the honour on their next avatar."""
+    from services.avatar_honours import get_honours_by_player
+
+    _add_event(elo_db, 9, "Gothic Season 9")
+    _add_entry(elo_db, 9, A, "Elementalist", 1800, 20)
+    _add_entry(elo_db, 9, B, "Elementalist", 1780, 20)
+    _add_entry(elo_db, 9, C, "Elementalist", 1760, 20)
+    _add_entry(elo_db, 9, D, "Elementalist", 1700, 20)   # 4th: no Elementalist honour
+    _add_entry(elo_db, 9, D, "Savior", 1660, 20)         # so Dan tops Savior
+    _add_entry(elo_db, 9, E, "Savior", 1521, 20)
+
+    honours = get_honours_by_player()
+    assert [h["label"] for h in honours["4"]] == ["Top Savior"]
+    assert [h["label"] for h in honours["5"]] == ["2nd Savior"]
+    assert [h["label"] for h in honours["1"]] == ["Top Elementalist"]

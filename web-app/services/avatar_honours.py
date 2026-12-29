@@ -4,8 +4,8 @@ An Avatar-mode season rates every player/avatar pair on its own Elo ladder
 (event_avatar_standings). Those entries stay in place when the season is
 archived, so once it ends, the first three entries on each avatar with at
 least 10 games earn "Gothic Season 9 Top Imposter", "... 2nd Imposter" and
-"... 3rd Imposter". Each player counts only on their highest-ranked avatar
-(10+ games) that season, so they hold at most one honour per season. Player-mode seasons have no per-avatar ladder and earn
+"... 3rd Imposter". Each player holds at most one honour per season: the one
+from their highest-rated avatar (10+ games) that still has a top-three spot. Player-mode seasons have no per-avatar ladder and earn
 none.
 
 Nothing is stored: like the bracket marks, honours are read from the data
@@ -121,8 +121,10 @@ def _custom_names() -> dict:
 def _season_honours(season: dict, names: dict, one_per_player: bool = True) -> list[dict]:
     """Top three per avatar on the season's ladder (event Elo, 10+ games).
 
-    A player counts once per season, on their highest-ranked avatar: their
-    other avatar entries step aside, so the next player on that avatar moves up.
+    A player holds at most one honour per season: the one from their
+    highest-rated avatar that still has a top-three spot free. Once they take
+    a spot, their other avatar entries step aside and the next player on that
+    avatar moves up. An avatar where they miss the top three never blocks them.
     With one_per_player=False every avatar keeps its own plain ladder order
     (a player can then top more than one avatar); honours never use that.
     """
@@ -136,8 +138,14 @@ def _season_honours(season: dict, names: dict, one_per_player: bool = True) -> l
         games = entry["games_played"]
         if games < HONOUR_MIN_GAMES or (one_per_player and user_id in placed):
             continue
-        placed.add(user_id)
-        ladders.setdefault(entry["avatar"], []).append(
+        ladder = ladders.setdefault(entry["avatar"], [])
+        if one_per_player:
+            if len(ladder) >= HONOUR_PLACES:
+                # This avatar's honours are already taken, so this entry earns
+                # nothing and the player is still free to place on another avatar.
+                continue
+            placed.add(user_id)
+        ladder.append(
             {
                 "player_id": user_id,
                 "name": names.get(user_id) or entry["display_name"] or f"Player {user_id}",

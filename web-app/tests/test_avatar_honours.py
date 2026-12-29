@@ -180,22 +180,23 @@ def test_bracket_season_names():
     assert bracket_season({"name": "X", "elo_event_name": "Gothic Season 8"}) == "Gothic Season 8"
 
 
-def test_player_counts_only_on_their_highest_ranked_avatar(patched, elo_db, match_db):
+def test_player_earns_an_honour_on_every_avatar_in_the_top_three(patched, elo_db, match_db):
     from services.avatar_honours import get_honours_by_player
 
     _add_event(elo_db, 9, "Gothic Season 9")
-    _add_entry(elo_db, 9, A, "Imposter", 1750, 20)   # Ann's best entry
-    _add_entry(elo_db, 9, A, "Seer", 1700, 15)       # steps aside
-    _add_entry(elo_db, 9, A, "Druid", 1800, 4)       # higher, but under 10 games
+    _add_entry(elo_db, 9, A, "Imposter", 1750, 20)
+    _add_entry(elo_db, 9, A, "Seer", 1700, 15)
+    _add_entry(elo_db, 9, A, "Druid", 1800, 4)       # under 10 games: no honour
     _add_entry(elo_db, 9, B, "Seer", 1650, 12)
     _add_entry(elo_db, 9, C, "Seer", 1600, 12)
-    _add_entry(elo_db, 9, D, "Seer", 1550, 12)
+    _add_entry(elo_db, 9, D, "Seer", 1550, 12)       # 4th on Seer
 
     honours = get_honours_by_player()
-    assert [h["title"] for h in honours["1"]] == ["Gothic Season 9 Top Imposter"]
-    assert honours["2"][0]["label"] == "Top Seer"
-    assert honours["3"][0]["label"] == "2nd Seer"
-    assert honours["4"][0]["label"] == "3rd Seer"
+    assert sorted(h["title"] for h in honours["1"]) == [
+        "Gothic Season 9 Top Imposter", "Gothic Season 9 Top Seer"]
+    assert honours["2"][0]["label"] == "2nd Seer"
+    assert honours["3"][0]["label"] == "3rd Seer"
+    assert "4" not in honours
 
 
 def test_season_top_avatars_needs_key(partner):
@@ -233,7 +234,7 @@ def test_season_top_avatars_one_season_and_ladder_choice(partner, elo_db, match_
     _add_entry(elo_db, 7, A, "Imposter", 1700, 12)
     _add_event(elo_db, 8, "Gothic Season 8")
     _add_entry(elo_db, 8, A, "Imposter", 1800, 20)   # Ann's best entry
-    _add_entry(elo_db, 8, A, "Seer", 1750, 12)       # steps aside for honours
+    _add_entry(elo_db, 8, A, "Seer", 1750, 12)
     _add_entry(elo_db, 8, B, "Seer", 1600, 12)
     key = {"X-API-Key": "pso-key"}
 
@@ -241,11 +242,10 @@ def test_season_top_avatars_one_season_and_ladder_choice(partner, elo_db, match_
     by_id = partner.get("/api/partner/season-top-avatars?season=8", headers=key).get_json()
     assert by_name == by_id
     seer = [a for a in by_id["seasons"][0]["avatars"] if a["avatar"] == "Seer"][0]
-    assert seer["user_id"] == "2"   # same person as the season badge
+    assert seer["user_id"] == "1"   # Ann tops Seer as well as Imposter
 
     plain = partner.get("/api/partner/season-top-avatars?season=8&ladder=plain", headers=key).get_json()
-    seer = [a for a in plain["seasons"][0]["avatars"] if a["avatar"] == "Seer"][0]
-    assert seer["user_id"] == "1"   # raw ladder: Ann tops Seer too
+    assert plain["seasons"] == by_id["seasons"]   # older ?ladder=plain callers get the same list
 
     assert partner.get("/api/partner/season-top-avatars?season=99", headers=key).status_code == 404
     assert partner.get("/api/partner/season-top-avatars?places=4", headers=key).status_code == 400
@@ -297,3 +297,4 @@ def test_missing_top_three_on_best_avatar_does_not_block_another(patched, elo_db
     assert [h["label"] for h in honours["4"]] == ["Top Savior"]
     assert [h["label"] for h in honours["5"]] == ["2nd Savior"]
     assert [h["label"] for h in honours["1"]] == ["Top Elementalist"]
+    assert not any(h["avatar"] == "Elementalist" for h in honours["4"])   # 4th there

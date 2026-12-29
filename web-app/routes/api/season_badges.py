@@ -128,10 +128,9 @@ def get_partner_season_top_avatars():
     ?season=<id or name>  one season (e.g. 9 or "Gothic Season 9"); without
                           it, every ended Avatar-mode season, newest first.
     ?places=1|2|3         how deep each avatar goes (default 1 = top only).
-    ?ladder=honours|plain honours (default) = the same people as the season
-                          badges: a player counts only on their best avatar
-                          that season. plain = each avatar's own ladder order,
-                          so one player can top several avatars.
+    ?ladder=honours|plain kept for older callers; both now give each avatar's
+                          own ladder order, the same people as the season
+                          badges (one player can top several avatars).
 
     Read from saved season standings only; nothing here calls PSO.
     """
@@ -157,7 +156,7 @@ def get_partner_season_top_avatars():
                             "error": "No ended Avatar-mode season matches that season"}), 404
 
     by_season = {}
-    for h in avatar_honours.get_all_honours(one_per_player=(ladder == "honours")):
+    for h in avatar_honours.get_all_honours():
         if h["place"] <= places:
             by_season.setdefault(h["season_id"], []).append(
                 {

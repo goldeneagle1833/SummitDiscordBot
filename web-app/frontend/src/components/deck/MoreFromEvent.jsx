@@ -18,7 +18,7 @@ export default function MoreFromEvent({ decks, eventName, currentId, imageFiles 
   const next = others[0]
 
   return (
-    <section className="border-t border-border pt-5 mb-8" data-testid="more-from-event">
+    <section className="border-t border-border pt-5 mb-8" data-testid="more-from-event" data-pill="More decks">
       <Link
         to={`/deck-rec/${encodeURIComponent(next.deck_id)}`}
         onClick={toTop}

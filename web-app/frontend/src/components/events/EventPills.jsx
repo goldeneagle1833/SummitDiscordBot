@@ -7,7 +7,7 @@ const HEADER = 64 + 52 // site top bar + this pill row
  * section (when it has one) and scrolls to it; the pill for the section on
  * screen is highlighted.
  */
-export default function EventPills({ items, onPick }) {
+export default function EventPills({ items, onPick, label = 'Event sections' }) {
   const [active, setActive] = useState(items[0]?.id)
   const ids = items.map((item) => item.id).join(',')
 
@@ -48,7 +48,7 @@ export default function EventPills({ items, onPick }) {
   if (items.length < 2) return null
   return (
     <nav
-      aria-label="Event sections"
+      aria-label={label}
       className="sticky top-16 z-[890] -mx-4 px-4 py-2 bg-bg-base/95 backdrop-blur border-b border-border flex gap-1.5 overflow-x-auto"
       style={{ scrollbarWidth: 'none' }}
     >
@@ -58,7 +58,7 @@ export default function EventPills({ items, onPick }) {
           type="button"
           onClick={() => pick(item)}
           aria-current={active === item.id ? 'true' : undefined}
-          data-track-label={`Event pill: ${item.label}`}
+          data-track-label={`${label === 'Event sections' ? 'Event' : 'Section'} pill: ${item.label}`}
           data-event-pill={item.id}
           className={`flex-shrink-0 rounded-full border px-3 py-1.5 min-h-[36px] text-[13px] whitespace-nowrap transition-colors ${
             active === item.id

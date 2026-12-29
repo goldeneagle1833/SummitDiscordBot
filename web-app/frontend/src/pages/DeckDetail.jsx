@@ -9,6 +9,8 @@ import Spinner from '@/components/ui/Spinner'
 import CardImagePopup from '@/components/deck/CardImagePopup'
 import DeckDisplay from '@/components/deck/DeckDisplay'
 import MoreFromEvent from '@/components/deck/MoreFromEvent'
+import SectionPills from '@/components/ui/SectionPills'
+import useMediaQuery from '@/hooks/useMediaQuery'
 import WhereNext from '@/components/deck/WhereNext'
 import TryDeckButton from '@/components/deck/TryDeckButton'
 import CardmarketButton from '@/components/deck/CardmarketButton'
@@ -109,6 +111,7 @@ export default function DeckDetail() {
   const fourCores = Boolean(playerId && fcDeckId)
   const deckId = fourCores ? fcDeckId : recDeckId
   const [info, setInfo] = useState(null)
+  const isWide = useMediaQuery('(min-width: 768px)')
   const [recs, setRecs] = useState(null)
   const [imageFiles, setImageFiles] = useState([])
   const [loading, setLoading] = useState(true)
@@ -295,6 +298,9 @@ export default function DeckDetail() {
           )}
         </div>
       </div>
+
+      {/* Phones: sticky pills to jump between the deck's sections */}
+      {hasList && !isWide && <SectionPills label="Deck sections" />}
 
       {/* Deck: the shared deck display (Visual / List / Card stats) */}
       {hasList && (

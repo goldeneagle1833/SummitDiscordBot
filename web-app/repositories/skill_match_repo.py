@@ -69,15 +69,15 @@ class SkillMatchRepository:
         conn.close()
         return row is not None
 
-    def set_skill_match(self, user_id: str, on: bool) -> bool:
+    def set_skill_match(self, user_id: str, on: bool, source: str = "website") -> bool:
         conn = self._get_connection()
         if on:
             conn.execute(
                 """
-                INSERT INTO skill_match_players (user_id, set_at, source) VALUES (?, ?, 'website')
+                INSERT INTO skill_match_players (user_id, set_at, source) VALUES (?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET set_at = excluded.set_at, source = excluded.source
                 """,
-                (str(user_id), datetime.datetime.now(datetime.timezone.utc).isoformat()),
+                (str(user_id), datetime.datetime.now(datetime.timezone.utc).isoformat(), source),
             )
         else:
             conn.execute("DELETE FROM skill_match_players WHERE user_id = ?", (str(user_id),))

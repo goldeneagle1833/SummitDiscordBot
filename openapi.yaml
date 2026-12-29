@@ -4727,6 +4727,110 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: Report not found
+  /api/partner/skill-match/{user_id}:
+    get:
+      tags:
+      - partner_skill_match
+      summary: A player's Skill matching setting (on/off, starting and max range, limits).
+      operationId: partner_skill_match_get_skill_match
+      description: PSO integration key. user_id is a Discord user ID string. Never set = off with the default range 120-400.
+      security:
+      - ApiKeyAuth: []
+      - BearerAuth: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/partner/skill-match:
+    post:
+      tags:
+      - partner_skill_match
+      summary: Change a player's Skill matching setting (same setting as profile Queue Settings).
+      operationId: partner_skill_match_set_skill_match
+      description: Body user_id (string) plus skill_match (bool) and/or skill_start_gap + skill_max_gap (ints, together). Range rounded to 10s, start 50-400, max start-800. Returns the saved setting.
+      security:
+      - ApiKeyAuth: []
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - user_id
+              properties:
+                user_id:
+                  type: string
+                skill_match:
+                  type: boolean
+                skill_start_gap:
+                  type: integer
+                skill_max_gap:
+                  type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/partner/skill-match/{user_id}/wait-estimate:
+    get:
+      tags:
+      - partner_skill_match
+      summary: Rough queue wait for a Skill matching range at the player's rating, vs Skill matching off.
+      operationId: partner_skill_match_skill_match_wait_estimate
+      description: PSO integration key. start / max default to the saved range; queue ranked (default), unranked or testing.
+      security:
+      - ApiKeyAuth: []
+      - BearerAuth: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: start
+        in: query
+        schema:
+          type: integer
+      - name: max
+        in: query
+        schema:
+          type: integer
+      - name: queue
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/rumble:
     get:
       tags:

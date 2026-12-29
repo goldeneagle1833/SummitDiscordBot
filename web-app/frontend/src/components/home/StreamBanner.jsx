@@ -27,6 +27,29 @@ function Tile({ value, label }) {
   )
 }
 
+// Each art box is 56% of the banner; the visible half of the banner is 50%,
+// so its middle sits at 25 / 56 of the left box (mirrored on the right).
+const LEFT_CENTER = 25 / 56
+
+function Art({ src, focus = { x: 0.5, y: 0.3 }, center, className, clip, testId }) {
+  return (
+    <div className={`absolute inset-y-0 w-[56%] overflow-hidden ${className}`} style={{ clipPath: clip }}>
+      {src && (
+        <img
+          src={src}
+          alt=""
+          data-testid={testId}
+          className="absolute max-w-none w-[max(115%,380px)] h-auto top-[30%] sm:top-[36%]"
+          style={{
+            left: `${center * 100}%`,
+            transform: `translate(-${focus.x * 100}%, -${focus.y * 100}%)`,
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
 function Player({ player, side }) {
   const right = side === 'right'
   return (
@@ -82,22 +105,29 @@ export default function StreamBanner({ stream = FEATURED_STREAM }) {
       data-testid="stream-banner"
       className="relative overflow-hidden rounded-[10px] border border-secondary/40 bg-bg-dark h-[300px] sm:h-[280px] shadow-[0_0_40px_rgba(54,83,160,0.35)]"
     >
-      {/* Avatar art, split on a diagonal */}
-      <div
-        className="absolute inset-0 bg-brand-panel bg-cover bg-[center_25%]"
-        style={{ clipPath: 'polygon(0 0, 56% 0, 44% 100%, 0 100%)', backgroundImage: art.left ? `url(${art.left})` : undefined }}
-        data-testid="stream-art-left"
+      {/* Avatar art, split on a diagonal. Each half is its own box so the
+          character can be centered in the part of it that shows. */}
+      <Art
+        src={art.left}
+        focus={stream.left.focus}
+        center={LEFT_CENTER}
+        className="left-0 bg-brand-panel"
+        clip="polygon(0 0, 100% 0, 78.57% 100%, 0 100%)"
+        testId="stream-art-left"
       />
-      <div
-        className="absolute inset-0 bg-[#1b2a1d] bg-cover bg-[center_25%]"
-        style={{ clipPath: 'polygon(56% 0, 100% 0, 100% 100%, 44% 100%)', backgroundImage: art.right ? `url(${art.right})` : undefined }}
-        data-testid="stream-art-right"
+      <Art
+        src={art.right}
+        focus={stream.right.focus}
+        center={1 - LEFT_CENTER}
+        className="right-0 bg-[#1b2a1d]"
+        clip="polygon(21.43% 0, 100% 0, 100% 100%, 0 100%)"
+        testId="stream-art-right"
       />
       <svg className="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100" aria-hidden="true">
         <line x1="56" y1="0" x2="44" y2="100" stroke="white" strokeWidth="3" vectorEffect="non-scaling-stroke" />
       </svg>
       {/* Darken the middle and bottom so the text reads on any art */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(13,17,23,0.82)_0%,rgba(13,17,23,0.55)_45%,rgba(13,17,23,0.15)_80%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(13,17,23,0.82)_0%,rgba(13,17,23,0.5)_35%,rgba(13,17,23,0.05)_70%)]" />
       <div className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/85 to-transparent" />
 
       {/* Centre */}

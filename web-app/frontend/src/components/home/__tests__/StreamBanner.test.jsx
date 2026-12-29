@@ -53,8 +53,8 @@ describe('StreamBanner', () => {
     const link = screen.getByRole('link', { name: /Get a reminder on YouTube/ })
     expect(link).toHaveAttribute('href', STREAM.url)
     await waitFor(() =>
-      expect(screen.getByTestId('stream-art-right').style.backgroundImage).toContain('art-druid-bt-s-r.png'))
-    expect(screen.getByTestId('stream-art-left').style.backgroundImage).toContain('pathfinder.png')
+      expect(screen.getByTestId('stream-art-right').getAttribute('src')).toContain('art-druid-bt-s-r.png'))
+    expect(screen.getByTestId('stream-art-left').getAttribute('src')).toContain('pathfinder.png')
   })
 
   it('switches to LIVE during the stream', () => {

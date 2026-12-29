@@ -13,11 +13,14 @@ export const FEATURED_STREAM = {
   left: {
     name: 'Yellow Knight',
     avatar: 'Pathfinder',
+    // Where the character's head is on the card image (0-1), so it can be centered
+    focus: { x: 0.44, y: 0.27 },
     blurb: 'Sam McKinnon paints the cards, then beats you with them. Over 1,000 ranked games played.',
   },
   right: {
     name: 'Sirmurrmurr',
     avatar: 'Druid',
+    focus: { x: 0.49, y: 0.26 },
     blurb: 'One of the best deck brewers in the community, and every list he tunes becomes a problem.',
   },
 }

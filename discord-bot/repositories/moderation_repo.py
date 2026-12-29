@@ -318,34 +318,113 @@ def get_profile_name(user_id) -> str | None:
         return row["display_name"] if row and row["display_name"] else None
 
 
+# Every table a finished game between two players can sit in:
+# (table, loser column, id column, kind when the row has no match_type)
+_GAME_TABLES = (
+    ("season_match_records", "losser_id", "match_id", None),
+    ("match_records", "losser_id", "match_id", None),
+    ("match_records_archive", "losser_id", "original_match_id", None),
+    ("limited_match_records", "loser_id", "match_id", "limited"),
+    ("precon_match_records", "loser_id", "match_id", "precon"),
+)
+
+
+def _sort_time(value) -> str:
+    """Timestamps are saved as ISO text with a 'T' or a space; compare them alike."""
+    return str(value or "").replace("T", " ")
+
+
 def get_last_match_between(player_a, player_b) -> dict | None:
     """The newest recorded game between two players, or None.
 
-    Reads the live match table and, once the Glicko-2 season table exists,
-    the Seasons 1-8 table too (match ids carry on across the two, so the
-    highest id is the newest game).
+    Looks in every table a game can be saved to: this season's matches, the
+    Seasons 1-8 table and its archive, Limited and the precon ladder. The
+    newest by time wins.
     """
     a, b = str(player_a or ""), str(player_b or "")
     if not a or not b or a == b:
         return None
     best = None
     with _get_connection() as conn:
-        for table in ("season_match_records", "match_records"):
+        for table, loser_col, id_col, kind in _GAME_TABLES:
             if not _table_exists(conn, table):
                 continue
             cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-            pick = ["match_id", "timestamp", "winner_id", "losser_id",
-                    "winner_display_name", "losser_display_name"]
-            pick += [c for c in ("match_type", "replay_url", "pairing_id") if c in cols]
-            row = conn.execute(
-                f"SELECT {', '.join(pick)} FROM {table} "
-                "WHERE (CAST(winner_id AS TEXT) = ? AND CAST(losser_id AS TEXT) = ?) "
-                "   OR (CAST(winner_id AS TEXT) = ? AND CAST(losser_id AS TEXT) = ?) "
-                "ORDER BY match_id DESC LIMIT 1",
-                (a, b, b, a),
+            if not {id_col, "winner_id", loser_col}.issubset(cols):
+                continue
+            pick = [f"{id_col} AS match_id", "timestamp", "winner_id", f"{loser_col} AS losser_id"]
+            pick += [c for c in ("winner_display_name", "match_type", "replay_url", "pairing_id")
+                     if c in cols]
+            try:
+                row = conn.execute(
+                    f"SELECT {', '.join(pick)} FROM {table} "
+                    f"WHERE (CAST(winner_id AS TEXT) = ? AND CAST({loser_col} AS TEXT) = ?) "
+                    f"   OR (CAST(winner_id AS TEXT) = ? AND CAST({loser_col} AS TEXT) = ?) "
+                    f"ORDER BY {id_col} DESC LIMIT 1",
+                    (a, b, b, a),
+                ).fetchone()
+            except sqlite3.Error as e:
+                logger.warning(f"Last-match lookup in {table} failed: {e}")
+                continue
+            if not row:
+                continue
+            found = dict(row)
+            found["table"] = table
+            if kind:
+                found["match_type"] = kind
+            if best is None or _sort_time(found["timestamp"]) > _sort_time(best["timestamp"]):
+                best = found
+    return best
+
+
+def get_last_pairing_between(player_a, player_b) -> dict | None:
+    """The newest queue pairing between two players, finished or not, or None.
+
+    A pairing is saved the moment the queue matches two players, so it shows
+    the game even when no result was reported (a block or report sent mid-game,
+    a no contest, an expired pairing).
+    """
+    a, b = str(player_a or ""), str(player_b or "")
+    if not a or not b or a == b:
+        return None
+    best = None
+    with _get_connection() as conn:
+        for table, kind in (("active_pairings", None), ("limited_active_pairings", "limited")):
+            if not _table_exists(conn, table):
+                continue
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            pick = ["pairing_id", "created_at", "status"]
+            pick += [c for c in ("match_type", "replay_url", "table_url") if c in cols]
+            try:
+                row = conn.execute(
+                    f"SELECT {', '.join(pick)} FROM {table} "
+                    "WHERE (CAST(player1_id AS TEXT) = ? AND CAST(player2_id AS TEXT) = ?) "
+                    "   OR (CAST(player1_id AS TEXT) = ? AND CAST(player2_id AS TEXT) = ?) "
+                    "ORDER BY pairing_id DESC LIMIT 1",
+                    (a, b, b, a),
+                ).fetchone()
+            except sqlite3.Error as e:
+                logger.warning(f"Last-pairing lookup in {table} failed: {e}")
+                continue
+            if not row:
+                continue
+            found = dict(row)
+            found["match_type"] = kind or found.get("match_type") or "ranked"
+            if best is None or _sort_time(found["created_at"]) > _sort_time(best["created_at"]):
+                best = found
+        if best and _table_exists(conn, "no_contest_games"):
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(no_contest_games)")}
+            reason = "reason" if "reason" in cols else "NULL AS reason"
+            nc = conn.execute(
+                f"SELECT {reason} FROM no_contest_games WHERE pairing_id = ? "
+                "AND ((CAST(player1_id AS TEXT) = ? AND CAST(player2_id AS TEXT) = ?) "
+                "  OR (CAST(player1_id AS TEXT) = ? AND CAST(player2_id AS TEXT) = ?)) "
+                "ORDER BY id DESC LIMIT 1",
+                (best["pairing_id"], a, b, b, a),
             ).fetchone()
-            if row and (best is None or row["match_id"] > best["match_id"]):
-                best = dict(row)
+            if nc:
+                best["no_contest"] = True
+                best["no_contest_reason"] = nc["reason"]
     return best
 
 

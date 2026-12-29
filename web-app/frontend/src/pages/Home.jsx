@@ -25,6 +25,7 @@ import { ProvisionalTag } from '@/components/common/Provisional'
 import { isProvisional, provisionalOf } from '@/utils/provisional'
 import { sizedImage } from '../utils/sizedImage'
 import SiteSearch from '@/components/search/SiteSearch'
+import StreamBanner from '@/components/home/StreamBanner'
 import SeasonPodium, { RecordBar, Record, winPct } from '@/components/leaderboard/SeasonPodium'
 
 // A player article published this recently gets a slide in the carousel
@@ -903,6 +904,9 @@ export default function Home() {
 
   return (
     <div className="space-y-10">
+      {/* Live stream banner (hides itself when there's no stream coming up) */}
+      <StreamBanner />
+
       {/* Hero */}
       <section className="grid lg:grid-cols-2 gap-8 items-center pt-2">
         <div className="flex flex-col gap-6 order-2 lg:order-1">

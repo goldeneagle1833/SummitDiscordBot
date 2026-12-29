@@ -1,6 +1,6 @@
 """Avatar API routes."""
 
-from utils.match_tables import SEASON_MATCH_TABLE, live_matches
+from utils.match_tables import SEASON_MATCH_TABLE, current_season_clause, live_matches
 import json
 import logging
 import math
@@ -352,6 +352,12 @@ def _get_event_date_range(event_id):
 
         if event_id == "current":
             cur.execute("SELECT start_date, end_date FROM events WHERE is_active = 1 LIMIT 1")
+            if cur.fetchone() is None:
+                # Between seasons "current" is the season that just ended,
+                # as for the Discord games (see current_season_clause).
+                cur.execute("SELECT start_date, end_date FROM events ORDER BY event_id DESC LIMIT 1")
+            else:
+                cur.execute("SELECT start_date, end_date FROM events WHERE is_active = 1 LIMIT 1")
         else:
             cur.execute("SELECT start_date, end_date FROM events WHERE event_id = ?", (int(event_id),))
         row = cur.fetchone()
@@ -389,6 +395,15 @@ _PAST_EVENT_TABLES = (
 )
 
 
+def _current_clause(cur, event_filter):
+    """Keeps a live-table read to the current season when event_filter is "current".
+
+    Every season from Season 9 stays in season_match_records, so without this
+    "current" would count Season 9 games once Season 10 is running.
+    """
+    return current_season_clause(cur) if event_filter == "current" else ""
+
+
 def _collect_discord_rows(cur, event_filter):
     """Collect deck data rows from Discord match tables based on event filter.
 
@@ -407,7 +422,7 @@ def _collect_discord_rows(cur, event_filter):
                 FROM {live_matches()}
                 WHERE ((json_deck_data_winner IS NOT NULL AND json_deck_data_winner != '' AND json_deck_data_winner != '{{}}')
                    OR (json_deck_data_loser IS NOT NULL AND json_deck_data_loser != '' AND json_deck_data_loser != '{{}}'))
-                  AND (source = 'Discord' OR source IS NULL)
+                  AND (source = 'Discord' OR source IS NULL){_current_clause(cur, event_filter)}
             """)
             all_rows.extend(cur.fetchall())
         except sqlite3.OperationalError as e:
@@ -681,7 +696,7 @@ def _query_discord_rows_with_players(cur, event_filter, play_draw=False, pre_elo
                 SELECT {cols_for(live_matches())}
                 FROM {live_matches()}
                 WHERE {deck_where}
-                  AND (source = 'Discord' OR source IS NULL)
+                  AND (source = 'Discord' OR source IS NULL){_current_clause(cur, event_filter)}
             """)
             all_rows.extend(cur.fetchall())
         except sqlite3.OperationalError:
@@ -1214,7 +1229,7 @@ def get_avatar(avatar_name):
                             {live_games}
                         FROM {live_matches()}
                         WHERE (json_deck_data_winner IS NOT NULL OR json_deck_data_loser IS NOT NULL)
-                          {discord_source_clause}
+                          {discord_source_clause}{_current_clause(cur, event_filter)}
                         ORDER BY timestamp DESC
                     """)
                     all_rows.extend(cur.fetchall())
@@ -2003,7 +2018,7 @@ def get_avatar_elo_matrix(avatar_name):
             rows, use_new = _collect_discord_rows_with_players(cur, event_filter, play_draw=True, pre_elo=True)
         else:
             event_start, event_end = None, None
-            if event_filter not in ("all", "current"):
+            if event_filter != "all":
                 event_start, event_end = _get_event_date_range(event_filter)
             rows = _collect_external_rows_with_players(cur, source, event_start, event_end)
             use_new = True
@@ -2128,7 +2143,7 @@ def get_avatars_parity():
             rows, use_new = _collect_discord_rows_with_players(cur, event_filter, play_draw=True, pre_elo=True)
         else:
             event_start, event_end = None, None
-            if event_filter not in ("all", "current"):
+            if event_filter != "all":
                 event_start, event_end = _get_event_date_range(event_filter)
             rows = _collect_external_rows_with_players(cur, source, event_start, event_end)
             use_new = True
@@ -2657,12 +2672,17 @@ def get_play_draw_stats():
             event_id = int(event_filter)
         except ValueError:
             return jsonify({"error": "Invalid event"}), 400
-        current_where = None
+        # Seasons 1-8 are archived; Season 9 on stays in season_match_records.
+        current_where, current_params = (
+            (" AND event_id = ?", (event_id,)) if live_matches() == SEASON_MATCH_TABLE else (None, ())
+        )
         archive_where, archive_params = " AND event_id = ?", (event_id,)
 
     try:
         conn = released_connection(MATCH_RECORDS_DB_PATH)
         cur = conn.cursor()
+        if event_filter == "current":
+            current_where = _current_clause(cur, event_filter)
 
         all_rows = []
 

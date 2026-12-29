@@ -4,7 +4,7 @@ Public. The running season is offered too: like every season, its games only
 show up to the latest batch release (see services/data_release.py).
 """
 
-from utils.match_tables import live_matches
+from utils.match_tables import SEASON_MATCH_TABLE, current_season_clause, live_matches
 import json
 import logging
 import sqlite3
@@ -240,10 +240,12 @@ def _build_popular_cards(event_filter, source_filter, date_range=None):
     if event_filter in ("all", "current"):
         # Query current match_records (same as avatar winrates "all"/"current" path)
         try:
+            # Every season from 9 on shares the live table: "current" names its season.
+            season_clause = current_season_clause(cur) if event_filter == "current" else ""
             cur.execute(f"""
                 SELECT json_deck_data_winner, json_deck_data_loser
                 FROM {live_matches()}
-                WHERE {deck_where} {source_clause}
+                WHERE {deck_where} {source_clause}{season_clause}
             """)
             _parse_deck_rows(cur)
         except sqlite3.OperationalError as e:
@@ -312,17 +314,19 @@ def _build_popular_cards(event_filter, source_filter, date_range=None):
                 pass
 
     else:
-        # Specific past event - query archive by event_id (same as avatar winrates)
-        try:
-            event_id = int(event_filter)
-            cur.execute(f"""
-                SELECT json_deck_data_winner, json_deck_data_loser
-                FROM match_records_archive
-                WHERE {deck_where} AND event_id = ?
-            """, (event_id,))
-            _parse_deck_rows(cur)
-        except (ValueError, sqlite3.OperationalError) as e:
-            logger.warning(f"Error querying archive for event {event_filter}: {e}")
+        # Specific past event by event_id: archive (Seasons 1-8) or
+        # season_match_records (Season 9 on, never archived)
+        for table, extra in (("match_records_archive", ""), (SEASON_MATCH_TABLE, f" {source_clause}")):
+            try:
+                event_id = int(event_filter)
+                cur.execute(f"""
+                    SELECT json_deck_data_winner, json_deck_data_loser
+                    FROM {table}
+                    WHERE {deck_where} AND event_id = ?{extra}
+                """, (event_id,))
+                _parse_deck_rows(cur)
+            except (ValueError, sqlite3.OperationalError) as e:
+                logger.warning(f"Error querying {table} for event {event_filter}: {e}")
 
     conn.close()
 

@@ -251,7 +251,7 @@ class TestSweep:
 
 
 @pytest.mark.asyncio
-async def test_queue_rating_reads_the_glicko2_avatar_rating():
+async def test_queue_rating_reads_the_lifetime_rating():
     from services.elo_service import record_match, start_new_event
 
     start_new_event("Season 9", elo_mode="avatar", rating_system="glicko2")
@@ -263,4 +263,6 @@ async def test_queue_rating_reads_the_glicko2_avatar_rating():
     )
     assert real_queue_rating(111, "Seer") > 1500
     assert real_queue_rating(222, "Witch") < 1500
-    assert real_queue_rating(111, "Druid") == 1500  # no games on that avatar yet
+    # Lifetime rating: the same whichever Avatar the player queues with
+    assert real_queue_rating(111, "Druid") == real_queue_rating(111, "Seer")
+    assert real_queue_rating(333, "Druid") == 1500  # no games yet

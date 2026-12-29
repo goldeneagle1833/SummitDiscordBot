@@ -78,3 +78,85 @@ def test_logged_out_cookie_left_alone(app):
     assert not _cookie(c.get("/api/admin/deploys"), COOKIE)
     c2 = app.test_client()
     assert not _cookie(c2.get("/api/admin/deploys"), COOKIE)
+
+
+# --- Force deploy -------------------------------------------------------------
+
+def _force_env(monkeypatch, tmp_path, rollout=None, ready=True):
+    status = tmp_path / "status"
+    state = tmp_path / "state"
+    status.mkdir()
+    state.mkdir()
+    if rollout is not None:
+        (status / "rollout.json").write_text(json.dumps(rollout))
+    if ready:
+        (status / "force-ready").write_text("1")
+    monkeypatch.setenv("SUMMIT_DEPLOY_STATUS_DIR", str(status))
+    monkeypatch.setenv("SUMMIT_STATE_DIR", str(state))
+    return state / "deploy-requests" / "force"
+
+
+def test_force_needs_admin(client, user_session):
+    assert user_session.post("/api/admin/deploys/force", json={}).status_code == 403
+
+
+def test_force_writes_request(admin_session, monkeypatch, tmp_path):
+    force = _force_env(monkeypatch, tmp_path, {"kind": "web", "state": "done"})
+    resp = admin_session.post("/api/admin/deploys/force", json={"bot": True})
+    assert resp.status_code == 202
+    assert resp.get_json()["mode"] == "deploy"
+    text = force.read_text()
+    assert "bot=1" in text.splitlines()
+    assert text.startswith("by=")
+    # shows as waiting, and a second press is refused
+    data = admin_session.get("/api/admin/deploys").get_json()
+    assert data["force"]["pending"]["bot"] is True
+    assert admin_session.post("/api/admin/deploys/force", json={}).status_code == 409
+
+
+def test_force_skips_running_canary_even_before_watcher(admin_session, monkeypatch, tmp_path):
+    force = _force_env(monkeypatch, tmp_path, {"kind": "canary", "state": "running"}, ready=False)
+    data = admin_session.get("/api/admin/deploys").get_json()
+    assert {k: data["force"][k] for k in ("ready", "mode", "pending")} == {"ready": True, "mode": "skip_canary", "pending": None}
+    resp = admin_session.post("/api/admin/deploys/force", json={})
+    assert resp.status_code == 202 and resp.get_json()["mode"] == "skip_canary"
+    assert "bot=0" in force.read_text().splitlines()
+
+
+def test_force_refused_during_other_deploy(admin_session, monkeypatch, tmp_path):
+    force = _force_env(monkeypatch, tmp_path, {"kind": "web", "state": "running"})
+    assert admin_session.post("/api/admin/deploys/force", json={}).status_code == 409
+    assert not force.exists()
+
+
+def test_force_refused_until_watcher_installed(admin_session, monkeypatch, tmp_path):
+    force = _force_env(monkeypatch, tmp_path, {"kind": "web", "state": "done"}, ready=False)
+    assert admin_session.get("/api/admin/deploys").get_json()["force"]["ready"] is False
+    assert admin_session.post("/api/admin/deploys/force", json={}).status_code == 503
+    assert not force.exists()
+
+
+def test_force_stale_request_replaced(admin_session, monkeypatch, tmp_path):
+    import os
+    force = _force_env(monkeypatch, tmp_path, None)
+    force.parent.mkdir(parents=True)
+    force.write_text("by=old\nbot=0\n")
+    old = force.stat().st_mtime - 3600
+    os.utime(force, (old, old))
+    assert admin_session.post("/api/admin/deploys/force", json={"bot": False}).status_code == 202
+    assert not force.read_text().startswith("by=old")
+
+
+def test_force_before_cutover(admin_session, monkeypatch):
+    monkeypatch.delenv("SUMMIT_DEPLOY_STATUS_DIR", raising=False)
+    assert admin_session.post("/api/admin/deploys/force", json={}).status_code == 503
+
+
+def test_force_target():
+    from services.deploy_status import force_target
+    failed = {"kind": "canary", "tag": "v1.20261229", "state": "failed"}
+    assert force_target([failed], "v1.20261228") == "v1.20261229"
+    assert force_target([failed], "v1.20261229.2") == "v1.20261229.2"   # older than live
+    assert force_target([{**failed, "kind": "rollback"}], "v1.20261228") == "v1.20261228"
+    assert force_target([{**failed, "state": "done"}], "v1.20261228") == "v1.20261228"
+    assert force_target([], "v1.20261228") == "v1.20261228"

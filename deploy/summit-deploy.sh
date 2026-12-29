@@ -11,6 +11,7 @@
 #                               at once if database statements changed), then
 #                               the bot if its code changed
 #   summit-deploy status        what is running
+#   summit-deploy force-request run the Force deploy button's request (systemd)
 #   summit-deploy cutover <tag> one time: stop the systemd services, start containers
 #   summit-deploy uncutover     undo the cutover: back to the systemd services
 #
@@ -44,6 +45,7 @@ die() { LAST_ERROR="$*"; log "ERROR: $*"; exit 1; }
 STATUS_DIR="$HOME_DIR/status"
 DEPLOY_KIND=""; DEPLOY_TAG=""; DEPLOY_FROM=""; DEPLOY_STARTED=0; LAST_ERROR=""
 STEPS_JSON=""; CANARY_PLAN=""; CANARY_MINUTES=""; CANARY_PCT=0; STEP_STARTED=0
+FORCED_BY=""   # admin who pressed Force deploy on Admin > Deploys
 jstr() { printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
 stats_json() {  # stats_json "requests errors p95"
   local n e p; read -r n e p <<<"$1"
@@ -56,9 +58,9 @@ deploy_json() {  # deploy_json <state> [reason]
     cur="$(printf ',"current":{"percent":%d,"since":%d,"new":%s,"live":%s}' "$CANARY_PCT" "$STEP_STARTED" \
       "$(stats_json "$(slot_stats "$STEP_STARTED" canary)")" "$(stats_json "$(slot_stats "$STEP_STARTED" live)")")"
   fi
-  printf '{"kind":%s,"tag":%s,"from":%s,"state":%s,"reason":%s,"started":%d,"updated":%d,"plan":%s,"minutes":%s,"percent":%d,"steps":[%s]%s}' \
+  printf '{"kind":%s,"tag":%s,"from":%s,"state":%s,"reason":%s,"started":%d,"updated":%d,"plan":%s,"minutes":%s,"percent":%d,"forced_by":%s,"steps":[%s]%s}' \
     "$(jstr "$DEPLOY_KIND")" "$(jstr "$DEPLOY_TAG")" "$(jstr "$DEPLOY_FROM")" "$(jstr "$1")" "$(jstr "${2:-}")" \
-    "$DEPLOY_STARTED" "$now" "$(jstr "$CANARY_PLAN")" "${CANARY_MINUTES:-null}" "$CANARY_PCT" "$STEPS_JSON" "$cur"
+    "$DEPLOY_STARTED" "$now" "$(jstr "$CANARY_PLAN")" "${CANARY_MINUTES:-null}" "$CANARY_PCT" "$(jstr "$FORCED_BY")" "$STEPS_JSON" "$cur"
 }
 deploy_status() {  # deploy_status <state> [reason]: rewrite rollout.json
   mkdir -p "$STATUS_DIR" && chmod 755 "$STATUS_DIR"
@@ -567,13 +569,20 @@ canary_web() {
       sleep 5; waited=$((waited + 5))
       [ $((waited % 30)) -ne 0 ] || deploy_status running
       healthy "$RUN/$color/web.sock" || { step_record "$pct" "$since" failed; canary_abort "$color" "new release stopped answering its health check"; }
+      # Force deploy on Admin > Deploys: skip the rest of the checks
+      if [ -e "$FORCE_FILE" ]; then
+        FORCED_BY="$(force_by)"; rm -f "$FORCE_FILE"
+        step_record "$pct" "$since" skipped
+        log "canary: $FORCED_BY forced $tag live; skipping the remaining steps"
+        break 2
+      fi
     done
     if canary_ok "$since"; then step_record "$pct" "$since" passed; else
       step_record "$pct" "$since" failed; canary_abort "$color" "worse than live at $pct%"; fi
   done
   CANARY_PCT=100
   trap - INT TERM HUP
-  log "canary: all steps passed; $tag goes live for everyone"
+  [ -n "$FORCED_BY" ] || log "canary: all steps passed; $tag goes live for everyone"
   switch_live "$color" "$tag"   # flips live, resets the split to everyone-live
   rm -f "$RUN/canary" "$HOME_DIR/canary" "$HOME_DIR/canary.release"
 }
@@ -618,6 +627,103 @@ auto_deploy() {
     if [ "$old_code" = "$new_code" ]; then log "auto: the bot's code is unchanged; not restarting it"; return 0; fi
   fi
   deploy_bot "$tag"
+}
+
+# --- Force deploy (button on Admin > Deploys) ---------------------------------
+# The web app writes $FORCE_FILE (lines by=<admin>, bot=0|1) into the state
+# folder. Two things read it:
+#  - a canary that is rolling out checks every 5 s and goes live for everyone
+#    straight away (skips the remaining steps);
+#  - otherwise the summit-deploy-force.path systemd unit runs
+#    `summit-deploy force-request`, which deploys all at once: the release whose
+#    deploy just failed or was stopped (if it is newer than live), else the live
+#    release again (picks up .env changes). Then the bot too if bot=1.
+# Only releases already on the server can be forced; nothing is downloaded.
+REQ_DIR="$STATE/deploy-requests"
+FORCE_FILE="$REQ_DIR/force"
+WATCH_UNIT=summit-deploy-force
+
+force_by() {  # the admin's name from $FORCE_FILE, plain characters only
+  local by
+  by="$(sed -n 's/^by=//p' "$FORCE_FILE" 2>/dev/null | head -n 1 | tr -cd 'A-Za-z0-9 ._-' | cut -c1-40)"
+  echo "${by:-an admin}"
+}
+
+# One deploy at a time: a forced deploy and one from GitHub wait for each other
+take_lock() {
+  exec 9>"$HOME_DIR/deploy.lock"
+  flock -w "${SUMMIT_LOCK_WAIT:-7200}" 9
+}
+
+# What a forced deploy puts live: the newest site deploy's release if that
+# deploy failed and the release is newer than live and on the server, else live.
+force_tag() {
+  local live last state kind tag
+  live="$(cat "$HOME_DIR/web.release" 2>/dev/null || true)"
+  last="$(tail -n 1 "$STATUS_DIR/history.jsonl" 2>/dev/null || true)"
+  state="$(sed -n 's/.*"state":"\([^"]*\)".*/\1/p' <<<"$last")"
+  kind="$(sed -n 's/^{"kind":"\([^"]*\)".*/\1/p' <<<"$last")"
+  tag="$(sed -n 's/.*"tag":"\([^"]*\)".*/\1/p' <<<"$last" | head -n 1)"
+  if [ "$state" = failed ] && { [ "$kind" = canary ] || [ "$kind" = web ]; } \
+     && [[ "$tag" =~ ^(v[0-9][0-9.]*|sha-[0-9a-f]{7,40})$ ]] && [ "$tag" != "$live" ] \
+     && docker image inspect "$(image "$tag")" >/dev/null 2>&1; then
+    case "$live,$tag" in
+      v[0-9]*,v[0-9]*) [ "$(printf '%s\n%s\n' "$live" "$tag" | sort -V | tail -n 1)" = "$tag" ] && { echo "$tag"; return; } ;;
+      *) echo "$tag"; return ;;
+    esac
+  fi
+  echo "$live"
+}
+
+force_request() {
+  local tag bot=0
+  [ -e "$FORCE_FILE" ] || return 0
+  # A canary rolling out takes the request itself (checks every 5 s)
+  while [ -e "$FORCE_FILE" ] && [ -e "$RUN/canary" ]; do sleep 5; done
+  [ -e "$FORCE_FILE" ] || return 0
+  if ! take_lock; then rm -f "$FORCE_FILE"; die "force: another deploy is still running"; fi
+  [ -e "$FORCE_FILE" ] || return 0
+  FORCED_BY="$(force_by)"
+  grep -qx 'bot=1' "$FORCE_FILE" && bot=1
+  rm -f "$FORCE_FILE"   # first, so the path unit doesn't fire again
+  tag="$(force_tag)"
+  [ -n "$tag" ] || die "force: no live release on this server"
+  log "force: $FORCED_BY forced a deploy of $tag (bot too: $([ "$bot" = 1 ] && echo yes || echo no))"
+  deploy_begin web "$tag"
+  deploy_web "$tag"
+  [ "$bot" = 0 ] || deploy_bot "$tag"
+}
+
+# Install (or refresh) the systemd unit that runs force-request when the web
+# app asks. Each deploy refreshes it, so it follows this script's version.
+install_force_watcher() {
+  [ "${SUMMIT_NO_WATCHER:-0}" = 1 ] && return 0
+  command -v systemctl >/dev/null && [ -d /etc/systemd/system ] || return 0
+  mkdir -p "$REQ_DIR" "$STATUS_DIR"
+  local dir=/etc/systemd/system path svc changed=0
+  path="[Unit]
+Description=Force deploy requests from Admin > Deploys
+
+[Path]
+PathExists=$FORCE_FILE
+
+[Install]
+WantedBy=multi-user.target"
+  svc="[Unit]
+Description=Force deploy (Admin > Deploys)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/summit-deploy force-request
+TimeoutStartSec=3h"
+  [ "$(cat "$dir/$WATCH_UNIT.path" 2>/dev/null)" = "$path" ] || { echo "$path" > "$dir/$WATCH_UNIT.path"; changed=1; }
+  [ "$(cat "$dir/$WATCH_UNIT.service" 2>/dev/null)" = "$svc" ] || { echo "$svc" > "$dir/$WATCH_UNIT.service"; changed=1; }
+  if [ "$changed" = 1 ]; then
+    systemctl daemon-reload && systemctl enable --now "$WATCH_UNIT.path" >/dev/null 2>&1 \
+      && log "force: installed the $WATCH_UNIT watcher" || { log "force: could not start the $WATCH_UNIT watcher"; return 0; }
+  fi
+  systemctl is-active --quiet "$WATCH_UNIT.path" && date +%s > "$STATUS_DIR/force-ready" && chmod 644 "$STATUS_DIR/force-ready"
+  return 0
 }
 
 status() {
@@ -671,6 +777,14 @@ uncutover() {
 mkdir -p "$HOME_DIR"
 cmd="${1:-status}"; shift || true
 case "$cmd" in
+  web|bot|all|rollback|canary|auto|cutover)
+    take_lock || die "another deploy is still running"
+    install_force_watcher ;;
+  uncutover)
+    take_lock || die "another deploy is still running" ;;
+esac
+case "$cmd" in
+  force-request) force_request ;;
   web)       deploy_begin web "${1:?tag}"; deploy_web "$1" ;;
   bot)       deploy_bot "${1:?tag}" ;;
   all)       deploy_begin web "${1:?tag}"; deploy_web "$1"; deploy_bot "$1" ;;
@@ -681,5 +795,5 @@ case "$cmd" in
   status)    status ;;
   cutover)   cutover "${1:?tag}" ;;
   uncutover) uncutover ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

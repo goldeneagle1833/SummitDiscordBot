@@ -173,10 +173,40 @@ paths:
                     type: array
                     items:
                       type: object
+                  force:
+                    type: object
+                    description: Force deploy button state. ready (the server can take a request), mode (skip_canary while a canary rolls out, wait during another deploy, else deploy), pending (by, bot, at) for a request not picked up yet.
                   now:
                     type: integer
         '403':
           description: Not an admin
+  /api/admin/deploys/force:
+    post:
+      tags:
+      - admin
+      summary: Force deploy now (admin only).
+      operationId: admin_force_deploy
+      description: Admin access required. While a canary rolls out, puts it live for everyone at once (skips the remaining steps). Otherwise deploys all at once without a merge, which picks up .env changes - the release whose deploy just failed if it is newer than live, else the live release again. bot true also restarts the bot. Only releases already on the server; nothing is built.
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bot:
+                  type: boolean
+      responses:
+        '202':
+          description: Request written; the server picks it up within seconds
+        '403':
+          description: Not an admin
+        '409':
+          description: Another deploy is running, or a forced deploy is already waiting
+        '503':
+          description: Not on release images yet, or the server's watcher isn't installed yet
   /api/admin/deck-builder-usage:
     get:
       tags:

@@ -20,13 +20,3 @@ describe('timeLeft', () => {
     expect(timeLeft('2000-01-01 00:00:00')).toBe('now')
   })
 })
-
-describe('HpBar', () => {
-  it('shows the hit points left', async () => {
-    const { HpBar } = await import('../BountyBoss')
-    render(<HpBar hp={2000} left={500} />)
-    const meter = screen.getByRole('meter')
-    expect(meter.getAttribute('aria-valuenow')).toBe('500')
-    expect(meter.firstChild.style.width).toBe('25%')
-  })
-})

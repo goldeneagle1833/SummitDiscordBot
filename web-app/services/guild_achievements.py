@@ -32,8 +32,6 @@ ACHIEVEMENTS = [
     ("avatars_50", "Master of Many", "50 Ranked wins with every Avatar in one season.", "🌟", ("avatar_wins", 50)),
     ("avatars_100", "Pantheon", "100 Ranked wins with every Avatar in one season.", "🏛️", ("avatar_wins", 100)),
     ("full_roster", "Full Roster", "Every Avatar picked as a member's identity Avatar.", "🧩", ("identity_all", 1)),
-    ("bounty_hunters", "Bounty Hunters", "Help slay a weekly bounty boss.", "🎯", ("awarded", 1)),
-    ("bounty_slayers", "Bounty Slayers", "Deal the most damage to a slain bounty boss.", "💀", ("awarded", 1)),
 ]
 KEYS = {a[0] for a in ACHIEVEMENTS}
 

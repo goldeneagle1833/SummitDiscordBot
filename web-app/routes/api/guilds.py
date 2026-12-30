@@ -18,7 +18,7 @@ from flask import Blueprint, jsonify, request, send_file, session
 
 from repositories.guilds import (DESCRIPTION_MAX, INVITE_DAYS, MAX_GUILDS_PER_PLAYER, MAX_MEMBERS, MAX_RIVALS,
                                  MEDIA_KINDS, NAME_MAX, TAG_MAX, TAG_MIN, GuildError, GuildRepository)
-from services import guild_achievements, guild_boss, guild_roles, guild_stats
+from services import guild_achievements, guild_roles, guild_stats
 from services.summit_player_numbers import bot_player_id
 from utils import guild_media
 from utils.api_auth import partner_for_key, provided_api_key
@@ -303,9 +303,9 @@ def guild_detail(guild_id: int):
         "avatar_wins": avatar_wins,
         "rivals": _rivals(repo, guild_id, ids),
         "rivaled_by": [{"id": g["id"], "name": g["name"], "tag": g["tag"]} for g in repo.rivaled_by(guild_id)],
-        "activity": _activity(repo, guild_id, ids, {**{m["user_id"]: m["display_name"] for m in members}, **names}),
+        "activity": _activity(repo, guild_id, ids, {**{m["user_id"]: m["display_name"] for m in members}, **names},
+                              records, pictures),
         "mvp": _mvp(members, records, names, pictures),
-        "bounty": _guild_bounty(repo, guild_id),
         "my_role": my_role,
         "my_id": me[0] if me else None,
         "is_moderator": moderator,
@@ -367,7 +367,6 @@ LOG_FEED = {
     "create": "founded the guild", "join": "joined", "leave": "left", "transfer_leader": "is the new leader",
     "promote": "became an officer",
     "rival_add": "named a new rival", "achievement": "unlocked", "avatar": "picked",
-    "boss_slain": "helped slay the bounty boss",
 }
 
 
@@ -385,18 +384,68 @@ def _utc(stamp) -> str | None:
     return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _activity(repo, guild_id: int, member_ids, names: dict) -> list[dict]:
-    """What's been happening: members' newest Ranked results plus guild events, newest first."""
+WIN_MILESTONES = (10, 25, 50, 75, 100, 150, 200, 250, 300, 400, 500)
+STREAK_MIN = 3
+
+
+def _member_milestones(games: list[dict], records: dict, names: dict) -> list[dict]:
+    """Accomplishments read from members' newest games: win streaks and season win milestones.
+
+    ``games`` are newest first. A member's Nth most recent win is their
+    (season wins - N + 1)th win, so a milestone shows at the game that reached it.
+    """
     items = []
-    for g in guild_stats.recent_games(member_ids, 12):
+    by_member: dict[str, list[dict]] = {}
+    for g in games:
+        for member, won in ((g["winner_id"], True), (g["loser_id"], False)):
+            if member in g["_members"]:
+                by_member.setdefault(member, []).append({"won": won, "at": g["at"]})
+    for member, played in by_member.items():
+        name = names.get(member) or ""
+        streak = 0
+        for p in played:
+            if not p["won"]:
+                break
+            streak += 1
+        if streak >= STREAK_MIN:
+            items.append({"kind": "milestone", "action": "streak", "at": _utc(played[0]["at"]), "user_id": member,
+                          "name": name, "text": f"is on a {streak} game Ranked win streak", "detail": str(streak)})
+        total = int((records.get(member) or {}).get("wins") or 0)
+        wins = [p for p in played if p["won"]]
+        for n, p in enumerate(wins):
+            number = total - n
+            if number in WIN_MILESTONES:
+                items.append({"kind": "milestone", "action": "wins", "at": _utc(p["at"]), "user_id": member,
+                              "name": name, "text": f"hit {number} Ranked wins this season", "detail": str(number)})
+    return items
+
+
+def _activity(repo, guild_id: int, member_ids, names: dict, records: dict | None = None,
+              pictures: dict | None = None) -> list[dict]:
+    """What members have been up to, newest first: Ranked results (rival games marked),
+    accomplishments (win streaks, season win milestones, guild achievements) and guild events."""
+    items = []
+    members = {str(u) for u in member_ids}
+    rival_ids = set()
+    try:
+        for r in repo.rivals(guild_id):
+            rival_ids.update(m["user_id"] for m in repo.members(r["id"]))
+    except Exception as e:
+        logger.warning("Guild rival members unavailable: %s", e)
+    games = guild_stats.recent_games(member_ids, 40)
+    for g in games:
+        g["_members"] = members
+    for g in games[:12]:
         member = g["winner_id"] if g["member_won"] else g["loser_id"]
+        opponent_id = g["loser_id"] if g["member_won"] else g["winner_id"]
         items.append({
             "kind": "game", "at": _utc(g["at"]), "won": g["member_won"], "internal": g["both_members"],
+            "rival": not g["both_members"] and opponent_id in rival_ids,
             "user_id": member, "name": names.get(member) or (g["winner_name"] if g["member_won"] else g["loser_name"]),
-            "opponent_id": g["loser_id"] if g["member_won"] else g["winner_id"],
-            "opponent": names.get(g["loser_id"] if g["member_won"] else g["winner_id"])
-            or (g["loser_name"] if g["member_won"] else g["winner_name"]),
+            "opponent_id": opponent_id,
+            "opponent": names.get(opponent_id) or (g["loser_name"] if g["member_won"] else g["winner_name"]),
         })
+    items.extend(_member_milestones(games, records or {}, names))
     titles = {a[0]: a[1] for a in guild_achievements.ACHIEVEMENTS}
     guild_names = {}
     for entry in repo.log(guild_id, 40):
@@ -408,7 +457,7 @@ def _activity(repo, guild_id: int, member_ids, names: dict) -> list[dict]:
             if detail not in titles:
                 continue  # an achievement that no longer exists
             detail = titles[detail]
-        elif action in ("join", "create", "boss_slain"):
+        elif action in ("join", "create"):
             detail = ""  # join holds the invite code, which stays private
         elif action == "rival_add":
             try:
@@ -428,22 +477,10 @@ def _activity(repo, guild_id: int, member_ids, names: dict) -> list[dict]:
                       "user_id": entry["actor_id"] if entry["actor_id"] != "system" else None,
                       "name": names.get(entry["actor_id"]) or entry["actor_name"], "text": LOG_FEED[action],
                       "detail": detail})
+    for i in items:
+        i["picture"] = (pictures or {}).get(i.get("user_id")) if i.get("user_id") else None
     items.sort(key=lambda i: str(i["at"] or "").replace("T", " "), reverse=True)
-    return items[:20]
-
-
-def _guild_bounty(repo, guild_id: int) -> dict | None:
-    """This guild's part in this week's bounty, plus bosses it has helped slay."""
-    try:
-        boss, table = _bounty_summary(repo)
-    except Exception as e:
-        logger.warning("Bounty unavailable: %s", e)
-        return None
-    mine = next((g for g in table["guilds"] if g["id"] == guild_id), None)
-    rank = next((i + 1 for i, g in enumerate(table["guilds"]) if g["id"] == guild_id), None)
-    return {"avatar": boss["avatar"], "hp": boss["hp"], "hp_left": table["hp_left"], "ends_at": boss["week_end"],
-            "slain_at": boss.get("slain_at"), "damage": mine["damage"] if mine else 0, "rank": rank,
-            "guilds": len(table["guilds"]), **guild_boss.boss_kills(guild_id)}
+    return items[:25]
 
 
 def _mvp(members, records: dict, names: dict, pictures: dict) -> dict | None:
@@ -494,64 +531,6 @@ def player_guilds(player_id: str):
         "id": g["id"], "name": g["name"], "tag": g["tag"], "role": g["role"], "is_main": i == 0,
         "emblem_url": guild_media.public_url(media.get(g["id"], {}).get("emblem")),
     } for i, g in enumerate(rows)]})
-
-
-def _bounty_table(repo, boss: dict) -> dict:
-    mains = repo.main_guilds()
-    table = guild_boss.standings(boss, mains)
-    names = _names([h["user_id"] for h in table["hunters"]])
-    for h in table["hunters"]:
-        h["name"] = names.get(h["user_id"]) or h["name"]
-    return table
-
-
-def _bounty_summary(repo) -> tuple[dict, dict]:
-    boss = guild_boss.current_boss()
-    table = _bounty_table(repo, boss)
-    boss = guild_boss.settle(boss, table, repo)
-    return boss, table
-
-
-@guilds_bp.route("/guilds/bounty", methods=["GET"])
-def guild_bounty():
-    """This week's bounty boss: Avatar, hit points left, the guild and hunter boards, last week's result."""
-    repo = _repo()
-    try:
-        boss, table = _bounty_summary(repo)
-    except Exception as e:
-        logger.warning("Bounty unavailable: %s", e)
-        return jsonify({"boss": None})
-    out = {"boss": {
-        "id": boss["id"], "avatar": boss["avatar"], "hp": boss["hp"], "starts_at": boss["week_start"],
-        "ends_at": boss["week_end"], "slain_at": boss.get("slain_at"),
-        "top_guild_id": boss.get("top_guild_id"), "full_life": guild_boss.FULL_LIFE,
-    }, **table}
-    last = guild_boss.previous_boss(boss)
-    if last:
-        last_table = _bounty_table(repo, last)
-        last = guild_boss.settle(last, last_table, repo)
-        out["previous"] = {"avatar": last["avatar"], "hp": last["hp"], "damage": last_table["damage"],
-                           "slain_at": last.get("slain_at"),
-                           "top_guild": last_table["guilds"][0] if last_table["guilds"] else None}
-    return jsonify(out)
-
-
-@guilds_bp.route("/admin/guild-bounty", methods=["POST"])
-@require_admin
-def set_guild_bounty():
-    """Admin: change this week's boss. Body {avatar, hp}."""
-    data = request.get_json(silent=True) or {}
-    try:
-        avatar = _clean_avatar(data.get("avatar"))
-        hp = int(data.get("hp") or guild_boss.DEFAULT_HP)
-    except (GuildError, ValueError) as e:
-        return _error(e)
-    if not avatar or not 100 <= hp <= 100000:
-        return jsonify({"error": "Pick an Avatar and hit points between 100 and 100,000"}), 400
-    me = _me() or ("api", "API")
-    boss = guild_boss.set_boss(avatar, hp, me[0])
-    _log_staff(me, "guild_bounty_set", f"{avatar} {hp}")
-    return jsonify({"boss": boss})
 
 
 @guilds_bp.route("/guilds/tags", methods=["GET"])
@@ -930,7 +909,7 @@ def remove_rival(guild_id: int, rival_id: int):
 # ----------------------------------------------------------------------
 
 SYNC_ACTIONS = {"create", "join", "leave", "kick", "promote", "demote", "transfer_leader", "edit", "disband",
-                "avatar", "rival_add", "rival_remove", "achievement", "boss_slain", "emblem_approve", "banner_approve", "video_approve",
+                "avatar", "rival_add", "rival_remove", "achievement", "emblem_approve", "banner_approve", "video_approve",
                 "emblem_remove", "banner_remove", "video_remove"}
 STAFF_ACTIONS = ("_approve", "_remove")
 

@@ -499,99 +499,9 @@ def test_guild_tag_beside_name(client):
     assert client.post(f"/api/guilds/{a}/me/main").status_code == 400
 
 
-# -- Weekly bounty boss --------------------------------------------------
-
-def _seed_avatar_games(match_db, rows):
-    """(winner, loser, winner avatar, loser avatar, replay) games right now."""
-    import json
-    import sqlite3
-    from datetime import datetime, timezone
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    conn = sqlite3.connect(str(match_db))
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(match_records)")}
-    for w, l, wa, la, replay in rows:
-        values = {"winner_id": w, "winner_display_name": "W" + w[-2:], "winner_elo_change": 16, "losser_id": l,
-                  "losser_display_name": "L" + l[-2:], "loser_elo_change": -16, "timestamp": now,
-                  "source": "Discord", "match_type": "ranked",
-                  "json_deck_data_winner": json.dumps({"avatar": [{"name": wa}]}),
-                  "json_deck_data_loser": json.dumps({"avatar": [{"name": la}]}), "replay_url": replay}
-        values = {k: v for k, v in values.items() if k in cols}
-        conn.execute(f"INSERT INTO match_records ({','.join(values)}) VALUES ({','.join('?' * len(values))})",
-                     list(values.values()))
-    conn.commit()
-    conn.close()
 
 
-def _boss(monkeypatch, avatar="Druid", hp=2000):
-    from services import guild_boss
-    monkeypatch.setattr(guild_boss, "pick_avatar", lambda now=None: avatar)
-    boss = guild_boss.current_boss()
-    if boss["hp"] != hp:
-        guild_boss.set_boss(avatar, hp, "test")
-    return guild_boss
-
-
-def test_bounty_damage_from_games(client, match_db, monkeypatch):
-    gb = _boss(monkeypatch, "Druid", 50)
-    gid = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
-    _seed_avatar_games(match_db, [
-        ("111111111111111111", "900000000000000001", "Sparkmage", "Druid", "r1"),  # beat the boss: 20
-        ("900000000000000001", "111111111111111111", "Druid", "Sparkmage", "r2"),  # boss won: 0
-        ("222222222222222222", "900000000000000001", "Geomancer", "Druid", "r3"),  # no guild: 20, not credited
-        ("111111111111111111", "900000000000000002", "Sparkmage", "Geomancer", "r4"),  # not the boss
-    ])
-    data = client.get("/api/guilds/bounty").get_json()
-    assert data["boss"]["avatar"] == "Druid" and data["damage"] == 40 and data["hp_left"] == 10
-    assert data["guilds"] == [{"id": gid, "name": "Frogs", "tag": "FROG", "damage": 20, "hunters": 1}]
-    assert data["hunters"][0]["damage"] == 20 and data["boss"]["slain_at"] is None
-    # Exact damage from the partner replaces the 20 for that game; overkill: slain
-    gb.record_hit("900000000000000001", "111111111111111111", "Druid", 7, "r1")
-    gb.record_hit("900000000000000001", "111111111111111111", "Druid", 33, "r2")
-    data = client.get("/api/guilds/bounty").get_json()
-    assert data["damage"] == 7 + 33 + 20 and data["boss"]["slain_at"]
-    assert data["exact_hits"] == 2
-    ach = {a["key"]: a for a in client.get(f"/api/guilds/{gid}").get_json()["achievements"]}
-    assert ach["bounty_hunters"]["earned_at"] and ach["bounty_slayers"]["earned_at"]
-    detail = client.get(f"/api/guilds/{gid}").get_json()
-    assert detail["bounty"]["kills"] == 1 and detail["bounty"]["damage"] == 40
-
-
-def test_bounty_hit_from_partner_report(client, monkeypatch):
-    from flask import jsonify
-    gb = _boss(monkeypatch, "Druid")
-    # Only the bounty hook is under test here; the game itself is filed as usual
-    monkeypatch.setattr("routes.api.external_matches._report_external_match",
-                        lambda: jsonify({"success": True, "pipeline": "external"}))
-    resp = client.post("/api/report-external-match", headers={"X-API-Key": "test-api-key-123"}, json={
-        "winner_id": "111111111111111111", "loser_id": "900000000000000001",
-        "winner_deck_url": "https://curiosa.io/decks/a", "loser_deck_url": "https://curiosa.io/decks/b",
-        "source": "PSO Casual", "replay_url": "https://playsorcery.online/replay/abc",
-        "players": [
-            {"player_id": "111111111111111111", "avatar": "Sparkmage", "avatar_damage_taken": 6},
-            {"player_id": "900000000000000001", "avatar": "Druid", "avatar_damage_taken": 20},
-        ],
-    })
-    assert resp.status_code == 200, resp.get_json()
-    hits = gb._hits(gb.current_boss()["id"])
-    assert list(hits.values())[0]["damage"] == 20 and list(hits.values())[0]["attacker_id"] == "111111111111111111"
-    assert client.get("/api/guilds/bounty").get_json()["damage"] == 20
-
-
-def test_bounty_admin_sets_boss(client, admin_session, monkeypatch):
-    _boss(monkeypatch, "Druid")
-    monkeypatch.setattr("services.guild_achievements.avatar_list", lambda: ["Druid", "Sparkmage"])
-    assert client.post("/api/admin/guild-bounty", json={"avatar": "sparkmage", "hp": 3000}).status_code == 200
-    data = client.get("/api/guilds/bounty").get_json()
-    assert data["boss"]["avatar"] == "Sparkmage" and data["boss"]["hp"] == 3000
-    assert client.post("/api/admin/guild-bounty", json={"avatar": "Nope"}).status_code == 400
-
-
-def test_bounty_week_is_monday_eastern():
-    from datetime import datetime, timezone
-    from services.guild_boss import week_bounds
-    start, end = week_bounds(datetime(2026, 12, 30, 3, 0, tzinfo=timezone.utc))  # Tue 10 PM Eastern
-    assert (start, end) == ("2026-12-28 05:00:00", "2027-01-04 05:00:00")
-
+# -- Activity feed ---------------------------------------------------------
 
 def test_activity_never_shows_invite_codes(client):
     gid = _create(client)
@@ -603,3 +513,23 @@ def test_activity_never_shows_invite_codes(client):
     activity = client.get(f"/api/guilds/{gid}").get_json()["activity"]
     assert any(i.get("action") == "join" for i in activity)
     assert code not in str(activity)
+
+
+def test_activity_shows_streaks_milestones_and_rival_games(client, match_db):
+    a = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
+    b = _create(client, user="333333333333333333", name="Toad", gname="Toads", tag="TOAD")
+    _login(client, "111111111111111111", "Leader")
+    assert client.post(f"/api/guilds/{a}/rivals", json={"rival_id": b}).status_code == 200
+    # One loss, then 10 wins in a row (the last against a rival member)
+    rows = [("5", "111111111111111111", "2025-01-15 10:00:00", None)]
+    rows += [("111111111111111111", "5", f"2025-01-15 11:{m:02d}:00", None) for m in range(9)]
+    rows += [("111111111111111111", "333333333333333333", "2025-01-15 12:00:00", None)]
+    _seed_games(match_db, rows)
+    activity = client.get(f"/api/guilds/{a}").get_json()["activity"]
+    streak = [i for i in activity if i.get("action") == "streak"]
+    assert len(streak) == 1 and streak[0]["detail"] == "10" and streak[0]["user_id"] == "111111111111111111"
+    milestone = [i for i in activity if i.get("action") == "wins"]
+    assert [m["detail"] for m in milestone] == ["10"] and milestone[0]["at"] == "2025-01-15 12:00:00"
+    games = [i for i in activity if i["kind"] == "game"]
+    assert games[0]["rival"] is True and games[0]["won"] is True
+    assert all(g["rival"] is False for g in games[1:])

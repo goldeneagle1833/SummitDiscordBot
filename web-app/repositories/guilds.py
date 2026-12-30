@@ -145,13 +145,6 @@ class GuildRepository:
                     created_at TEXT NOT NULL,
                     PRIMARY KEY (guild_id, rival_id)
                 );
-                -- Weekly bounty bosses this guild helped slay (services/guild_boss.py)
-                CREATE TABLE IF NOT EXISTS guild_boss_kills (
-                    guild_id INTEGER NOT NULL,
-                    boss_id INTEGER NOT NULL,
-                    top_damage INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (guild_id, boss_id)
-                );
                 CREATE TABLE IF NOT EXISTS guild_achievements (
                     guild_id INTEGER NOT NULL,
                     key TEXT NOT NULL,
@@ -415,16 +408,6 @@ class GuildRepository:
                 self._log(conn, guild_id, actor_id, actor_name, "rival_remove", str(rival_id))
             conn.commit()
             return bool(cur.rowcount)
-        finally:
-            conn.close()
-
-    def add_boss_kill(self, guild_id: int, boss_id: int, top_damage: bool = False) -> None:
-        conn = self._connect()
-        try:
-            conn.execute("INSERT OR IGNORE INTO guild_boss_kills (guild_id, boss_id, top_damage) VALUES (?, ?, ?)",
-                         (int(guild_id), int(boss_id), int(bool(top_damage))))
-            self._log(conn, guild_id, "system", "Summit", "boss_slain", str(boss_id))
-            conn.commit()
         finally:
             conn.close()
 

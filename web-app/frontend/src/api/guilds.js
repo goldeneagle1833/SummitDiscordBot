@@ -34,11 +34,6 @@ export const submitVideo = (id, url) => post(`/api/guilds/${id}/media/video`, { 
 // Take down the live emblem / banner / video (leader, or a moderator with a reason)
 export const removeMedia = (id, kind, reason) => request('DELETE', `/api/guilds/${id}/media/${kind}`, { reason })
 
-// This week's bounty boss: { boss, damage, hp_left, guilds, hunters, previous }
-export const getGuildBounty = () => get('/api/guilds/bounty')
-// Admin: { avatar, hp }
-export const setGuildBounty = (avatar, hp) => post('/api/admin/guild-bounty', { avatar, hp })
-
 // { tags: { playerId: { id, name, tag } } } the guild tag beside each player's name
 export const getGuildTags = () => get('/api/guilds/tags')
 // Show this guild's tag beside my name

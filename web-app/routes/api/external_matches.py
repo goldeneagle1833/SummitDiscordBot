@@ -21,59 +21,6 @@ external_matches_bp = Blueprint("external_matches", __name__)
 @external_matches_bp.route("/report-external-match", methods=["POST"])
 @require_reporting_api_key
 def report_external_match():
-    """Report one game (see _report_external_match), then count any damage to the weekly bounty boss."""
-    response = _report_external_match()
-    try:
-        resp, status = response if isinstance(response, tuple) else (response, response.status_code)
-        body = resp.get_json(silent=True) or {}
-        if status == 200 and body.get("success") and not body.get("test"):
-            _record_bounty_hit(request.get_json(silent=True) or {})
-    except Exception as e:  # the bounty must never break a game report
-        logger.warning("Bounty hit not recorded: %s", e)
-    return response
-
-
-def _entry_for(data: dict, player_id: str) -> dict:
-    for key in ("players", "played_cards", "playedCards"):
-        for entry in data.get(key) or []:
-            if isinstance(entry, dict) and any(str(entry.get(k) or "").strip() == player_id for k in _PLAYER_ID_KEYS):
-                return entry
-    return {}
-
-
-def _record_bounty_hit(data: dict) -> None:
-    """Save the exact life the boss Avatar lost, when the partner sent it.
-
-    Per player (in ``players``): ``avatar`` (or ``avatar_name``) and
-    ``avatar_damage_taken`` (life their Avatar lost this game), or
-    ``life_remaining`` (we take 20 minus it). ``winner_avatar`` /
-    ``loser_avatar`` at the top level also name the Avatars. Games without
-    these still count from match history (20 for a boss loss).
-    """
-    from services import guild_boss
-    from utils.api_auth import current_partner
-    ids = {}
-    for side in ("winner", "loser"):
-        try:
-            ids[side] = resolve_reported_player(data[f"{side}_id"])
-        except Exception:
-            return
-    key = str(data.get("replay_url") or data.get("replayUrl") or data.get("game_id") or data.get("gameId")
-              or data.get("pairing_id") or data.get("pairingId") or "").strip()
-    for side, other in (("winner", "loser"), ("loser", "winner")):
-        entry = _entry_for(data, ids[side])
-        avatar = entry.get("avatar") or entry.get("avatar_name") or data.get(f"{side}_avatar")
-        damage = entry.get("avatar_damage_taken")
-        if damage is None and entry.get("life_remaining") is not None:
-            try:
-                damage = guild_boss.FULL_LIFE - int(entry["life_remaining"])
-            except (TypeError, ValueError):
-                damage = None
-        if avatar and damage is not None:
-            guild_boss.record_hit(ids[side], ids[other], str(avatar), damage, key, current_partner())
-
-
-def _report_external_match():
     """
     API endpoint for external applications to report match results.
     Requires API key authentication.

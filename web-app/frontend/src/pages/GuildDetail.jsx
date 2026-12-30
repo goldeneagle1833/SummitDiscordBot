@@ -6,10 +6,9 @@ import {
   setIdentityAvatar, addRival, removeRival, listGuilds,
 } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
-import { HpBar } from '@/components/guilds/BountyBoss'
 import Avatar from '@/components/ui/Avatar'
 import usePageTitle from '@/hooks/usePageTitle'
-import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, ROLE_LABELS, timeLeft } from '@/components/guilds/GuildBits'
+import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, ROLE_LABELS } from '@/components/guilds/GuildBits'
 
 const btn = 'px-3 py-1.5 rounded-soft text-sm font-medium border border-border hover:border-secondary disabled:opacity-40 transition-colors'
 const btnPrimary = 'px-3 py-1.5 rounded-soft text-sm font-medium bg-brand-blue text-white hover:bg-brand-blue-light disabled:opacity-40'
@@ -605,29 +604,11 @@ function ago(s) {
   return `${Math.round(mins / 1440)}d ago`
 }
 
-// The guild's front page: bounty, top player, rivals, Avatar roster, what's been happening
+// The guild's front page: activity, top player, rivals, Avatar roster, what's been happening
 function Overview({ data, canManage, onChange }) {
   return (
     <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] items-start">
       <div className="space-y-4">
-        {data.bounty && (
-          <Panel title="Weekly bounty" right={<Link to="/guilds" className="text-xs text-secondary hover:underline">See the boards</Link>}>
-            <div className="flex items-end justify-between gap-2 mb-2">
-              <p className="text-sm">
-                <b>The {data.bounty.avatar}</b>{' '}
-                <span className="text-text-muted text-xs">{data.bounty.slain_at ? 'slain!' : `escapes ${timeLeft(data.bounty.ends_at)}`}</span>
-              </p>
-              <span className="text-xs text-text-muted tabular-nums">{data.bounty.hp_left.toLocaleString()} / {data.bounty.hp.toLocaleString()} HP</span>
-            </div>
-            <HpBar hp={data.bounty.hp} left={data.bounty.hp_left} />
-            <p className="text-xs text-text-muted mt-2">
-              {data.bounty.damage
-                ? <>Your guild has dealt <b className="text-red-300">{data.bounty.damage.toLocaleString()}</b> damage this week{data.bounty.rank ? ` (#${data.bounty.rank} of ${data.bounty.guilds} guilds)` : ''}.</>
-                : <>No hits from your guild yet. Beat a {data.bounty.avatar} to deal damage.</>}
-              {data.bounty.kills > 0 && <> Bosses slain: {data.bounty.kills}.</>}
-            </p>
-          </Panel>
-        )}
         <Activity items={data.activity || []} />
       </div>
       <div className="space-y-4">
@@ -650,41 +631,90 @@ function Overview({ data, canManage, onChange }) {
   )
 }
 
-function Activity({ items }) {
-  if (!items.length) {
-    return <Panel title="Recent activity"><p className="text-sm text-text-muted">Nothing yet. Play some Ranked games!</p></Panel>
+const ACTIVITY_FILTERS = [['all', 'All'], ['games', 'Games'], ['wins', 'Accomplishments'], ['people', 'Members']]
+
+// Which filter an activity item falls under, and the little tag shown under it
+export function activityKind(i) {
+  if (i.kind === 'game') return 'games'
+  if (i.kind === 'milestone' || i.action === 'achievement') return 'wins'
+  return 'people'
+}
+
+export function activityBadge(i) {
+  if (i.kind === 'game') {
+    if (i.internal) return 'Guild practice'
+    if (i.rival) return i.won ? 'Rival win' : 'Rival loss'
+    return null
   }
+  if (i.action === 'streak') return 'Hot streak'
+  if (i.action === 'wins') return 'Milestone'
+  if (i.action === 'achievement') return 'Guild achievement'
+  if (i.action === 'join' || i.action === 'create') return 'New member'
+  if (i.action === 'promote') return 'Officer'
+  if (i.action === 'transfer_leader') return 'New leader'
+  return null
+}
+
+const BADGE_STYLE = {
+  games: 'bg-brand-blue/20 text-blue-200',
+  wins: 'bg-secondary/15 text-secondary',
+  people: 'bg-emerald-500/15 text-emerald-300',
+}
+
+function Activity({ items }) {
+  const [filter, setFilter] = useState('all')
+  const shown = items.filter((i) => filter === 'all' || activityKind(i) === filter)
   return (
-    <Panel title="Recent activity">
-      <ul className="space-y-2">
-        {items.map((i, n) => (
-          <li key={n} className="flex items-start gap-2 text-sm">
-            <span className="w-5 text-center flex-shrink-0" aria-hidden="true">
-              {i.kind === 'game' ? (i.won ? '🟢' : '🔴') : i.action === 'boss_slain' ? '💀' : i.action === 'achievement' ? '🏅' : i.action === 'join' ? '➕' : '•'}
-            </span>
-            <span className="flex-1 min-w-0">
-              {i.kind === 'game' ? (
-                <>
-                  <Link to={`/player/${i.user_id}`} className="font-semibold hover:text-secondary">{i.name}</Link>
-                  {i.won ? ' beat ' : ' lost to '}
-                  <Link to={`/player/${i.opponent_id}`} className="hover:text-secondary">{i.opponent}</Link>
-                  {i.internal && <span className="text-text-muted"> (guild practice)</span>}
-                </>
-              ) : i.action === 'achievement' ? (
-                <>Guild unlocked <b className="text-secondary">{i.detail}</b></>
-              ) : i.action === 'boss_slain' ? (
-                <>Guild helped slay the <b className="text-red-300">bounty boss</b></>
-              ) : (
-                <>
-                  {i.user_id ? <Link to={`/player/${i.user_id}`} className="font-semibold hover:text-secondary">{i.name}</Link> : <b>{i.name}</b>}
-                  {' '}{i.text}{i.detail ? <> <b>{i.detail}</b></> : ''}
-                </>
-              )}
-            </span>
-            <span className="text-[11px] text-text-muted flex-shrink-0">{ago(i.at)}</span>
-          </li>
+    <Panel title="Guild activity" right={
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Show">
+        {ACTIVITY_FILTERS.map(([key, label]) => (
+          <button key={key} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key}
+            className={`text-xs px-2.5 py-1 rounded-full border ${filter === key ? 'bg-secondary text-bg-base border-secondary font-semibold' : 'border-border text-text-muted hover:text-text'}`}>
+            {label}
+          </button>
         ))}
-      </ul>
+      </div>
+    }>
+      {!shown.length ? (
+        <p className="text-sm text-text-muted">{items.length ? 'Nothing here yet.' : 'Nothing yet. Play some Ranked games!'}</p>
+      ) : (
+        <ul className="divide-y divide-border">
+          {shown.map((i, n) => {
+            const kind = activityKind(i)
+            const badge = activityBadge(i)
+            return (
+              <li key={n} className="flex items-start gap-3 py-2.5 text-sm">
+                {i.picture
+                  ? <Avatar src={i.picture} alt="" size="sm" />
+                  : <span aria-hidden="true" className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-xs font-bold ${BADGE_STYLE[kind]}`}>{(i.name || '?').charAt(0).toUpperCase()}</span>}
+                <div className="flex-1 min-w-0">
+                  <p>
+                    {i.kind === 'game' ? (
+                      <>
+                        <Link to={`/player/${i.user_id}`} className="font-semibold hover:text-secondary">{i.name}</Link>
+                        {i.won ? ' beat ' : ' lost to '}
+                        <Link to={`/player/${i.opponent_id}`} className="hover:text-secondary">{i.opponent}</Link>
+                        {' '}in Ranked
+                      </>
+                    ) : i.action === 'achievement' ? (
+                      <>The guild unlocked <b className="text-secondary">{i.detail}</b></>
+                    ) : (
+                      <>
+                        {i.user_id ? <Link to={`/player/${i.user_id}`} className="font-semibold hover:text-secondary">{i.name}</Link> : <b>{i.name}</b>}
+                        {' '}{i.text}{i.detail && i.kind !== 'milestone' ? <> <b>{i.detail}</b></> : ''}
+                      </>
+                    )}
+                  </p>
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-text-muted">
+                    {badge && <span className={`px-1.5 py-0.5 rounded font-semibold ${BADGE_STYLE[kind]}`}>{badge}</span>}
+                    {ago(i.at)}
+                  </p>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </Panel>
   )
 }

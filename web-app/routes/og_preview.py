@@ -927,6 +927,7 @@ def deck_share_image(deck_id: str):
 _STATIC_PAGES: dict[str, tuple[str, str, str]] = {
     "/": ("Sorcery: Contested Realm", "Sorcerers Summit",
           "Ranked matchmaking, leaderboards, Meta Reports, Top 8 decks and more"),
+    "/guilds": ("Community", "Guilds", "Teams of Sorcery players with a guild page, Props and achievements"),
     "/elo": ("Leaderboard", "Rating Leaderboard", "The top ranked Sorcery players on the Summit"),
     "/elo/limited": ("Leaderboard", "Limited Leaderboard", "The best Limited players on the Summit"),
     "/elo/global": ("Leaderboard", "Lifetime Leaderboard", "Every ranked game, every season"),
@@ -1175,6 +1176,84 @@ def _static_image_card(name: str) -> dict | None:
     return _static_page_card(key) if key in _STATIC_PAGES else None
 
 
+def _guild_card(guild_id: str, invite_code: str | None = None) -> dict | None:
+    """A guild page (or one of its invite links): name, tag, emblem, banner, members, season record."""
+    from repositories.guilds import GuildRepository
+    from services import guild_stats
+    from services.page_share_card import banner
+    from utils import guild_media
+    if not str(guild_id).isdigit():
+        return None
+    repo = GuildRepository()
+    guild = repo.get(int(guild_id))
+    if not guild:
+        return None
+    members = repo.members(guild["id"])
+    ids = [m["user_id"] for m in members]
+    try:
+        season = guild_stats.totals(guild_stats.season_records(ids), ids)
+    except Exception:
+        season = {"wins": 0, "losses": 0, "games": 0, "win_rate": None}
+    media = repo.approved_media([guild["id"]]).get(guild["id"], {})
+    emblem = guild_media.public_url(media.get("emblem"))
+    banner_url = guild_media.public_url(media.get("banner"))
+    count = len(members)
+    tiles = [(str(count), "member" if count == 1 else "members")]
+    if season["games"]:
+        tiles.append((f"{season['wins']}-{season['losses']}", "season"))
+        tiles.append((f"{season['win_rate']:.0f}%", "win rate"))
+    leader = next((m.get("display_name") for m in members if m.get("role") == "leader"), None)
+    name = f"{guild['name']} [{guild['tag']}]"
+    about = (guild.get("description") or "").strip()
+    if invite_code:
+        kicker, title = "Guild invite", f"Join {guild['name']}"
+        sub = f"You're invited to join [{guild['tag']}] on Sorcerers Summit"
+        url = f"{SITE_URL}/guilds/join/{invite_code}"
+        desc = f"Join {name} on Sorcerers Summit. {about}".strip()
+        kind, ident = "guild-invite", invite_code
+    else:
+        kicker, title = "Guild", name
+        sub = about[:90] or (f"Led by {leader}" if leader else "A guild on Sorcerers Summit")
+        url = f"{SITE_URL}/guilds/{guild['id']}"
+        desc = about or f"{name}, a guild of Sorcery players on Sorcerers Summit"
+        kind, ident = "guild", str(guild["id"])
+    card = dict(title=f"{title} — Sorcerers Summit", description=desc[:300], url=url)
+    return _with_banner(card, kind, ident, banner(
+        kicker, title, sub, photo=emblem or banner_url, backdrop=banner_url, tiles=tiles))
+
+
+def _guild_invite_card(code: str) -> dict | None:
+    from repositories.guilds import GuildRepository
+    invite = GuildRepository().get_invite(code)
+    if not invite or GuildRepository.invite_problem(invite):
+        return None  # dead links preview as the plain Guilds page
+    return _guild_card(str(invite["guild_id"]), invite_code=code)
+
+
+def _guild_page(card_fn, ident: str):
+    try:
+        card = card_fn(ident)
+    except Exception:
+        logger.exception("Guild preview failed for %s", ident)
+        card = None
+    card = _public_card(card or _static_page_card("/guilds"))
+    if not _is_bot():
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
+
+
+@og_preview_bp.route("/guilds/<guild_id>")
+def og_guild(guild_id: str):
+    """A guild's page: its name, emblem, banner and season record."""
+    return _guild_page(_guild_card, guild_id)
+
+
+@og_preview_bp.route("/guilds/join/<code>")
+def og_guild_invite(code: str):
+    """An invite link: "Join <guild>" with its emblem."""
+    return _guild_page(_guild_invite_card, code)
+
+
 # kind -> builds the page's card (with its banner) from the page's own data,
 # or None when there's no such page. The image route draws only these.
 _BANNER_KINDS = {
@@ -1188,6 +1267,8 @@ _BANNER_KINDS = {
     "store": _store_item_card,
     "store-p": _store_private_card,
     "deck": _private_deck_banner_card,
+    "guild": _guild_card,
+    "guild-invite": _guild_invite_card,
 }
 
 

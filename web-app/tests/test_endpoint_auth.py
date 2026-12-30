@@ -370,6 +370,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.og_any_page",
     "og_preview.og_store",  # store page / shared item links (public listings only)
     "og_preview.og_store_private",  # private listing link previews that item
+    "og_preview.og_guild",  # guild page link preview (name, emblem, banner, season record)
+    "og_preview.og_guild_invite",  # guild invite link preview ("Join <guild>")
     "og_preview.og_store_subpage",  # link-preview bots on every other page (nginx sends only bots)
 
     # -- Sign-in for AI apps (OAuth 2.1; each endpoint checks its own client/code/token) --

@@ -45,11 +45,12 @@ _ELEMENTS = ("air", "earth", "fire", "water")
 
 def banner(kicker: str, title: str, subtitle: str = "", art: str | None = None, *,
            photo: str | None = None, tiles: list | None = None,
-           elements: list | None = None) -> dict:
+           elements: list | None = None, backdrop: str | None = None) -> dict:
     """What a page banner shows.
 
     art      card name whose picture goes on the right (and blurred behind)
-    photo    a store photo (/static/uploads/store/<file>) instead of a card
+    photo    a store photo (/static/uploads/store/<file>) or guild emblem instead of a card
+    backdrop a different upload blurred behind everything (a guild's banner)
     tiles    up to 3 (value, label) pairs, e.g. ("54.2%", "win rate")
     elements [(element, percent or None)], e.g. [("fire", 70), ("air", 30)]
     """
@@ -69,6 +70,8 @@ def banner(kicker: str, title: str, subtitle: str = "", art: str | None = None, 
         "photo": photo or "",
         "tiles": [(str(v), str(lbl)) for v, lbl in (tiles or []) if v not in (None, "")][:3],
         "elements": els,
+        # Only when set, so other pages' banner keys (and cached images) stay the same
+        **({"backdrop": backdrop} if backdrop else {}),
     }
 
 
@@ -94,11 +97,17 @@ def _art_image(name: str):
 
 
 def _photo_image(url: str):
-    """A store upload (/static/uploads/store/<file>), never anything else."""
-    prefix = "/static/uploads/store/"
-    if not url or not url.startswith(prefix):
+    """A store upload (/static/uploads/store/<file>) or an approved guild picture
+    (/static/uploads/guilds/<file>), never anything else."""
+    if not url:
         return None
-    base = Path(webapp_config.STORE_UPLOADS_DIR).resolve()
+    for prefix, folder in (("/static/uploads/store/", webapp_config.STORE_UPLOADS_DIR),
+                           ("/static/uploads/guilds/", webapp_config.GUILD_UPLOADS_DIR)):
+        if url.startswith(prefix):
+            break
+    else:
+        return None
+    base = Path(folder).resolve()
     path = (base / url[len(prefix):]).resolve()
     if base not in path.parents or not path.is_file():
         return None
@@ -228,8 +237,9 @@ def render(b: dict) -> bytes:
     elements = [tuple(e) for e in b.get("elements") or []]
     tiles = [tuple(t) for t in b.get("tiles") or []]
 
-    if art is not None or photo is not None:
-        _backdrop(img, photo if photo is not None else art)
+    behind = _photo_image(b.get("backdrop") or "")
+    if behind is not None or art is not None or photo is not None:
+        _backdrop(img, behind if behind is not None else photo if photo is not None else art)
     else:
         if elements:
             _glow(img, elements)

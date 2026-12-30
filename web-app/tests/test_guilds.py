@@ -648,3 +648,18 @@ def test_guilds_pilot(client, monkeypatch, tmp_path):
         sess.clear()
     assert client.get(f"/api/guilds/{gid}").status_code == 200
     assert client.get("/api/guilds/tags").headers["Cache-Control"].startswith("public")
+
+
+def test_guild_link_previews(client):
+    gid = _create(client)
+    code = _invite(client, gid)
+    bot = {"User-Agent": "Discordbot/2.0"}
+    page = client.get(f"/guilds/{gid}", headers=bot).get_data(as_text=True)
+    assert "Frog Squad [FROG]" in page and f"/img/og/page/guild/{gid}.png" in page
+    invite = client.get(f"/guilds/join/{code}", headers=bot).get_data(as_text=True)
+    assert "Join Frog Squad" in invite and f"/img/og/page/guild-invite/{code}.png" in invite
+    img = client.get(f"/img/og/page/guild/{gid}.png")
+    assert img.status_code == 200 and img.mimetype == "image/png"
+    # Unknown guild / dead invite: the plain Guilds card, no image for it
+    assert "Frog" not in client.get("/guilds/join/nope", headers=bot).get_data(as_text=True)
+    assert client.get("/img/og/page/guild/999.png").status_code == 404

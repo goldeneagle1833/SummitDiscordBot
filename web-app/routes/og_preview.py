@@ -226,6 +226,7 @@ def _public_card(card: dict) -> dict:
 
 def _events_list_card(_ident: str = "") -> dict:
     from services.page_share_card import banner
+    count = None
     try:
         events = EventRepository().get_all_events()
         count = len(events) if events else 0
@@ -233,7 +234,9 @@ def _events_list_card(_ident: str = "") -> dict:
     except Exception:
         description = "Tournament top 8 decklists for Sorcery: Contested Realm"
     card = dict(title="Top 8 Events — Sorcerers Summit", description=description, url=f"{SITE_URL}/top-8")
-    return _with_banner(card, "page", "top-8", banner("Top 8", "Top 8 Events", "Tournament decklists from paper and online events"))
+    tiles = [(f"{count:,}", "events")] if count else []
+    return _with_banner(card, "page", "top-8", banner(
+        "Top 8", "Top 8 Events", "Tournament decklists from paper and online events", tiles=tiles))
 
 
 @og_preview_bp.route("/top-8")
@@ -265,13 +268,19 @@ def _event_card(event_folder: str) -> dict | None:
             description = f"{deck_count} decklists | Won by {winner}"
         else:
             description = f"{deck_count} decklists from {event_name}"
-        sub = f"{deck_count} decklists" + (f"  ·  Won by {winner}" if winner else "")
+        sub = f"Won by {winner} on {winner_avatar}" if winner and winner_avatar else (
+            f"Won by {winner}" if winner else "Tournament decklists")
+        tiles = [(str(deck_count), "decklists")]
+        if winner:
+            tiles.append((winner, "champion"))
     else:
         description = description_text or f"Decklists from {event_name}"
         sub = "Tournament decklists"
+        tiles = []
     card = dict(title=f"{event_name} — Sorcerers Summit", description=description,
                 url=f"{SITE_URL}/top-8/{event_folder}")
-    return _with_banner(card, "event", event_folder, banner("Top 8 event", event_name, sub, winner_avatar))
+    return _with_banner(card, "event", event_folder,
+                        banner("Top 8 event", event_name, sub, winner_avatar, tiles=tiles))
 
 
 @og_preview_bp.route("/top-8/<event_folder>")
@@ -332,8 +341,12 @@ def _deck_rec_card(deck_id: str) -> dict | None:
         description = "Sorcery: Contested Realm deck recommendation"
     card = dict(title=f"{title} — Sorcerers Summit", description=description,
                 url=f"{SITE_URL}/deck-rec/{deck_id}")
+    tiles = [(seed["avatar_name"], "avatar")] if seed["avatar_name"] else []
+    if seed["player_name"]:
+        tiles.append((seed["player_name"], "piloted by"))
+    sub = f"from {seed['event_name']}" if seed["event_name"] else "Tournament-proven deck"
     return _with_banner(card, "deck-rec", deck_id,
-                        banner("Deck recommendation", title, "  ·  ".join(parts), seed["avatar_name"]))
+                        banner("Deck recommendation", title, sub, seed["avatar_name"], tiles=tiles))
 
 
 @og_preview_bp.route("/deck-rec/<deck_id>")
@@ -476,8 +489,10 @@ def _player_card(player_id: str, require_known: bool = False) -> dict | None:
         win_rate = stats["win_rate"] if stats else None
 
         parts = [f"Rating: {elo}", f"{wins}W – {losses}L"]
+        tiles = [(str(elo), "rating"), (f"{wins}-{losses}", "record")]
         if win_rate is not None and (wins + losses) > 0:
             parts.append(f"{win_rate:.1f}% win rate")
+            tiles.append((f"{win_rate:.1f}%", "win rate"))
 
         description = " | ".join(parts)
     except Exception:
@@ -485,13 +500,14 @@ def _player_card(player_id: str, require_known: bool = False) -> dict | None:
             raise
         name = "Player"
         description = "Sorcery: Contested Realm player profile"
-        parts = []
+        tiles = []
 
     card = dict(title=f"{name} — Sorcerers Summit", description=description,
                 url=f"{SITE_URL}/player/{player_id}")
     if name == "Player":
         return card
-    return _with_banner(card, "player", player_id, banner("Player profile", name, "  ·  ".join(parts)))
+    return _with_banner(card, "player", player_id, banner(
+        "Player profile", name, "Sorcery: Contested Realm on the Summit", tiles=tiles))
 
 
 @og_preview_bp.route("/player/<player_id>")
@@ -530,7 +546,7 @@ def og_elo():
         description = "Rating leaderboard for Sorcery: Contested Realm — see top ranked players"
 
     card = dict(title="Rating Leaderboard — Sorcerers Summit", description=description, url=f"{SITE_URL}/elo")
-    return _og_html(**_public_card(_with_banner(card, "page", "elo", _static_banner("elo"))))
+    return _og_html(**_public_card(_with_banner(card, "page", "elo", _static_banner("/elo"))))
 
 
 def _meta_report_card(slug: str | None) -> dict | None:
@@ -550,9 +566,15 @@ def _meta_report_card(slug: str | None) -> dict | None:
     description = " ".join(s.get("headline", "") for s in story[:2]) or \
         "What the Summit is playing and winning with."
     headline = (story[0].get("headline") if story else "") or "What the Summit is playing and winning with"
+    try:
+        from services.meta_report import deck_to_beat
+        beat = deck_to_beat(report) or ""
+    except Exception:
+        beat = ""
     card = dict(title=f"Meta Report: {label} — Sorcerers Summit", description=description,
                 url=f"{SITE_URL}/meta-report/{report['slug']}")
-    return _with_banner(card, "meta-report", report["slug"], banner("Meta Report", label, headline))
+    return _with_banner(card, "meta-report", report["slug"], banner(
+        "Meta Report", label, headline, beat, tiles=[(beat, "deck to beat")] if beat else []))
 
 
 def _meta_report_og(slug: str | None):
@@ -626,7 +648,12 @@ def _avatar_card(avatar_name: str, with_stats: bool = True) -> dict | None:
         description = f"Match stats and win rate for {name} in Sorcery: Contested Realm"
     card = dict(title=f"{name} — Sorcerers Summit", description=description,
                 url=f"{SITE_URL}/avatar/{avatar_name}")
-    return _with_banner(card, "avatar", name, banner("Avatar", name, "Win rates, matchups, decks and top players", name))
+    tiles = []
+    if stats:
+        tiles = [(f"{stats['win_rate']}%", "win rate"), (f"{stats['total']:,}", "games"),
+                 (f"{stats['wins']}-{stats['losses']}", "record")]
+    return _with_banner(card, "avatar", name, banner(
+        "Avatar", name, "Win rates, matchups, decks and top players", name, tiles=tiles))
 
 
 @og_preview_bp.route("/avatar/<path:avatar_name>")
@@ -660,8 +687,17 @@ def _card_page_card(card_name: str) -> dict | None:
     description = " · ".join(parts) if parts else "Card stats for Sorcery: Contested Realm"
     out = dict(title=f"{card['name']} — Sorcerers Summit", description=description,
                url=f"{SITE_URL}/card/{card_name}")
-    return _with_banner(out, "card", card["name"],
-                        banner("Card stats", card["name"], "  ·  ".join(parts), card["name"]))
+    tiles = []
+    if card.get("cost") not in (None, ""):
+        tiles.append((str(card["cost"]).removesuffix(".0"), "cost"))
+    if card.get("card_type"):
+        tiles.append((card["card_type"], "type"))
+    if card.get("rarity"):
+        tiles.append((card["rarity"], "rarity"))
+    elements = re.findall(r"[A-Za-z]+", str(card.get("elements") or ""))
+    sub = " · ".join(p for p in [card.get("sub_types") or "", "win rates, decks and play stats"] if p)
+    return _with_banner(out, "card", card["name"], banner(
+        "Card stats", card["name"], sub, card["name"], tiles=tiles, elements=elements))
 
 
 @og_preview_bp.route("/card/<path:card_name>")
@@ -814,6 +850,13 @@ def _deck_builder_card() -> dict:
 def _private_deck_card(deck_id: str | None) -> dict:
     """A deck that isn't Public (or doesn't exist): a plain deck banner that
     shows nothing about the deck itself."""
+    try:
+        detail = _private_deck_banner_card(deck_id) if deck_id else None
+    except Exception:
+        logger.exception("Private deck preview failed for %s", deck_id)
+        detail = None
+    if detail:
+        return _public_card(detail)
     card = _public_card(_static_page_card("/decks"))
     if deck_id:
         card["url"] = f"{SITE_URL}/decks/{deck_id}"
@@ -980,13 +1023,151 @@ def og_any_page(_sub: str = ""):
 
 
 # Pages that have their own preview routes above
-_OWN_ROUTES = {"/player", "/top-8", "/deck-rec", "/meta-report", "/avatars", "/articles", "/deck-builder", "/decks", "/elo"}
+_OWN_ROUTES = {"/store", "/player", "/top-8", "/deck-rec", "/meta-report", "/avatars", "/articles", "/deck-builder", "/decks", "/elo"}
 for _key in _STATIC_PAGES:
     if _key in _OWN_ROUTES or _key.count("/") > 1:
         continue  # nested keys (/elo/limited...) are served by spa_subpage
     og_preview_bp.add_url_rule(_key, "og_any_page", og_any_page)
     if _key != "/":
         og_preview_bp.add_url_rule(f"{_key}/<path:_sub>", "og_any_page", og_any_page)
+
+
+# ---------------------------------------------------------------------------
+# Store: /store?item=<id> and private listing links /store/p/<token>
+# ---------------------------------------------------------------------------
+
+def _money(cents, currency: str = "USD") -> str:
+    try:
+        amount = int(cents or 0) / 100
+    except (TypeError, ValueError):
+        return ""
+    sign = "$" if (currency or "USD").upper() in ("USD", "CAD", "AUD") else ""
+    text = f"{sign}{amount:,.2f}"
+    return text if sign else f"{text} {currency.upper()}"
+
+
+def _product_card(product: dict | None, url: str, kind: str, ident: str) -> dict | None:
+    """Card for one store listing: its photo, price and a line of what it is."""
+    from repositories.store import StoreRepository
+    from services.page_share_card import banner
+    if not product or not product.get("is_active"):
+        return None
+    repo = StoreRepository()
+    try:
+        front = repo.get_storefront(product.get("storefront_id")) if product.get("storefront_id") else None
+    except Exception:
+        front = None
+    if front is not None and not front.get("is_active", 1):
+        return None
+    name = product.get("name") or "Store item"
+    price = _money(product.get("price_cents"), product.get("currency") or "USD")
+    kind_of = (product.get("product_type") or "physical")
+    tiles = [(price, "from" if kind_of == "coaching" else "price")] if price else []
+    stock = product.get("stock_quantity")
+    if stock == 0:
+        tiles.append(("Sold out", "stock"))
+    elif stock is not None and stock <= 5:
+        tiles.append((str(stock), "left"))
+    seller = (front or {}).get("name") if (front or {}).get("seller_mode") else ""
+    store_name = (front or {}).get("name") if front and not front.get("seller_mode") else "Summit Store"
+    if kind_of == "coaching":
+        sub = "Coaching · chat with your coach in a private Discord channel"
+    elif kind_of == "discord_role":
+        sub = "Discord role · added to your account after payment"
+    else:
+        sub = f"Sold and shipped by {seller}" if seller else "Ships within the continental US"
+    desc_bits = [b for b in [price, (product.get("description") or "").strip()] if b]
+    images = product.get("images") or []
+    card = dict(
+        title=f"{name} — Sorcerers Summit",
+        description=" · ".join(desc_bits)[:300] or f"{name} in the {store_name}",
+        url=url,
+    )
+    return _with_banner(card, kind, ident, banner(
+        store_name or "Summit Store", name, sub, photo=images[0] if images else None, tiles=tiles))
+
+
+def _store_item_card(product_id: str) -> dict | None:
+    from repositories.store import StoreRepository
+    if not str(product_id).isdigit():
+        return None
+    product = StoreRepository().get_product(int(product_id))
+    if not product or product.get("is_private"):
+        return None  # private listings only preview through their own link
+    return _product_card(product, f"{SITE_URL}/store?item={product['id']}", "store", str(product["id"]))
+
+
+def _store_private_card(token: str) -> dict | None:
+    from repositories.store import StoreRepository
+    product = StoreRepository().get_private_product(token)
+    return _product_card(product, f"{SITE_URL}/store/p/{token}", "store-p", token)
+
+
+@og_preview_bp.route("/store")
+def og_store():
+    """The store; ?item=<id> links show that item (photo + price)."""
+    card = None
+    item = request.args.get("item")
+    if item:
+        try:
+            card = _store_item_card(item)
+        except Exception:
+            logger.exception("Store item preview failed for %s", item)
+    if card is None and request.args.get("storefront") == "coaching":
+        card = _static_page_card("/coaching")
+    card = _public_card(card or _static_page_card("/store"))
+    if not _is_bot():
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
+
+
+@og_preview_bp.route("/store/p/<token>")
+def og_store_private(token: str):
+    """A private listing's own link: it previews that item."""
+    try:
+        card = _store_private_card(token)
+    except Exception:
+        logger.exception("Private listing preview failed")
+        card = None
+    card = _public_card(card or _static_page_card("/store"))
+    if not _is_bot():
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
+
+
+@og_preview_bp.route("/store/<path:_sub>")
+def og_store_subpage(_sub: str):
+    return og_any_page(_sub)
+
+
+# ---------------------------------------------------------------------------
+# Private deck builder decks: Avatar + element mix only (no name, no cards)
+# ---------------------------------------------------------------------------
+
+PRIVATE_DECK_DETAIL = True  # False = a plain "Sorcery Deck" banner
+
+
+def _private_deck_banner_card(deck_id: str) -> dict | None:
+    if not PRIVATE_DECK_DETAIL or not deck_id or deck_id.isdigit():
+        return None
+    from repositories.deck_builder_repo import DeckBuilderRepository
+    from services import deck_share_card as dsc
+    from services.page_share_card import banner
+    deck = DeckBuilderRepository().get_any_deck(deck_id)
+    if not deck or deck.get("is_public"):
+        return None  # Public decks have their own deck banner
+    avatar = dsc.avatar_name(deck)
+    if not avatar:
+        return None
+    shares = dsc.element_shares(deck)
+    card = dict(
+        title=f"{avatar} deck — Sorcerers Summit",
+        description=" · ".join([avatar] + [f"{dsc.EL_NAME[el]} {pct}%" for el, pct in shares])
+        + ". A Sorcery: Contested Realm deck on Sorcerers Summit.",
+        url=f"{SITE_URL}/decks/{deck_id}",
+    )
+    return _with_banner(card, "deck", deck_id, banner(
+        "Summit deck", f"{avatar} deck", "Sorcery: Contested Realm", avatar, elements=shares))
 
 
 def _static_image_card(name: str) -> dict | None:
@@ -1002,8 +1183,11 @@ _BANNER_KINDS = {
     "deck-rec": _deck_rec_card,
     "player": lambda ident: _player_card(ident, require_known=True),
     "meta-report": lambda slug: _meta_report_card(slug) if re.match(r"^\d{4}-\d{2}-[ab]$", slug) else None,
-    "avatar": lambda name: _avatar_card(name, with_stats=False),
+    "avatar": _avatar_card,
     "card": _card_page_card,
+    "store": _store_item_card,
+    "store-p": _store_private_card,
+    "deck": _private_deck_banner_card,
 }
 
 
@@ -1012,9 +1196,17 @@ def page_share_image(kind: str, ident: str):
     """1200x630 share banner for a page (og:image)."""
     from flask import abort, make_response
     from services.page_share_card import get_png
+    from services.page_share_card import cached_png
     build = _BANNER_KINDS.get(kind)
     if build is None:
         abort(404)
+    # Drawn before (the ?v= is the banner's key): no need to look anything up
+    data = cached_png(request.args.get("v", ""))
+    if data is not None and build is not None:
+        resp = make_response(data)
+        resp.headers["Content-Type"] = "image/png"
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+        return resp
     try:
         card = build(ident)
     except Exception:

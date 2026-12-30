@@ -17,6 +17,7 @@ import { useIsNew } from '@/hooks/useNewContent'
 import { ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
 import { sizedImage } from '../utils/sizedImage'
 import useViewCount from '@/hooks/useViewCount'
+import ShareLinkButton from '@/components/ui/ShareLinkButton'
 
 export function LoginPromptModal({ onClose }) {
   const returnUrl = encodeURIComponent(window.location.href)
@@ -213,6 +214,8 @@ export default function Store({ storefrontSlug = null }) {
   ))
   const activeTabKey = coachingTab && hasCoaching ? COACHING_TAB : active.slug
   const linkedCoachId = Number(params.get('coach')) || null
+  // Shared item links (/store?item=<id>) open the item's tab and scroll to it
+  const linkedItemId = Number(params.get('item')) || null
 
   // View counts (admin only): each store tab, the Coaching tab, and coaches' own booking links
   const showingCoaching = !loading && coachingTab && hasCoaching
@@ -243,6 +246,24 @@ export default function Store({ storefrontSlug = null }) {
     setParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (loading || !linkedItemId) return
+    const item = allProducts.find((p) => p.id === linkedItemId)
+    if (!item) return
+    if (isCoachingProduct(item)) {
+      if (!coachingTab) setParams({ storefront: COACHING_TAB }, { replace: true })
+      return
+    }
+    const front = allStorefronts.find((s) => s.id === item.storefront_id)
+    if (front && !front.seller_mode && front !== storefronts[0] && params.get('storefront') !== front.slug) {
+      setParams({ storefront: front.slug, item: String(item.id) }, { replace: true })
+      return
+    }
+    const el = document.getElementById(`store-item-${item.id}`)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, linkedItemId, allProducts, params])
 
   // A saved cart may reference sold-out, hidden, or over-limit items
   useEffect(() => {
@@ -427,7 +448,10 @@ export default function Store({ storefrontSlug = null }) {
             return (
               <div
                 key={p.id}
+                id={`store-item-${p.id}`}
                 className={`bg-bg-surface border rounded-lg overflow-hidden flex flex-col transition-all duration-200 ${
+                  p.id === linkedItemId ? 'ring-2 ring-secondary ' : ''
+                }${
                   soldOut
                     ? 'border-border opacity-60'
                     : 'border-border hover:border-secondary/40 hover:-translate-y-0.5 hover:shadow-harsh'
@@ -435,10 +459,19 @@ export default function Store({ storefrontSlug = null }) {
               >
                 <ProductGallery product={p} />
                 <div className="p-4 flex flex-col flex-1">
-                  <h2 className="font-semibold text-text-primary flex items-center gap-2">
-                    {p.name}
-                    {isNewProduct(p.created_at) && <NewTag />}
-                  </h2>
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="font-semibold text-text-primary flex items-center gap-2">
+                      {p.name}
+                      {isNewProduct(p.created_at) && <NewTag />}
+                    </h2>
+                    <ShareLinkButton
+                      path={`/store?item=${p.id}`}
+                      nativeShare
+                      shareTitle={p.name}
+                      hint="Copy a link to this item"
+                      className="shrink-0 text-xs text-text-muted hover:text-primary px-2 py-1 -mr-1 -mt-0.5"
+                    />
+                  </div>
                   {isRole && (
                     <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#8f99f7]">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

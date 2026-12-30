@@ -81,3 +81,71 @@ def test_banner_text_and_key():
     assert page_share_card.banner_key(b) != page_share_card.banner_key({**b, "subtitle": "Air"})
     png = page_share_card.render({**b, "subtitle": "word " * 60})  # long text is cut, not overflowing
     assert Image.open(io.BytesIO(png)).size == (1200, 630)
+
+
+# ---------------------------------------------------------------------------
+# Store items
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def store(tmp_path, monkeypatch):
+    import webapp_config
+    from repositories.store import StoreRepository
+    path = tmp_path / "store.db"
+    monkeypatch.setattr(StoreRepository.__init__, "__defaults__", (path,))
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    Image.new("RGB", (1200, 800), (200, 40, 40)).save(uploads / "pack.png")
+    monkeypatch.setattr(webapp_config, "STORE_UPLOADS_DIR", uploads)
+    repo = StoreRepository(path)
+    pid = repo.create_product(sku="HORNS", name="Horns of Behemoth Pack", price_cents=599,
+                              description="Two token cards", stock_quantity=3,
+                              images=["/static/uploads/store/pack.png"])
+    return repo, pid
+
+
+def test_store_item_link_shows_the_item(client, store):
+    _, pid = store
+    for ua in (BOT_UA, BROWSER_UA):
+        html = client.get(f"/store?item={pid}", headers={"User-Agent": ua}).get_data(as_text=True)
+        assert '<meta property="og:title" content="Horns of Behemoth Pack — Sorcerers Summit" />' in html
+        assert "$5.99" in html
+        assert f"/img/og/page/store/{pid}.png?v=" in html
+    resp = client.get(f"/img/og/page/store/{pid}.png")
+    assert resp.status_code == 200
+    img = Image.open(io.BytesIO(resp.data)).convert("RGB")
+    assert img.size == (1200, 630)
+    # The product photo (red) is drawn on the right
+    assert img.getpixel((900, 315))[0] > 150
+
+
+def test_store_without_item_is_the_store_card(client, store):
+    html = client.get("/store", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+    assert "Summit Store — Sorcerers Summit" in html
+
+
+def test_hidden_and_private_items_never_preview_by_id(client, store):
+    repo, pid = store
+    repo.set_private(pid, True)
+    html = client.get(f"/store?item={pid}", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+    assert "Horns" not in html
+    assert client.get(f"/img/og/page/store/{pid}.png").status_code == 404
+    # ...but the private listing's own link does
+    token = repo.get_product(pid)["private_token"]
+    html = client.get(f"/store/p/{token}", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+    assert "Horns of Behemoth Pack" in html
+    assert client.get(f"/img/og/page/store-p/{token}.png").status_code == 200
+    assert client.get("/img/og/page/store-p/nope.png").status_code == 404
+
+
+def test_store_photo_must_be_a_store_upload():
+    from services.page_share_card import _photo_image
+    assert _photo_image("/static/uploads/store/../../../etc/passwd") is None
+    assert _photo_image("https://example.com/x.png") is None
+
+
+def test_tiles_and_elements_render():
+    b = page_share_card.banner("Card stats", "Lightning Bolt", "Magic", tiles=[("2", "cost"), ("Magic", "type")],
+                               elements=["Air", "fire", "nonsense"])
+    assert [e for e, _ in b["elements"]] == ["air", "fire"]
+    assert Image.open(io.BytesIO(page_share_card.render(b))).size == (1200, 630)

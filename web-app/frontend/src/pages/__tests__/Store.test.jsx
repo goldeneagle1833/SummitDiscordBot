@@ -52,6 +52,17 @@ describe('Store page', () => {
     useAuth.mockReturnValue({ user: false, loading: false })
   })
 
+  it('gives every item a Share link and highlights a shared item', async () => {
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    getProducts.mockResolvedValue({ products: [TOKEN, CAPPED] })
+    renderStore('/store?item=2')
+    await screen.findByText('Rare Token')
+    expect(screen.getAllByRole('button', { name: /Share/ })).toHaveLength(2)
+    expect(document.getElementById('store-item-2').className).toContain('ring-2')
+    expect(document.getElementById('store-item-1').className).not.toContain('ring-2')
+    await waitFor(() => expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled())
+  })
+
   it('sells a Discord role one per order, with no shipping', async () => {
     useAuth.mockReturnValue({ user: { id: '1', auth_provider: 'discord' }, loading: false })
     getProducts.mockResolvedValue({

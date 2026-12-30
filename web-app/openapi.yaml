@@ -2842,6 +2842,514 @@ paths:
       responses:
         '200':
           description: Success
+  /api/guilds:
+    get:
+      tags:
+      - guilds
+      summary: "Every guild with season totals, plus the viewer's guilds (no login needed)."
+      operationId: guilds_get_guilds
+      responses:
+        '200':
+          description: Success
+    post:
+      tags:
+      - guilds
+      summary: 'Create a guild (name, tag, description); the creator becomes leader. Max 3 guilds per player.'
+      operationId: guilds_post_guilds
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}:
+    get:
+      tags:
+      - guilds
+      summary: 'One guild: approved media, members with season records; staff also get invites + media review state.'
+      operationId: guilds_get_guilds_guild_id
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+    patch:
+      tags:
+      - guilds
+      summary: 'Edit name/tag/description (leader or moderator).'
+      operationId: guilds_patch_guilds_guild_id
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+    delete:
+      tags:
+      - guilds
+      summary: 'Disband the guild (leader, or moderator with a reason).'
+      operationId: guilds_delete_guilds_guild_id
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/invite/{code}:
+    get:
+      tags:
+      - guilds
+      summary: 'Invite link preview and whether it still works.'
+      operationId: guilds_get_guilds_invite_code
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+  /api/guilds/join/{code}:
+    post:
+      tags:
+      - guilds
+      summary: 'Join a guild with an invite link.'
+      operationId: guilds_post_guilds_join_code
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/leave:
+    post:
+      tags:
+      - guilds
+      summary: 'Leave a guild (not the leader).'
+      operationId: guilds_post_guilds_guild_id_leave
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/members/{user_id}/role:
+    post:
+      tags:
+      - guilds
+      summary: 'Make a member an officer or back (leader).'
+      operationId: guilds_post_guilds_guild_id_members_user_id_role
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/members/{user_id}/kick:
+    post:
+      tags:
+      - guilds
+      summary: 'Remove a member (leader; officers can remove members).'
+      operationId: guilds_post_guilds_guild_id_members_user_id_kick
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/transfer:
+    post:
+      tags:
+      - guilds
+      summary: 'Hand leadership to another member (leader).'
+      operationId: guilds_post_guilds_guild_id_transfer
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/invites:
+    post:
+      tags:
+      - guilds
+      summary: 'Make an invite link (days 1/7/30/0, optional max_uses).'
+      operationId: guilds_post_guilds_guild_id_invites
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/invites/{code}:
+    delete:
+      tags:
+      - guilds
+      summary: 'Turn off an invite link.'
+      operationId: guilds_delete_guilds_guild_id_invites_code
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/media/{kind}:
+    post:
+      tags:
+      - guilds
+      summary: 'Send an emblem/banner (multipart image) or YouTube video link for moderator review.'
+      operationId: guilds_post_guilds_guild_id_media_kind
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+    delete:
+      tags:
+      - guilds
+      summary: 'Take down the live emblem/banner/video (leader or moderator).'
+      operationId: guilds_delete_guilds_guild_id_media_kind
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/media/{media_id}/preview:
+    get:
+      tags:
+      - guilds
+      summary: "A pending picture, for the guild's leader/officers and moderators (image/webp)."
+      operationId: guilds_get_guilds_guild_id_media_media_id_preview
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: media_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/player/{player_id}/guilds:
+    get:
+      tags:
+      - guilds
+      summary: "A player's guilds for profile chips."
+      operationId: guilds_get_player_player_id_guilds
+      parameters:
+      - name: player_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+  /api/mod/guilds:
+    get:
+      tags:
+      - guilds
+      summary: 'Mod Tools > Guilds: media waiting for review, recent reviews, all guilds.'
+      operationId: guilds_get_mod_guilds
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/mod/guilds/pending-count:
+    get:
+      tags:
+      - guilds
+      summary: 'How many guild pictures/videos wait for review.'
+      operationId: guilds_get_mod_guilds_pending_count
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/mod/guilds/media/{media_id}/file:
+    get:
+      tags:
+      - guilds
+      summary: 'A pending guild picture for review (image/webp).'
+      operationId: guilds_get_mod_guilds_media_media_id_file
+      parameters:
+      - name: media_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/mod/guilds/media/{media_id}/{action}:
+    post:
+      tags:
+      - guilds
+      summary: 'Approve or reject a pending guild picture/video (reason DMed on reject).'
+      operationId: guilds_post_mod_guilds_media_media_id_action
+      parameters:
+      - name: media_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/me/avatar:
+    post:
+      tags:
+      - guilds
+      summary: 'Pick the identity Avatar you stand for in this guild (body avatar; empty clears). One member per Avatar.'
+      operationId: guilds_post_identity_avatar
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/activity/props:
+    post:
+      tags:
+      - guilds
+      summary: 'Give Props on an activity item, or take them back (body key, user_id; members only).'
+      operationId: guilds_post_activity_props
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/activity/replies:
+    post:
+      tags:
+      - guilds
+      summary: 'Reply to an activity item (body key, user_id, body up to 140 letters; members only).'
+      operationId: guilds_post_activity_reply
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/activity/replies/{reply_id}:
+    delete:
+      tags:
+      - guilds
+      summary: 'Remove a reply (its author, the guild leader/officers, or a moderator).'
+      operationId: guilds_delete_activity_reply
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: reply_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/me/banner:
+    post:
+      tags:
+      - guilds
+      summary: 'Show or hide your main guild''s banner behind your profile and leaderboard row (body show).'
+      operationId: guilds_post_me_banner
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/rivals:
+    post:
+      tags:
+      - guilds
+      summary: 'Name a rival guild (body rival_id; leader/officer, up to 3).'
+      operationId: guilds_post_rival
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/rivals/{rival_id}:
+    delete:
+      tags:
+      - guilds
+      summary: 'Drop a rival.'
+      operationId: guilds_delete_rival
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: rival_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/partner/guilds/changes:
+    get:
+      tags:
+      - guilds
+      summary: 'Partner sync (PSO, Four Cores): guild changes after ?after=<last id>, oldest first. Moderators never named.'
+      operationId: guilds_partner_changes
+      security:
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/partner/guilds/export:
+    get:
+      tags:
+      - guilds
+      summary: 'Partner sync: every active guild with members, roles, identity Avatars and rivals, plus last_id to follow changes from.'
+      operationId: guilds_partner_export
+      security:
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
   /api/fun-stats:
     get:
       tags:

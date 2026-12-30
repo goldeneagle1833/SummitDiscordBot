@@ -50,7 +50,8 @@ def parse_log(output: str) -> list[dict]:
             number = int(m["number"])
             # A merge commit's PR title is the first line of its body
             title = (body.splitlines() or [""])[0].strip() or subject
-        if number in seen or not title:
+        # Pilot work merged before it's public: "[pilot]" in the PR title keeps it off New Features
+        if number in seen or not title or "[pilot]" in title.lower():
             continue
         seen.add(number)
         prs.append({"number": number, "title": title, "merged_at": merged_at, "sha": sha[:7]})

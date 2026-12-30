@@ -94,6 +94,7 @@ class TestRecentUpdates:
             "bbbbbbbb\x1f2026-12-03T19:00:00+00:00\x1fMerge pull request #300 from x/y\x1fShadow ban tools\n\nmore\x1e\n"
             "cccccccc\x1f2026-12-03T18:00:00+00:00\x1fDirect push with no PR\x1f\x1e\n"
             "dddddddd\x1f2026-12-03T17:00:00+00:00\x1fRevert thing (#343)\x1f\x1e\n"
+            "eeeeeeee\x1f2026-12-03T16:00:00+00:00\x1fGuilds [pilot] (#564)\x1f\x1e\n"
         )
         prs = parse_log(out)
         assert [(p["number"], p["title"]) for p in prs] == [(343, "Add Share button"), (300, "Shadow ban tools")]

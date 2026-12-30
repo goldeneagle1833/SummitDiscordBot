@@ -5,6 +5,7 @@ import io
 import pytest
 
 import webapp_config
+from routes.api.guilds import pilot_open_to_viewer as ORIGINAL_PILOT_CHECK
 from tests.conftest import seed_matches
 
 
@@ -14,6 +15,8 @@ def _store_outbox(tmp_path, monkeypatch):
     monkeypatch.setattr("repositories.store.STORE_DB_PATH", tmp_path / "store.db")
     # Never call the real Discord API for guild roles
     monkeypatch.setattr(webapp_config, "DISCORD_BOT_TOKEN", "")
+    # Guilds are behind the "guilds" pilot; most tests run with it open (see test_guilds_pilot)
+    monkeypatch.setattr("routes.api.guilds.pilot_open_to_viewer", lambda: True)
 
 
 def _login(client, user_id, name):
@@ -612,3 +615,36 @@ def test_guild_banner_behind_rows_and_profile(client, admin_session):
     with client.session_transaction() as sess:
         sess.clear()
     assert client.post("/api/guilds/me/banner", json={"show": True}).status_code == 401
+
+
+def test_guilds_pilot(client, monkeypatch, tmp_path):
+    """Off for everyone: only admins and players added to the pilot see guilds."""
+    import routes.api.guilds as guilds_routes
+    from services import pilots
+
+    monkeypatch.setattr(webapp_config, "ELO_DB_PATH", tmp_path / "elo.db")
+    monkeypatch.setattr(guilds_routes, "pilot_open_to_viewer", ORIGINAL_PILOT_CHECK)
+    # Logged out / not in the pilot: no guild pages, no tags, empty profile chips
+    assert client.get("/api/guilds").status_code == 404
+    assert client.get("/api/guilds/tags").get_json() == {"tags": {}}
+    assert client.get("/api/player/111111111111111111/guilds").get_json()["guilds"] == []
+    _login(client, "111111111111111111", "Leader")
+    assert client.post("/api/guilds", json={"name": "Frog Squad", "tag": "FROG"}).status_code == 404
+    # Added to the pilot on Admin > Pilots
+    pilots.add_user("guilds", "111111111111111111", "Leader")
+    gid = _create(client)
+    assert client.get(f"/api/guilds/{gid}").status_code == 200
+    assert client.get("/api/guilds/tags").headers["Cache-Control"].startswith("private")
+    # Another player still can't see it
+    _login(client, "222222222222222222", "Other")
+    assert client.get(f"/api/guilds/{gid}").status_code == 404
+    assert client.get("/api/guilds/tags").get_json() == {"tags": {}}
+    # Admins always can
+    _login(client, "admin_user_1", "AdminUser")
+    assert client.get(f"/api/guilds/{gid}").status_code == 200
+    # On for everyone
+    pilots.set_pilot("guilds", True)
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.get(f"/api/guilds/{gid}").status_code == 200
+    assert client.get("/api/guilds/tags").headers["Cache-Control"].startswith("public")

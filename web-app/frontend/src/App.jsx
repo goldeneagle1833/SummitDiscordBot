@@ -163,6 +163,7 @@ import ErrorPage from '@/pages/ErrorPage'
 import usePolling from '@/hooks/usePolling'
 import { createPageActivityTracker, pageKey } from '@/utils/pageActivity'
 import NotFound from '@/pages/NotFound'
+import GuildsGate from '@/components/guilds/GuildsGate'
 
 function LazyPage({ children }) {
   return <Suspense fallback={<Spinner className="py-20" />}>{children}</Suspense>
@@ -360,9 +361,10 @@ const router = createBrowserRouter([
       { path: '/explorer/apply', element: <RedirectKeepQuery to={ES_PATHS.host} /> },
       { path: '/fun-stats', element: <FunStats /> },
       { path: '/year-in-review', element: <LoginGuard><YearInReview /></LoginGuard> },
-      { path: '/guilds', element: <Guilds /> },
-      { path: '/guilds/join/:code', element: <GuildJoin /> },
-      { path: '/guilds/:id', element: <GuildDetail /> },
+      // Behind the "guilds" pilot (admins + players added on Admin > Pilots)
+      { path: '/guilds', element: <GuildsGate><Guilds /></GuildsGate> },
+      { path: '/guilds/join/:code', element: <GuildsGate><GuildJoin /></GuildsGate> },
+      { path: '/guilds/:id', element: <GuildsGate><GuildDetail /></GuildsGate> },
       { path: '/rumble', element: <Rumble /> },
       // Omens hidden (Bruce, 2026-12-28): pages kept in the code, links send people home
       { path: '/card-points', element: <Navigate to="/" replace /> },

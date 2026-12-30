@@ -209,13 +209,14 @@ export function useGuildTags() {
 export function guildBackdrop(g, direction = 'row') {
   if (!g) return null
   const wash = direction === 'row'
-    ? 'linear-gradient(90deg, rgba(13,17,23,0.93) 0%, rgba(13,17,23,0.78) 45%, rgba(13,17,23,0.5) 100%)'
+    // Row: the picture shows at the left edge and is faded to solid black by the middle of the board
+    ? 'linear-gradient(90deg, rgba(13,17,23,0.5) 0%, rgba(13,17,23,0.85) 30%, rgb(13,17,23) 50%)'
     : 'linear-gradient(180deg, rgba(22,27,34,0.3) 0%, rgba(22,27,34,0.78) 55%, rgb(22,27,34) 100%)'
   if (g.banner_url) {
     return {
       backgroundImage: `${wash}, url("${g.banner_url}")`,
-      backgroundSize: direction === 'row' ? '100% 100%, cover' : '100% 100%, 100% auto',
-      backgroundPosition: direction === 'row' ? 'center, center' : 'center, top center',
+      backgroundSize: direction === 'row' ? '100% 100%, 50% auto' : '100% 100%, 100% auto',
+      backgroundPosition: direction === 'row' ? 'center, left center' : 'center, top center',
       backgroundRepeat: 'no-repeat',
     }
   }
@@ -223,7 +224,7 @@ export function guildBackdrop(g, direction = 'row') {
     return {
       backgroundImage: `${wash}, url("${g.emblem_url}")`,
       backgroundSize: direction === 'row' ? '100% 100%, auto 160%' : '100% 100%, 260px auto',
-      backgroundPosition: direction === 'row' ? 'center, right 8% center' : 'center, right 6% top 20%',
+      backgroundPosition: direction === 'row' ? 'center, left 2% center' : 'center, right 6% top 20%',
       backgroundRepeat: 'no-repeat',
     }
   }

@@ -159,6 +159,50 @@ def _names(user_ids) -> dict:
         return {}
 
 
+# ----------------------------------------------------------------------
+# Pilot: until the "guilds" pilot is on for everyone, only admins and the
+# players added to it on Admin > Pilots can see or use guilds.
+# ----------------------------------------------------------------------
+
+PILOT = "guilds"
+# Read by every page (tags beside names, profile chips): answer "no guilds" instead of 404
+PILOT_EMPTY = {
+    "guilds.guild_tags": {"tags": {}},
+    "guilds.player_guilds": {"guilds": [], "props_received": 0, "show_banner": True},
+}
+
+
+def pilot_open_to_viewer() -> bool:
+    """Guilds are on for everyone, or for this admin / pilot player / partner's player."""
+    from services.pilots import is_pilot_active
+    from utils.auth import is_admin
+
+    if is_pilot_active(PILOT):
+        return True
+    if session.get("user_id"):
+        return is_admin() or is_pilot_active(PILOT, session.get("user_id"))
+    if provided_api_key():
+        partner = _partner_user()
+        if partner is not None:  # PSO / Four Cores acting for a player: that player must be in the pilot
+            return is_pilot_active(PILOT, partner[0])
+        return is_admin()  # server-to-server key (sync export etc.)
+    return False
+
+
+@guilds_bp.before_request
+def _pilot_gate():
+    endpoint = (request.endpoint or "").split("api.", 1)[-1]
+    if endpoint.startswith("guilds.mod_") or request.path.startswith("/api/mod/"):
+        return None  # moderator review queue: moderators always
+    if pilot_open_to_viewer():
+        return None
+    if endpoint in PILOT_EMPTY:
+        resp = jsonify(PILOT_EMPTY[endpoint])
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+    return jsonify({"error": "Guild not found"}), 404
+
+
 def _media_urls(values: dict) -> dict:
     return {
         "emblem_url": guild_media.public_url(values.get("emblem")),
@@ -741,7 +785,9 @@ def guild_tags():
         t["banner_url"] = guild_media.public_url(m.get("banner")) if show else None
         t["emblem_url"] = guild_media.public_url(m.get("emblem")) if show else None
     resp = jsonify({"tags": tags})
-    resp.headers["Cache-Control"] = "public, max-age=120"
+    # Only cache it publicly once the pilot is open to everyone
+    from services.pilots import is_pilot_active
+    resp.headers["Cache-Control"] = "public, max-age=120" if is_pilot_active(PILOT) else "private, max-age=120"
     return resp
 
 

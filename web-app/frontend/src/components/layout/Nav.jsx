@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
+import useGuildsPilot from '@/hooks/useGuildsPilot'
 import { useAuth } from '@/context/AuthContext'
 import { getStreamerBanner } from '@/api/streamers'
 import { getNavChecks } from '@/api/nav'
@@ -455,7 +456,7 @@ function NotificationBell({ user, checks }) {
   )
 }
 
-function NavCustomizeModal({ activeLabels, onSave, onClose }) {
+function NavCustomizeModal({ activeLabels, onSave, onClose, hideGuilds = false }) {
   const [selected, setSelected] = useState(new Set(activeLabels))
 
   useEffect(() => {
@@ -494,7 +495,7 @@ function NavCustomizeModal({ activeLabels, onSave, onClose }) {
           <p className="text-xs text-text-muted mb-4">Choose which links appear in your navigation bar.</p>
 
           <div className="space-y-1 max-h-72 overflow-y-auto">
-            {ALL_NAV_OPTIONS.map(({ label }) => {
+            {ALL_NAV_OPTIONS.filter((opt) => !(hideGuilds && opt.to === '/guilds')).map(({ label }) => {
               const isPermanent = PERMANENT_LINKS.includes(label)
               const isActive = isPermanent || selected.has(label)
               return (
@@ -613,6 +614,7 @@ function NavSearch() {
 export default function Nav() {
   const builderOn = useDeckBuilderPilot()
   const tokenOn = useTokenCreatorPilot()
+  const guildsOn = useGuildsPilot()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [navLabels, setNavLabels] = useState(() => getNavPrefs() || DEFAULT_NAV_LABELS)
@@ -654,7 +656,7 @@ export default function Nav() {
   const activeNavLinks = [
     ...PERMANENT_LINKS.filter((label) => !TRAILING_LINKS.includes(label)).map(findLink),
     ...ALL_NAV_OPTIONS.filter((opt) =>
-      navLabels.includes(opt.label) && !PERMANENT_LINKS.includes(opt.label)
+      navLabels.includes(opt.label) && !PERMANENT_LINKS.includes(opt.label) && (guildsOn || opt.to !== '/guilds')
     ),
     ...TRAILING_LINKS.map(findLink),
   ]
@@ -952,7 +954,7 @@ export default function Nav() {
           <SidebarLink to="/new-features" dot={isNew('/new-features')} label="New Features" location={location} onClick={close} />
 
           <SidebarHeading label="Community" />
-          <SidebarLink to="/guilds" dot={isNew('/guilds')} label="Guilds" location={location} onClick={close} match={['/guilds']} />
+          {guildsOn && <SidebarLink to="/guilds" dot={isNew('/guilds')} label="Guilds" location={location} onClick={close} match={['/guilds']} />}
           <SidebarLink to="/community" dot={isNew('/community')} label="Community Links" location={location} onClick={close} />
           {/* Own link again (lost when it was folded into Help on 2026-10-15) */}
           <SidebarLink to="/feedback" dot={isNew('/feedback')} label="Feedback" location={location} onClick={close} />
@@ -972,6 +974,7 @@ export default function Nav() {
           activeLabels={navLabels}
           onSave={handleSavePrefs}
           onClose={() => setCustomizeOpen(false)}
+          hideGuilds={!guildsOn}
         />
       )}
     </>

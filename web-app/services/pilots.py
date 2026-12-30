@@ -32,6 +32,13 @@ KNOWN_PILOTS = {
         "description": "Shows the Limited leaderboard to everyone (admins always see it).",
         "where": "website",
     },
+    "guilds": {
+        "label": "Guilds",
+        "description": "Guilds: /guilds pages, the menu link, [TAG] beside names, guild banners on leaderboard "
+                       "rows and profiles, and the guild API (PSO / Four Cores act only for players added here). "
+                       "Admins always see it. Moderators can always review guild images.",
+        "where": "website",
+    },
     "RankedQueue": {"label": "Ranked queue", "description": "Discord LFG Ranked queue is open.", "where": "bot"},
     "CasualQueue": {"label": "Casual queue", "description": "Discord LFG Casual queue is open.", "where": "bot"},
     "UnrankedQueue": {
@@ -52,7 +59,7 @@ KNOWN_PILOTS = {
 }
 
 # Pilots any visitor's browser may ask about (front-end switches)
-PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout", "token_creator")
+PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout", "token_creator", "guilds")
 
 # Pilots whose feature is now live for everyone and whose switch is gone.
 # A leftover row in the pilots table is not listed on Admin > Pilots.

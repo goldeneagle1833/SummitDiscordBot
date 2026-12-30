@@ -3198,15 +3198,6 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/wars:
-    get:
-      tags:
-      - guilds
-      summary: 'Running guild wars and the 10 newest finished ones, with scores.'
-      operationId: guilds_get_wars
-      responses:
-        '200':
-          description: Success
   /api/guilds/{guild_id}/me/avatar:
     post:
       tags:
@@ -3256,52 +3247,6 @@ paths:
         schema:
           type: string
       - name: rival_id
-        in: path
-        required: true
-        schema:
-          type: string
-      security:
-      - SessionAuth: []
-      - ApiKeyAuth: []
-      responses:
-        '200':
-          description: Success
-  /api/guilds/{guild_id}/wars:
-    post:
-      tags:
-      - guilds
-      summary: 'Declare war (body opponent_id, days 3/7/14; leader/officer).'
-      operationId: guilds_post_war
-      parameters:
-      - name: guild_id
-        in: path
-        required: true
-        schema:
-          type: string
-      security:
-      - SessionAuth: []
-      - ApiKeyAuth: []
-      responses:
-        '200':
-          description: Success
-  /api/guilds/{guild_id}/wars/{war_id}/{action}:
-    post:
-      tags:
-      - guilds
-      summary: 'accept / decline (challenged guild) or cancel (challenger, before it starts).'
-      operationId: guilds_post_war_action
-      parameters:
-      - name: guild_id
-        in: path
-        required: true
-        schema:
-          type: string
-      - name: war_id
-        in: path
-        required: true
-        schema:
-          type: string
-      - name: action
         in: path
         required: true
         schema:

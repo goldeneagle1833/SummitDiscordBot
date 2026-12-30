@@ -365,7 +365,7 @@ def test_achievements_unlock_and_stay(client, match_db, tmp_path):
     assert {"founded", "party", "first_win"} <= {a["key"] for a in card["achievements"]}
 
 
-# -- Identity Avatars, rivals, wars, partner access ---------------------
+# -- Identity Avatars, rivals, partner access ---------------------
 
 def _seed_games(match_db, rows):
     """(winner, loser, timestamp, winner avatar) Ranked games."""
@@ -439,65 +439,6 @@ def test_rivals(client, match_db, tmp_path):
     assert client.delete(f"/api/guilds/{a}/rivals/{b}").status_code == 403
     _login(client, "111111111111111111", "Leader")
     assert client.delete(f"/api/guilds/{a}/rivals/{b}").status_code == 200
-
-
-def test_guild_war_flow(client, match_db, tmp_path):
-    import sqlite3
-    from datetime import datetime, timedelta, timezone
-    a = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
-    b = _create(client, user="333333333333333333", name="Toad", gname="Toads", tag="TOAD")
-    _login(client, "111111111111111111", "Leader")
-    assert client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 5}).status_code == 400
-    war = client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 7}).get_json()["war"]
-    assert war["status"] == "pending"
-    assert client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 7}).status_code == 400
-    # The challenger can't accept its own war
-    assert client.post(f"/api/guilds/{a}/wars/{war['id']}/accept").status_code == 400
-    _login(client, "333333333333333333", "Toad")
-    accepted = client.post(f"/api/guilds/{b}/wars/{war['id']}/accept").get_json()["war"]
-    assert accepted["status"] == "active"
-    now = datetime.now(timezone.utc)
-    stamp = (now + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
-    before = (now - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
-    _seed_games(match_db, [
-        ("111111111111111111", "333333333333333333", stamp, None),
-        ("111111111111111111", "333333333333333333", stamp, None),
-        ("333333333333333333", "111111111111111111", stamp, None),
-        ("111111111111111111", "333333333333333333", before, None),  # before the war: doesn't count
-        ("111111111111111111", "5", stamp, None),                    # not against them
-    ])
-    live = client.get(f"/api/guilds/{a}").get_json()["wars"][0]
-    assert (live["challenger"]["wins"], live["defender"]["wins"]) == (2, 1)
-    # Time's up: the war is scored once and saved
-    conn = sqlite3.connect(str(webapp_config.GUILDS_DB_PATH))
-    conn.execute("UPDATE guild_wars SET ends_at = ?", ((now + timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S"),))
-    conn.commit()
-    conn.close()
-    import repositories.guilds as repo_mod
-    original = repo_mod._now
-    repo_mod._now = lambda: (now + timedelta(minutes=3)).strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        data = client.get(f"/api/guilds/{a}").get_json()
-    finally:
-        repo_mod._now = original
-    done = data["wars"][0]
-    assert done["status"] == "finished" and done["result"] == "won"
-    assert data["war_record"] == {"won": 1, "lost": 0, "drawn": 0}
-    assert next(x for x in data["achievements"] if x["key"] == "war_won")["earned_at"]
-    assert any("won the war" in n["subject"] for n in _outbox(tmp_path))
-    assert client.get("/api/guilds/wars").get_json()["finished"][0]["id"] == war["id"]
-
-
-def test_war_decline_and_cancel(client):
-    a = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
-    b = _create(client, user="333333333333333333", name="Toad", gname="Toads", tag="TOAD")
-    _login(client, "111111111111111111", "Leader")
-    w1 = client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 3}).get_json()["war"]
-    assert client.post(f"/api/guilds/{a}/wars/{w1['id']}/cancel").status_code == 200
-    w2 = client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 3}).get_json()["war"]
-    _login(client, "333333333333333333", "Toad")
-    assert client.post(f"/api/guilds/{b}/wars/{w2['id']}/cancel").status_code == 400
-    assert client.post(f"/api/guilds/{b}/wars/{w2['id']}/decline").get_json()["war"]["status"] == "declined"
 
 
 def test_partner_acts_for_a_player(client, monkeypatch):
@@ -650,3 +591,15 @@ def test_bounty_week_is_monday_eastern():
     from services.guild_boss import week_bounds
     start, end = week_bounds(datetime(2026, 12, 30, 3, 0, tzinfo=timezone.utc))  # Tue 10 PM Eastern
     assert (start, end) == ("2026-12-28 05:00:00", "2027-01-04 05:00:00")
+
+
+def test_activity_never_shows_invite_codes(client):
+    gid = _create(client)
+    code = _invite(client, gid)
+    _login(client, "222222222222222222", "Joiner")
+    client.post(f"/api/guilds/join/{code}")
+    with client.session_transaction() as sess:
+        sess.clear()
+    activity = client.get(f"/api/guilds/{gid}").get_json()["activity"]
+    assert any(i.get("action") == "join" for i in activity)
+    assert code not in str(activity)

@@ -2,7 +2,7 @@
 
 Everything a player can do with guilds on sorcererssummit.com, a partner can do for them:
 create a guild, join with an invite link, leave, pick their identity Avatar, manage members,
-invite links, emblem/banner/video (still checked by a Summit moderator), rivals and guild wars.
+invite links, emblem/banner/video (still checked by a Summit moderator) and rivals.
 Partners can also keep their own copy of every guild in step with two sync endpoints.
 
 ## Keys and the player
@@ -25,7 +25,7 @@ a guild yet; send them to sorcererssummit.com to sign in with Discord or Google.
 
 The player gets exactly their own rights: a member can't do leader things, and a partner key
 never gives moderator rights. Rules are the same as on the website (3 guilds per player,
-50 members, one member per identity Avatar, one war at a time).
+50 members, one member per identity Avatar).
 
 Errors are `{"error": "..."}` with 400 (a rule), 401 (bad key), 403 (not allowed for this
 player) or 404. Show the error text to the player; it's written for them.
@@ -35,10 +35,9 @@ player) or 404. Show the error text to the player; it's written for them.
 | Call | What you get |
 |---|---|
 | `GET /api/guilds` | Every guild card (season record, earned achievements), plus the player's guilds when `X-Summit-User-Id` is sent |
-| `GET /api/guilds/{id}` | Guild page: members (role, identity Avatar, season record), achievements with progress, rivals with head-to-head, wars, recent activity, top player. With the player's id you also get `my_role`, and leaders/officers get invites |
+| `GET /api/guilds/{id}` | Guild page: members (role, identity Avatar, season record), achievements with progress, rivals with head-to-head, this week's bounty, recent activity, top player. With the player's id you also get `my_role`, and leaders/officers get invites |
 | `GET /api/guilds/invite/{code}` | Invite preview, which Avatars are free, whether the player can join |
 | `GET /api/player/{summit_id}/guilds` | A player's guilds |
-| `GET /api/guilds/wars` | Running wars (live score) and recent finished ones |
 | `GET /api/guilds/bounty` | This week's bounty boss and damage boards |
 | `GET /api/guilds/tags` | The guild tag shown beside every player's name |
 
@@ -61,8 +60,6 @@ player) or 404. Show the error text to the player; it's written for them.
 | `POST /api/guilds/{id}/media/emblem` or `/banner` | multipart `image` (+ optional `crop_x`, `crop_y`, `crop_w`); waits for a moderator |
 | `POST /api/guilds/{id}/media/video` | `url` (YouTube link); waits for a moderator |
 | `POST /api/guilds/{id}/rivals` / `DELETE /api/guilds/{id}/rivals/{rival_id}` | `rival_id` |
-| `POST /api/guilds/{id}/wars` | `opponent_id`, `days` 3/7/14 |
-| `POST /api/guilds/{id}/wars/{war_id}/accept`, `/decline`, `/cancel` | |
 
 ## Keeping your copy in step
 
@@ -73,11 +70,10 @@ player) or 404. Show the error text to the player; it's written for them.
    when `more` is true, ask again straight away.
 
 Actions: `create`, `join`, `leave`, `kick`, `promote`, `demote`, `transfer_leader`, `edit`,
-`disband`, `avatar`, `rival_add`, `rival_remove`, `war_declare`, `war_accept`, `war_decline`,
-`war_cancel`, `war_end`, `achievement`, `emblem_approve`, `banner_approve`, `video_approve`,
+`disband`, `avatar`, `rival_add`, `rival_remove`, `achievement`, `boss_slain`, `emblem_approve`, `banner_approve`, `video_approve`,
 `emblem_remove`, `banner_remove`, `video_remove`. `user_id` is who did it (never a moderator);
 `target` is the player it happened to (kick/promote/demote/transfer), the other guild's id
-(rival/war), the Avatar (`avatar`) or the achievement key. When in doubt, re-read the guild
+(rival), the Avatar (`avatar`) or the achievement key. When in doubt, re-read the guild
 with `GET /api/guilds/{id}`.
 
 ## Weekly bounty boss (please send Avatar damage)
@@ -104,9 +100,7 @@ Include `replay_url` (or your game id) so a repeat report replaces the first one
 these fields a game still counts from the result: 20 damage when the boss Avatar lost, 0 when
 it won. Tag games with both fields for every game, not only boss games; we pick out the boss.
 
-## Guild wars and Avatars
+## Per-Avatar achievements
 
-A war counts every **Ranked** game between the two guilds' members (rosters locked when it
-starts) from the moment it is accepted until it ends, whichever platform reported the game.
 Per-Avatar achievements read the winner's Avatar from the reported deck, so send the deck with
 each game report as you do today.

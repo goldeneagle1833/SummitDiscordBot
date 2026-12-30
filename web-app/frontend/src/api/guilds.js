@@ -51,12 +51,6 @@ export const setIdentityAvatar = (id, avatar) => post(`/api/guilds/${id}/me/avat
 export const addRival = (id, rivalId) => post(`/api/guilds/${id}/rivals`, { rival_id: rivalId })
 export const removeRival = (id, rivalId) => del(`/api/guilds/${id}/rivals/${rivalId}`)
 
-// Guild wars: { war } ; action = accept | decline | cancel
-export const declareWar = (id, opponentId, days) => post(`/api/guilds/${id}/wars`, { opponent_id: opponentId, days })
-export const answerWar = (id, warId, action) => post(`/api/guilds/${id}/wars/${warId}/${action}`)
-// { active: [war], finished: [war] } across every guild
-export const listWars = () => get('/api/guilds/wars')
-
 // Mod Tools > Guilds: { pending, recent, guilds }
 export const getGuildReviewQueue = () => get('/api/mod/guilds')
 export const reviewGuildMedia = (mediaId, action, reason) => post(`/api/mod/guilds/media/${mediaId}/${action}`, { reason })

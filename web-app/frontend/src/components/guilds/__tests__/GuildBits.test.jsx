@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { IdentityAvatarPicker, WarRow, timeLeft } from '../GuildBits'
+import { IdentityAvatarPicker, timeLeft } from '../GuildBits'
 
 describe('IdentityAvatarPicker', () => {
   it('greys out Avatars other members already picked', () => {
@@ -13,20 +13,7 @@ describe('IdentityAvatarPicker', () => {
   })
 })
 
-describe('WarRow', () => {
-  it('shows both guilds and the score', () => {
-    const war = {
-      id: 1, status: 'finished', ends_at: '2026-01-01 00:00:00',
-      challenger: { id: 1, name: 'Frogs', tag: 'FROG', wins: 5 },
-      defender: { id: 2, name: 'Toads', tag: 'TOAD', wins: 3 },
-    }
-    render(<MemoryRouter><ul><WarRow war={war} /></ul></MemoryRouter>)
-    expect(screen.getByText('Frogs')).toBeTruthy()
-    expect(screen.getByText('Toads')).toBeTruthy()
-    expect(screen.getByText('5')).toBeTruthy()
-    expect(screen.getByText('final')).toBeTruthy()
-  })
-
+describe('timeLeft', () => {
   it('counts down to the end', () => {
     const inThreeDays = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 19).replace('T', ' ')
     expect(timeLeft(inThreeDays)).toBe('in 3 days')

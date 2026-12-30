@@ -107,35 +107,7 @@ export function IdentityAvatarPicker({ avatars = [], taken = [], value, onChange
   )
 }
 
-// One war: both guilds and the score (live while it runs)
-export function WarRow({ war }) {
-  const c = war.challenger
-  const d = war.defender
-  const side = (g, alignRight) => (
-    <Link to={`/guilds/${g.id}`} className={`flex items-center gap-2 min-w-0 flex-1 ${alignRight ? 'flex-row-reverse text-right' : ''}`}>
-      <GuildEmblem url={g.emblem_url} tag={g.tag} size="h-9 w-9" />
-      <span className="truncate font-semibold text-sm hover:text-secondary">{g.name}</span>
-    </Link>
-  )
-  const lead = c.wins === d.wins ? null : c.wins > d.wins ? c.id : d.id
-  return (
-    <li className="bg-bg-surface border border-border rounded-lg px-3 py-2.5 flex items-center gap-2">
-      {side(c, false)}
-      <div className="text-center px-1 flex-shrink-0">
-        <div className="font-display text-xl leading-none">
-          <span className={lead === c.id ? 'text-secondary' : ''}>{c.wins}</span>
-          <span className="text-text-muted mx-1">-</span>
-          <span className={lead === d.id ? 'text-secondary' : ''}>{d.wins}</span>
-        </div>
-        <div className="text-[10px] text-text-muted uppercase tracking-wider mt-0.5">
-          {war.status === 'active' ? `ends ${timeLeft(war.ends_at)}` : 'final'}
-        </div>
-      </div>
-      {side(d, true)}
-    </li>
-  )
-}
-
+// Time until a moment, in words ('in 3 days', 'in 5h')
 export function timeLeft(endsAt) {
   if (!endsAt) return ''
   const ms = new Date(endsAt.replace(' ', 'T') + 'Z') - Date.now()

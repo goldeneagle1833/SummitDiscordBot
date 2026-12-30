@@ -32,8 +32,6 @@ ACHIEVEMENTS = [
     ("avatars_50", "Master of Many", "50 Ranked wins with every Avatar in one season.", "🌟", ("avatar_wins", 50)),
     ("avatars_100", "Pantheon", "100 Ranked wins with every Avatar in one season.", "🏛️", ("avatar_wins", 100)),
     ("full_roster", "Full Roster", "Every Avatar picked as a member's identity Avatar.", "🧩", ("identity_all", 1)),
-    ("war_won", "Victorious", "Win a guild war.", "⚔️", ("wars_won", 1)),
-    ("warlords", "Warlords", "Win 5 guild wars.", "🏆", ("wars_won", 5)),
     ("bounty_hunters", "Bounty Hunters", "Help slay a weekly bounty boss.", "🎯", ("awarded", 1)),
     ("bounty_slayers", "Bounty Slayers", "Deal the most damage to a slain bounty boss.", "💀", ("awarded", 1)),
 ]
@@ -77,8 +75,6 @@ def _progress(measure: str, guild: dict, member_count: int, records: dict, membe
         avatars = {a.casefold() for a in extra.get("avatars") or []}
         picked = {str(a).casefold() for a in extra.get("identities") or [] if a}
         return len(avatars & picked)
-    if measure == "wars_won":
-        return (extra.get("war_record") or {}).get("won", 0)
     return 0
 
 
@@ -102,12 +98,12 @@ def check(repo, guild: dict, member_ids, records: dict, media: dict, season: dic
     """(every achievement with earned/progress, the ones newly earned just now).
 
     extra: avatars (list), avatar_wins ({avatar: wins}), identities (picked
-    identity Avatars), war_record. Achievements whose data isn't given stay
+    identity Avatars). Achievements whose data isn't given stay
     as they are (never awarded from missing data).
     """
     member_ids = list(member_ids)
     extra = extra or {}
-    needs = {"avatar_wins": "avatar_wins", "identity_all": "identities", "wars_won": "war_record"}
+    needs = {"avatar_wins": "avatar_wins", "identity_all": "identities"}
     earned = repo.achievements(guild["id"])
     rows, new = [], []
     for key, title, desc, icon, (measure, target) in ACHIEVEMENTS:

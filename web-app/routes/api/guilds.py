@@ -17,8 +17,8 @@ from functools import wraps
 from flask import Blueprint, jsonify, request, send_file, session
 
 from repositories.guilds import (DESCRIPTION_MAX, INVITE_DAYS, MAX_GUILDS_PER_PLAYER, MAX_MEMBERS, MAX_RIVALS,
-                                 MEDIA_KINDS, NAME_MAX, TAG_MAX, TAG_MIN, WAR_DAYS, GuildError, GuildRepository)
-from services import guild_achievements, guild_boss, guild_roles, guild_stats, guild_wars
+                                 MEDIA_KINDS, NAME_MAX, TAG_MAX, TAG_MIN, GuildError, GuildRepository)
+from services import guild_achievements, guild_boss, guild_roles, guild_stats
 from services.summit_player_numbers import bot_player_id
 from utils import guild_media
 from utils.api_auth import partner_for_key, provided_api_key
@@ -212,7 +212,7 @@ def _limits() -> dict:
     return {"max_guilds": MAX_GUILDS_PER_PLAYER, "max_members": MAX_MEMBERS, "name_max": NAME_MAX,
             "tag_min": TAG_MIN, "tag_max": TAG_MAX, "description_max": DESCRIPTION_MAX,
             "invite_days": list(INVITE_DAYS), "upload_max_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-            "max_rivals": MAX_RIVALS, "war_days": list(WAR_DAYS)}
+            "max_rivals": MAX_RIVALS}
 
 
 def _clean_avatar(raw) -> str | None:
@@ -280,13 +280,11 @@ def guild_detail(guild_id: int):
     state = repo.media_state(guild_id)
     approved = {k: (v["approved"] or {}).get("value") for k, v in state.items()}
     season = guild_stats.totals(records, ids)
-    _settle_wars(repo)
     avatars = guild_achievements.avatar_list()
     avatar_wins = guild_stats.avatar_wins(ids)
-    war_record = repo.war_record(guild_id)
     achievements = _achievements(repo, guild, ids, records, approved, season, {
         "avatars": avatars, "avatar_wins": avatar_wins,
-        "identities": [m.get("identity_avatar") for m in members], "war_record": war_record,
+        "identities": [m.get("identity_avatar") for m in members],
     })
     out = {
         "achievements": achievements,
@@ -303,10 +301,8 @@ def guild_detail(guild_id: int):
         } for m in members],
         "avatars": avatars,
         "avatar_wins": avatar_wins,
-        "war_record": war_record,
         "rivals": _rivals(repo, guild_id, ids),
         "rivaled_by": [{"id": g["id"], "name": g["name"], "tag": g["tag"]} for g in repo.rivaled_by(guild_id)],
-        "wars": [guild_wars.describe(repo, w, guild_id) for w in repo.wars_for(guild_id)],
         "activity": _activity(repo, guild_id, ids, names),
         "mvp": _mvp(members, records, names, pictures),
         "bounty": _guild_bounty(repo, guild_id),
@@ -351,31 +347,8 @@ def guild_detail(guild_id: int):
 
 
 # ----------------------------------------------------------------------
-# Rivals, wars, activity
+# Rivals, activity
 # ----------------------------------------------------------------------
-
-def _war_notice(war: dict) -> None:
-    repo = _repo()
-    for gid in (war["challenger_id"], war["defender_id"]):
-        g = repo.get(gid)
-        if not g:
-            continue
-        other = repo.get(war["defender_id"] if gid == war["challenger_id"] else war["challenger_id"],
-                         include_disbanded=True) or {"name": "the other guild"}
-        result = "drew" if war["winner_id"] is None else ("won" if war["winner_id"] == gid else "lost")
-        mine, theirs = ((war["challenger_wins"], war["defender_wins"]) if gid == war["challenger_id"]
-                        else (war["defender_wins"], war["challenger_wins"]))
-        _dm(g["leader_id"], f"{g['name']} {result} the war",
-            f"The war between **{g['name']}** and **{other['name']}** is over. You {result}, {mine}-{theirs}.\n\n"
-            f"{_site('/guilds/' + str(gid))}")
-
-
-def _settle_wars(repo) -> None:
-    try:
-        guild_wars.settle(repo, _war_notice)
-    except Exception as e:
-        logger.warning("Settling guild wars failed: %s", e)
-
 
 def _rivals(repo, guild_id: int, member_ids) -> list[dict]:
     out = []
@@ -392,8 +365,8 @@ def _rivals(repo, guild_id: int, member_ids) -> list[dict]:
 
 LOG_FEED = {
     "create": "founded the guild", "join": "joined", "leave": "left", "transfer_leader": "is the new leader",
-    "promote": "became an officer", "war_declare": "declared war", "war_accept": "accepted a war",
-    "rival_add": "named a new rival", "achievement": "unlocked", "war_end": "war ended", "avatar": "picked",
+    "promote": "became an officer",
+    "rival_add": "named a new rival", "achievement": "unlocked", "avatar": "picked",
     "boss_slain": "helped slay the bounty boss",
 }
 
@@ -432,8 +405,12 @@ def _activity(repo, guild_id: int, member_ids, names: dict) -> list[dict]:
             continue
         detail = entry["details"]
         if action == "achievement":
-            detail = titles.get(detail, detail)
-        elif action in ("war_declare", "war_accept", "rival_add"):
+            if detail not in titles:
+                continue  # an achievement that no longer exists
+            detail = titles[detail]
+        elif action in ("join", "create", "boss_slain"):
+            detail = ""  # join holds the invite code, which stays private
+        elif action == "rival_add":
             try:
                 gid = int(detail)
                 if gid not in guild_names:
@@ -442,7 +419,7 @@ def _activity(repo, guild_id: int, member_ids, names: dict) -> list[dict]:
                 detail = guild_names[gid]
             except (TypeError, ValueError):
                 detail = ""
-        elif action == "transfer_leader":
+        elif action in ("transfer_leader", "promote"):
             who = detail
             items.append({"kind": "event", "action": action, "at": entry["created_at"], "user_id": who,
                           "name": names.get(who) or "", "text": LOG_FEED[action], "detail": ""})
@@ -883,7 +860,7 @@ def preview_pending(guild_id: int, media_id: int):
 
 
 # ----------------------------------------------------------------------
-# Identity Avatar, rivals, wars
+# Identity Avatar, rivals
 # ----------------------------------------------------------------------
 
 @guilds_bp.route("/guilds/<int:guild_id>/me/avatar", methods=["POST"])
@@ -948,87 +925,12 @@ def remove_rival(guild_id: int, rival_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/wars", methods=["POST"])
-@require_player
-def declare_war(guild_id: int):
-    """Body {opponent_id, days}: challenge another guild (leader or officer). Their leader or officers accept."""
-    ctx, err = _manager(guild_id)
-    if err:
-        return err
-    repo, guild, me, _ = ctx
-    data = request.get_json(silent=True) or {}
-    try:
-        opponent_id, days = int(data.get("opponent_id")), int(data.get("days") or 7)
-    except (TypeError, ValueError):
-        return jsonify({"error": "Pick a guild and how long the war lasts"}), 400
-    _settle_wars(repo)
-    try:
-        war = repo.declare_war(guild_id, opponent_id, days, me[0], me[1])
-    except GuildError as e:
-        return _error(e)
-    opponent = repo.get(opponent_id)
-    if opponent:
-        _dm(opponent["leader_id"], f"{guild['name']} declared war",
-            f"**{guild['name']}** [{guild['tag']}] challenged **{opponent['name']}** to a {days}-day guild war. "
-            "Every Ranked game between your members and theirs scores a point.\n\n"
-            f"Accept or decline: {_site('/guilds/' + str(opponent_id) + '?tab=wars')}")
-    return jsonify({"war": guild_wars.describe(repo, war, guild_id)}), 201
-
-
-@guilds_bp.route("/guilds/<int:guild_id>/wars/<int:war_id>/<action>", methods=["POST"])
-@require_player
-def answer_war(guild_id: int, war_id: int, action: str):
-    """accept / decline (the challenged guild) or cancel (the challenger, before it starts)."""
-    if action not in ("accept", "decline", "cancel"):
-        return jsonify({"error": "Unknown action"}), 404
-    ctx, err = _manager(guild_id)
-    if err:
-        return err
-    repo, guild, me, _ = ctx
-    _settle_wars(repo)
-    if action == "cancel":
-        if not repo.cancel_war(war_id, guild_id, me[0], me[1]):
-            return jsonify({"error": "Only a war you declared that hasn't started can be called off"}), 400
-        return jsonify({"success": True})
-    try:
-        war = repo.answer_war(war_id, guild_id, action == "accept", me[0], me[1])
-    except GuildError as e:
-        return _error(e)
-    challenger = repo.get(war["challenger_id"])
-    if challenger:
-        if action == "accept":
-            text = (f"**{guild['name']}** accepted your war. It runs until {war['ends_at']} UTC. "
-                    "Every Ranked game between your members and theirs counts.")
-        else:
-            text = f"**{guild['name']}** declined your war."
-        _dm(challenger["leader_id"], f"War {action}ed", f"{text}\n\n{_site('/guilds/' + str(challenger['id']))}")
-    return jsonify({"war": guild_wars.describe(repo, war, guild_id)})
-
-
-@guilds_bp.route("/guilds/wars", methods=["GET"])
-def list_wars():
-    """Running wars (and the 10 newest finished ones) across every guild."""
-    repo = _repo()
-    _settle_wars(repo)
-    seen, active, finished = set(), [], []
-    for g in repo.list_active():
-        for w in repo.wars_for(g["id"], ("active", "finished"), 10):
-            if w["id"] in seen:
-                continue
-            seen.add(w["id"])
-            (active if w["status"] == "active" else finished).append(w)
-    finished.sort(key=lambda w: w["ends_at"] or "", reverse=True)
-    return jsonify({"active": [guild_wars.describe(repo, w) for w in active],
-                    "finished": [guild_wars.describe(repo, w) for w in finished[:10]]})
-
-
 # ----------------------------------------------------------------------
 # Partner sync (PSO, Four Cores)
 # ----------------------------------------------------------------------
 
 SYNC_ACTIONS = {"create", "join", "leave", "kick", "promote", "demote", "transfer_leader", "edit", "disband",
-                "avatar", "rival_add", "rival_remove", "war_declare", "war_accept", "war_decline",
-                "war_cancel", "war_end", "achievement", "boss_slain", "emblem_approve", "banner_approve", "video_approve",
+                "avatar", "rival_add", "rival_remove", "achievement", "boss_slain", "emblem_approve", "banner_approve", "video_approve",
                 "emblem_remove", "banner_remove", "video_remove"}
 STAFF_ACTIONS = ("_approve", "_remove")
 
@@ -1058,7 +960,7 @@ def partner_guild_changes():
         changes.append({
             "id": r["id"], "guild_id": r["guild_id"], "action": action, "at": r["created_at"],
             # who did it (never a moderator); for kick / promote / demote / transfer_leader,
-            # target is the player it happened to; for rival_* / war_declare, the other guild's id
+            # target is the player it happened to; for rival_*, the other guild's id
             "user_id": None if staff or r["actor_id"] == "system" else r["actor_id"],
             "target": None if action in ("disband", "edit") or action.endswith(STAFF_ACTIONS)
             else (r["details"] or None),

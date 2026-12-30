@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { listGuilds, createGuild, listWars } from '@/api/guilds'
+import { listGuilds, createGuild } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import BountyBoss from '@/components/guilds/BountyBoss'
-import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, SeasonRecord, WarRow } from '@/components/guilds/GuildBits'
+import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, SeasonRecord } from '@/components/guilds/GuildBits'
 
 // /guilds: every guild, most Ranked wins this season first, plus "Start a guild".
 export default function Guilds() {
@@ -68,8 +68,6 @@ export default function Guilds() {
       </header>
 
       <BountyBoss />
-
-      <WarFront />
 
       {creating && <CreateGuildForm limits={data.limits} avatars={data.avatars} onCancel={() => setCreating(false)} />}
 
@@ -183,22 +181,3 @@ function CreateGuildForm({ limits, avatars = [], onCancel }) {
     </form>
   )
 }
-
-// Running guild wars, live score
-function WarFront() {
-  const [wars, setWars] = useState(null)
-  useEffect(() => { listWars().then(setWars).catch(() => setWars(null)) }, [])
-  if (!wars || (!wars.active.length && !wars.finished.length)) return null
-  const show = wars.active.length ? wars.active : wars.finished.slice(0, 3)
-  return (
-    <section className="space-y-2">
-      <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider">
-        {wars.active.length ? `⚔️ Wars going on now (${wars.active.length})` : 'Recent wars'}
-      </h2>
-      <ul className="grid gap-2 sm:grid-cols-2">
-        {show.map((w) => <WarRow key={w.id} war={w} />)}
-      </ul>
-    </section>
-  )
-}
-

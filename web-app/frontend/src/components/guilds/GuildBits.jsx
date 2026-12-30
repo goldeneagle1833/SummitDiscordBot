@@ -46,10 +46,12 @@ export const ROLE_LABELS = { leader: 'Leader', officer: 'Officer', member: 'Memb
 // The first is the main guild, whose tag shows beside their name; the owner can switch it.
 export function ProfileGuilds({ playerId, isOwner = false }) {
   const [guilds, setGuilds] = useState([])
-  const load = () => getPlayerGuilds(playerId).then((d) => setGuilds(d.guilds || [])).catch(() => {})
+  const [props, setProps] = useState(0)
+  const take = (d) => { setGuilds(d.guilds || []); setProps(d.props_received || 0) }
+  const load = () => getPlayerGuilds(playerId).then(take).catch(() => {})
   useEffect(() => {
     let live = true
-    getPlayerGuilds(playerId).then((d) => live && setGuilds(d.guilds || [])).catch(() => {})
+    getPlayerGuilds(playerId).then((d) => live && take(d)).catch(() => {})
     return () => { live = false }
   }, [playerId])
   if (!guilds.length) return null
@@ -69,6 +71,11 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
           {guilds.length > 1 && g.is_main && <span className="text-[10px] text-text-muted">[{g.tag}] shown</span>}
         </Link>
       ))}
+      {props > 0 && (
+        <span className="text-[11px] text-secondary font-semibold" title="Props from guildmates on their activity">
+          {props} Props from guildmates
+        </span>
+      )}
       {isOwner && guilds.length > 1 && (
         <select
           aria-label="Guild tag beside your name"

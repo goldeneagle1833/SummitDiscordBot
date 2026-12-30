@@ -44,6 +44,12 @@ export const setIdentityAvatar = (id, avatar) => post(`/api/guilds/${id}/me/avat
 
 // Rivals (leader/officers, up to limits.max_rivals)
 export const addRival = (id, rivalId) => post(`/api/guilds/${id}/rivals`, { rival_id: rivalId })
+// Give Props on an activity item, or take them back: { given, props }
+export const giveProps = (id, key, userId) => post(`/api/guilds/${id}/activity/props`, { key, user_id: userId })
+// Reply to an activity item (up to 140 letters): { reply }
+export const replyToActivity = (id, key, userId, body) => post(`/api/guilds/${id}/activity/replies`, { key, user_id: userId, body })
+// Remove a reply (author, leader/officers, moderators)
+export const removeActivityReply = (id, replyId) => del(`/api/guilds/${id}/activity/replies/${replyId}`)
 export const removeRival = (id, rivalId) => del(`/api/guilds/${id}/rivals/${rivalId}`)
 
 // Mod Tools > Guilds: { pending, recent, guilds }

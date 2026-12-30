@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   getGuild, editGuild, disbandGuild, leaveGuild, setMemberRole, kickMember, transferLeader,
   createInvite, revokeInvite, submitVideo, removeMedia, uploadGuildPicture,
-  setIdentityAvatar, addRival, removeRival, listGuilds,
+  setIdentityAvatar, addRival, removeRival, listGuilds, giveProps, replyToActivity, removeActivityReply,
 } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import Avatar from '@/components/ui/Avatar'
@@ -609,7 +609,7 @@ function Overview({ data, canManage, onChange }) {
   return (
     <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] items-start">
       <div className="space-y-4">
-        <Activity items={data.activity || []} />
+        <Activity items={data.activity || []} guild={data} />
       </div>
       <div className="space-y-4">
         {data.mvp && (
@@ -627,6 +627,82 @@ function Overview({ data, canManage, onChange }) {
         <Rivals data={data} canManage={canManage} onChange={onChange} />
         <AvatarRoster data={data} />
       </div>
+    </div>
+  )
+}
+
+// Props and short replies under an activity item. Members react; everyone sees the Props count.
+function Reactions({ item, guild, member, update }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const replies = item.replies || []
+  const mine = item.user_id && item.user_id === guild.my_id
+  const props = () => {
+    setError('')
+    giveProps(guild.id, item.key, item.user_id || '')
+      .then((r) => update(item.key, (i) => ({
+        props: r.props, props_mine: r.given,
+        props_names: r.given ? [...(i.props_names || []), 'You'] : (i.props_names || []).filter((n) => n !== 'You'),
+      })))
+      .catch((e) => setError(e.message))
+  }
+  const send = (e) => {
+    e.preventDefault()
+    if (!text.trim() || busy) return
+    setBusy(true)
+    setError('')
+    replyToActivity(guild.id, item.key, item.user_id || '', text)
+      .then((r) => { update(item.key, (i) => ({ replies: [...(i.replies || []), r.reply] })); setText('') })
+      .catch((err) => setError(err.message))
+      .finally(() => setBusy(false))
+  }
+  const remove = (r) => removeActivityReply(guild.id, r.id)
+    .then(() => update(item.key, (i) => ({ replies: (i.replies || []).filter((x) => x.id !== r.id) })))
+    .catch((err) => setError(err.message))
+  const canRemove = (r) => r.user_id === guild.my_id || ['leader', 'officer'].includes(guild.my_role) || guild.is_moderator
+  if (!member && !item.props) return null
+  return (
+    <div className="mt-1.5">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {member && !mine ? (
+          <button type="button" onClick={props} aria-pressed={item.props_mine}
+            className={`px-2 py-1 rounded border ${item.props_mine ? 'border-secondary/60 bg-secondary/15 text-secondary font-semibold' : 'border-border text-text-muted hover:text-text'}`}>
+            Props{item.props ? ` ${item.props}` : ''}
+          </button>
+        ) : item.props > 0 && <span className="text-secondary font-semibold">{item.props} Props</span>}
+        {member && (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+            className="px-2 py-1 rounded border border-border text-text-muted hover:text-text">
+            {open ? 'Hide replies' : replies.length ? `Replies (${replies.length})` : 'Reply'}
+          </button>
+        )}
+        {item.props_names?.length > 0 && (
+          <span className="text-[11px] text-text-muted">from {item.props_names.slice(-3).join(', ')}{item.props > 3 ? ` and ${item.props - 3} more` : ''}</span>
+        )}
+      </div>
+      {open && member && (
+        <div className="mt-2 rounded-lg border border-border bg-bg-base/60 p-2.5 space-y-1.5">
+          {replies.map((r) => (
+            <p key={r.id} className="text-sm flex gap-2">
+              <span className="flex-1 min-w-0"><b>{r.name}</b> <span className="text-text-secondary break-words">{r.body}</span></span>
+              {canRemove(r) && (
+                <button type="button" onClick={() => remove(r)} className="text-[11px] text-text-muted hover:text-red-300">Remove</button>
+              )}
+            </p>
+          ))}
+          <form onSubmit={send} className="flex gap-2">
+            <label className="sr-only" htmlFor={`reply-${item.key}`}>Reply</label>
+            <input id={`reply-${item.key}`} value={text} maxLength={140} onChange={(e) => setText(e.target.value)}
+              placeholder={item.name ? `Say something to ${item.name}` : 'Say something'}
+              className="flex-1 min-w-0 bg-bg-elevated border border-border rounded px-2 py-1.5 text-sm" />
+            <button type="submit" disabled={busy || !text.trim()} className="px-3 py-1.5 rounded bg-secondary text-bg-base text-sm font-semibold disabled:opacity-50">Reply</button>
+          </form>
+          <p className="text-[11px] text-text-muted">Only guild members see replies. {text.length}/140</p>
+        </div>
+      )}
+      {error && <p className="text-xs text-red-300 mt-1" role="alert">{error}</p>}
     </div>
   )
 }
@@ -661,9 +737,15 @@ const BADGE_STYLE = {
   people: 'bg-emerald-500/15 text-emerald-300',
 }
 
-function Activity({ items }) {
+function Activity({ items: initial, guild }) {
   const [filter, setFilter] = useState('all')
-  const shown = items.filter((i) => filter === 'all' || activityKind(i) === filter)
+  const [items, setItems] = useState(initial)
+  useEffect(() => setItems(initial), [initial])
+  const member = Boolean(guild?.my_role)
+  const update = (key, change) => setItems((list) => list.map((i) => (i.key === key ? { ...i, ...change(i) } : i)))
+  const [all, setAll] = useState(false)
+  const matching = items.filter((i) => filter === 'all' || activityKind(i) === filter)
+  const shown = all ? matching : matching.slice(0, 10)
   return (
     <Panel title="Guild activity" right={
       <div className="flex flex-wrap gap-1" role="group" aria-label="Show">
@@ -709,11 +791,17 @@ function Activity({ items }) {
                     {badge && <span className={`px-1.5 py-0.5 rounded font-semibold ${BADGE_STYLE[kind]}`}>{badge}</span>}
                     {ago(i.at)}
                   </p>
+                  {i.key && <Reactions item={i} guild={guild} member={member} update={update} />}
                 </div>
               </li>
             )
           })}
         </ul>
+      )}
+      {!all && matching.length > shown.length && (
+        <button type="button" onClick={() => setAll(true)} className="mt-2 w-full text-xs text-secondary hover:underline py-2">
+          Show {matching.length - shown.length} more
+        </button>
       )}
     </Panel>
   )

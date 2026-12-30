@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { listGuilds, createGuild } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
-import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, SeasonRecord } from '@/components/guilds/GuildBits'
+import { AchievementIcons, GuildEmblem, IdentityAvatarPicker } from '@/components/guilds/GuildBits'
+import { useAvatarImage } from '@/components/player/EventAvatarBadges'
 
 // /guilds: every guild, most Ranked wins this season first, plus "Start a guild".
 export default function Guilds() {
@@ -84,7 +85,7 @@ export default function Guilds() {
           <p className="text-text">No guilds yet. Start the first one!</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {shown.map((g, i) => <GuildCard key={g.id} guild={g} rank={q ? null : i + 1} />)}
         </div>
       )}
@@ -92,30 +93,79 @@ export default function Guilds() {
   )
 }
 
-function GuildCard({ guild, rank }) {
+function since(at) {
+  if (!at) return ''
+  const t = new Date(String(at).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(at) ? '' : 'Z')).getTime()
+  const mins = Math.max(0, Math.round((Date.now() - t) / 60000))
+  if (Number.isNaN(mins)) return ''
+  if (mins < 60) return `${mins || 1}m ago`
+  if (mins < 1440) return `${Math.round(mins / 60)}h ago`
+  if (mins < 2880) return 'yesterday'
+  return `${Math.round(mins / 1440)}d ago`
+}
+
+function TileStat({ value, label, gold = false }) {
+  return (
+    <div className="bg-bg-base/70 rounded-md py-2 px-1 text-center">
+      <div className={`text-lg font-bold tabular-nums ${gold ? 'text-secondary' : 'text-text'}`}>{value}</div>
+      <div className="text-[10px] text-text-muted leading-tight">{label}</div>
+    </div>
+  )
+}
+
+// One guild tile: its most played Avatar's art up top (like the Avatars page), then stats and the latest news
+export function GuildCard({ guild, rank }) {
+  const art = useAvatarImage(guild.top_avatar, 500)
+  const rate = guild.season?.win_rate
   return (
     <Link
       to={`/guilds/${guild.id}`}
-      className="group block bg-bg-surface border border-border rounded-lg overflow-hidden hover:border-secondary transition-colors"
+      className="group flex flex-col bg-bg-surface border border-border rounded-xl overflow-hidden hover:border-secondary transition-colors"
     >
-      <div className="relative h-24 bg-gradient-to-r from-brand-panel to-bg-elevated">
-        {guild.banner_url && <img src={guild.banner_url} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" />}
-        <div className="absolute inset-0 bg-gradient-to-t from-bg-surface/90 to-transparent" />
-        {rank && rank <= 3 && guild.season.wins > 0 && (
+      <div className="relative aspect-[4/3] bg-gradient-to-br from-brand-panel to-bg-elevated overflow-hidden">
+        {art ? (
+          <img src={art} alt="" className="absolute inset-0 w-full h-full object-cover object-center scale-110 group-hover:scale-[1.17] transition-transform duration-500" loading="lazy" />
+        ) : guild.banner_url ? (
+          <img src={guild.banner_url} alt="" className="absolute inset-0 w-full h-full object-cover" loading="lazy" />
+        ) : null}
+        <div className="absolute inset-0 bg-gradient-to-t from-bg-surface via-bg-surface/30 to-transparent" />
+        {guild.hot && (
+          <span className="absolute top-2 left-2 max-w-[75%] truncate text-[11px] font-bold px-2 py-0.5 rounded bg-secondary text-bg-base">{guild.hot}</span>
+        )}
+        {rank && rank <= 3 && guild.season?.wins > 0 && (
           <span className="absolute top-2 right-2 text-xs font-bold px-2 py-0.5 rounded-full bg-black/60 text-secondary">#{rank}</span>
         )}
+        {guild.top_avatar && (
+          <div className="absolute left-3 right-3 bottom-2">
+            <p className="text-[11px] text-text-muted">Most played Avatar</p>
+            <p className="font-display text-xl text-text leading-tight">
+              {guild.top_avatar} <span className="font-sans text-xs text-text-muted">{guild.top_avatar_games} games</span>
+            </p>
+          </div>
+        )}
       </div>
-      <div className="px-4 pb-4 -mt-8 relative flex gap-3">
-        <GuildEmblem url={guild.emblem_url} tag={guild.tag} size="h-16 w-16" />
-        <div className="min-w-0 pt-8">
-          <h2 className="font-display text-lg text-text group-hover:text-secondary truncate">{guild.name}</h2>
-          <p className="text-xs text-text-muted">
-            [{guild.tag}] · {guild.member_count} member{guild.member_count === 1 ? '' : 's'}
-          </p>
+      <div className="p-4 flex flex-col gap-3 flex-1">
+        <div className="flex items-center gap-3 min-w-0">
+          <GuildEmblem url={guild.emblem_url} tag={guild.tag} size="h-11 w-11" />
+          <div className="min-w-0">
+            <h2 className="font-display text-lg text-text group-hover:text-secondary truncate leading-tight">{guild.name}</h2>
+            <p className="text-xs text-text-muted">[{guild.tag}]</p>
+          </div>
         </div>
-      </div>
-      <div className="px-4 pb-4 text-xs text-text-muted space-y-2">
-        <SeasonRecord season={guild.season} />
+        <div className="grid grid-cols-3 gap-1.5">
+          <TileStat value={rate == null ? '–' : `${Math.round(rate)}%`} label="Win rate" gold />
+          <TileStat value={guild.member_count ?? 0} label="Members" />
+          <TileStat value={guild.week_wins ?? 0} label="Wins this week" />
+        </div>
+        {guild.news && (
+          <p className="text-xs text-text-muted border-t border-border pt-2.5 flex gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 mt-1 flex-shrink-0" aria-hidden="true" />
+            <span className="min-w-0">
+              <b className="text-text">{guild.news.name}</b> {guild.news.text}
+              <span className="text-text-muted"> · {since(guild.news.at)}</span>
+            </span>
+          </p>
+        )}
         <AchievementIcons list={guild.achievements} max={6} />
       </div>
     </Link>

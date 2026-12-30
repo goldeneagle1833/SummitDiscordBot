@@ -3216,6 +3216,65 @@ paths:
       responses:
         '200':
           description: Success
+  /api/guilds/{guild_id}/activity/props:
+    post:
+      tags:
+      - guilds
+      summary: 'Give Props on an activity item, or take them back (body key, user_id; members only).'
+      operationId: guilds_post_activity_props
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/activity/replies:
+    post:
+      tags:
+      - guilds
+      summary: 'Reply to an activity item (body key, user_id, body up to 140 letters; members only).'
+      operationId: guilds_post_activity_reply
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/activity/replies/{reply_id}:
+    delete:
+      tags:
+      - guilds
+      summary: 'Remove a reply (its author, the guild leader/officers, or a moderator).'
+      operationId: guilds_delete_activity_reply
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: reply_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
   /api/guilds/{guild_id}/rivals:
     post:
       tags:

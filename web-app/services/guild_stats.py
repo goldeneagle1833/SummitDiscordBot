@@ -158,3 +158,85 @@ def avatar_wins(member_ids) -> dict:
         logger.warning("Guild avatar wins failed: %s", e)
         return {}
     return {str(av): n for av, n in rows if av}
+
+
+_SUMMARY_CACHE: dict = {}
+SUMMARY_TTL_SECONDS = 120
+
+
+def guild_summaries(by_guild: dict) -> dict:
+    """For the /guilds tiles, per guild from members' Ranked games this season:
+    {"top_avatar", "top_avatar_games", "week_wins", "latest_win" {winner_id, loser_id, loser_name, at},
+     "streak" {user_id, wins}} (the member on the longest current win streak, 3+ only).
+
+    Avatar names only (never deck lists). One query for every guild, cached briefly.
+    """
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    member_of: dict[str, list] = {}
+    for gid, ids in by_guild.items():
+        for uid in ids:
+            member_of.setdefault(str(uid), []).append(gid)
+    out = {gid: {"top_avatar": None, "top_avatar_games": 0, "week_wins": 0, "latest_win": None, "streak": None}
+           for gid in by_guild}
+    if not member_of:
+        return out
+    cache_key = (str(webapp_config.MATCH_RECORDS_DB_PATH),
+                 tuple(sorted((g, tuple(sorted(map(str, ids)))) for g, ids in by_guild.items())))
+    hit = _SUMMARY_CACHE.get("v")
+    if hit and hit[0] == cache_key and time.monotonic() - hit[1] < SUMMARY_TTL_SECONDS:
+        return hit[2]
+    ids = sorted(member_of)
+    try:
+        from utils.deck_sql import avatar_name
+        conn, table, type_filter = _match_conn()
+        try:
+            marks = ",".join("?" * len(ids))
+            season = current_season_clause(conn, table)
+            rows = conn.execute(
+                f"""SELECT winner_id, losser_id, losser_display_name, timestamp,
+                           {avatar_name('json_deck_data_winner')}, {avatar_name('json_deck_data_loser')}
+                    FROM {table} WHERE (winner_id IN ({marks}) OR losser_id IN ({marks})){type_filter}{season}
+                    ORDER BY datetime(timestamp) DESC""",
+                [*ids, *ids],
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning("Guild summaries failed: %s", e)
+        return out
+    week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    avatar_counts: dict = {gid: {} for gid in by_guild}
+    streak: dict[str, int] = {}
+    streak_done: set[str] = set()
+    for w, l, lname, ts, w_av, l_av in rows:
+        w, l = str(w), str(l)
+        stamp = str(ts or "").replace("T", " ")[:19]
+        for uid, av, won in ((w, w_av, True), (l, l_av, False)):
+            for gid in member_of.get(uid, []):
+                if av:
+                    avatar_counts[gid][av] = avatar_counts[gid].get(av, 0) + 1
+                if won:
+                    if stamp >= week_ago:
+                        out[gid]["week_wins"] += 1
+                    if out[gid]["latest_win"] is None:
+                        out[gid]["latest_win"] = {"winner_id": w, "loser_id": l, "loser_name": lname, "at": stamp}
+            if uid in member_of and uid not in streak_done:  # rows are newest first
+                if won:
+                    streak[uid] = streak.get(uid, 0) + 1
+                else:
+                    streak_done.add(uid)
+    for gid, counts in avatar_counts.items():
+        if counts:
+            name, n = max(counts.items(), key=lambda kv: (kv[1], kv[0]))
+            out[gid]["top_avatar"], out[gid]["top_avatar_games"] = name, n
+    for uid, n in streak.items():
+        if n < 3:
+            continue
+        for gid in member_of[uid]:
+            best = out[gid]["streak"]
+            if best is None or n > best["wins"]:
+                out[gid]["streak"] = {"user_id": uid, "wins": n}
+    _SUMMARY_CACHE["v"] = (cache_key, time.monotonic(), out)
+    return out

@@ -533,3 +533,60 @@ def test_activity_shows_streaks_milestones_and_rival_games(client, match_db):
     games = [i for i in activity if i["kind"] == "game"]
     assert games[0]["rival"] is True and games[0]["won"] is True
     assert all(g["rival"] is False for g in games[1:])
+
+
+def test_props_and_replies_on_activity(client, tmp_path):
+    gid = _create(client)
+    code = _invite(client, gid)
+    _login(client, "222222222222222222", "Joiner")
+    assert client.post(f"/api/guilds/join/{code}").status_code == 200
+    item = next(i for i in client.get(f"/api/guilds/{gid}").get_json()["activity"] if i.get("action") == "join")
+    key, who = item["key"], item["user_id"]
+    assert who == "222222222222222222" and item["props"] == 0 and item["replies"] == []
+    # You can't Props yourself; the leader can, and taking them back works
+    assert client.post(f"/api/guilds/{gid}/activity/props", json={"key": key, "user_id": who}).status_code == 400
+    _login(client, "111111111111111111", "Leader")
+    r = client.post(f"/api/guilds/{gid}/activity/props", json={"key": key, "user_id": who}).get_json()
+    assert r["given"] is True and r["props"] == 1
+    r = client.post(f"/api/guilds/{gid}/activity/props", json={"key": key, "user_id": who}).get_json()
+    assert r["given"] is False and r["props"] == 0
+    client.post(f"/api/guilds/{gid}/activity/props", json={"key": key, "user_id": who})
+    # Replies: short, members only
+    assert client.post(f"/api/guilds/{gid}/activity/replies", json={"key": key, "user_id": who, "body": "x" * 141}).status_code == 400
+    assert client.post(f"/api/guilds/{gid}/activity/replies", json={"key": key, "user_id": who, "body": "  "}).status_code == 400
+    rid = client.post(f"/api/guilds/{gid}/activity/replies",
+                      json={"key": key, "user_id": who, "body": "Welcome aboard!"}).get_json()["reply"]["id"]
+    assert client.post(f"/api/guilds/{gid}/activity/replies", json={"key": "nope", "body": "hi"}).status_code == 400
+    item = next(i for i in client.get(f"/api/guilds/{gid}").get_json()["activity"] if i.get("key") == key)
+    assert item["props"] == 1 and item["props_mine"] and item["props_names"] == ["Leader"]
+    assert [r["body"] for r in item["replies"]] == ["Welcome aboard!"]
+    # One Discord message a day for the receiver, however many reactions
+    dms = [n for n in _outbox(tmp_path) if n["recipient"] == who and "Props" in n["subject"] + n["body"]]
+    assert len(dms) == 1
+    # Outsiders can't react and don't see replies; Props totals show on the profile
+    _login(client, "444444444444444444", "Rando")
+    assert client.post(f"/api/guilds/{gid}/activity/props", json={"key": key, "user_id": who}).status_code == 403
+    item = next(i for i in client.get(f"/api/guilds/{gid}").get_json()["activity"] if i.get("key") == key)
+    assert item["props"] == 1 and item["replies"] is None
+    assert client.get(f"/api/player/{who}/guilds").get_json()["props_received"] == 1
+    # Only the author, leader/officers or a moderator remove a reply
+    assert client.delete(f"/api/guilds/{gid}/activity/replies/{rid}").status_code == 403
+    _login(client, "111111111111111111", "Leader")
+    assert client.delete(f"/api/guilds/{gid}/activity/replies/{rid}").status_code == 200
+    item = next(i for i in client.get(f"/api/guilds/{gid}").get_json()["activity"] if i.get("key") == key)
+    assert item["replies"] == []
+
+
+def test_guild_list_tiles(client, match_db):
+    gid = _create(client)
+    rows = [("111111111111111111", "5", f"2025-01-15 1{h}:00:00", "Druid") for h in range(4)]
+    rows += [("111111111111111111", "5", "2025-01-14 09:00:00", "Sparkmage")]
+    _seed_games(match_db, rows)
+    from services import guild_stats
+    guild_stats._SUMMARY_CACHE.clear()
+    tile = next(g for g in client.get("/api/guilds").get_json()["guilds"] if g["id"] == gid)
+    assert tile["top_avatar"] == "Druid" and tile["top_avatar_games"] == 4
+    assert "5 win run" in tile["hot"]
+    # The newest thing wins: an achievement unlocked today beats older games
+    assert tile["news"]["text"].startswith("unlocked") and tile["news"]["name"] == "Frog Squad"
+    assert tile["season"]["win_rate"] == 100.0

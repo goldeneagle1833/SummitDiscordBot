@@ -11,6 +11,7 @@ Moderators:  Mod Tools > Guilds: approve/reject media, take media down, disband
 from __future__ import annotations
 
 import logging
+import re
 
 from functools import wraps
 
@@ -230,6 +231,50 @@ def _clean_avatar(raw) -> str | None:
 # Public reads
 # ----------------------------------------------------------------------
 
+TILE_EVENTS = {"join": "joined the guild", "achievement": "unlocked", "promote": "became an officer",
+               "create": "founded the guild", "rival_add": "named a new rival"}
+
+
+def _tile(repo, guild: dict, summary: dict, names: dict) -> dict:
+    """Extra bits for a /guilds tile: most played Avatar, wins this week, a hot tag and the latest news."""
+    from datetime import datetime, timedelta, timezone
+    out = {"top_avatar": summary.get("top_avatar"), "top_avatar_games": summary.get("top_avatar_games") or 0,
+           "week_wins": summary.get("week_wins") or 0, "hot": None, "news": None}
+    week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        log = repo.log(guild["id"], 30)
+    except Exception:
+        log = []
+    streak = summary.get("streak")
+    joins = sum(1 for e in log if e["action"] == "join" and e["created_at"] >= week_ago)
+    if streak:
+        out["hot"] = f"{names.get(streak['user_id']) or 'A member'} is on a {streak['wins']} win run"
+    elif joins >= 2:
+        out["hot"] = f"{joins} new members this week"
+    titles = {a[0]: a[1] for a in guild_achievements.ACHIEVEMENTS}
+    news = []
+    win = summary.get("latest_win")
+    if win:
+        news.append({"at": _utc(win["at"]), "user_id": win["winner_id"], "name": names.get(win["winner_id"]) or "",
+                     "text": "beat " + (names.get(win["loser_id"]) or win["loser_name"] or "an opponent") + " in Ranked"})
+    for e in log:
+        if e["action"] not in TILE_EVENTS or (e["action"] == "achievement" and e["details"] not in titles):
+            continue
+        text = TILE_EVENTS[e["action"]]
+        if e["action"] == "achievement":
+            text += " " + titles[e["details"]]
+        elif e["action"] == "rival_add":
+            continue  # needs the other guild's name; keep tiles cheap
+        actor = e["details"] if e["action"] == "promote" else e["actor_id"]
+        news.append({"at": e["created_at"], "user_id": None if actor == "system" else actor,
+                     "name": guild["name"] if e["action"] == "achievement" else (names.get(actor) or e["actor_name"]),
+                     "text": text})
+        break
+    if news:
+        out["news"] = max(news, key=lambda n: str(n["at"] or ""))
+    return out
+
+
 @guilds_bp.route("/guilds", methods=["GET"])
 def list_guilds():
     repo = _repo()
@@ -240,6 +285,9 @@ def list_guilds():
     for m in members:
         by_guild.setdefault(m["guild_id"], []).append(m["user_id"])
     media = repo.approved_media([g["id"] for g in guilds])
+    summaries = guild_stats.guild_summaries({g["id"]: by_guild.get(g["id"], []) for g in guilds})
+    display = {m["user_id"]: m["display_name"] for m in members}
+    names = {**display, **_names(list(display))}
     cards = []
     for g in guilds:
         member_ids = by_guild.get(g["id"], [])
@@ -247,6 +295,7 @@ def list_guilds():
         card = _guild_card(g, media.get(g["id"], {}), total)
         rows = _achievements(repo, g, member_ids, records, media.get(g["id"], {}), total)
         card["achievements"] = [{"key": r["key"], "title": r["title"], "icon": r["icon"]} for r in rows if r["earned_at"]]
+        card.update(_tile(repo, g, summaries.get(g["id"]) or {}, names))
         cards.append(card)
     cards.sort(key=lambda c: (-c["season"]["wins"], -(c["member_count"] or 0), c["name"].lower()))
     me = _me()
@@ -303,8 +352,9 @@ def guild_detail(guild_id: int):
         "avatar_wins": avatar_wins,
         "rivals": _rivals(repo, guild_id, ids),
         "rivaled_by": [{"id": g["id"], "name": g["name"], "tag": g["tag"]} for g in repo.rivaled_by(guild_id)],
-        "activity": _activity(repo, guild_id, ids, {**{m["user_id"]: m["display_name"] for m in members}, **names},
-                              records, pictures),
+        "activity": _with_reactions(repo, guild_id, _activity(
+            repo, guild_id, ids, {**{m["user_id"]: m["display_name"] for m in members}, **names}, records, pictures),
+            me[0] if me else None, bool(my_role) or moderator),
         "mvp": _mvp(members, records, names, pictures),
         "my_role": my_role,
         "my_id": me[0] if me else None,
@@ -409,6 +459,7 @@ def _member_milestones(games: list[dict], records: dict, names: dict) -> list[di
             streak += 1
         if streak >= STREAK_MIN:
             items.append({"kind": "milestone", "action": "streak", "at": _utc(played[0]["at"]), "user_id": member,
+                          "key": f"streak:{member}:{_utc(played[0]['at'])}",
                           "name": name, "text": f"is on a {streak} game Ranked win streak", "detail": str(streak)})
         total = int((records.get(member) or {}).get("wins") or 0)
         wins = [p for p in played if p["won"]]
@@ -416,6 +467,7 @@ def _member_milestones(games: list[dict], records: dict, names: dict) -> list[di
             number = total - n
             if number in WIN_MILESTONES:
                 items.append({"kind": "milestone", "action": "wins", "at": _utc(p["at"]), "user_id": member,
+                              "key": f"wins:{member}:{number}",
                               "name": name, "text": f"hit {number} Ranked wins this season", "detail": str(number)})
     return items
 
@@ -440,6 +492,7 @@ def _activity(repo, guild_id: int, member_ids, names: dict, records: dict | None
         opponent_id = g["loser_id"] if g["member_won"] else g["winner_id"]
         items.append({
             "kind": "game", "at": _utc(g["at"]), "won": g["member_won"], "internal": g["both_members"],
+            "key": f"game:{g['winner_id']}:{g['loser_id']}:{_utc(g['at'])}",
             "rival": not g["both_members"] and opponent_id in rival_ids,
             "user_id": member, "name": names.get(member) or (g["winner_name"] if g["member_won"] else g["loser_name"]),
             "opponent_id": opponent_id,
@@ -471,9 +524,10 @@ def _activity(repo, guild_id: int, member_ids, names: dict, records: dict | None
         elif action in ("transfer_leader", "promote"):
             who = detail
             items.append({"kind": "event", "action": action, "at": entry["created_at"], "user_id": who,
+                          "key": f"log:{entry['id']}",
                           "name": names.get(who) or "", "text": LOG_FEED[action], "detail": ""})
             continue
-        items.append({"kind": "event", "action": action, "at": entry["created_at"],
+        items.append({"kind": "event", "action": action, "at": entry["created_at"], "key": f"log:{entry['id']}",
                       "user_id": entry["actor_id"] if entry["actor_id"] != "system" else None,
                       "name": names.get(entry["actor_id"]) or entry["actor_name"], "text": LOG_FEED[action],
                       "detail": detail})
@@ -498,6 +552,127 @@ def _mvp(members, records: dict, names: dict, pictures: dict) -> dict | None:
     _, m, r = best
     return {"user_id": m["user_id"], "name": names.get(m["user_id"]) or m["display_name"],
             "picture": pictures.get(m["user_id"]), "season": r}
+
+
+REPLY_MAX = 140
+REPLIES_PER_HOUR = 30
+_KEY_RE = re.compile(r"^(game|streak|wins|log):[A-Za-z0-9:_ .-]{1,120}$")
+
+
+def _with_reactions(repo, guild_id: int, items: list[dict], me_id: str | None, show_replies: bool) -> list[dict]:
+    """Add Props (count, who, mine) to every item, and replies for members and moderators."""
+    keys = [i["key"] for i in items if i.get("key")]
+    try:
+        props = repo.props_for(guild_id, keys)
+        replies = repo.replies_for(guild_id, keys) if show_replies else {}
+    except Exception as e:
+        logger.warning("Guild reactions unavailable: %s", e)
+        props, replies = {}, {}
+    for i in items:
+        given = props.get(i.get("key"), [])
+        i["props"] = len(given)
+        i["props_names"] = [g["giver_name"] for g in given][-5:]
+        i["props_mine"] = bool(me_id) and any(g["giver_id"] == me_id for g in given)
+        i["replies"] = [{"id": r["id"], "user_id": r["author_id"], "name": r["author_name"], "body": r["body"],
+                         "at": r["created_at"]} for r in replies.get(i.get("key"), [])] if show_replies else None
+    return items
+
+
+def _eastern_day() -> str:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+
+def _reaction_dm(repo, guild: dict, receiver_id: str, giver_name: str, what: str) -> None:
+    """Tell a player about Props / replies, at most once a day (the first one each Eastern day)."""
+    if not receiver_id:
+        return
+    try:
+        if not repo.claim_daily_dm(receiver_id, _eastern_day()):
+            return
+    except Exception:
+        return
+    _dm(receiver_id, f"{guild['name']}: {giver_name} {what}",
+        f"**{giver_name}** {what} in **{guild['name']}** [{guild['tag']}]. "
+        f"You get one message like this a day; see everything on the guild page.\n\n{_site('/guilds/' + str(guild['id']))}")
+
+
+def _reaction_target(repo, guild_id: int):
+    """(repo, guild, me, item key, receiver id) for a member reacting to an activity item, or an error."""
+    me = _me()
+    guild = repo.get(guild_id)
+    if guild is None:
+        return None, (jsonify({"error": "Guild not found"}), 404)
+    if not repo.member(guild_id, me[0]):
+        return None, (jsonify({"error": "Only guild members can do that"}), 403)
+    data = request.get_json(silent=True) or {}
+    key = str(data.get("key") or "").strip()
+    if not _KEY_RE.match(key):
+        return None, (jsonify({"error": "Unknown activity"}), 400)
+    receiver = str(data.get("user_id") or "").strip()
+    if receiver and not repo.member(guild_id, receiver):
+        receiver = ""  # a guild-wide item, or someone who has since left: no one to notify
+    return (guild, me, key, receiver, data), None
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/activity/props", methods=["POST"])
+@require_player
+def give_props(guild_id: int):
+    """Body {key, user_id}: give Props on an activity item, or take them back. Members only."""
+    repo = _repo()
+    ctx, err = _reaction_target(repo, guild_id)
+    if err:
+        return err
+    guild, me, key, receiver, _ = ctx
+    try:
+        given = repo.toggle_props(guild_id, key, me[0], me[1], receiver)
+    except GuildError as e:
+        return _error(e)
+    if given and receiver:
+        _reaction_dm(repo, guild, receiver, me[1], "gave you Props")
+    return jsonify({"success": True, "given": given,
+                    "props": len(repo.props_for(guild_id, [key]).get(key, []))})
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/activity/replies", methods=["POST"])
+@require_player
+def add_activity_reply(guild_id: int):
+    """Body {key, user_id, body}: a short reply (up to 140 letters) on an activity item. Members only."""
+    repo = _repo()
+    ctx, err = _reaction_target(repo, guild_id)
+    if err:
+        return err
+    guild, me, key, receiver, data = ctx
+    body = " ".join(str(data.get("body") or "").split())
+    if not body:
+        return jsonify({"error": "Write something first"}), 400
+    if len(body) > REPLY_MAX:
+        return jsonify({"error": f"Keep it to {REPLY_MAX} letters"}), 400
+    from datetime import datetime, timedelta, timezone
+    hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+    if repo.replies_since(me[0], hour_ago) >= REPLIES_PER_HOUR:
+        return jsonify({"error": "That's a lot of replies. Try again in a bit."}), 429
+    reply_id = repo.add_reply(guild_id, key, me[0], me[1], receiver, body)
+    if receiver and receiver != me[0]:
+        _reaction_dm(repo, guild, receiver, me[1], "replied to your activity")
+    return jsonify({"success": True, "reply": {"id": reply_id, "user_id": me[0], "name": me[1], "body": body}})
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/activity/replies/<int:reply_id>", methods=["DELETE"])
+@require_player
+def remove_activity_reply(guild_id: int, reply_id: int):
+    """The reply's author, the guild's leader/officers, or a moderator can take a reply down."""
+    repo = _repo()
+    reply = repo.get_reply(reply_id)
+    if not reply or reply["guild_id"] != guild_id or reply["removed_by"]:
+        return jsonify({"error": "Reply not found"}), 404
+    me = _me()
+    role = _role_in(repo, guild_id, me[0])
+    if reply["author_id"] != me[0] and role not in ("leader", "officer") and not _staff():
+        return jsonify({"error": "You can't remove that reply"}), 403
+    repo.remove_reply(reply_id, me[0])
+    return jsonify({"success": True})
 
 
 @guilds_bp.route("/guilds/invite/<code>", methods=["GET"])
@@ -527,7 +702,12 @@ def player_guilds(player_id: str):
     repo = _repo()
     rows = repo.guilds_for(bot_player_id(player_id))
     media = repo.approved_media([g["id"] for g in rows])
-    return jsonify({"guilds": [{
+    uid = bot_player_id(player_id)
+    try:
+        props = repo.props_received(uid)
+    except Exception:
+        props = 0
+    return jsonify({"props_received": props, "guilds": [{
         "id": g["id"], "name": g["name"], "tag": g["tag"], "role": g["role"], "is_main": i == 0,
         "emblem_url": guild_media.public_url(media.get(g["id"], {}).get("emblem")),
     } for i, g in enumerate(rows)]})

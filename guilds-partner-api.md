@@ -58,6 +58,8 @@ player) or 404. Show the error text to the player; it's written for them.
 | `POST /api/guilds/{id}/media/emblem` or `/banner` | multipart `image` (+ optional `crop_x`, `crop_y`, `crop_w`); waits for a moderator |
 | `POST /api/guilds/{id}/media/video` | `url` (YouTube link); waits for a moderator |
 | `POST /api/guilds/{id}/rivals` / `DELETE /api/guilds/{id}/rivals/{rival_id}` | `rival_id` |
+| `POST /api/guilds/{id}/activity/props` | `key`, `user_id` (from an activity item): give Props or take them back. Members only |
+| `POST /api/guilds/{id}/activity/replies` / `DELETE /api/guilds/{id}/activity/replies/{reply_id}` | `key`, `user_id`, `body` (up to 140 letters). Members only; author, leader/officers or moderators remove |
 
 ## Keeping your copy in step
 

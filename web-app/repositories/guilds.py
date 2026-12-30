@@ -139,6 +139,35 @@ class GuildRepository:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_guild_log_guild ON guild_log (guild_id, id);
+                -- Props and short replies members leave on guild activity items
+                CREATE TABLE IF NOT EXISTS guild_props (
+                    guild_id INTEGER NOT NULL,
+                    item_key TEXT NOT NULL,
+                    giver_id TEXT NOT NULL,
+                    giver_name TEXT NOT NULL DEFAULT '',
+                    receiver_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, item_key, giver_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_guild_props_receiver ON guild_props (receiver_id);
+                CREATE TABLE IF NOT EXISTS guild_replies (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id INTEGER NOT NULL,
+                    item_key TEXT NOT NULL,
+                    author_id TEXT NOT NULL,
+                    author_name TEXT NOT NULL DEFAULT '',
+                    receiver_id TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    removed_by TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_guild_replies_item ON guild_replies (guild_id, item_key);
+                -- One Discord message a day per player about new Props / replies
+                CREATE TABLE IF NOT EXISTS guild_reaction_dms (
+                    receiver_id TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    PRIMARY KEY (receiver_id, day)
+                );
                 CREATE TABLE IF NOT EXISTS guild_rivals (
                     guild_id INTEGER NOT NULL,
                     rival_id INTEGER NOT NULL,
@@ -367,6 +396,120 @@ class GuildRepository:
         finally:
             conn.close()
         return [dict(r) for r in rows]
+
+    # -- Props and replies on activity ---------------------------------
+
+    def toggle_props(self, guild_id: int, item_key: str, giver_id: str, giver_name: str,
+                     receiver_id: str) -> bool:
+        """Give Props (or take them back). Returns True when Props are now given."""
+        if str(giver_id) == str(receiver_id):
+            raise GuildError("You can't give yourself Props.")
+        conn = self._connect()
+        try:
+            gone = conn.execute("DELETE FROM guild_props WHERE guild_id = ? AND item_key = ? AND giver_id = ?",
+                                (int(guild_id), item_key, str(giver_id))).rowcount
+            if not gone:
+                conn.execute(
+                    """INSERT INTO guild_props (guild_id, item_key, giver_id, giver_name, receiver_id, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (int(guild_id), item_key, str(giver_id), giver_name or "", str(receiver_id), _now()))
+            conn.commit()
+            return not gone
+        finally:
+            conn.close()
+
+    def props_for(self, guild_id: int, keys) -> dict:
+        """{item_key: [{giver_id, giver_name}]} oldest first."""
+        keys = list(keys)
+        if not keys:
+            return {}
+        conn = self._connect()
+        try:
+            marks = ",".join("?" * len(keys))
+            rows = conn.execute(
+                f"""SELECT item_key, giver_id, giver_name FROM guild_props
+                    WHERE guild_id = ? AND item_key IN ({marks}) ORDER BY created_at""",
+                [int(guild_id), *keys]).fetchall()
+        finally:
+            conn.close()
+        out: dict = {}
+        for r in rows:
+            out.setdefault(r["item_key"], []).append({"giver_id": r["giver_id"], "giver_name": r["giver_name"]})
+        return out
+
+    def props_received(self, user_id: str) -> int:
+        conn = self._connect()
+        try:
+            return conn.execute("SELECT COUNT(*) FROM guild_props WHERE receiver_id = ?", (str(user_id),)).fetchone()[0]
+        finally:
+            conn.close()
+
+    def add_reply(self, guild_id: int, item_key: str, author_id: str, author_name: str,
+                  receiver_id: str, body: str) -> int:
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """INSERT INTO guild_replies (guild_id, item_key, author_id, author_name, receiver_id, body, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (int(guild_id), item_key, str(author_id), author_name or "", str(receiver_id), body, _now()))
+            conn.commit()
+            return cur.lastrowid
+        finally:
+            conn.close()
+
+    def replies_for(self, guild_id: int, keys, per_item: int = 20) -> dict:
+        """{item_key: [reply]} oldest first, removed ones left out."""
+        keys = list(keys)
+        if not keys:
+            return {}
+        conn = self._connect()
+        try:
+            marks = ",".join("?" * len(keys))
+            rows = conn.execute(
+                f"""SELECT id, item_key, author_id, author_name, body, created_at FROM guild_replies
+                    WHERE guild_id = ? AND item_key IN ({marks}) AND removed_by IS NULL ORDER BY id""",
+                [int(guild_id), *keys]).fetchall()
+        finally:
+            conn.close()
+        out: dict = {}
+        for r in rows:
+            out.setdefault(r["item_key"], []).append(dict(r))
+        return {k: v[-per_item:] for k, v in out.items()}
+
+    def get_reply(self, reply_id: int) -> dict | None:
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT * FROM guild_replies WHERE id = ?", (int(reply_id),)).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
+    def remove_reply(self, reply_id: int, removed_by: str) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("UPDATE guild_replies SET removed_by = ? WHERE id = ?", (str(removed_by), int(reply_id)))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def replies_since(self, author_id: str, since: str) -> int:
+        conn = self._connect()
+        try:
+            return conn.execute("SELECT COUNT(*) FROM guild_replies WHERE author_id = ? AND created_at >= ?",
+                                (str(author_id), since)).fetchone()[0]
+        finally:
+            conn.close()
+
+    def claim_daily_dm(self, receiver_id: str, day: str) -> bool:
+        """True the first time it's asked for this player and day (so they get one message a day)."""
+        conn = self._connect()
+        try:
+            cur = conn.execute("INSERT OR IGNORE INTO guild_reaction_dms (receiver_id, day) VALUES (?, ?)",
+                               (str(receiver_id), day))
+            conn.commit()
+            return cur.rowcount == 1
+        finally:
+            conn.close()
 
     def rivaled_by(self, guild_id: int) -> list[dict]:
         conn = self._connect()

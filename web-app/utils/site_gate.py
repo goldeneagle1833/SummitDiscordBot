@@ -105,7 +105,7 @@ FOUR_CORES_ENDPOINTS = frozenset({
         "list_guilds", "guild_detail", "invite_preview", "player_guilds", "create_guild", "join_guild",
         "leave_guild", "edit_guild", "disband_guild", "set_member_role", "kick_member", "transfer_leadership",
         "create_invite", "revoke_invite", "submit_media", "clear_media", "preview_pending",
-        "set_identity_avatar", "set_main_guild", "guild_tags", "add_rival", "remove_rival",
+        "set_identity_avatar", "set_main_guild", "guild_tags", "add_rival", "remove_rival", "give_props", "add_activity_reply", "remove_activity_reply",
         "partner_guild_changes", "partner_guild_export",
     )),
 })

@@ -498,9 +498,18 @@ def player_guilds(player_id: str):
     rows = repo.guilds_for(bot_player_id(player_id))
     media = repo.approved_media([g["id"] for g in rows])
     return jsonify({"guilds": [{
-        "id": g["id"], "name": g["name"], "tag": g["tag"], "role": g["role"],
+        "id": g["id"], "name": g["name"], "tag": g["tag"], "role": g["role"], "is_main": i == 0,
         "emblem_url": guild_media.public_url(media.get(g["id"], {}).get("emblem")),
-    } for g in rows]})
+    } for i, g in enumerate(rows)]})
+
+
+@guilds_bp.route("/guilds/tags", methods=["GET"])
+def guild_tags():
+    """{"tags": {player id: {id, name, tag}}}: the guild tag shown beside each player's name."""
+    tags = _repo().main_guilds()
+    resp = jsonify({"tags": tags})
+    resp.headers["Cache-Control"] = "public, max-age=120"
+    return resp
 
 
 # ----------------------------------------------------------------------
@@ -811,6 +820,18 @@ def set_identity_avatar(guild_id: int):
     data = request.get_json(silent=True) or {}
     try:
         _repo().set_identity_avatar(guild_id, me[0], _clean_avatar(data.get("avatar")), me[1])
+    except GuildError as e:
+        return _error(e)
+    return jsonify({"success": True})
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/me/main", methods=["POST"])
+@require_player
+def set_main_guild(guild_id: int):
+    """Show this guild's tag beside my name (I can be in up to 3)."""
+    me = _me()
+    try:
+        _repo().set_main_guild(me[0], guild_id)
     except GuildError as e:
         return _error(e)
     return jsonify({"success": True})

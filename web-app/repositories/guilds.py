@@ -181,6 +181,8 @@ class GuildRepository:
             if "discord_role_id" not in columns:  # the guild's Discord role (services/guild_roles.py)
                 conn.execute("ALTER TABLE guilds ADD COLUMN discord_role_id TEXT")
             member_cols = {r[1] for r in conn.execute("PRAGMA table_info(guild_members)")}
+            if "is_main" not in member_cols:  # the guild whose tag shows beside the player's name
+                conn.execute("ALTER TABLE guild_members ADD COLUMN is_main INTEGER NOT NULL DEFAULT 0")
             if "identity_avatar" not in member_cols:  # the Avatar a member stands for; one member per Avatar
                 conn.execute("ALTER TABLE guild_members ADD COLUMN identity_avatar TEXT")
             conn.commit()
@@ -339,6 +341,41 @@ class GuildRepository:
         finally:
             conn.close()
         return {r[0]: r[1] for r in rows}
+
+    # ------------------------------------------------------------------
+    # Main guild: the one tag shown beside a player's name (leaderboards,
+    # profile). The player picks it; otherwise the guild they joined first.
+
+    def set_main_guild(self, user_id: str, guild_id: int) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM guild_members WHERE guild_id = ? AND user_id = ?",
+                            (int(guild_id), str(user_id))).fetchone() is None:
+                raise GuildError("You're not in this guild.")
+            conn.execute("UPDATE guild_members SET is_main = (guild_id = ?) WHERE user_id = ?",
+                         (int(guild_id), str(user_id)))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def main_guilds(self) -> dict:
+        """{user_id: {id, name, tag}} for every player in an active guild."""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """SELECT m.user_id, g.id, g.name, g.tag FROM guild_members m JOIN guilds g ON g.id = m.guild_id
+                   WHERE g.status = 'active' ORDER BY m.user_id, m.is_main DESC, m.joined_at"""
+            ).fetchall()
+        finally:
+            conn.close()
+        out = {}
+        for r in rows:
+            out.setdefault(r["user_id"], {"id": r["id"], "name": r["name"], "tag": r["tag"]})
+        return out
 
     # ------------------------------------------------------------------
     # Rivals
@@ -671,10 +708,10 @@ class GuildRepository:
         conn = self._connect()
         try:
             rows = conn.execute(
-                """SELECT g.*, m.role, m.joined_at,
+                """SELECT g.*, m.role, m.joined_at, m.is_main,
                           (SELECT COUNT(*) FROM guild_members x WHERE x.guild_id = g.id) AS member_count
                    FROM guild_members m JOIN guilds g ON g.id = m.guild_id
-                   WHERE m.user_id = ? AND g.status = 'active' ORDER BY m.joined_at""",
+                   WHERE m.user_id = ? AND g.status = 'active' ORDER BY m.is_main DESC, m.joined_at""",
                 (str(user_id),),
             ).fetchall()
         finally:

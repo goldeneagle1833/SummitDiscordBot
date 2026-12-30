@@ -339,7 +339,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.guilds.guild_detail",
     "api.guilds.invite_preview",
     "api.guilds.player_guilds",
-    "api.guilds.list_wars",  # running and finished guild wars (scores only)
+    "api.guilds.list_wars",
+    "api.guilds.guild_tags",  # guild tag beside each player's name (leaderboards)  # running and finished guild wars (scores only)
     "api.store.get_private_product",
     "api.store.list_storefronts",
     "api.store.stripe_webhook",

@@ -399,7 +399,7 @@ export default function Player() {
         bio={showcase && (
           <>
             <ProfileBio bio={showcase.bio} isOwner={Boolean(data.is_owner)} onEdit={() => setShowcaseFocus('bio')} />
-            <ProfileGuilds playerId={playerId} />
+            <ProfileGuilds playerId={playerId} isOwner={Boolean(data.is_owner)} />
           </>
         )}
         elements={elements}

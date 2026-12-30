@@ -34,6 +34,11 @@ export const submitVideo = (id, url) => post(`/api/guilds/${id}/media/video`, { 
 // Take down the live emblem / banner / video (leader, or a moderator with a reason)
 export const removeMedia = (id, kind, reason) => request('DELETE', `/api/guilds/${id}/media/${kind}`, { reason })
 
+// { tags: { playerId: { id, name, tag } } } the guild tag beside each player's name
+export const getGuildTags = () => get('/api/guilds/tags')
+// Show this guild's tag beside my name
+export const setMainGuild = (id) => post(`/api/guilds/${id}/me/main`)
+
 // The Avatar this member stands for in the guild ('' clears it); one member per Avatar
 export const setIdentityAvatar = (id, avatar) => post(`/api/guilds/${id}/me/avatar`, { avatar: avatar || '' })
 

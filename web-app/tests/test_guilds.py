@@ -260,7 +260,7 @@ def test_season_record_counts_ranked_only(client, match_db):
 def test_profile_chips(client):
     gid = _create(client)
     chips = client.get("/api/player/111111111111111111/guilds").get_json()["guilds"]
-    assert chips == [{"id": gid, "name": "Frog Squad", "tag": "FROG", "role": "leader", "emblem_url": None}]
+    assert chips == [{"id": gid, "name": "Frog Squad", "tag": "FROG", "role": "leader", "is_main": True, "emblem_url": None}]
 
 
 class _FakeDiscord:
@@ -540,3 +540,19 @@ def test_partner_sync_feed(client, monkeypatch):
     export = client.get("/api/partner/guilds/export", headers={"X-API-Key": "four-cores-key"}).get_json()
     assert export["last_id"] == feed["last_id"]
     assert {m["summit_user_id"] for m in export["guilds"][0]["members"]} == {"111111111111111111", "222222222222222222"}
+
+
+def test_guild_tag_beside_name(client):
+    a = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
+    b = _create(client, user="333333333333333333", name="Toad", gname="Toads", tag="TOAD")
+    code = _invite(client, b)
+    _login(client, "111111111111111111", "Leader")
+    client.post(f"/api/guilds/join/{code}")
+    tags = client.get("/api/guilds/tags").get_json()["tags"]
+    assert tags["111111111111111111"]["tag"] == "FROG"  # first guild by default
+    assert client.post(f"/api/guilds/{b}/me/main").status_code == 200
+    assert client.get("/api/guilds/tags").get_json()["tags"]["111111111111111111"]["tag"] == "TOAD"
+    chips = client.get("/api/player/111111111111111111/guilds").get_json()["guilds"]
+    assert chips[0]["tag"] == "TOAD" and chips[0]["is_main"]
+    _login(client, "444444444444444444", "Rando")
+    assert client.post(f"/api/guilds/{a}/me/main").status_code == 400

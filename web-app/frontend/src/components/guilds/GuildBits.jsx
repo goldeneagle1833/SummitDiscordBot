@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getPlayerGuilds } from '@/api/guilds'
+import { getGuildTags, getPlayerGuilds, setMainGuild } from '@/api/guilds'
 
 // A guild's emblem, or its tag on a gold-ringed tile when it has none yet
 export function GuildEmblem({ url, tag, size = 'h-12 w-12', className = '' }) {
@@ -42,17 +42,20 @@ export function AchievementIcons({ list, max = 8, className = '' }) {
 
 export const ROLE_LABELS = { leader: 'Leader', officer: 'Officer', member: 'Member' }
 
-// Guild chips on a player's profile (nothing when they're in no guild)
-export function ProfileGuilds({ playerId }) {
+// Guild chips on a player's profile (nothing when they're in no guild).
+// The first is the main guild, whose tag shows beside their name; the owner can switch it.
+export function ProfileGuilds({ playerId, isOwner = false }) {
   const [guilds, setGuilds] = useState([])
+  const load = () => getPlayerGuilds(playerId).then((d) => setGuilds(d.guilds || [])).catch(() => {})
   useEffect(() => {
     let live = true
     getPlayerGuilds(playerId).then((d) => live && setGuilds(d.guilds || [])).catch(() => {})
     return () => { live = false }
   }, [playerId])
   if (!guilds.length) return null
+  const makeMain = (g) => setMainGuild(g.id).then(() => { resetGuildTagsCache(); load() }).catch(() => {})
   return (
-    <div className="flex flex-wrap gap-1.5" aria-label="Guilds">
+    <div className="flex flex-wrap items-center gap-1.5" aria-label="Guilds">
       {guilds.map((g) => (
         <Link
           key={g.id}
@@ -63,8 +66,19 @@ export function ProfileGuilds({ playerId }) {
           <GuildEmblem url={g.emblem_url} tag={g.tag.slice(0, 2)} size="h-5 w-5" className="!rounded-full !border !shadow-none [&>span]:text-[8px]" />
           <span className="font-semibold text-text">{g.name}</span>
           {g.role === 'leader' && <span className="text-secondary" aria-label="Leader">★</span>}
+          {guilds.length > 1 && g.is_main && <span className="text-[10px] text-text-muted">[{g.tag}] shown</span>}
         </Link>
       ))}
+      {isOwner && guilds.length > 1 && (
+        <select
+          aria-label="Guild tag beside your name"
+          value={guilds.find((g) => g.is_main)?.id || ''}
+          onChange={(e) => makeMain(guilds.find((g) => String(g.id) === e.target.value))}
+          className="text-[11px] bg-bg-elevated border border-border rounded px-1.5 py-0.5 text-text-muted"
+        >
+          {guilds.map((g) => <option key={g.id} value={g.id}>Show [{g.tag}] by my name</option>)}
+        </select>
+      )}
     </div>
   )
 }
@@ -128,4 +142,59 @@ export function timeLeft(endsAt) {
   if (ms <= 0) return 'now'
   const h = Math.round(ms / 3600000)
   return h >= 48 ? `in ${Math.round(h / 24)} days` : h >= 1 ? `in ${h}h` : 'soon'
+}
+
+// ---------------------------------------------------------------------
+// The guild tag beside a player's name ([CLIMB]), loaded once per page
+
+let tagsCache = null
+let tagsInflight = null
+function loadTags() {
+  if (tagsCache) return Promise.resolve(tagsCache)
+  if (!tagsInflight) {
+    tagsInflight = getGuildTags()
+      .then((res) => { tagsCache = res?.tags || {}; return tagsCache })
+      .catch(() => { tagsCache = {}; return tagsCache })
+      .finally(() => { tagsInflight = null })
+  }
+  return tagsInflight
+}
+
+/** Drop the cached tags (after switching main guild, and in tests). */
+export function resetGuildTagsCache(preload = null) {
+  tagsCache = preload
+  tagsInflight = null
+}
+
+const lookup = (all, id) => {
+  if (!all || id == null) return null
+  const raw = String(id)
+  const bare = raw.startsWith('google_') ? raw.slice(7) : raw
+  return all[raw] || all[bare] || all[`google_${bare}`] || null
+}
+
+export function useGuildTag(playerId) {
+  const [tag, setTag] = useState(() => lookup(tagsCache, playerId))
+  useEffect(() => {
+    if (playerId == null) return undefined
+    let live = true
+    loadTags().then((all) => { if (live) setTag(lookup(all, playerId)) })
+    return () => { live = false }
+  }, [playerId])
+  return tag
+}
+
+export function GuildTag({ playerId, className = '' }) {
+  const g = useGuildTag(playerId)
+  if (!g) return null
+  return (
+    <Link
+      to={`/guilds/${g.id}`}
+      title={`Guild: ${g.name}`}
+      aria-label={`Guild: ${g.name}`}
+      className={`text-[11px] font-bold tracking-wider text-secondary/80 hover:text-secondary align-middle ${className}`}
+    >
+      [{g.tag}]
+    </Link>
+  )
 }

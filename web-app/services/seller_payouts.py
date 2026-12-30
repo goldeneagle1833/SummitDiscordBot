@@ -11,8 +11,8 @@ so it never depends on Summit's available balance. Every transfer carries
 an idempotency key and a sale records its transfer once, so a retry can't
 pay twice.
 
-Automatic payouts (off until a full admin turns them on in Store Admin >
-Sellers): every scheduler tick pays each ready seller for sales whose order
+Automatic payouts (on by default; a full admin can turn them off in Store
+Admin > Sellers): every scheduler tick pays each ready seller for sales whose order
 shipped at least hold_days ago. Sellers owed money without a ready payout
 account get one admin alert a day.
 """

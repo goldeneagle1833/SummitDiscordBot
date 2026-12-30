@@ -1398,7 +1398,8 @@ def upload_product_image():
 # Storefronts
 # ----------------------------------------------------------------------
 
-PUBLIC_STOREFRONT_FIELDS = ("id", "slug", "name", "description", "sort_order", "shipping_note")
+PUBLIC_STOREFRONT_FIELDS = ("id", "slug", "name", "description", "sort_order", "shipping_note",
+                            "seller_mode")
 
 
 @store_bp.route("/store/storefronts", methods=["GET"])
@@ -1406,7 +1407,7 @@ def list_storefronts():
     """Active storefronts, in tab order."""
     return jsonify({
         "storefronts": [
-            {**{k: s[k] for k in PUBLIC_STOREFRONT_FIELDS},
+            {**{k: s.get(k) for k in PUBLIC_STOREFRONT_FIELDS},
              "accepts_payments": StoreRepository.accepts_payments(s)}
             for s in _repo().list_storefronts()
         ]

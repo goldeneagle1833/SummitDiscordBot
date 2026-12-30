@@ -80,8 +80,8 @@ function InviteForm({ defaultPercent, onCreated }) {
     <form className={card} onSubmit={submit}>
       <h2 className="font-semibold text-text-primary mb-1">Invite a seller</h2>
       <p className="text-sm text-text-muted mb-3">
-        Makes a private link. The person who opens it (logged in with Discord) gets their own store tab, sets up
-        Stripe payouts, lists their tokens and ships their own orders. Buyers pay Summit; Summit keeps its cut
+        Makes a private link. The person who opens it (logged in with Discord) sets up Stripe payouts, then lists
+        their tokens (shown in the Tokens tab as sold and shipped by them) and ships their own orders. Buyers pay Summit; Summit keeps its cut
         of the items and pays the seller the rest plus shipping.
       </p>
       <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
@@ -132,7 +132,7 @@ function SellerRow({ seller, onChanged }) {
           {seller.seller_payouts_enabled
             ? <span className="text-accent-green">Payouts ready</span>
             : <span className="text-secondary">{seller.has_payout_account ? 'Stripe sign-up unfinished' : 'No payout account yet'}</span>}
-          {' · '}{seller.is_active ? 'Showing in store' : 'Hidden'}{' · '}{seller.active_listings} listing{seller.active_listings === 1 ? '' : 's'}
+          {' · '}{seller.is_active ? 'Listings showing' : 'Hidden'}{' · '}{seller.active_listings} listing{seller.active_listings === 1 ? '' : 's'}
         </span>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 my-3 text-sm">

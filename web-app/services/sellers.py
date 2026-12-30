@@ -91,8 +91,9 @@ def notify_invite(repo: StoreRepository, invite: dict) -> None:
         f"Summit invited you to sell your tokens in the Summit Store as "
         f"**{invite['store_name']}**. Buyers pay through the Summit website and "
         f"Summit pays you, keeping {invite['summit_percent']}% of item sales "
-        f"(you keep the rest plus the shipping you charge). You list the tokens "
-        f"and ship the orders.\n\nSet it up here (the link works once, for 14 "
+        f"(and pays Stripe's card fee from that). You keep the rest plus the "
+        f"shipping you charge. Your listings show in the store's Tokens tab, and "
+        f"you ship your own orders.\n\nSet it up here (the link works once, for 14 "
         f"days): {invite_url(invite['token'])}",
     )
 

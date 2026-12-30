@@ -18,16 +18,20 @@ Lives in store.db next to the orders it belongs to.
                    Stripe transfer that paid the seller.
   seller_payouts   one per payout run per seller (Pay now or automatic),
                    grouping the per-sale transfers for the books.
-  seller_settings  key/value: automatic payouts on/off, hold days,
+  seller_settings  key/value: automatic payouts on/off (on by default), hold days,
                    default Summit percent for new invites.
 
 Storefront columns added here: seller_mode (1 = invited seller, paid out by
 Summit), summit_percent, seller_account_id (Stripe v2 recipient account),
 seller_payouts_enabled, seller_details_submitted.
 
-Split: Summit keeps summit_percent of the items; the seller gets the rest
-of the items plus all of the shipping (they post the package). Stripe's
-processing fee comes out of Summit's share (Summit is the platform).
+Split (Bruce, 2026-12-30): Summit keeps summit_percent (default 15) of the
+items; the seller gets the rest of the items plus all of the shipping, since
+shipping is on them. Stripe's processing fee comes out of Summit's share.
+
+Sellers have no store tab of their own: their listings show in the Summit
+Store's Tokens tab ("Sold and shipped by ..."), each seller with its own
+cart and checkout, because each seller ships its own orders.
 
 Sale statuses: owed -> paid (transferred), or refunded (before payout) /
 refunded with reversal_needed (after payout). A sale becomes payable once
@@ -38,7 +42,7 @@ import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-DEFAULT_SUMMIT_PERCENT = 10
+DEFAULT_SUMMIT_PERCENT = 15
 DEFAULT_HOLD_DAYS = 7
 MAX_HOLD_DAYS = 60
 INVITE_DAYS = 14
@@ -190,7 +194,7 @@ class SellerRepository:
 
     def settings(self) -> dict:
         return {
-            "auto_payouts": self.get_setting("auto_payouts", "0") == "1",
+            "auto_payouts": self.get_setting("auto_payouts", "1") == "1",
             "hold_days": int(self.get_setting("hold_days", str(DEFAULT_HOLD_DAYS))),
             "default_percent": int(self.get_setting("default_percent",
                                                     str(DEFAULT_SUMMIT_PERCENT))),

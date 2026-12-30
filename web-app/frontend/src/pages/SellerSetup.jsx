@@ -25,7 +25,8 @@ function SplitExplainer({ percent }) {
   return (
     <ul className="text-sm text-text-muted list-disc pl-5 space-y-1">
       <li>You list your tokens and ship your own orders from Store Admin.</li>
-      <li>Buyers pay through the Summit website. Summit keeps <strong className="text-text-primary">{percent}%</strong> of item sales, and you get the rest plus all the shipping you charge.</li>
+      <li>Your listings show in the Summit Store's Tokens tab, marked as sold and shipped by you.</li>
+      <li>Buyers pay through the Summit website. Summit keeps <strong className="text-text-primary">{percent}%</strong> of item sales and covers Stripe's card fee from it. You get the rest, plus all the shipping you charge, since shipping is on you.</li>
       <li>Summit pays you through Stripe once an order is marked shipped. Stripe then sends it to your bank.</li>
       <li>Orders ship to the continental US only (lower 48 states and DC).</li>
     </ul>
@@ -70,7 +71,7 @@ function InviteCard({ token, onAccepted }) {
       {open ? (
         <>
           <label className="block text-xs text-text-muted mt-4 max-w-sm">
-            Your store's name (shown as its tab in the store)
+            Your store's name (shown as "Sold and shipped by ..." on your listings)
             <input className={input} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} aria-label="Store name" />
           </label>
           <button type="button" className={`${primary} mt-3`} disabled={busy || !name.trim()} onClick={accept}>
@@ -112,14 +113,14 @@ function PayoutSetup({ seller, onChanged }) {
       {seller.seller_payouts_enabled ? (
         <p className="text-sm text-text-muted">
           <span className="text-accent-green font-medium">Payouts are set up.</span>{' '}
-          {seller.is_active ? 'Your store shows in the Summit Store.' : 'Your store is hidden in the Summit Store right now. Ask Summit to show it.'}
+          {seller.is_active ? 'Your listings show in the Summit Store\'s Tokens tab.' : 'Your listings are hidden in the Summit Store right now. Ask Summit to show them.'}
         </p>
       ) : started ? (
-        <p className="text-sm text-text-muted">Stripe still needs a few details before it can pay you. Pick up where you left off. Your store shows in the Summit Store once this is done.</p>
+        <p className="text-sm text-text-muted">Stripe still needs a few details before it can pay you. Pick up where you left off. Your listings show in the Summit Store once this is done.</p>
       ) : (
         <p className="text-sm text-text-muted">
           Step 1: set up payouts. Stripe asks for your ID details and bank account on its own secure page. Summit never sees them.
-          Your store shows in the Summit Store once this is done.
+          Your listings show in the Summit Store's Tokens tab once this is done.
         </p>
       )}
       {!started && (

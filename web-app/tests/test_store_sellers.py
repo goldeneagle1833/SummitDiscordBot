@@ -154,6 +154,10 @@ class TestPayoutAccount:
 
 
 class TestSales:
+    def test_default_cut_is_15(self, tmp_path):
+        sellers = SellerRepository(StoreRepository(db_path=tmp_path / "store.db"))
+        assert sellers.settings()["default_percent"] == 15
+
     def test_split(self):
         assert split_sale(1200, 150, 10) == (120, 1230)
         assert split_sale(999, 0, 15) == (149, 850)
@@ -274,11 +278,13 @@ class TestPayouts:
         assert kwargs.args[0] == "tr_1" and kwargs.kwargs["amount"] == 1230
         assert not sellers.get_sale(sale["id"])["reversal_needed"]
 
-    def test_auto_payouts_off_by_default(self, mock_stripe, tmp_path):
+    def test_auto_payouts_on_by_default_and_can_be_turned_off(self, mock_stripe, tmp_path):
         store, sellers, sid = _setup(tmp_path)
         _ready(sellers, sid)
         self._shipped_sale(store, sid)
+        assert sellers.settings()["auto_payouts"] is True
         with patch("services.store_checkout.STRIPE_SECRET_KEY", "sk_test"):
+            sellers.set_setting("auto_payouts", "0")
             assert self._service(store).run_auto() == []
             sellers.set_setting("auto_payouts", "1")
             mock_stripe.PaymentIntent.retrieve.return_value = {"latest_charge": "ch_1"}
@@ -370,3 +376,12 @@ class TestRoutes:
         assert r.get_json() == {"url": "https://stripe"}
         assert create.call_args.args[2] == "company"
         assert store_repo.get_storefront(sid)["seller_account_id"] == "acct_new"
+
+
+def test_public_storefronts_mark_sellers(client, store_repo):
+    sellers = SellerRepository(store_repo)
+    sid = sellers.accept_invite(sellers.create_invite("A", 15, "a")["token"], SELLER_USER, "posey")
+    _ready(sellers, sid)
+    rows = client.get("/api/store/storefronts").get_json()["storefronts"]
+    seller = next(r for r in rows if r["id"] == sid)
+    assert seller["seller_mode"] == 1 and seller["accepts_payments"] is True

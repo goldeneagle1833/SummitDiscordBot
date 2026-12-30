@@ -36,7 +36,7 @@ from services.article_share_card import (
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path(tempfile.gettempdir()) / "summit-web-cache" / "og-pages"
-_VERSION = "2"  # bump when the layout changes so old cached images are redrawn
+_VERSION = "3"  # bump when the layout changes so old cached images are redrawn
 
 SUFFIX = " — Sorcerers Summit"
 _SAFE_BOTTOM = 530  # Reddit lays the site name over the bottom ~15%
@@ -231,8 +231,6 @@ def render(b: dict) -> bytes:
     if art is not None or photo is not None:
         _backdrop(img, photo if photo is not None else art)
     else:
-        if elements:
-            _glow(img, elements)
         _watermark(img)
 
     if photo is not None:

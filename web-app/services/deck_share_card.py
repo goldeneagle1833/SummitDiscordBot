@@ -31,7 +31,7 @@ from utils.card_images import resolve_card_image
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path(tempfile.gettempdir()) / "summit-web-cache" / "og-decks"
-_VERSION = "3"  # bump when the layout changes so old cached images are redrawn
+_VERSION = "4"  # bump when the layout changes so old cached images are redrawn
 KEY_CARDS = 2
 
 ELEMENTS = ("air", "earth", "fire", "water")
@@ -293,7 +293,7 @@ def render(deck: dict, owner_name: str = "") -> bytes:
 
     avatar = avatar_name(deck)
     shares = element_shares(deck)
-    _deck_glow(img, shares)
+    # (No element-colour gradient behind the cards: Bruce, 2026-12-30)
     _watermark_logo(img, WIDTH - 335, HEIGHT // 2, width=860, strength=0.14)
     front = _card_image(avatar)
     # Key cards that have art (skip any we have no image for)

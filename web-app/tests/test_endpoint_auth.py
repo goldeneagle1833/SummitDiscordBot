@@ -332,6 +332,13 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.coaching.coaching_listing",  # booking modal: options + approved coaches
     "api.coaching.coach_card",  # profile "Coaching available" marker (public coach info)
     "api.coaching.partner_setup",  # PSO setup link; checks its own secret key
+
+    # -- Guilds: public guild list/page, invite preview and profile chips;
+    #    only approved pictures/videos are in them. Editing needs login. --
+    "api.guilds.list_guilds",
+    "api.guilds.guild_detail",
+    "api.guilds.invite_preview",
+    "api.guilds.player_guilds",
     "api.store.get_private_product",
     "api.store.list_storefronts",
     "api.store.stripe_webhook",

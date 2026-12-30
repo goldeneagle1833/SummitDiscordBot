@@ -1,0 +1,86 @@
+import { get, post, patch, del, ApiError } from './client'
+import { ensureSiteSession, refreshSiteSession, isGateRejection } from './siteSession'
+
+// { guilds: [...cards with season totals], mine, logged_in, can_create, limits }
+export const listGuilds = () => get('/api/guilds')
+
+// One guild: info, approved media, members (with season records), my_role;
+// leaders/officers/moderators also get media_review + invites
+export const getGuild = (id) => get(`/api/guilds/${id}`)
+
+// { guild, problem, logged_in, already_member, guild_count, max_guilds } for an invite link
+export const getInvite = (code) => get(`/api/guilds/invite/${encodeURIComponent(code)}`)
+
+// { guilds: [{ id, name, tag, role, emblem_url }] } for a profile
+export const getPlayerGuilds = (playerId) => get(`/api/player/${playerId}/guilds`)
+
+// { guild: { id, name, tag } }
+export const createGuild = (fields) => post('/api/guilds', fields)
+export const editGuild = (id, fields) => patch(`/api/guilds/${id}`, fields)
+export const disbandGuild = (id, reason) => request('DELETE', `/api/guilds/${id}`, { reason })
+export const joinGuild = (code) => post(`/api/guilds/join/${encodeURIComponent(code)}`)
+export const leaveGuild = (id) => post(`/api/guilds/${id}/leave`)
+export const setMemberRole = (id, userId, role) => post(`/api/guilds/${id}/members/${userId}/role`, { role })
+export const kickMember = (id, userId) => post(`/api/guilds/${id}/members/${userId}/kick`)
+export const transferLeader = (id, userId) => post(`/api/guilds/${id}/transfer`, { user_id: userId })
+
+// { invite: { code, url, expires_at, max_uses, uses } }
+export const createInvite = (id, days, maxUses) => post(`/api/guilds/${id}/invites`, { days, max_uses: maxUses || null })
+export const revokeInvite = (id, code) => del(`/api/guilds/${id}/invites/${code}`)
+
+// Video: a YouTube link, waits for a moderator
+export const submitVideo = (id, url) => post(`/api/guilds/${id}/media/video`, { url })
+// Take down the live emblem / banner / video (leader, or a moderator with a reason)
+export const removeMedia = (id, kind, reason) => request('DELETE', `/api/guilds/${id}/media/${kind}`, { reason })
+
+// Mod Tools > Guilds: { pending, recent, guilds }
+export const getGuildReviewQueue = () => get('/api/mod/guilds')
+export const reviewGuildMedia = (mediaId, action, reason) => post(`/api/mod/guilds/media/${mediaId}/${action}`, { reason })
+
+// DELETE with a JSON body (the shared del() sends none)
+async function request(method, url, body) {
+  const send = () => fetch(`${import.meta.env.VITE_API_BASE_URL || ''}${url}`, {
+    method,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  })
+  await ensureSiteSession().catch(() => {})
+  let res = await send()
+  let data = await res.json().catch(() => ({}))
+  if (!res.ok && isGateRejection(res, data)) {
+    await refreshSiteSession().catch(() => {})
+    res = await send()
+    data = await res.json().catch(() => ({}))
+  }
+  if (!res.ok) throw new ApiError(res.status, data.error || res.statusText)
+  return data
+}
+
+// Emblem or banner picture (multipart), waits for a moderator.
+// crop = { x, y, w } in fractions of the picture, or null for the centre.
+export async function uploadGuildPicture(id, kind, file, crop) {
+  const form = () => {
+    const fd = new FormData()
+    fd.append('image', file, file.name || 'picture.jpg')
+    if (crop) {
+      fd.append('crop_x', String(crop.x))
+      fd.append('crop_y', String(crop.y))
+      fd.append('crop_w', String(crop.w))
+    }
+    return fd
+  }
+  const url = `${import.meta.env.VITE_API_BASE_URL || ''}/api/guilds/${id}/media/${kind}`
+  const send = () => fetch(url, { method: 'POST', credentials: 'include', body: form() })
+  await ensureSiteSession().catch(() => {})
+  let res = await send()
+  let data = await res.json().catch(() => ({}))
+  if (!res.ok && isGateRejection(res, data)) {
+    await refreshSiteSession().catch(() => {})
+    res = await send()
+    data = await res.json().catch(() => ({}))
+  }
+  if (res.status === 413) throw new ApiError(413, 'That picture is too big. Try a smaller one.')
+  if (!res.ok) throw new ApiError(res.status, data.error || res.statusText)
+  return data
+}

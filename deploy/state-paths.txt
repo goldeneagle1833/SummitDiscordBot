@@ -41,6 +41,7 @@ file web-app/card_snapshots.db
 file web-app/deck_builder.db
 file web-app/explorer.db
 file web-app/feedback.db
+file web-app/guilds.db
 file web-app/mcp_auth.db
 file web-app/mcp_usage.db
 file web-app/meta_reports.db

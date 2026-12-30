@@ -90,6 +90,9 @@ const ArticlesReview = lazyPage(() => import('@/pages/admin/ArticlesReview'))
 const LifeCounter = lazyPage(() => import('@/pages/LifeCounter'))
 const FunStats = lazyPage(() => import('@/pages/FunStats'))
 const YearInReview = lazyPage(() => import('@/pages/YearInReview'))
+const Guilds = lazyPage(() => import('@/pages/Guilds'))
+const GuildDetail = lazyPage(() => import('@/pages/GuildDetail'))
+const GuildJoin = lazyPage(() => import('@/pages/GuildJoin'))
 const FartLeaderboard = lazyPage(() => import('@/pages/FartLeaderboard'))
 const Rumble = lazyPage(() => import('@/pages/Rumble'))
 const DeckBuilder = lazyPage(() => import('@/pages/DeckBuilder'))
@@ -357,6 +360,9 @@ const router = createBrowserRouter([
       { path: '/explorer/apply', element: <RedirectKeepQuery to={ES_PATHS.host} /> },
       { path: '/fun-stats', element: <FunStats /> },
       { path: '/year-in-review', element: <LoginGuard><YearInReview /></LoginGuard> },
+      { path: '/guilds', element: <Guilds /> },
+      { path: '/guilds/join/:code', element: <GuildJoin /> },
+      { path: '/guilds/:id', element: <GuildDetail /> },
       { path: '/rumble', element: <Rumble /> },
       // Omens hidden (Bruce, 2026-12-28): pages kept in the code, links send people home
       { path: '/card-points', element: <Navigate to="/" replace /> },

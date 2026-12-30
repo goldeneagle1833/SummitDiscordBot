@@ -59,6 +59,7 @@ export const ALL_NAV_OPTIONS = [
   { to: '/new-features', label: 'New Features' },
   { to: '/feedback', label: 'Feedback' },
   { to: '/community', label: 'Community' },
+  { to: '/guilds', label: 'Guilds' },
 ]
 
 const DEFAULT_NAV_LABELS = PERMANENT_LINKS
@@ -951,6 +952,7 @@ export default function Nav() {
           <SidebarLink to="/new-features" dot={isNew('/new-features')} label="New Features" location={location} onClick={close} />
 
           <SidebarHeading label="Community" />
+          <SidebarLink to="/guilds" dot={isNew('/guilds')} label="Guilds" location={location} onClick={close} match={['/guilds']} />
           <SidebarLink to="/community" dot={isNew('/community')} label="Community Links" location={location} onClick={close} />
           {/* Own link again (lost when it was folded into Help on 2026-10-15) */}
           <SidebarLink to="/feedback" dot={isNew('/feedback')} label="Feedback" location={location} onClick={close} />

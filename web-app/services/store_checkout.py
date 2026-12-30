@@ -279,7 +279,10 @@ class StoreCheckoutService:
         """
         # Connected storefronts and ones with their own API key take payments
         # on their own Stripe account rather than Summit's
-        own_account = self._payee(storefront) is not None
+        # Invited sellers' listings are theirs too, though Summit takes the
+        # payment: no Summit free shipping or Summit shipping rates
+        own_account = (self._payee(storefront) is not None
+                       or bool((storefront or {}).get("seller_mode")))
 
         # Free shipping for Patreon / Summit ticket holders, on Summit's
         # own products only
@@ -623,6 +626,11 @@ class StoreCheckoutService:
                 obj.get("id"), ready, submitted
             ):
                 return {"handled": True, "reason": "coaching partner account updated"}
+            from repositories.sellers import SellerRepository
+            if SellerRepository(self.repo).set_account_status(
+                obj.get("id"), ready, submitted
+            ):
+                return {"handled": True, "reason": "seller account updated"}
             return {"handled": False, "reason": "unknown account"}
 
         logger.debug(f"Ignoring Stripe event type: {etype}")
@@ -727,6 +735,13 @@ class StoreCheckoutService:
             except Exception:
                 logger.exception(
                     f"Discord role grant enqueue failed for {order['order_number']}"
+                )
+            try:
+                from services.sellers import on_order_paid as seller_order_paid
+                seller_order_paid(self.repo, paid_order, session_obj.get("payment_intent"))
+            except Exception:
+                logger.exception(
+                    f"Seller sale record failed for {order['order_number']}"
                 )
             if self.repo.order_is_coaching(paid_order):
                 try:

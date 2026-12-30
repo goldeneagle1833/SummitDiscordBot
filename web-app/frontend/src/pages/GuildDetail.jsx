@@ -7,7 +7,7 @@ import {
 import Spinner from '@/components/ui/Spinner'
 import Avatar from '@/components/ui/Avatar'
 import usePageTitle from '@/hooks/usePageTitle'
-import { GuildEmblem, SeasonRecord, ROLE_LABELS } from '@/components/guilds/GuildBits'
+import { AchievementIcons, GuildEmblem, ROLE_LABELS } from '@/components/guilds/GuildBits'
 
 const btn = 'px-3 py-1.5 rounded-soft text-sm font-medium border border-border hover:border-secondary disabled:opacity-40 transition-colors'
 const btnPrimary = 'px-3 py-1.5 rounded-soft text-sm font-medium bg-brand-blue text-white hover:bg-brand-blue-light disabled:opacity-40'
@@ -45,6 +45,7 @@ export default function GuildDetail() {
   }
   const tabs = [
     { key: 'members', label: `Members (${data.member_count})` },
+    { key: 'achievements', label: `Achievements (${(data.achievements || []).filter((a) => a.earned_at).length}/${(data.achievements || []).length})` },
     ...(data.video_embed || data.description ? [{ key: 'about', label: 'About' }] : []),
     ...(canManage ? [{ key: 'manage', label: 'Manage' }] : []),
   ]
@@ -85,6 +86,7 @@ export default function GuildDetail() {
 
       {tab === 'members' && <Members data={data} onChange={load} />}
       {tab === 'about' && <About data={data} />}
+      {tab === 'achievements' && <Achievements list={data.achievements || []} />}
       {tab === 'manage' && canManage && <Manage data={data} onChange={load} />}
     </div>
   )
@@ -105,6 +107,7 @@ function Hero({ data }) {
           <p className="text-sm text-text-muted mt-1">
             {data.member_count} member{data.member_count === 1 ? '' : 's'} · Founded {fmtDate(data.created_at)}
           </p>
+          <AchievementIcons list={(data.achievements || []).filter((a) => a.earned_at)} className="mt-2" />
         </div>
         <div className="grid grid-cols-3 gap-2 text-center sm:min-w-[16rem]">
           <Stat label="Wins" value={data.season.wins} />
@@ -197,6 +200,45 @@ function Members({ data, onChange }) {
       )}
       {!data.my_role && (
         <p className="text-sm text-text-muted">Want in? Ask the guild leader for an invite link.</p>
+      )}
+    </section>
+  )
+}
+
+function Achievements({ list }) {
+  const earned = list.filter((a) => a.earned_at)
+  const locked = list.filter((a) => !a.earned_at)
+  const Tile = ({ a }) => (
+    <li className={`flex gap-3 items-center rounded-lg border p-3 ${a.earned_at
+      ? 'border-secondary/50 bg-gradient-to-br from-brand-panel to-bg-surface'
+      : 'border-border bg-bg-surface'}`}>
+      <span className={`h-12 w-12 flex-shrink-0 rounded-full flex items-center justify-center text-2xl border-2 ${a.earned_at
+        ? 'border-secondary bg-bg-elevated' : 'border-border bg-bg-elevated grayscale opacity-40'}`} aria-hidden="true">{a.icon}</span>
+      <div className="min-w-0 flex-1">
+        <p className={`font-semibold ${a.earned_at ? 'text-secondary' : 'text-text'}`}>{a.title}</p>
+        <p className="text-xs text-text-muted">{a.description}</p>
+        {a.earned_at ? (
+          <p className="text-[11px] text-text-muted mt-0.5">Unlocked {fmtDate(a.earned_at)}</p>
+        ) : a.target > 1 && (
+          <div className="mt-1.5 flex items-center gap-2">
+            <div className="h-1.5 flex-1 rounded-full bg-bg-elevated overflow-hidden">
+              <div className="h-full bg-secondary/70" style={{ width: `${Math.round((100 * a.progress) / a.target)}%` }} />
+            </div>
+            <span className="text-[11px] text-text-muted">{a.progress}/{a.target}</span>
+          </div>
+        )}
+      </div>
+    </li>
+  )
+  return (
+    <section className="space-y-4">
+      <p className="text-sm text-text-muted">Achievements stay once unlocked, even when a new season starts. Wins count the members' Ranked games this season.</p>
+      {earned.length > 0 && <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{earned.map((a) => <Tile key={a.key} a={a} />)}</ul>}
+      {locked.length > 0 && (
+        <>
+          <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider">Still to unlock</h2>
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{locked.map((a) => <Tile key={a.key} a={a} />)}</ul>
+        </>
       )}
     </section>
   )
@@ -336,7 +378,9 @@ function Details({ data, onChange }) {
       .catch((e) => setMsg(e.message))
   }
   return (
-    <Card title="Guild details">
+    <Card title="Guild details" note={data.discord_role
+      ? `Members get the Discord role "${data.discord_role}" automatically.`
+      : 'The Discord role for members will be made the next time someone joins.'}>
       <div className="grid grid-cols-[1fr_7rem] gap-2">
         <label className="text-xs text-text-muted">Name
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={data.limits.name_max} className={`${field} mt-0.5`} />
@@ -501,7 +545,9 @@ function Log({ entries }) {
         {entries.map((e) => (
           <li key={e.id} className="flex gap-2">
             <span className="text-text-muted w-20 flex-shrink-0">{fmtDate(e.created_at)}</span>
-            <span><span className="text-text">{e.actor_name}</span> {LOG_LABELS[e.action] || e.action}</span>
+            {e.action === 'achievement'
+              ? <span>Unlocked an achievement: <span className="text-secondary">{e.details}</span></span>
+              : <span><span className="text-text">{e.actor_name}</span> {LOG_LABELS[e.action] || e.action}</span>}
           </li>
         ))}
       </ul>

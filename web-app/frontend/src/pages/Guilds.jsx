@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { listGuilds, createGuild } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
-import { GuildEmblem, SeasonRecord } from '@/components/guilds/GuildBits'
+import { AchievementIcons, GuildEmblem, SeasonRecord } from '@/components/guilds/GuildBits'
 
 // /guilds: every guild, most Ranked wins this season first, plus "Start a guild".
 export default function Guilds() {
@@ -113,8 +113,9 @@ function GuildCard({ guild, rank }) {
           </p>
         </div>
       </div>
-      <div className="px-4 pb-4 text-xs text-text-muted">
+      <div className="px-4 pb-4 text-xs text-text-muted space-y-2">
         <SeasonRecord season={guild.season} />
+        <AchievementIcons list={guild.achievements} max={6} />
       </div>
     </Link>
   )

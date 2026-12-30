@@ -16,7 +16,7 @@ from flask import Blueprint, jsonify, request, send_file, session
 
 from repositories.guilds import (DESCRIPTION_MAX, INVITE_DAYS, MAX_GUILDS_PER_PLAYER, MAX_MEMBERS,
                                  MEDIA_KINDS, NAME_MAX, TAG_MAX, TAG_MIN, GuildError, GuildRepository)
-from services import guild_stats
+from services import guild_achievements, guild_roles, guild_stats
 from services.summit_player_numbers import bot_player_id
 from utils import guild_media
 from utils.auth import is_moderator, require_auth, require_moderator
@@ -126,6 +126,22 @@ def _role_in(repo: GuildRepository, guild_id: int, user_id: str | None) -> str |
     return member["role"] if member else None
 
 
+def _achievements(repo, guild: dict, member_ids, records: dict, media: dict, season: dict) -> list[dict]:
+    """Every achievement with progress; saves (and tells the leader about) newly earned ones."""
+    try:
+        rows, new = guild_achievements.check(repo, guild, member_ids, records, media, season)
+    except Exception as e:
+        logger.warning("Guild achievements failed for %s: %s", guild.get("id"), e)
+        return []
+    for row in new:
+        if row["key"] == "founded":
+            continue
+        _dm(guild["leader_id"], f"{guild['name']} earned an achievement",
+            f"Your guild **{guild['name']}** unlocked **{row['title']}**: {row['description']}\n\n"
+            f"{_site('/guilds/' + str(guild['id']))}")
+    return rows
+
+
 def _error(e: Exception, status: int = 400):
     return jsonify({"error": str(e)}), status
 
@@ -150,8 +166,14 @@ def list_guilds():
     for m in members:
         by_guild.setdefault(m["guild_id"], []).append(m["user_id"])
     media = repo.approved_media([g["id"] for g in guilds])
-    cards = [_guild_card(g, media.get(g["id"], {}), guild_stats.totals(records, by_guild.get(g["id"], [])))
-             for g in guilds]
+    cards = []
+    for g in guilds:
+        member_ids = by_guild.get(g["id"], [])
+        total = guild_stats.totals(records, member_ids)
+        card = _guild_card(g, media.get(g["id"], {}), total)
+        rows = _achievements(repo, g, member_ids, records, media.get(g["id"], {}), total)
+        card["achievements"] = [{"key": r["key"], "title": r["title"], "icon": r["icon"]} for r in rows if r["earned_at"]]
+        cards.append(card)
     cards.sort(key=lambda c: (-c["season"]["wins"], -(c["member_count"] or 0), c["name"].lower()))
     me = _me()
     mine = []
@@ -182,7 +204,10 @@ def guild_detail(guild_id: int):
     names = _names(ids)
     state = repo.media_state(guild_id)
     approved = {k: (v["approved"] or {}).get("value") for k, v in state.items()}
+    season = guild_stats.totals(records, ids)
+    achievements = _achievements(repo, guild, ids, records, approved, season)
     out = {
+        "achievements": achievements,
         **_guild_card({**guild, "member_count": len(members)}, approved, guild_stats.totals(records, ids)),
         "leader_id": guild["leader_id"],
         "members": [{
@@ -212,6 +237,7 @@ def guild_detail(guild_id: int):
                 "rejected_at": rejected["reviewed_at"] if rejected else None,
             }
         out["media_review"] = media
+        out["discord_role"] = guild_roles.role_name(guild) if guild.get("discord_role_id") else None
         out["invites"] = [{
             "code": i["code"], "created_by_name": i["created_by_name"], "created_at": i["created_at"],
             "expires_at": i["expires_at"], "max_uses": i["max_uses"], "uses": i["uses"], "problem": i["problem"],
@@ -277,6 +303,7 @@ def create_guild():
         guild = _repo().create(me[0], me[1], data.get("name"), data.get("tag"), data.get("description", ""))
     except GuildError as e:
         return _error(e)
+    guild_roles.ensure_role(_repo(), guild, [me[0]])
     return jsonify({"guild": {"id": guild["id"], "name": guild["name"], "tag": guild["tag"]}}), 201
 
 
@@ -291,6 +318,10 @@ def join_guild(code: str):
         guild = repo.join(code, me[0], me[1])
     except GuildError as e:
         return _error(e)
+    if guild.get("discord_role_id"):
+        guild_roles.give(me[0], guild["discord_role_id"], guild["name"])
+    else:
+        guild_roles.ensure_role(repo, guild, [m["user_id"] for m in repo.members(guild["id"])])
     _dm(guild["leader_id"], f"{me[1]} joined {guild['name']}",
         f"**{me[1]}** joined your guild **{guild['name']}** [{guild['tag']}].\n\n{_site('/guilds/' + str(guild['id']))}")
     return jsonify({"guild": {"id": guild["id"], "name": guild["name"]}})
@@ -307,6 +338,9 @@ def leave_guild(guild_id: int):
     if role == "leader":
         return jsonify({"error": "Leaders can't leave. Hand the guild to another member first, or disband it."}), 400
     repo.remove_member(guild_id, me[0], me[0], me[1], action="leave")
+    guild = repo.get(guild_id)
+    if guild and guild.get("discord_role_id"):
+        guild_roles.take(me[0], guild["discord_role_id"], guild["name"])
     return jsonify({"success": True})
 
 
@@ -344,6 +378,10 @@ def edit_guild(guild_id: int):
                               description=data.get("description"))
     except GuildError as e:
         return _error(e)
+    if (updated["name"], updated["tag"]) != (guild["name"], guild["tag"]) and updated.get("discord_role_id"):
+        guild_roles.rename_role(updated["discord_role_id"], updated)
+    else:
+        guild_roles.ensure_role(repo, updated, [m["user_id"] for m in repo.members(guild_id)])
     return jsonify({"guild": {"id": updated["id"], "name": updated["name"], "tag": updated["tag"],
                               "description": updated["description"]}})
 
@@ -359,6 +397,8 @@ def disband_guild(guild_id: int):
     members = repo.members(guild_id)
     if not repo.disband(guild_id, me[0], me[1], reason):
         return jsonify({"error": "Guild not found"}), 404
+    if guild.get("discord_role_id"):
+        guild_roles.delete_role(guild["discord_role_id"], guild["name"])
     by_staff = role != "leader"
     for m in members:
         if m["user_id"] == me[0]:
@@ -405,6 +445,8 @@ def kick_member(guild_id: int, user_id: str):
     if target["user_id"] == me[0]:
         return jsonify({"error": "Use Leave guild to leave"}), 400
     repo.remove_member(guild_id, user_id, me[0], me[1])
+    if guild.get("discord_role_id"):
+        guild_roles.take(user_id, guild["discord_role_id"], guild["name"])
     _dm(user_id, f"You were removed from {guild['name']}",
         f"You're no longer a member of the guild **{guild['name']}** [{guild['tag']}].")
     return jsonify({"success": True})

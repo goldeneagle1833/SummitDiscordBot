@@ -27,6 +27,19 @@ export function SeasonRecord({ season, className = '' }) {
   )
 }
 
+// Small row of unlocked achievement icons (title on hover)
+export function AchievementIcons({ list, max = 8, className = '' }) {
+  if (!list?.length) return null
+  return (
+    <div className={`flex flex-wrap items-center gap-1 ${className}`} aria-label="Achievements">
+      {list.slice(0, max).map((a) => (
+        <span key={a.key} title={a.title} className="h-7 w-7 rounded-full border border-secondary/60 bg-bg-elevated flex items-center justify-center text-sm">{a.icon}</span>
+      ))}
+      {list.length > max && <span className="text-xs text-text-muted ml-1">+{list.length - max}</span>}
+    </div>
+  )
+}
+
 export const ROLE_LABELS = { leader: 'Leader', officer: 'Officer', member: 'Member' }
 
 // Guild chips on a player's profile (nothing when they're in no guild)

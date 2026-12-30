@@ -12,6 +12,8 @@ from tests.conftest import seed_matches
 def _store_outbox(tmp_path, monkeypatch):
     # Guild DMs/alerts go through the store notification outbox; keep it per test
     monkeypatch.setattr("repositories.store.STORE_DB_PATH", tmp_path / "store.db")
+    # Never call the real Discord API for guild roles
+    monkeypatch.setattr(webapp_config, "DISCORD_BOT_TOKEN", "")
 
 
 def _login(client, user_id, name):
@@ -259,3 +261,105 @@ def test_profile_chips(client):
     gid = _create(client)
     chips = client.get("/api/player/111111111111111111/guilds").get_json()["guilds"]
     assert chips == [{"id": gid, "name": "Frog Squad", "tag": "FROG", "role": "leader", "emblem_url": None}]
+
+
+class _FakeDiscord:
+    """Records the bot's Discord REST calls for guild roles."""
+
+    def __init__(self):
+        self.calls = []
+
+    def _resp(self, status, body=None):
+        class R:
+            status_code = status
+            text = ""
+
+            def json(self_inner):
+                return body or {}
+        return R()
+
+    def post(self, url, **kw):
+        self.calls.append(("POST", url.split("/api/v10")[1], kw.get("json")))
+        return self._resp(200, {"id": "555000000000000001"})
+
+    def put(self, url, **kw):
+        self.calls.append(("PUT", url.split("/api/v10")[1], None))
+        return self._resp(204)
+
+    def delete(self, url, **kw):
+        self.calls.append(("DELETE", url.split("/api/v10")[1], None))
+        return self._resp(204)
+
+    def patch(self, url, **kw):
+        self.calls.append(("PATCH", url.split("/api/v10")[1], kw.get("json")))
+        return self._resp(200)
+
+
+def test_discord_role_follows_members(client, monkeypatch):
+    import services.guild_roles as gr
+    fake = _FakeDiscord()
+    monkeypatch.setattr(gr, "requests", fake)
+    monkeypatch.setattr(webapp_config, "DISCORD_BOT_TOKEN", "x")
+    monkeypatch.setattr(webapp_config, "DISCORD_GUILD_ID", "1")
+    role = "555000000000000001"
+
+    gid = _create(client)
+    assert fake.calls[0][0] == "POST" and fake.calls[0][2]["name"] == "Frog Squad [FROG]"
+    assert ("PUT", f"/guilds/1/members/111111111111111111/roles/{role}", None) in fake.calls
+    code = _invite(client, gid)
+    client.patch(f"/api/guilds/{gid}", json={"name": "Toad Squad"})
+    assert fake.calls[-1][0] == "PATCH" and fake.calls[-1][2]["name"] == "Toad Squad [FROG]"
+
+    _login(client, "500000000000000001", "Joiner")
+    client.post(f"/api/guilds/join/{code}")
+    assert fake.calls[-1] == ("PUT", f"/guilds/1/members/500000000000000001/roles/{role}", None)
+    client.post(f"/api/guilds/{gid}/leave")
+    assert fake.calls[-1] == ("DELETE", f"/guilds/1/members/500000000000000001/roles/{role}", None)
+
+    _login(client, "111111111111111111", "Leader")
+    client.delete(f"/api/guilds/{gid}")
+    assert fake.calls[-1] == ("DELETE", f"/guilds/1/roles/{role}", None)
+
+
+def test_no_token_still_works_and_role_made_later(client, monkeypatch):
+    import services.guild_roles as gr
+    fake = _FakeDiscord()
+    monkeypatch.setattr(gr, "requests", fake)
+    monkeypatch.setattr(webapp_config, "DISCORD_BOT_TOKEN", "")
+    gid = _create(client)
+    code = _invite(client, gid)
+    assert fake.calls == []
+    monkeypatch.setattr(webapp_config, "DISCORD_BOT_TOKEN", "x")
+    _login(client, "500000000000000002", "Late")
+    assert client.post(f"/api/guilds/join/{code}").status_code == 200
+    # Role made now and given to everyone already in the guild
+    puts = [c[1] for c in fake.calls if c[0] == "PUT"]
+    assert len(puts) == 2 and any("111111111111111111" in p for p in puts)
+
+
+def test_achievements_unlock_and_stay(client, match_db, tmp_path):
+    gid = _create(client)
+    data = client.get(f"/api/guilds/{gid}").get_json()
+    earned = {a["key"] for a in data["achievements"] if a["earned_at"]}
+    assert earned == {"founded"}
+    party = next(a for a in data["achievements"] if a["key"] == "party")
+    assert party["progress"] == 1 and party["target"] == 5
+
+    seed_matches(match_db, [{"winner_id": "111111111111111111", "loser_id": "9"}])
+    code = _invite(client, gid)
+    for i in range(4):
+        _login(client, f"60000000000000000{i}", f"P{i}")
+        client.post(f"/api/guilds/join/{code}")
+    data = client.get(f"/api/guilds/{gid}").get_json()
+    earned = {a["key"] for a in data["achievements"] if a["earned_at"]}
+    assert {"founded", "party", "first_win"} <= earned
+    assert any(n["subject"].endswith("earned an achievement") for n in _outbox(tmp_path))
+
+    # Members leave: Full Party is kept
+    for i in range(4):
+        _login(client, f"60000000000000000{i}", f"P{i}")
+        client.post(f"/api/guilds/{gid}/leave")
+    data = client.get(f"/api/guilds/{gid}").get_json()
+    assert "party" in {a["key"] for a in data["achievements"] if a["earned_at"]}
+    card = client.get("/api/guilds").get_json()["guilds"][0]
+    assert {"founded", "party", "first_win"} <= {a["key"] for a in card["achievements"]}

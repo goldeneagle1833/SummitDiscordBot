@@ -138,7 +138,16 @@ class GuildRepository:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_guild_log_guild ON guild_log (guild_id, id);
+                CREATE TABLE IF NOT EXISTS guild_achievements (
+                    guild_id INTEGER NOT NULL,
+                    key TEXT NOT NULL,
+                    earned_at TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, key)
+                );
             """)
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(guilds)")}
+            if "discord_role_id" not in columns:  # the guild's Discord role (services/guild_roles.py)
+                conn.execute("ALTER TABLE guilds ADD COLUMN discord_role_id TEXT")
             conn.commit()
             _ready_paths.add(self.db_path)
         return conn
@@ -249,6 +258,39 @@ class GuildRepository:
         finally:
             conn.close()
         return self.get(guild_id)
+
+    def achievements(self, guild_id: int) -> dict:
+        """{key: earned_at} of the guild's saved achievements."""
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT key, earned_at FROM guild_achievements WHERE guild_id = ?",
+                                (int(guild_id),)).fetchall()
+        finally:
+            conn.close()
+        return {r["key"]: r["earned_at"] for r in rows}
+
+    def award_achievement(self, guild_id: int, key: str) -> str:
+        now = _now()
+        conn = self._connect()
+        try:
+            cur = conn.execute("INSERT OR IGNORE INTO guild_achievements (guild_id, key, earned_at) VALUES (?, ?, ?)",
+                               (int(guild_id), key, now))
+            if cur.rowcount:
+                self._log(conn, guild_id, "system", "Summit", "achievement", key)
+            conn.commit()
+            row = conn.execute("SELECT earned_at FROM guild_achievements WHERE guild_id = ? AND key = ?",
+                               (int(guild_id), key)).fetchone()
+        finally:
+            conn.close()
+        return row["earned_at"] if row else now
+
+    def set_discord_role(self, guild_id: int, role_id: str | None) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("UPDATE guilds SET discord_role_id = ? WHERE id = ?", (role_id, int(guild_id)))
+            conn.commit()
+        finally:
+            conn.close()
 
     def disband(self, guild_id: int, actor_id: str, actor_name: str, reason: str = "") -> bool:
         conn = self._connect()

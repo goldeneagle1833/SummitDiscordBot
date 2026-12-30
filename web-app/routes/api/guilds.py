@@ -303,7 +303,7 @@ def guild_detail(guild_id: int):
         "avatar_wins": avatar_wins,
         "rivals": _rivals(repo, guild_id, ids),
         "rivaled_by": [{"id": g["id"], "name": g["name"], "tag": g["tag"]} for g in repo.rivaled_by(guild_id)],
-        "activity": _activity(repo, guild_id, ids, names),
+        "activity": _activity(repo, guild_id, ids, {**{m["user_id"]: m["display_name"] for m in members}, **names}),
         "mvp": _mvp(members, records, names, pictures),
         "bounty": _guild_bounty(repo, guild_id),
         "my_role": my_role,

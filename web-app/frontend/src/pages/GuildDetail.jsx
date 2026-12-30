@@ -3,11 +3,12 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   getGuild, editGuild, disbandGuild, leaveGuild, setMemberRole, kickMember, transferLeader,
   createInvite, revokeInvite, submitVideo, removeMedia, uploadGuildPicture,
+  setIdentityAvatar, addRival, removeRival, declareWar, answerWar, listGuilds,
 } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import Avatar from '@/components/ui/Avatar'
 import usePageTitle from '@/hooks/usePageTitle'
-import { AchievementIcons, GuildEmblem, ROLE_LABELS } from '@/components/guilds/GuildBits'
+import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, ROLE_LABELS, WarRow, timeLeft } from '@/components/guilds/GuildBits'
 
 const btn = 'px-3 py-1.5 rounded-soft text-sm font-medium border border-border hover:border-secondary disabled:opacity-40 transition-colors'
 const btnPrimary = 'px-3 py-1.5 rounded-soft text-sm font-medium bg-brand-blue text-white hover:bg-brand-blue-light disabled:opacity-40'
@@ -24,7 +25,7 @@ export default function GuildDetail() {
   const [params, setParams] = useSearchParams()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
-  const tab = params.get('tab') || 'members'
+  const tab = params.get('tab') || 'overview'
   usePageTitle(data ? `${data.name} [${data.tag}]` : 'Guild')
 
   const load = useCallback(() => {
@@ -39,12 +40,15 @@ export default function GuildDetail() {
   const setTab = (key) => {
     const next = new URLSearchParams(params)
     next.delete('new')
-    if (key === 'members') next.delete('tab')
+    if (key === 'overview') next.delete('tab')
     else next.set('tab', key)
     setParams(next, { replace: true })
   }
+  const pendingWars = (data.wars || []).filter((w) => w.status === 'pending' && !w.we_challenged).length
   const tabs = [
+    { key: 'overview', label: 'Overview' },
     { key: 'members', label: `Members (${data.member_count})` },
+    { key: 'wars', label: 'Wars' },
     { key: 'achievements', label: `Achievements (${(data.achievements || []).filter((a) => a.earned_at).length}/${(data.achievements || []).length})` },
     ...(data.video_embed || data.description ? [{ key: 'about', label: 'About' }] : []),
     ...(canManage ? [{ key: 'manage', label: 'Manage' }] : []),
@@ -77,6 +81,9 @@ export default function GuildDetail() {
               tab === t.key ? 'bg-bg-elevated text-secondary' : 'text-text-muted hover:text-text'}`}
           >
             {t.label}
+            {t.key === 'wars' && pendingWars > 0 && (
+              <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/20 text-red-300">{pendingWars} challenge{pendingWars === 1 ? '' : 's'}</span>
+            )}
             {t.key === 'manage' && pendingCount > 0 && (
               <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-secondary/20 text-secondary">{pendingCount} in review</span>
             )}
@@ -84,7 +91,9 @@ export default function GuildDetail() {
         ))}
       </div>
 
+      {tab === 'overview' && <Overview data={data} canManage={canManage} onChange={load} setTab={setTab} />}
       {tab === 'members' && <Members data={data} onChange={load} />}
+      {tab === 'wars' && <Wars data={data} canManage={canManage} onChange={load} />}
       {tab === 'about' && <About data={data} />}
       {tab === 'achievements' && <Achievements list={data.achievements || []} />}
       {tab === 'manage' && canManage && <Manage data={data} onChange={load} />}
@@ -106,6 +115,9 @@ function Hero({ data }) {
           <h1 className="font-display text-3xl sm:text-4xl text-text leading-tight break-words">{data.name}</h1>
           <p className="text-sm text-text-muted mt-1">
             {data.member_count} member{data.member_count === 1 ? '' : 's'} · Founded {fmtDate(data.created_at)}
+            {data.war_record && (data.war_record.won + data.war_record.lost + data.war_record.drawn) > 0 && (
+              <> · Wars {data.war_record.won}-{data.war_record.lost}{data.war_record.drawn ? `-${data.war_record.drawn}` : ''}</>
+            )}
           </p>
           <AchievementIcons list={(data.achievements || []).filter((a) => a.earned_at)} className="mt-2" />
         </div>
@@ -163,6 +175,7 @@ function Members({ data, onChange }) {
                     {m.role === 'leader' ? '★ ' : ''}{ROLE_LABELS[m.role]}
                   </span>
                   <span>Joined {fmtDate(m.joined_at)}</span>
+                  {m.identity_avatar && <span className="text-secondary/90">⟡ {m.identity_avatar}</span>}
                 </div>
               </div>
               <div className="text-xs text-right text-text-muted w-28 sm:w-40">
@@ -195,6 +208,7 @@ function Members({ data, onChange }) {
           )
         })}
       </ul>
+      {data.my_role && <MyAvatar data={data} onChange={onChange} />}
       {data.my_role && data.my_role !== 'leader' && (
         <button type="button" onClick={leave} className="text-sm text-text-muted hover:text-red-300">Leave guild</button>
       )}
@@ -552,5 +566,287 @@ function Log({ entries }) {
         ))}
       </ul>
     </Card>
+  )
+}
+
+function MyAvatar({ data, onChange }) {
+  const me = data.members.find((m) => m.user_id === data.my_id)
+  const [value, setValue] = useState(me?.identity_avatar || '')
+  const [error, setError] = useState(null)
+  const [saved, setSaved] = useState(false)
+  const taken = data.members.filter((m) => m.identity_avatar && m.user_id !== data.my_id).map((m) => m.identity_avatar)
+  const save = (v) => {
+    setValue(v)
+    setError(null)
+    setSaved(false)
+    setIdentityAvatar(data.id, v).then(() => { setSaved(true); onChange() }).catch((e) => setError(e.message))
+  }
+  return (
+    <div className="bg-bg-surface border border-border rounded-lg p-3 sm:max-w-sm">
+      <IdentityAvatarPicker avatars={data.avatars || []} taken={taken} value={value} onChange={save} />
+      {saved && <p className="text-xs text-green-400 mt-1">Saved.</p>}
+      {error && <p className="text-xs text-red-400 mt-1">{error}</p>}
+    </div>
+  )
+}
+
+function Panel({ title, children, right, className = '' }) {
+  return (
+    <section className={`bg-bg-surface border border-border rounded-lg p-4 ${className}`}>
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider">{title}</h2>
+        {right}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function ago(s) {
+  if (!s) return ''
+  const t = new Date(String(s).replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z'))
+  const mins = Math.round((Date.now() - t) / 60000)
+  if (Number.isNaN(mins)) return ''
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins}m ago`
+  if (mins < 48 * 60) return `${Math.round(mins / 60)}h ago`
+  return `${Math.round(mins / 1440)}d ago`
+}
+
+// The guild's front page: live war, top player, rivals, Avatar roster, what's been happening
+function Overview({ data, canManage, onChange, setTab }) {
+  const active = (data.wars || []).find((w) => w.status === 'active')
+  const challenge = (data.wars || []).find((w) => w.status === 'pending' && !w.we_challenged)
+  return (
+    <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr] items-start">
+      <div className="space-y-4">
+        {challenge && (
+          <button type="button" onClick={() => setTab('wars')}
+            className="w-full text-left bg-red-500/10 border border-red-400/40 rounded-lg p-3 text-sm hover:border-red-300">
+            ⚔️ <b>{challenge.challenger.name}</b> declared a {challenge.days}-day war on you.{' '}
+            <span className="text-secondary underline">{canManage ? 'Answer it' : 'See it'}</span>
+          </button>
+        )}
+        {active && (
+          <Panel title={`War · ends ${timeLeft(active.ends_at)}`} className="border-secondary/50 bg-gradient-to-br from-brand-panel to-bg-surface">
+            <ul><WarRow war={active} /></ul>
+            <p className="text-[11px] text-text-muted mt-2">Every Ranked game between the two guilds' members scores a point.</p>
+          </Panel>
+        )}
+        <Activity items={data.activity || []} />
+      </div>
+      <div className="space-y-4">
+        {data.mvp && (
+          <Panel title="Top player this season">
+            <Link to={`/player/${data.mvp.user_id}`} className="flex items-center gap-3 group">
+              <Avatar src={data.mvp.picture} alt="" size="lg" />
+              <div>
+                <p className="font-semibold text-text group-hover:text-secondary">👑 {data.mvp.name}</p>
+                <p className="text-xs text-text-muted">{data.mvp.season.wins}-{data.mvp.season.losses} in Ranked
+                  {data.mvp.season.games ? ` · ${Math.round((100 * data.mvp.season.wins) / data.mvp.season.games)}%` : ''}</p>
+              </div>
+            </Link>
+          </Panel>
+        )}
+        <Rivals data={data} canManage={canManage} onChange={onChange} />
+        <AvatarRoster data={data} />
+      </div>
+    </div>
+  )
+}
+
+function Activity({ items }) {
+  if (!items.length) {
+    return <Panel title="Recent activity"><p className="text-sm text-text-muted">Nothing yet. Play some Ranked games!</p></Panel>
+  }
+  return (
+    <Panel title="Recent activity">
+      <ul className="space-y-2">
+        {items.map((i, n) => (
+          <li key={n} className="flex items-start gap-2 text-sm">
+            <span className="w-5 text-center flex-shrink-0" aria-hidden="true">
+              {i.kind === 'game' ? (i.won ? '🟢' : '🔴') : i.action === 'achievement' ? '🏅' : i.action?.startsWith('war') ? '⚔️' : i.action === 'join' ? '➕' : '•'}
+            </span>
+            <span className="flex-1 min-w-0">
+              {i.kind === 'game' ? (
+                <>
+                  <Link to={`/player/${i.user_id}`} className="font-semibold hover:text-secondary">{i.name}</Link>
+                  {i.won ? ' beat ' : ' lost to '}
+                  <Link to={`/player/${i.opponent_id}`} className="hover:text-secondary">{i.opponent}</Link>
+                  {i.internal && <span className="text-text-muted"> (guild practice)</span>}
+                </>
+              ) : i.action === 'achievement' ? (
+                <>Guild unlocked <b className="text-secondary">{i.detail}</b></>
+              ) : i.action === 'war_end' ? (
+                <>War ended: {i.detail}</>
+              ) : (
+                <>
+                  {i.user_id ? <Link to={`/player/${i.user_id}`} className="font-semibold hover:text-secondary">{i.name}</Link> : <b>{i.name}</b>}
+                  {' '}{i.text}{i.detail ? <> <b>{i.detail}</b></> : ''}
+                </>
+              )}
+            </span>
+            <span className="text-[11px] text-text-muted flex-shrink-0">{ago(i.at)}</span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+function Rivals({ data, canManage, onChange }) {
+  const [adding, setAdding] = useState(false)
+  const [options, setOptions] = useState([])
+  const [pick, setPick] = useState('')
+  const [error, setError] = useState(null)
+  const max = data.limits?.max_rivals || 3
+  const rivals = data.rivals || []
+  const open = () => {
+    setAdding(true)
+    listGuilds().then((d) => setOptions(d.guilds.filter((g) => g.id !== data.id && !rivals.some((r) => r.id === g.id))))
+  }
+  const add = () => {
+    setError(null)
+    addRival(data.id, Number(pick)).then(() => { setAdding(false); setPick(''); onChange() }).catch((e) => setError(e.message))
+  }
+  return (
+    <Panel title="Rivals" right={canManage && rivals.length < max && !adding && (
+      <button type="button" className="text-xs text-secondary hover:underline" onClick={open}>+ Pick a rival</button>
+    )}>
+      {rivals.length === 0 && !adding && <p className="text-sm text-text-muted">No rivals picked yet.</p>}
+      <ul className="space-y-2">
+        {rivals.map((r) => (
+          <li key={r.id} className="flex items-center gap-2">
+            <GuildEmblem url={r.emblem_url} tag={r.tag} size="h-9 w-9" />
+            <Link to={`/guilds/${r.id}`} className="flex-1 min-w-0 truncate font-semibold text-sm hover:text-secondary">{r.name}</Link>
+            <span className="text-xs text-text-muted text-right">
+              <b className={r.season_wins > r.season_losses ? 'text-green-400' : r.season_wins < r.season_losses ? 'text-red-300' : 'text-text'}>
+                {r.season_wins}-{r.season_losses}</b> vs them
+            </span>
+            {canManage && (
+              <button type="button" aria-label={`Drop ${r.name}`} className="text-text-muted hover:text-red-300 text-sm px-1"
+                onClick={() => removeRival(data.id, r.id).then(onChange).catch((e) => setError(e.message))}>×</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {adding && (
+        <div className="flex gap-2 mt-3">
+          <select value={pick} onChange={(e) => setPick(e.target.value)} className={field}>
+            <option value="">Pick a guild…</option>
+            {options.map((g) => <option key={g.id} value={g.id}>{g.name} [{g.tag}]</option>)}
+          </select>
+          <button type="button" className={btnPrimary} disabled={!pick} onClick={add}>Add</button>
+          <button type="button" className={btn} onClick={() => setAdding(false)}>Cancel</button>
+        </div>
+      )}
+      {data.rivaled_by?.length > 0 && (
+        <p className="text-[11px] text-text-muted mt-3">
+          Rival of: {data.rivaled_by.map((g, i) => <span key={g.id}>{i > 0 && ', '}<Link to={`/guilds/${g.id}`} className="hover:text-secondary">{g.name}</Link></span>)}
+        </p>
+      )}
+      {rivals.length > 0 && <p className="text-[11px] text-text-muted mt-2">Ranked games between members this season.</p>}
+      {error && <p className="text-xs text-red-400 mt-2">{error}</p>}
+    </Panel>
+  )
+}
+
+// Every Avatar: who stands for it, and the guild's Ranked wins with it this season
+function AvatarRoster({ data }) {
+  const avatars = data.avatars || []
+  if (!avatars.length) return null
+  const holder = {}
+  data.members.forEach((m) => { if (m.identity_avatar) holder[m.identity_avatar] = m })
+  const wins = data.avatar_wins || {}
+  const picked = avatars.filter((a) => holder[a]).length
+  return (
+    <Panel title={`Avatar roster · ${picked}/${avatars.length}`}>
+      <ul className="grid grid-cols-2 gap-1.5">
+        {avatars.map((a) => {
+          const m = holder[a]
+          return (
+            <li key={a} className={`rounded border px-2 py-1.5 text-xs ${m ? 'border-secondary/40 bg-brand-panel/50' : 'border-border border-dashed'}`}>
+              <div className="flex justify-between gap-1">
+                <span className={`truncate ${m ? 'text-text font-semibold' : 'text-text-muted'}`}>{a}</span>
+                <span className="text-text-muted flex-shrink-0" title="Ranked wins this season">{wins[a] || 0}W</span>
+              </div>
+              <div className="truncate text-[11px] text-text-muted">{m ? m.name : 'Open'}</div>
+            </li>
+          )
+        })}
+      </ul>
+    </Panel>
+  )
+}
+
+function Wars({ data, canManage, onChange }) {
+  const wars = data.wars || []
+  const [opponents, setOpponents] = useState(null)
+  const [pick, setPick] = useState('')
+  const [days, setDays] = useState(7)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (canManage) listGuilds().then((d) => setOpponents(d.guilds.filter((g) => g.id !== data.id))).catch(() => setOpponents([]))
+  }, [canManage, data.id])
+  const act = (fn) => {
+    setBusy(true)
+    setError(null)
+    fn().then(onChange).catch((e) => setError(e.message)).finally(() => setBusy(false))
+  }
+  const rivalIds = new Set((data.rivals || []).map((r) => r.id))
+  const sorted = opponents ? [...opponents].sort((a, b) => (rivalIds.has(b.id) - rivalIds.has(a.id)) || a.name.localeCompare(b.name)) : []
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-text-muted max-w-2xl">
+        Challenge another guild to a 3, 7 or 14 day war. Once they accept, every Ranked game between your members and theirs scores a point for the winner's guild. Players in both guilds sit it out. One war at a time.
+      </p>
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      {wars.length === 0 && <p className="text-sm text-text-muted">No wars yet.</p>}
+      <ul className="space-y-2">
+        {wars.map((w) => (
+          <li key={w.id} className="space-y-1.5">
+            <ul><WarRow war={w} /></ul>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted px-1">
+              <span>
+                {w.status === 'pending' ? (w.we_challenged ? `Waiting for them to accept · ${w.days} days` : `They challenged you · ${w.days} days`)
+                  : w.status === 'active' ? `Started ${fmtDate(w.starts_at)} · ${w.days} days`
+                    : `${fmtDate(w.starts_at)} to ${fmtDate(w.ends_at)}`}
+              </span>
+              {w.result && (
+                <span className={`font-bold uppercase ${w.result === 'won' ? 'text-green-400' : w.result === 'lost' ? 'text-red-300' : 'text-text'}`}>{w.result === 'draw' ? 'Draw' : w.result}</span>
+              )}
+              {canManage && w.status === 'pending' && !w.we_challenged && (
+                <>
+                  <button type="button" className={btnPrimary} disabled={busy} onClick={() => act(() => answerWar(data.id, w.id, 'accept'))}>Accept war</button>
+                  <button type="button" className={btn} disabled={busy} onClick={() => act(() => answerWar(data.id, w.id, 'decline'))}>Decline</button>
+                </>
+              )}
+              {canManage && w.status === 'pending' && w.we_challenged && (
+                <button type="button" className={btn} disabled={busy} onClick={() => act(() => answerWar(data.id, w.id, 'cancel'))}>Call it off</button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {canManage && (
+        <Panel title="Declare war">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <select value={pick} onChange={(e) => setPick(e.target.value)} className={field}>
+              <option value="">Pick a guild…</option>
+              {sorted.map((g) => <option key={g.id} value={g.id}>{rivalIds.has(g.id) ? '★ ' : ''}{g.name} [{g.tag}]</option>)}
+            </select>
+            <select value={days} onChange={(e) => setDays(Number(e.target.value))} className={`${field} sm:w-36`}>
+              {(data.limits?.war_days || [3, 7, 14]).map((d) => <option key={d} value={d}>{d} days</option>)}
+            </select>
+            <button type="button" className={btnPrimary} disabled={!pick || busy}
+              onClick={() => act(() => declareWar(data.id, Number(pick), days).then(() => setPick('')))}>
+              Declare war
+            </button>
+          </div>
+          <p className="text-[11px] text-text-muted mt-2">Their leader gets a Discord DM to accept. Rivals are marked ★.</p>
+        </Panel>
+      )}
+    </div>
   )
 }

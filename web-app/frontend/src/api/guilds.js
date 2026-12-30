@@ -18,7 +18,8 @@ export const getPlayerGuilds = (playerId) => get(`/api/player/${playerId}/guilds
 export const createGuild = (fields) => post('/api/guilds', fields)
 export const editGuild = (id, fields) => patch(`/api/guilds/${id}`, fields)
 export const disbandGuild = (id, reason) => request('DELETE', `/api/guilds/${id}`, { reason })
-export const joinGuild = (code) => post(`/api/guilds/join/${encodeURIComponent(code)}`)
+export const joinGuild = (code, identityAvatar) =>
+  post(`/api/guilds/join/${encodeURIComponent(code)}`, { identity_avatar: identityAvatar || null })
 export const leaveGuild = (id) => post(`/api/guilds/${id}/leave`)
 export const setMemberRole = (id, userId, role) => post(`/api/guilds/${id}/members/${userId}/role`, { role })
 export const kickMember = (id, userId) => post(`/api/guilds/${id}/members/${userId}/kick`)
@@ -32,6 +33,19 @@ export const revokeInvite = (id, code) => del(`/api/guilds/${id}/invites/${code}
 export const submitVideo = (id, url) => post(`/api/guilds/${id}/media/video`, { url })
 // Take down the live emblem / banner / video (leader, or a moderator with a reason)
 export const removeMedia = (id, kind, reason) => request('DELETE', `/api/guilds/${id}/media/${kind}`, { reason })
+
+// The Avatar this member stands for in the guild ('' clears it); one member per Avatar
+export const setIdentityAvatar = (id, avatar) => post(`/api/guilds/${id}/me/avatar`, { avatar: avatar || '' })
+
+// Rivals (leader/officers, up to limits.max_rivals)
+export const addRival = (id, rivalId) => post(`/api/guilds/${id}/rivals`, { rival_id: rivalId })
+export const removeRival = (id, rivalId) => del(`/api/guilds/${id}/rivals/${rivalId}`)
+
+// Guild wars: { war } ; action = accept | decline | cancel
+export const declareWar = (id, opponentId, days) => post(`/api/guilds/${id}/wars`, { opponent_id: opponentId, days })
+export const answerWar = (id, warId, action) => post(`/api/guilds/${id}/wars/${warId}/${action}`)
+// { active: [war], finished: [war] } across every guild
+export const listWars = () => get('/api/guilds/wars')
 
 // Mod Tools > Guilds: { pending, recent, guilds }
 export const getGuildReviewQueue = () => get('/api/mod/guilds')

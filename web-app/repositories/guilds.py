@@ -30,6 +30,8 @@ DESCRIPTION_MAX = 1000
 MEDIA_KINDS = ("emblem", "banner", "video")
 ROLES = ("leader", "officer", "member")
 INVITE_DAYS = (1, 7, 30, 0)  # 0 = never expires
+MAX_RIVALS = 3
+WAR_DAYS = (3, 7, 14)
 TAG_RE = re.compile(r"^[A-Za-z0-9]+$")
 
 _ready_paths: set[str] = set()
@@ -138,6 +140,36 @@ class GuildRepository:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_guild_log_guild ON guild_log (guild_id, id);
+                CREATE TABLE IF NOT EXISTS guild_rivals (
+                    guild_id INTEGER NOT NULL,
+                    rival_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, rival_id)
+                );
+                CREATE TABLE IF NOT EXISTS guild_wars (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    challenger_id INTEGER NOT NULL,
+                    defender_id INTEGER NOT NULL,
+                    days INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',  -- pending | active | finished | declined | cancelled
+                    created_by TEXT NOT NULL,
+                    created_by_name TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    starts_at TEXT,
+                    ends_at TEXT,
+                    challenger_wins INTEGER,
+                    defender_wins INTEGER,
+                    winner_id INTEGER                       -- NULL on a draw
+                );
+                CREATE INDEX IF NOT EXISTS idx_guild_wars_c ON guild_wars (challenger_id, status);
+                CREATE INDEX IF NOT EXISTS idx_guild_wars_d ON guild_wars (defender_id, status);
+                -- Who fights for each side: the rosters when the war starts
+                CREATE TABLE IF NOT EXISTS guild_war_members (
+                    war_id INTEGER NOT NULL,
+                    guild_id INTEGER NOT NULL,
+                    user_id TEXT NOT NULL,
+                    PRIMARY KEY (war_id, user_id)
+                );
                 CREATE TABLE IF NOT EXISTS guild_achievements (
                     guild_id INTEGER NOT NULL,
                     key TEXT NOT NULL,
@@ -148,6 +180,9 @@ class GuildRepository:
             columns = {r[1] for r in conn.execute("PRAGMA table_info(guilds)")}
             if "discord_role_id" not in columns:  # the guild's Discord role (services/guild_roles.py)
                 conn.execute("ALTER TABLE guilds ADD COLUMN discord_role_id TEXT")
+            member_cols = {r[1] for r in conn.execute("PRAGMA table_info(guild_members)")}
+            if "identity_avatar" not in member_cols:  # the Avatar a member stands for; one member per Avatar
+                conn.execute("ALTER TABLE guild_members ADD COLUMN identity_avatar TEXT")
             conn.commit()
             _ready_paths.add(self.db_path)
         return conn
@@ -201,7 +236,7 @@ class GuildRepository:
             if own:
                 conn.close()
 
-    def create(self, user_id: str, display_name: str, name, tag, description="") -> dict:
+    def create(self, user_id: str, display_name: str, name, tag, description="", identity_avatar=None) -> dict:
         name, tag, description = clean_name(name), clean_tag(tag), clean_description(description)
         now = _now()
         conn = self._connect()
@@ -220,9 +255,9 @@ class GuildRepository:
             )
             guild_id = cur.lastrowid
             conn.execute(
-                """INSERT INTO guild_members (guild_id, user_id, display_name, role, joined_at)
-                   VALUES (?, ?, ?, 'leader', ?)""",
-                (guild_id, str(user_id), display_name, now),
+                """INSERT INTO guild_members (guild_id, user_id, display_name, role, joined_at, identity_avatar)
+                   VALUES (?, ?, ?, 'leader', ?, ?)""",
+                (guild_id, str(user_id), display_name, now, (str(identity_avatar).strip() or None) if identity_avatar else None),
             )
             self._log(conn, guild_id, user_id, display_name, "create", f"{name} [{tag}]")
             conn.commit()
@@ -258,6 +293,286 @@ class GuildRepository:
         finally:
             conn.close()
         return self.get(guild_id)
+
+    # ------------------------------------------------------------------
+    # Identity Avatars: each member stands for one Avatar (they don't have to
+    # play it), and no two members of a guild can pick the same one.
+
+    @staticmethod
+    def _avatar_taken(conn, guild_id: int, avatar: str, skip_user: str | None = None) -> str | None:
+        row = conn.execute(
+            """SELECT display_name FROM guild_members WHERE guild_id = ? AND user_id != ?
+               AND identity_avatar = ? COLLATE NOCASE""",
+            (int(guild_id), str(skip_user or ""), avatar),
+        ).fetchone()
+        return row[0] if row else None
+
+    def set_identity_avatar(self, guild_id: int, user_id: str, avatar: str | None, actor_name: str = "") -> None:
+        """Pick (or clear, with None) a member's identity Avatar."""
+        avatar = (str(avatar).strip() or None) if avatar is not None else None
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM guild_members WHERE guild_id = ? AND user_id = ?",
+                            (int(guild_id), str(user_id))).fetchone() is None:
+                raise GuildError("You're not in this guild.")
+            if avatar:
+                holder = self._avatar_taken(conn, guild_id, avatar, skip_user=user_id)
+                if holder:
+                    raise GuildError(f"{holder} already stands for {avatar} in this guild. Pick another Avatar.")
+            conn.execute("UPDATE guild_members SET identity_avatar = ? WHERE guild_id = ? AND user_id = ?",
+                         (avatar, int(guild_id), str(user_id)))
+            self._log(conn, guild_id, user_id, actor_name, "avatar", avatar or "")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def taken_avatars(self, guild_id: int) -> dict:
+        """{avatar: display name} already picked in this guild."""
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT identity_avatar, display_name FROM guild_members "
+                                "WHERE guild_id = ? AND identity_avatar IS NOT NULL", (int(guild_id),)).fetchall()
+        finally:
+            conn.close()
+        return {r[0]: r[1] for r in rows}
+
+    # ------------------------------------------------------------------
+    # Rivals
+
+    def rivals(self, guild_id: int) -> list[dict]:
+        """Guilds this guild picked as rivals (active ones only)."""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """SELECT g.* FROM guild_rivals r JOIN guilds g ON g.id = r.rival_id
+                   WHERE r.guild_id = ? AND g.status = 'active' ORDER BY r.created_at""",
+                (int(guild_id),),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def rivaled_by(self, guild_id: int) -> list[dict]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """SELECT g.* FROM guild_rivals r JOIN guilds g ON g.id = r.guild_id
+                   WHERE r.rival_id = ? AND g.status = 'active' ORDER BY r.created_at""",
+                (int(guild_id),),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def add_rival(self, guild_id: int, rival_id: int, actor_id: str, actor_name: str) -> None:
+        if int(guild_id) == int(rival_id):
+            raise GuildError("A guild can't be its own rival.")
+        if self.get(rival_id) is None:
+            raise GuildError("That guild doesn't exist.")
+        conn = self._connect()
+        try:
+            count = conn.execute("SELECT COUNT(*) FROM guild_rivals r JOIN guilds g ON g.id = r.rival_id "
+                                 "WHERE r.guild_id = ? AND g.status = 'active'", (int(guild_id),)).fetchone()[0]
+            if count >= MAX_RIVALS:
+                raise GuildError(f"You can pick up to {MAX_RIVALS} rivals. Drop one first.")
+            cur = conn.execute("INSERT OR IGNORE INTO guild_rivals (guild_id, rival_id, created_at) VALUES (?, ?, ?)",
+                               (int(guild_id), int(rival_id), _now()))
+            if not cur.rowcount:
+                raise GuildError("They're already a rival.")
+            self._log(conn, guild_id, actor_id, actor_name, "rival_add", str(rival_id))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def remove_rival(self, guild_id: int, rival_id: int, actor_id: str, actor_name: str) -> bool:
+        conn = self._connect()
+        try:
+            cur = conn.execute("DELETE FROM guild_rivals WHERE guild_id = ? AND rival_id = ?", (int(guild_id), int(rival_id)))
+            if cur.rowcount:
+                self._log(conn, guild_id, actor_id, actor_name, "rival_remove", str(rival_id))
+            conn.commit()
+            return bool(cur.rowcount)
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------
+    # Guild wars: one guild challenges another; once accepted, every Ranked
+    # game between the two rosters until it ends scores for its side.
+
+    def get_war(self, war_id: int) -> dict | None:
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT * FROM guild_wars WHERE id = ?", (int(war_id),)).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
+    def wars_for(self, guild_id: int, statuses=("pending", "active", "finished"), limit: int = 20) -> list[dict]:
+        conn = self._connect()
+        try:
+            marks = ",".join("?" * len(statuses))
+            rows = conn.execute(
+                f"""SELECT * FROM guild_wars WHERE (challenger_id = ? OR defender_id = ?) AND status IN ({marks})
+                    ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, id DESC LIMIT ?""",
+                (int(guild_id), int(guild_id), *statuses, int(limit)),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def wars_ended_unscored(self) -> list[dict]:
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT * FROM guild_wars WHERE status = 'active' AND ends_at <= ?", (_now(),)).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def declare_war(self, challenger_id: int, defender_id: int, days: int, actor_id: str, actor_name: str) -> dict:
+        if days not in WAR_DAYS:
+            raise GuildError("Pick how long the war lasts: 3, 7 or 14 days.")
+        if int(challenger_id) == int(defender_id):
+            raise GuildError("A guild can't fight itself.")
+        if self.get(defender_id) is None:
+            raise GuildError("That guild doesn't exist.")
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            busy = conn.execute(
+                """SELECT challenger_id, defender_id, status FROM guild_wars WHERE status IN ('pending', 'active')
+                   AND (challenger_id IN (?, ?) OR defender_id IN (?, ?))""",
+                (challenger_id, defender_id, challenger_id, defender_id),
+            ).fetchall()
+            for w in busy:
+                pair = {w["challenger_id"], w["defender_id"]}
+                if pair == {int(challenger_id), int(defender_id)}:
+                    raise GuildError("These guilds already have a war waiting or running.")
+                if w["status"] == "active":
+                    who = "Your guild is" if int(challenger_id) in pair else "They're"
+                    raise GuildError(f"{who} already in a war. Wait until it ends.")
+            cur = conn.execute(
+                """INSERT INTO guild_wars (challenger_id, defender_id, days, created_by, created_by_name, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (int(challenger_id), int(defender_id), int(days), str(actor_id), actor_name, _now()),
+            )
+            self._log(conn, challenger_id, actor_id, actor_name, "war_declare", str(defender_id))
+            conn.commit()
+            war_id = cur.lastrowid
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return self.get_war(war_id)
+
+    def answer_war(self, war_id: int, guild_id: int, accept: bool, actor_id: str, actor_name: str) -> dict:
+        """The defender accepts (war starts now, rosters locked) or declines."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            war = conn.execute("SELECT * FROM guild_wars WHERE id = ?", (int(war_id),)).fetchone()
+            if war is None or war["defender_id"] != int(guild_id):
+                raise GuildError("War not found.")
+            if war["status"] != "pending":
+                raise GuildError(f"This war is already {war['status']}.")
+            if accept:
+                active = conn.execute(
+                    """SELECT 1 FROM guild_wars WHERE status = 'active'
+                       AND (challenger_id IN (?, ?) OR defender_id IN (?, ?))""",
+                    (war["challenger_id"], war["defender_id"], war["challenger_id"], war["defender_id"]),
+                ).fetchone()
+                if active:
+                    raise GuildError("One of the guilds is already in a war. Accept after it ends.")
+                start = datetime.now(timezone.utc)
+                end = start + timedelta(days=war["days"])
+                conn.execute("UPDATE guild_wars SET status = 'active', starts_at = ?, ends_at = ? WHERE id = ?",
+                             (start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S"), int(war_id)))
+                rosters = {}
+                for gid in (war["challenger_id"], war["defender_id"]):
+                    rosters[gid] = {r[0] for r in conn.execute(
+                        "SELECT user_id FROM guild_members WHERE guild_id = ?", (gid,))}
+                both = rosters[war["challenger_id"]] & rosters[war["defender_id"]]
+                for gid, ids in rosters.items():
+                    for uid in ids - both:  # players in both guilds sit the war out
+                        conn.execute("INSERT OR IGNORE INTO guild_war_members (war_id, guild_id, user_id) VALUES (?, ?, ?)",
+                                     (int(war_id), gid, uid))
+            else:
+                conn.execute("UPDATE guild_wars SET status = 'declined' WHERE id = ?", (int(war_id),))
+            self._log(conn, guild_id, actor_id, actor_name, "war_accept" if accept else "war_decline",
+                      str(war["challenger_id"]))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return self.get_war(war_id)
+
+    def cancel_war(self, war_id: int, guild_id: int, actor_id: str, actor_name: str) -> bool:
+        """The challenger takes back a war that hasn't been accepted yet."""
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                "UPDATE guild_wars SET status = 'cancelled' WHERE id = ? AND challenger_id = ? AND status = 'pending'",
+                (int(war_id), int(guild_id)),
+            )
+            if cur.rowcount:
+                self._log(conn, guild_id, actor_id, actor_name, "war_cancel", str(war_id))
+            conn.commit()
+            return bool(cur.rowcount)
+        finally:
+            conn.close()
+
+    def war_rosters(self, war_id: int) -> dict:
+        """{guild_id: [user ids]} locked when the war started."""
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT guild_id, user_id FROM guild_war_members WHERE war_id = ?", (int(war_id),)).fetchall()
+        finally:
+            conn.close()
+        out: dict = {}
+        for r in rows:
+            out.setdefault(r["guild_id"], []).append(r["user_id"])
+        return out
+
+    def finish_war(self, war_id: int, challenger_wins: int, defender_wins: int) -> dict | None:
+        """Save the final score once (None when it was already finished)."""
+        conn = self._connect()
+        try:
+            war = conn.execute("SELECT * FROM guild_wars WHERE id = ?", (int(war_id),)).fetchone()
+            if war is None or war["status"] != "active":
+                return None
+            winner = (war["challenger_id"] if challenger_wins > defender_wins
+                      else war["defender_id"] if defender_wins > challenger_wins else None)
+            conn.execute(
+                """UPDATE guild_wars SET status = 'finished', challenger_wins = ?, defender_wins = ?, winner_id = ?
+                   WHERE id = ? AND status = 'active'""",
+                (int(challenger_wins), int(defender_wins), winner, int(war_id)),
+            )
+            for gid in (war["challenger_id"], war["defender_id"]):
+                result = "draw" if winner is None else ("won" if winner == gid else "lost")
+                self._log(conn, gid, "system", "Summit", "war_end", f"{result} {challenger_wins}-{defender_wins}")
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get_war(war_id)
+
+    def war_record(self, guild_id: int) -> dict:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT winner_id FROM guild_wars WHERE status = 'finished' AND (challenger_id = ? OR defender_id = ?)",
+                (int(guild_id), int(guild_id)),
+            ).fetchall()
+        finally:
+            conn.close()
+        won = sum(1 for r in rows if r["winner_id"] == int(guild_id))
+        drawn = sum(1 for r in rows if r["winner_id"] is None)
+        return {"won": won, "lost": len(rows) - won - drawn, "drawn": drawn}
 
     def achievements(self, guild_id: int) -> dict:
         """{key: earned_at} of the guild's saved achievements."""
@@ -307,6 +622,9 @@ class GuildRepository:
                              (_now(), int(guild_id)))
                 conn.execute("UPDATE guild_media SET status = 'removed' WHERE guild_id = ? AND status = 'pending'",
                              (int(guild_id),))
+                conn.execute("UPDATE guild_wars SET status = 'cancelled' WHERE status = 'pending' "
+                             "AND (challenger_id = ? OR defender_id = ?)", (int(guild_id), int(guild_id)))
+                conn.execute("DELETE FROM guild_rivals WHERE guild_id = ? OR rival_id = ?", (int(guild_id), int(guild_id)))
                 self._log(conn, guild_id, actor_id, actor_name, "disband", reason[:500])
             conn.commit()
             return bool(cur.rowcount)
@@ -490,7 +808,7 @@ class GuildRepository:
         finally:
             conn.close()
 
-    def join(self, code: str, user_id: str, display_name: str) -> dict:
+    def join(self, code: str, user_id: str, display_name: str, identity_avatar=None) -> dict:
         """Join a guild with an invite link; returns the guild."""
         conn = self._connect()
         try:
@@ -513,10 +831,15 @@ class GuildRepository:
             size = conn.execute("SELECT COUNT(*) FROM guild_members WHERE guild_id = ?", (guild["id"],)).fetchone()[0]
             if size >= MAX_MEMBERS:
                 raise GuildError(f"This guild is full ({MAX_MEMBERS} members).")
+            avatar = (str(identity_avatar).strip() or None) if identity_avatar else None
+            if avatar:
+                holder = self._avatar_taken(conn, guild["id"], avatar)
+                if holder:
+                    raise GuildError(f"{holder} already stands for {avatar} in this guild. Pick another Avatar.")
             conn.execute(
-                """INSERT INTO guild_members (guild_id, user_id, display_name, role, joined_at, invite_code)
-                   VALUES (?, ?, ?, 'member', ?, ?)""",
-                (guild["id"], str(user_id), display_name, _now(), invite["code"]),
+                """INSERT INTO guild_members (guild_id, user_id, display_name, role, joined_at, invite_code, identity_avatar)
+                   VALUES (?, ?, ?, 'member', ?, ?, ?)""",
+                (guild["id"], str(user_id), display_name, _now(), invite["code"], avatar),
             )
             conn.execute("UPDATE guild_invites SET uses = uses + 1 WHERE code = ?", (invite["code"],))
             self._log(conn, guild["id"], user_id, display_name, "join", invite["code"])
@@ -717,6 +1040,26 @@ class GuildRepository:
             "INSERT INTO guild_log (guild_id, actor_id, actor_name, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (int(guild_id), str(actor_id), actor_name or "", action, details or "", _now()),
         )
+
+    def changes_after(self, after_id: int, limit: int = 200) -> list[dict]:
+        """Log entries of every guild after after_id, oldest first (partner sync)."""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """SELECT l.*, g.leader_id FROM guild_log l LEFT JOIN guilds g ON g.id = l.guild_id
+                   WHERE l.id > ? ORDER BY l.id LIMIT ?""",
+                (int(after_id), int(limit)),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def last_log_id(self) -> int:
+        conn = self._connect()
+        try:
+            return conn.execute("SELECT COALESCE(MAX(id), 0) FROM guild_log").fetchone()[0]
+        finally:
+            conn.close()
 
     def log(self, guild_id: int, limit: int = 50) -> list[dict]:
         conn = self._connect()

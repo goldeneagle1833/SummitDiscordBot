@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { listGuilds, createGuild } from '@/api/guilds'
+import { listGuilds, createGuild, listWars } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
-import { AchievementIcons, GuildEmblem, SeasonRecord } from '@/components/guilds/GuildBits'
+import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, SeasonRecord, WarRow } from '@/components/guilds/GuildBits'
 
 // /guilds: every guild, most Ranked wins this season first, plus "Start a guild".
 export default function Guilds() {
@@ -66,7 +66,9 @@ export default function Guilds() {
         )}
       </header>
 
-      {creating && <CreateGuildForm limits={data.limits} onCancel={() => setCreating(false)} />}
+      <WarFront />
+
+      {creating && <CreateGuildForm limits={data.limits} avatars={data.avatars} onCancel={() => setCreating(false)} />}
 
       {data.guilds.length > 6 && (
         <input
@@ -121,11 +123,12 @@ function GuildCard({ guild, rank }) {
   )
 }
 
-function CreateGuildForm({ limits, onCancel }) {
+function CreateGuildForm({ limits, avatars = [], onCancel }) {
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [tag, setTag] = useState('')
   const [description, setDescription] = useState('')
+  const [avatar, setAvatar] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
 
@@ -133,7 +136,7 @@ function CreateGuildForm({ limits, onCancel }) {
     e.preventDefault()
     setSaving(true)
     setError(null)
-    createGuild({ name, tag, description })
+    createGuild({ name, tag, description, identity_avatar: avatar || null })
       .then((d) => navigate(`/guilds/${d.guild.id}?new=1`))
       .catch((err) => { setError(err.message); setSaving(false) })
   }
@@ -163,6 +166,7 @@ function CreateGuildForm({ limits, onCancel }) {
         <span className="text-xs text-text-muted">About the guild (optional)</span>
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={limits.description_max} rows={3} className={field} placeholder="Who you are, when you play, what you're about." />
       </label>
+      {avatars.length > 0 && <IdentityAvatarPicker avatars={avatars} value={avatar} onChange={setAvatar} />}
       <p className="text-xs text-text-muted">
         After you create it you can add an emblem, a banner and a YouTube video. A Summit moderator checks every picture and video before anyone else can see it.
       </p>
@@ -176,3 +180,22 @@ function CreateGuildForm({ limits, onCancel }) {
     </form>
   )
 }
+
+// Running guild wars, live score
+function WarFront() {
+  const [wars, setWars] = useState(null)
+  useEffect(() => { listWars().then(setWars).catch(() => setWars(null)) }, [])
+  if (!wars || (!wars.active.length && !wars.finished.length)) return null
+  const show = wars.active.length ? wars.active : wars.finished.slice(0, 3)
+  return (
+    <section className="space-y-2">
+      <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider">
+        {wars.active.length ? `⚔️ Wars going on now (${wars.active.length})` : 'Recent wars'}
+      </h2>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {show.map((w) => <WarRow key={w.id} war={w} />)}
+      </ul>
+    </section>
+  )
+}
+

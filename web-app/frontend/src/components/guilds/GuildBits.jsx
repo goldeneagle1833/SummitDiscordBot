@@ -68,3 +68,64 @@ export function ProfileGuilds({ playerId }) {
     </div>
   )
 }
+
+// Pick the Avatar you stand for in a guild. Taken ones (by other members) are greyed out.
+export function IdentityAvatarPicker({ avatars = [], taken = [], value, onChange, className = '', label = 'Your guild Avatar' }) {
+  const takenSet = new Set((taken || []).map((a) => a.toLowerCase()))
+  return (
+    <label className={`block ${className}`}>
+      <span className="text-xs text-text-muted">{label}</span>
+      <select
+        value={value || ''}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full bg-bg-elevated border border-border rounded px-3 py-2 text-sm"
+      >
+        <option value="">Pick an Avatar…</option>
+        {avatars.map((a) => {
+          const isTaken = takenSet.has(a.toLowerCase()) && a !== value
+          return <option key={a} value={a} disabled={isTaken}>{a}{isTaken ? ' (taken)' : ''}</option>
+        })}
+      </select>
+      <span className="block text-[11px] text-text-muted mt-1">
+        The Avatar you stand for in this guild. You don't have to play it. One member per Avatar.
+      </span>
+    </label>
+  )
+}
+
+// One war: both guilds and the score (live while it runs)
+export function WarRow({ war }) {
+  const c = war.challenger
+  const d = war.defender
+  const side = (g, alignRight) => (
+    <Link to={`/guilds/${g.id}`} className={`flex items-center gap-2 min-w-0 flex-1 ${alignRight ? 'flex-row-reverse text-right' : ''}`}>
+      <GuildEmblem url={g.emblem_url} tag={g.tag} size="h-9 w-9" />
+      <span className="truncate font-semibold text-sm hover:text-secondary">{g.name}</span>
+    </Link>
+  )
+  const lead = c.wins === d.wins ? null : c.wins > d.wins ? c.id : d.id
+  return (
+    <li className="bg-bg-surface border border-border rounded-lg px-3 py-2.5 flex items-center gap-2">
+      {side(c, false)}
+      <div className="text-center px-1 flex-shrink-0">
+        <div className="font-display text-xl leading-none">
+          <span className={lead === c.id ? 'text-secondary' : ''}>{c.wins}</span>
+          <span className="text-text-muted mx-1">-</span>
+          <span className={lead === d.id ? 'text-secondary' : ''}>{d.wins}</span>
+        </div>
+        <div className="text-[10px] text-text-muted uppercase tracking-wider mt-0.5">
+          {war.status === 'active' ? `ends ${timeLeft(war.ends_at)}` : 'final'}
+        </div>
+      </div>
+      {side(d, true)}
+    </li>
+  )
+}
+
+export function timeLeft(endsAt) {
+  if (!endsAt) return ''
+  const ms = new Date(endsAt.replace(' ', 'T') + 'Z') - Date.now()
+  if (ms <= 0) return 'now'
+  const h = Math.round(ms / 3600000)
+  return h >= 48 ? `in ${Math.round(h / 24)} days` : h >= 1 ? `in ${h}h` : 'soon'
+}

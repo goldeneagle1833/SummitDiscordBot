@@ -363,3 +363,180 @@ def test_achievements_unlock_and_stay(client, match_db, tmp_path):
     assert "party" in {a["key"] for a in data["achievements"] if a["earned_at"]}
     card = client.get("/api/guilds").get_json()["guilds"][0]
     assert {"founded", "party", "first_win"} <= {a["key"] for a in card["achievements"]}
+
+
+# -- Identity Avatars, rivals, wars, partner access ---------------------
+
+def _seed_games(match_db, rows):
+    """(winner, loser, timestamp, winner avatar) Ranked games."""
+    import json
+    import sqlite3
+    conn = sqlite3.connect(str(match_db))
+    for w, l, ts, av in rows:
+        conn.execute(
+            """INSERT INTO match_records (winner_id, winner_display_name, winner_elo_change, losser_id,
+               losser_display_name, loser_elo_change, timestamp, source, match_type, json_deck_data_winner)
+               VALUES (?, 'W', 16, ?, 'L', -16, ?, 'Discord', 'ranked', ?)""",
+            (w, l, ts, json.dumps({"avatar": [{"name": av}]}) if av else None),
+        )
+    conn.commit()
+    conn.close()
+
+
+def test_identity_avatar_one_member_each(client, monkeypatch):
+    monkeypatch.setattr("services.guild_achievements.avatar_list", lambda: ["Druid", "Sparkmage"])
+    _login(client, "111111111111111111", "Leader")
+    gid = client.post("/api/guilds", json={"name": "Frog Squad", "tag": "FROG", "identity_avatar": "druid"}).get_json()["guild"]["id"]
+    code = _invite(client, gid)
+    preview = client.get(f"/api/guilds/invite/{code}").get_json()
+    assert preview["taken_avatars"] == ["Druid"]
+    _login(client, "222222222222222222", "Joiner")
+    taken = client.post(f"/api/guilds/join/{code}", json={"identity_avatar": "Druid"})
+    assert taken.status_code == 400 and "Druid" in taken.get_json()["error"]
+    assert client.post(f"/api/guilds/join/{code}", json={"identity_avatar": "Nope"}).status_code == 400
+    assert client.post(f"/api/guilds/join/{code}", json={"identity_avatar": "Sparkmage"}).status_code == 200
+    data = client.get(f"/api/guilds/{gid}").get_json()
+    assert {m["identity_avatar"] for m in data["members"]} == {"Druid", "Sparkmage"}
+    full = next(a for a in data["achievements"] if a["key"] == "full_roster")
+    assert full["earned_at"] and full["target"] == 2
+    # Switching to a taken Avatar is refused; clearing frees it
+    assert client.post(f"/api/guilds/{gid}/me/avatar", json={"avatar": "Druid"}).status_code == 400
+    assert client.post(f"/api/guilds/{gid}/me/avatar", json={"avatar": ""}).status_code == 200
+
+
+def test_avatar_win_achievements(client, match_db, monkeypatch):
+    monkeypatch.setattr("services.guild_achievements.avatar_list", lambda: ["Druid", "Sparkmage"])
+    gid = _create(client)
+    rows = [("111111111111111111", "5", "2025-01-15 12:00:00", "Druid")] * 10
+    rows += [("111111111111111111", "5", "2025-01-15 12:00:00", "Sparkmage")] * 9
+    _seed_games(match_db, rows)
+    data = client.get(f"/api/guilds/{gid}").get_json()
+    ach = {a["key"]: a for a in data["achievements"]}
+    assert data["avatar_wins"] == {"Druid": 10, "Sparkmage": 9}
+    assert ach["avatars_10"]["progress"] == 9 and not ach["avatars_10"]["earned_at"]
+    _seed_games(match_db, [("111111111111111111", "5", "2025-01-15 12:00:00", "Sparkmage")])
+    ach = {a["key"]: a for a in client.get(f"/api/guilds/{gid}").get_json()["achievements"]}
+    assert ach["avatars_10"]["earned_at"] and not ach["avatars_50"]["earned_at"]
+
+
+def test_rivals(client, match_db, tmp_path):
+    a = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
+    b = _create(client, user="333333333333333333", name="Toad", gname="Toads", tag="TOAD")
+    _login(client, "111111111111111111", "Leader")
+    assert client.post(f"/api/guilds/{a}/rivals", json={"rival_id": a}).status_code == 400
+    assert client.post(f"/api/guilds/{a}/rivals", json={"rival_id": b}).status_code == 200
+    assert client.post(f"/api/guilds/{a}/rivals", json={"rival_id": b}).status_code == 400
+    _seed_games(match_db, [("111111111111111111", "333333333333333333", "2025-01-15 12:00:00", None)] * 2
+                + [("333333333333333333", "111111111111111111", "2025-01-15 12:00:00", None)])
+    data = client.get(f"/api/guilds/{a}").get_json()
+    assert data["rivals"][0]["name"] == "Toads"
+    assert (data["rivals"][0]["season_wins"], data["rivals"][0]["season_losses"]) == (2, 1)
+    assert client.get(f"/api/guilds/{b}").get_json()["rivaled_by"][0]["name"] == "Frogs"
+    assert any(n["recipient"] == "333333333333333333" and "rival" in n["subject"] for n in _outbox(tmp_path))
+    # Only the leader/officers pick rivals
+    _login(client, "444444444444444444", "Rando")
+    assert client.post(f"/api/guilds/{a}/rivals/{b}", json={}).status_code in (403, 405)
+    assert client.delete(f"/api/guilds/{a}/rivals/{b}").status_code == 403
+    _login(client, "111111111111111111", "Leader")
+    assert client.delete(f"/api/guilds/{a}/rivals/{b}").status_code == 200
+
+
+def test_guild_war_flow(client, match_db, tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    a = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
+    b = _create(client, user="333333333333333333", name="Toad", gname="Toads", tag="TOAD")
+    _login(client, "111111111111111111", "Leader")
+    assert client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 5}).status_code == 400
+    war = client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 7}).get_json()["war"]
+    assert war["status"] == "pending"
+    assert client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 7}).status_code == 400
+    # The challenger can't accept its own war
+    assert client.post(f"/api/guilds/{a}/wars/{war['id']}/accept").status_code == 400
+    _login(client, "333333333333333333", "Toad")
+    accepted = client.post(f"/api/guilds/{b}/wars/{war['id']}/accept").get_json()["war"]
+    assert accepted["status"] == "active"
+    now = datetime.now(timezone.utc)
+    stamp = (now + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+    before = (now - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+    _seed_games(match_db, [
+        ("111111111111111111", "333333333333333333", stamp, None),
+        ("111111111111111111", "333333333333333333", stamp, None),
+        ("333333333333333333", "111111111111111111", stamp, None),
+        ("111111111111111111", "333333333333333333", before, None),  # before the war: doesn't count
+        ("111111111111111111", "5", stamp, None),                    # not against them
+    ])
+    live = client.get(f"/api/guilds/{a}").get_json()["wars"][0]
+    assert (live["challenger"]["wins"], live["defender"]["wins"]) == (2, 1)
+    # Time's up: the war is scored once and saved
+    conn = sqlite3.connect(str(webapp_config.GUILDS_DB_PATH))
+    conn.execute("UPDATE guild_wars SET ends_at = ?", ((now + timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S"),))
+    conn.commit()
+    conn.close()
+    import repositories.guilds as repo_mod
+    original = repo_mod._now
+    repo_mod._now = lambda: (now + timedelta(minutes=3)).strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        data = client.get(f"/api/guilds/{a}").get_json()
+    finally:
+        repo_mod._now = original
+    done = data["wars"][0]
+    assert done["status"] == "finished" and done["result"] == "won"
+    assert data["war_record"] == {"won": 1, "lost": 0, "drawn": 0}
+    assert next(x for x in data["achievements"] if x["key"] == "war_won")["earned_at"]
+    assert any("won the war" in n["subject"] for n in _outbox(tmp_path))
+    assert client.get("/api/guilds/wars").get_json()["finished"][0]["id"] == war["id"]
+
+
+def test_war_decline_and_cancel(client):
+    a = _create(client, user="111111111111111111", gname="Frogs", tag="FROG")
+    b = _create(client, user="333333333333333333", name="Toad", gname="Toads", tag="TOAD")
+    _login(client, "111111111111111111", "Leader")
+    w1 = client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 3}).get_json()["war"]
+    assert client.post(f"/api/guilds/{a}/wars/{w1['id']}/cancel").status_code == 200
+    w2 = client.post(f"/api/guilds/{a}/wars", json={"opponent_id": b, "days": 3}).get_json()["war"]
+    _login(client, "333333333333333333", "Toad")
+    assert client.post(f"/api/guilds/{b}/wars/{w2['id']}/cancel").status_code == 400
+    assert client.post(f"/api/guilds/{b}/wars/{w2['id']}/decline").get_json()["war"]["status"] == "declined"
+
+
+def test_partner_acts_for_a_player(client, monkeypatch):
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_API_KEY", "four-cores-key")
+    for key in ("test-api-key-123", "four-cores-key"):
+        with client.session_transaction() as sess:
+            sess.clear()
+        player = "555555555555555555" if key.startswith("test") else "666666666666666666"
+        headers = {"X-API-Key": key, "X-Summit-User-Id": player, "X-Summit-User-Name": "Via Partner"}
+        made = client.post("/api/guilds", json={"name": f"Partner {key[:4]}", "tag": key[:4].upper()}, headers=headers)
+        assert made.status_code == 201, made.get_json()
+        gid = made.get_json()["guild"]["id"]
+        detail = client.get(f"/api/guilds/{gid}", headers=headers).get_json()
+        assert detail["my_role"] == "leader" and detail["members"][0]["name"] == "Via Partner"
+        assert detail["is_moderator"] is False  # a partner key never makes the player a moderator
+        assert client.post(f"/api/guilds/{gid}/invites", json={"days": 7}, headers=headers).status_code == 201
+    # A key with no player is told what to send
+    resp = client.post("/api/guilds", json={"name": "Nobody", "tag": "NOB"}, headers={"X-API-Key": "four-cores-key"})
+    assert resp.status_code == 400 and "X-Summit-User-Id" in resp.get_json()["error"]
+    # Partners can't manage a guild they aren't staff of
+    other = {"X-API-Key": "four-cores-key", "X-Summit-User-Id": "777777777777777777"}
+    assert client.patch(f"/api/guilds/{gid}", json={"description": "hi"}, headers=other).status_code == 403
+
+
+def test_partner_sync_feed(client, monkeypatch):
+    monkeypatch.setattr(webapp_config, "FOUR_CORES_API_KEY", "four-cores-key")
+    gid = _create(client)
+    code = _invite(client, gid)
+    _login(client, "222222222222222222", "Joiner")
+    client.post(f"/api/guilds/join/{code}")
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.get("/api/partner/guilds/changes").status_code == 401
+    feed = client.get("/api/partner/guilds/changes?after=0", headers={"X-API-Key": "four-cores-key"}).get_json()
+    actions = [c["action"] for c in feed["changes"]]
+    assert actions[0] == "create" and "join" in actions
+    assert "invite_create" not in actions  # invite codes stay private
+    again = client.get(f"/api/partner/guilds/changes?after={feed['last_id']}", headers={"X-API-Key": "four-cores-key"}).get_json()
+    assert again["changes"] == []
+    export = client.get("/api/partner/guilds/export", headers={"X-API-Key": "four-cores-key"}).get_json()
+    assert export["last_id"] == feed["last_id"]
+    assert {m["summit_user_id"] for m in export["guilds"][0]["members"]} == {"111111111111111111", "222222222222222222"}

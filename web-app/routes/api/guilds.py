@@ -12,14 +12,17 @@ from __future__ import annotations
 
 import logging
 
+from functools import wraps
+
 from flask import Blueprint, jsonify, request, send_file, session
 
-from repositories.guilds import (DESCRIPTION_MAX, INVITE_DAYS, MAX_GUILDS_PER_PLAYER, MAX_MEMBERS,
-                                 MEDIA_KINDS, NAME_MAX, TAG_MAX, TAG_MIN, GuildError, GuildRepository)
-from services import guild_achievements, guild_roles, guild_stats
+from repositories.guilds import (DESCRIPTION_MAX, INVITE_DAYS, MAX_GUILDS_PER_PLAYER, MAX_MEMBERS, MAX_RIVALS,
+                                 MEDIA_KINDS, NAME_MAX, TAG_MAX, TAG_MIN, WAR_DAYS, GuildError, GuildRepository)
+from services import guild_achievements, guild_roles, guild_stats, guild_wars
 from services.summit_player_numbers import bot_player_id
 from utils import guild_media
-from utils.auth import is_moderator, require_auth, require_moderator
+from utils.api_auth import partner_for_key, provided_api_key
+from utils.auth import is_moderator, require_moderator
 from utils.profile_pictures import MAX_UPLOAD_BYTES, PictureError
 
 logger = logging.getLogger(__name__)
@@ -42,11 +45,69 @@ def _site(path: str) -> str:
         return f"https://sorcererssummit.com{path}"
 
 
+MAX_PARTNER_ID = 64
+
+
+def _partner_user() -> tuple[str, str | None] | None:
+    """(Summit player id, name the partner sent) when PSO or Four Cores acts for a player.
+
+    Partners send the player's Summit id (from POST /api/partner/summit-account)
+    in the X-Summit-User-Id header, or as summit_user_id in the JSON body,
+    form or query string. Only with a partner key; a browser can't use it.
+    """
+    if not partner_for_key(provided_api_key()):
+        return None
+    data = request.get_json(silent=True) if request.is_json else None
+    raw = (request.headers.get("X-Summit-User-Id")
+           or (data.get("summit_user_id") if isinstance(data, dict) else None)
+           or request.form.get("summit_user_id") or request.args.get("summit_user_id"))
+    raw = str(raw or "").strip()
+    if not raw or len(raw) > MAX_PARTNER_ID:
+        return None
+    name = request.headers.get("X-Summit-User-Name") or (
+        data.get("display_name") if isinstance(data, dict) else None) or request.form.get("display_name")
+    return bot_player_id(raw), (str(name).strip()[:60] or None) if name else None
+
+
+def _staff() -> bool:
+    """A signed-in Summit moderator. A partner acting for a player never counts."""
+    return bool(session.get("user_id")) and is_moderator()
+
+
+def require_player(f):
+    """A signed-in player, or a partner (PSO / Four Cores) acting for one."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if _me() is None:
+            if partner_for_key(provided_api_key()):
+                return jsonify({"error": "Send the player's Summit id as X-Summit-User-Id"}), 400
+            return jsonify({"error": "Log in first"}), 401
+        return f(*args, **kwargs)
+    decorated._auth_required = True
+    return decorated
+
+
+def require_partner(f):
+    """PSO's keys, the general integration keys, or Four Cores' key."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not partner_for_key(provided_api_key()):
+            return jsonify({"error": "Invalid API key"}), 401
+        return f(*args, **kwargs)
+    decorated._auth_required = True
+    return decorated
+
+
 def _me() -> tuple[str, str] | None:
-    """(player id, display name) of the signed-in player, or None."""
+    """(player id, display name) of the signed-in player (or the partner's player), or None."""
     raw = session.get("user_id")
     if not raw:
-        return None
+        partner = _partner_user()
+        if partner is None:
+            return None
+        user_id, sent_name = partner
+        name = _names([user_id]).get(user_id) or sent_name or "Player"
+        return user_id, name[:60]
     user_id = bot_player_id(raw)
     name = session.get("username") or "Player"
     try:
@@ -126,10 +187,11 @@ def _role_in(repo: GuildRepository, guild_id: int, user_id: str | None) -> str |
     return member["role"] if member else None
 
 
-def _achievements(repo, guild: dict, member_ids, records: dict, media: dict, season: dict) -> list[dict]:
+def _achievements(repo, guild: dict, member_ids, records: dict, media: dict, season: dict,
+                  extra: dict | None = None) -> list[dict]:
     """Every achievement with progress; saves (and tells the leader about) newly earned ones."""
     try:
-        rows, new = guild_achievements.check(repo, guild, member_ids, records, media, season)
+        rows, new = guild_achievements.check(repo, guild, member_ids, records, media, season, extra)
     except Exception as e:
         logger.warning("Guild achievements failed for %s: %s", guild.get("id"), e)
         return []
@@ -149,7 +211,19 @@ def _error(e: Exception, status: int = 400):
 def _limits() -> dict:
     return {"max_guilds": MAX_GUILDS_PER_PLAYER, "max_members": MAX_MEMBERS, "name_max": NAME_MAX,
             "tag_min": TAG_MIN, "tag_max": TAG_MAX, "description_max": DESCRIPTION_MAX,
-            "invite_days": list(INVITE_DAYS), "upload_max_mb": MAX_UPLOAD_BYTES // (1024 * 1024)}
+            "invite_days": list(INVITE_DAYS), "upload_max_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+            "max_rivals": MAX_RIVALS, "war_days": list(WAR_DAYS)}
+
+
+def _clean_avatar(raw) -> str | None:
+    """The catalog spelling of an Avatar, None when not given; GuildError for a name that isn't one."""
+    raw = str(raw or "").strip()
+    if not raw:
+        return None
+    for name in guild_achievements.avatar_list():
+        if name.casefold() == raw.casefold():
+            return name
+    raise GuildError("That isn't an Avatar.")
 
 
 # ----------------------------------------------------------------------
@@ -185,6 +259,7 @@ def list_guilds():
         "logged_in": bool(me),
         "can_create": bool(me) and len(mine) < MAX_GUILDS_PER_PLAYER,
         "limits": _limits(),
+        "avatars": guild_achievements.avatar_list() if me else [],
     })
 
 
@@ -196,7 +271,7 @@ def guild_detail(guild_id: int):
         return jsonify({"error": "Guild not found"}), 404
     me = _me()
     my_role = _role_in(repo, guild_id, me[0] if me else None)
-    moderator = is_moderator()
+    moderator = _staff()
     members = repo.members(guild_id)
     ids = [m["user_id"] for m in members]
     records = guild_stats.season_records(ids)
@@ -205,7 +280,14 @@ def guild_detail(guild_id: int):
     state = repo.media_state(guild_id)
     approved = {k: (v["approved"] or {}).get("value") for k, v in state.items()}
     season = guild_stats.totals(records, ids)
-    achievements = _achievements(repo, guild, ids, records, approved, season)
+    _settle_wars(repo)
+    avatars = guild_achievements.avatar_list()
+    avatar_wins = guild_stats.avatar_wins(ids)
+    war_record = repo.war_record(guild_id)
+    achievements = _achievements(repo, guild, ids, records, approved, season, {
+        "avatars": avatars, "avatar_wins": avatar_wins,
+        "identities": [m.get("identity_avatar") for m in members], "war_record": war_record,
+    })
     out = {
         "achievements": achievements,
         **_guild_card({**guild, "member_count": len(members)}, approved, guild_stats.totals(records, ids)),
@@ -217,8 +299,18 @@ def guild_detail(guild_id: int):
             "joined_at": m["joined_at"],
             "picture": pictures.get(m["user_id"]),
             "season": records.get(m["user_id"]),
+            "identity_avatar": m.get("identity_avatar"),
         } for m in members],
+        "avatars": avatars,
+        "avatar_wins": avatar_wins,
+        "war_record": war_record,
+        "rivals": _rivals(repo, guild_id, ids),
+        "rivaled_by": [{"id": g["id"], "name": g["name"], "tag": g["tag"]} for g in repo.rivaled_by(guild_id)],
+        "wars": [guild_wars.describe(repo, w, guild_id) for w in repo.wars_for(guild_id)],
+        "activity": _activity(repo, guild_id, ids, names),
+        "mvp": _mvp(members, records, names, pictures),
         "my_role": my_role,
+        "my_id": me[0] if me else None,
         "is_moderator": moderator,
         "logged_in": bool(me),
         "limits": _limits(),
@@ -257,6 +349,127 @@ def guild_detail(guild_id: int):
     return jsonify(out)
 
 
+# ----------------------------------------------------------------------
+# Rivals, wars, activity
+# ----------------------------------------------------------------------
+
+def _war_notice(war: dict) -> None:
+    repo = _repo()
+    for gid in (war["challenger_id"], war["defender_id"]):
+        g = repo.get(gid)
+        if not g:
+            continue
+        other = repo.get(war["defender_id"] if gid == war["challenger_id"] else war["challenger_id"],
+                         include_disbanded=True) or {"name": "the other guild"}
+        result = "drew" if war["winner_id"] is None else ("won" if war["winner_id"] == gid else "lost")
+        mine, theirs = ((war["challenger_wins"], war["defender_wins"]) if gid == war["challenger_id"]
+                        else (war["defender_wins"], war["challenger_wins"]))
+        _dm(g["leader_id"], f"{g['name']} {result} the war",
+            f"The war between **{g['name']}** and **{other['name']}** is over. You {result}, {mine}-{theirs}.\n\n"
+            f"{_site('/guilds/' + str(gid))}")
+
+
+def _settle_wars(repo) -> None:
+    try:
+        guild_wars.settle(repo, _war_notice)
+    except Exception as e:
+        logger.warning("Settling guild wars failed: %s", e)
+
+
+def _rivals(repo, guild_id: int, member_ids) -> list[dict]:
+    out = []
+    rivals = repo.rivals(guild_id)
+    media = repo.approved_media([r["id"] for r in rivals]) if rivals else {}
+    for r in rivals:
+        theirs = [m["user_id"] for m in repo.members(r["id"])]
+        h2h = guild_stats.head_to_head(member_ids, theirs)
+        out.append({"id": r["id"], "name": r["name"], "tag": r["tag"],
+                    "emblem_url": guild_media.public_url(media.get(r["id"], {}).get("emblem")),
+                    "season_wins": h2h["a_wins"], "season_losses": h2h["b_wins"]})
+    return out
+
+
+LOG_FEED = {
+    "create": "founded the guild", "join": "joined", "leave": "left", "transfer_leader": "is the new leader",
+    "promote": "became an officer", "war_declare": "declared war", "war_accept": "accepted a war",
+    "rival_add": "named a new rival", "achievement": "unlocked", "war_end": "war ended", "avatar": "picked",
+}
+
+
+def _utc(stamp) -> str | None:
+    """Match timestamps come in a few shapes; give back UTC "YYYY-MM-DD HH:MM:SS" like the guild log."""
+    from datetime import datetime, timezone
+    if not stamp:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return str(stamp)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _activity(repo, guild_id: int, member_ids, names: dict) -> list[dict]:
+    """What's been happening: members' newest Ranked results plus guild events, newest first."""
+    items = []
+    for g in guild_stats.recent_games(member_ids, 12):
+        member = g["winner_id"] if g["member_won"] else g["loser_id"]
+        items.append({
+            "kind": "game", "at": _utc(g["at"]), "won": g["member_won"], "internal": g["both_members"],
+            "user_id": member, "name": names.get(member) or (g["winner_name"] if g["member_won"] else g["loser_name"]),
+            "opponent_id": g["loser_id"] if g["member_won"] else g["winner_id"],
+            "opponent": names.get(g["loser_id"] if g["member_won"] else g["winner_id"])
+            or (g["loser_name"] if g["member_won"] else g["winner_name"]),
+        })
+    titles = {a[0]: a[1] for a in guild_achievements.ACHIEVEMENTS}
+    guild_names = {}
+    for entry in repo.log(guild_id, 40):
+        action = entry["action"]
+        if action not in LOG_FEED:
+            continue
+        detail = entry["details"]
+        if action == "achievement":
+            detail = titles.get(detail, detail)
+        elif action in ("war_declare", "war_accept", "rival_add"):
+            try:
+                gid = int(detail)
+                if gid not in guild_names:
+                    other = repo.get(gid, include_disbanded=True)
+                    guild_names[gid] = other["name"] if other else ""
+                detail = guild_names[gid]
+            except (TypeError, ValueError):
+                detail = ""
+        elif action == "transfer_leader":
+            who = detail
+            items.append({"kind": "event", "action": action, "at": entry["created_at"], "user_id": who,
+                          "name": names.get(who) or "", "text": LOG_FEED[action], "detail": ""})
+            continue
+        items.append({"kind": "event", "action": action, "at": entry["created_at"],
+                      "user_id": entry["actor_id"] if entry["actor_id"] != "system" else None,
+                      "name": names.get(entry["actor_id"]) or entry["actor_name"], "text": LOG_FEED[action],
+                      "detail": detail})
+    items.sort(key=lambda i: str(i["at"] or "").replace("T", " "), reverse=True)
+    return items[:20]
+
+
+def _mvp(members, records: dict, names: dict, pictures: dict) -> dict | None:
+    """The member with the most Ranked wins this season (ties: better win rate)."""
+    best = None
+    for m in members:
+        r = records.get(m["user_id"]) or {}
+        if not r.get("wins"):
+            continue
+        key = (r["wins"], r["wins"] / max(1, r["games"]))
+        if best is None or key > best[0]:
+            best = (key, m, r)
+    if best is None:
+        return None
+    _, m, r = best
+    return {"user_id": m["user_id"], "name": names.get(m["user_id"]) or m["display_name"],
+            "picture": pictures.get(m["user_id"]), "season": r}
+
+
 @guilds_bp.route("/guilds/invite/<code>", methods=["GET"])
 def invite_preview(code: str):
     repo = _repo()
@@ -270,6 +483,8 @@ def invite_preview(code: str):
     if guild:
         media = repo.approved_media([guild["id"]]).get(guild["id"], {})
         out["guild"] = _guild_card({**guild, "member_count": len(repo.members(guild["id"]))}, media)
+        out["avatars"] = guild_achievements.avatar_list()
+        out["taken_avatars"] = sorted(repo.taken_avatars(guild["id"]))
         if me:
             out["already_member"] = repo.member(guild["id"], me[0]) is not None
             out["guild_count"] = repo.guild_count_for(me[0])
@@ -293,14 +508,15 @@ def player_guilds(player_id: str):
 # ----------------------------------------------------------------------
 
 @guilds_bp.route("/guilds", methods=["POST"])
-@require_auth
+@require_player
 def create_guild():
     me = _me()
     if me is None:
         return jsonify({"error": "Log in to create a guild"}), 401
     data = request.get_json(silent=True) or {}
     try:
-        guild = _repo().create(me[0], me[1], data.get("name"), data.get("tag"), data.get("description", ""))
+        avatar = _clean_avatar(data.get("identity_avatar"))
+        guild = _repo().create(me[0], me[1], data.get("name"), data.get("tag"), data.get("description", ""), avatar)
     except GuildError as e:
         return _error(e)
     guild_roles.ensure_role(_repo(), guild, [me[0]])
@@ -308,14 +524,15 @@ def create_guild():
 
 
 @guilds_bp.route("/guilds/join/<code>", methods=["POST"])
-@require_auth
+@require_player
 def join_guild(code: str):
     me = _me()
     if me is None:
         return jsonify({"error": "Log in to join"}), 401
     repo = _repo()
+    data = request.get_json(silent=True) or {}
     try:
-        guild = repo.join(code, me[0], me[1])
+        guild = repo.join(code, me[0], me[1], _clean_avatar(data.get("identity_avatar")))
     except GuildError as e:
         return _error(e)
     if guild.get("discord_role_id"):
@@ -328,7 +545,7 @@ def join_guild(code: str):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/leave", methods=["POST"])
-@require_auth
+@require_player
 def leave_guild(guild_id: int):
     me = _me()
     repo = _repo()
@@ -359,14 +576,14 @@ def _manager(guild_id: int, leader_only: bool = False):
         return None, (jsonify({"error": "Log in first"}), 401)
     role = _role_in(repo, guild_id, me[0])
     allowed = ("leader",) if leader_only else ("leader", "officer")
-    if role not in allowed and not is_moderator():
+    if role not in allowed and not _staff():
         who = "the guild leader" if leader_only else "the guild leader or an officer"
         return None, (jsonify({"error": f"Only {who} can do that"}), 403)
     return (repo, guild, me, role), None
 
 
 @guilds_bp.route("/guilds/<int:guild_id>", methods=["PATCH"])
-@require_auth
+@require_player
 def edit_guild(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
     if err:
@@ -387,7 +604,7 @@ def edit_guild(guild_id: int):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>", methods=["DELETE"])
-@require_auth
+@require_player
 def disband_guild(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
     if err:
@@ -414,7 +631,7 @@ def disband_guild(guild_id: int):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/members/<user_id>/role", methods=["POST"])
-@require_auth
+@require_player
 def set_member_role(guild_id: int, user_id: str):
     ctx, err = _manager(guild_id, leader_only=True)
     if err:
@@ -429,7 +646,7 @@ def set_member_role(guild_id: int, user_id: str):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/members/<user_id>/kick", methods=["POST"])
-@require_auth
+@require_player
 def kick_member(guild_id: int, user_id: str):
     ctx, err = _manager(guild_id)
     if err:
@@ -453,7 +670,7 @@ def kick_member(guild_id: int, user_id: str):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/transfer", methods=["POST"])
-@require_auth
+@require_player
 def transfer_leadership(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
     if err:
@@ -471,7 +688,7 @@ def transfer_leadership(guild_id: int):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/invites", methods=["POST"])
-@require_auth
+@require_player
 def create_invite(guild_id: int):
     ctx, err = _manager(guild_id)
     if err:
@@ -490,7 +707,7 @@ def create_invite(guild_id: int):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/invites/<code>", methods=["DELETE"])
-@require_auth
+@require_player
 def revoke_invite(guild_id: int, code: str):
     ctx, err = _manager(guild_id)
     if err:
@@ -502,7 +719,7 @@ def revoke_invite(guild_id: int, code: str):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/media/<kind>", methods=["POST"])
-@require_auth
+@require_player
 def submit_media(guild_id: int, kind: str):
     """Emblem/banner: multipart field "image" (+ optional crop_x, crop_y, crop_w).
     Video: JSON {"url": "<YouTube link>"}. Everything waits for a moderator."""
@@ -538,7 +755,7 @@ def submit_media(guild_id: int, kind: str):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/media/<kind>", methods=["DELETE"])
-@require_auth
+@require_player
 def clear_media(guild_id: int, kind: str):
     if kind not in MEDIA_KINDS:
         return jsonify({"error": "Unknown kind"}), 404
@@ -562,7 +779,7 @@ def clear_media(guild_id: int, kind: str):
 
 
 @guilds_bp.route("/guilds/<int:guild_id>/media/<int:media_id>/preview", methods=["GET"])
-@require_auth
+@require_player
 def preview_pending(guild_id: int, media_id: int):
     """A pending emblem/banner, only for that guild's leader/officers and moderators."""
     ctx, err = _manager(guild_id)
@@ -580,6 +797,204 @@ def preview_pending(guild_id: int, media_id: int):
     resp = send_file(str(path), mimetype="image/webp")
     resp.headers["Cache-Control"] = "private, no-store"
     return resp
+
+
+# ----------------------------------------------------------------------
+# Identity Avatar, rivals, wars
+# ----------------------------------------------------------------------
+
+@guilds_bp.route("/guilds/<int:guild_id>/me/avatar", methods=["POST"])
+@require_player
+def set_identity_avatar(guild_id: int):
+    """Body {avatar}: the Avatar this member stands for (empty clears it). One member per Avatar."""
+    me = _me()
+    data = request.get_json(silent=True) or {}
+    try:
+        _repo().set_identity_avatar(guild_id, me[0], _clean_avatar(data.get("avatar")), me[1])
+    except GuildError as e:
+        return _error(e)
+    return jsonify({"success": True})
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/rivals", methods=["POST"])
+@require_player
+def add_rival(guild_id: int):
+    """Body {rival_id}. Leader or officer; up to MAX_RIVALS."""
+    ctx, err = _manager(guild_id)
+    if err:
+        return err
+    repo, guild, me, _ = ctx
+    data = request.get_json(silent=True) or {}
+    try:
+        rival_id = int(data.get("rival_id"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Pick a guild"}), 400
+    try:
+        repo.add_rival(guild_id, rival_id, me[0], me[1])
+    except GuildError as e:
+        return _error(e)
+    rival = repo.get(rival_id)
+    if rival:
+        _dm(rival["leader_id"], f"{guild['name']} named you a rival",
+            f"**{guild['name']}** [{guild['tag']}] named your guild **{rival['name']}** as a rival.\n\n"
+            f"{_site('/guilds/' + str(guild_id))}")
+    return jsonify({"success": True})
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/rivals/<int:rival_id>", methods=["DELETE"])
+@require_player
+def remove_rival(guild_id: int, rival_id: int):
+    ctx, err = _manager(guild_id)
+    if err:
+        return err
+    repo, _, me, _ = ctx
+    if not repo.remove_rival(guild_id, rival_id, me[0], me[1]):
+        return jsonify({"error": "They're not a rival"}), 404
+    return jsonify({"success": True})
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/wars", methods=["POST"])
+@require_player
+def declare_war(guild_id: int):
+    """Body {opponent_id, days}: challenge another guild (leader or officer). Their leader or officers accept."""
+    ctx, err = _manager(guild_id)
+    if err:
+        return err
+    repo, guild, me, _ = ctx
+    data = request.get_json(silent=True) or {}
+    try:
+        opponent_id, days = int(data.get("opponent_id")), int(data.get("days") or 7)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Pick a guild and how long the war lasts"}), 400
+    _settle_wars(repo)
+    try:
+        war = repo.declare_war(guild_id, opponent_id, days, me[0], me[1])
+    except GuildError as e:
+        return _error(e)
+    opponent = repo.get(opponent_id)
+    if opponent:
+        _dm(opponent["leader_id"], f"{guild['name']} declared war",
+            f"**{guild['name']}** [{guild['tag']}] challenged **{opponent['name']}** to a {days}-day guild war. "
+            "Every Ranked game between your members and theirs scores a point.\n\n"
+            f"Accept or decline: {_site('/guilds/' + str(opponent_id) + '?tab=wars')}")
+    return jsonify({"war": guild_wars.describe(repo, war, guild_id)}), 201
+
+
+@guilds_bp.route("/guilds/<int:guild_id>/wars/<int:war_id>/<action>", methods=["POST"])
+@require_player
+def answer_war(guild_id: int, war_id: int, action: str):
+    """accept / decline (the challenged guild) or cancel (the challenger, before it starts)."""
+    if action not in ("accept", "decline", "cancel"):
+        return jsonify({"error": "Unknown action"}), 404
+    ctx, err = _manager(guild_id)
+    if err:
+        return err
+    repo, guild, me, _ = ctx
+    _settle_wars(repo)
+    if action == "cancel":
+        if not repo.cancel_war(war_id, guild_id, me[0], me[1]):
+            return jsonify({"error": "Only a war you declared that hasn't started can be called off"}), 400
+        return jsonify({"success": True})
+    try:
+        war = repo.answer_war(war_id, guild_id, action == "accept", me[0], me[1])
+    except GuildError as e:
+        return _error(e)
+    challenger = repo.get(war["challenger_id"])
+    if challenger:
+        if action == "accept":
+            text = (f"**{guild['name']}** accepted your war. It runs until {war['ends_at']} UTC. "
+                    "Every Ranked game between your members and theirs counts.")
+        else:
+            text = f"**{guild['name']}** declined your war."
+        _dm(challenger["leader_id"], f"War {action}ed", f"{text}\n\n{_site('/guilds/' + str(challenger['id']))}")
+    return jsonify({"war": guild_wars.describe(repo, war, guild_id)})
+
+
+@guilds_bp.route("/guilds/wars", methods=["GET"])
+def list_wars():
+    """Running wars (and the 10 newest finished ones) across every guild."""
+    repo = _repo()
+    _settle_wars(repo)
+    seen, active, finished = set(), [], []
+    for g in repo.list_active():
+        for w in repo.wars_for(g["id"], ("active", "finished"), 10):
+            if w["id"] in seen:
+                continue
+            seen.add(w["id"])
+            (active if w["status"] == "active" else finished).append(w)
+    finished.sort(key=lambda w: w["ends_at"] or "", reverse=True)
+    return jsonify({"active": [guild_wars.describe(repo, w) for w in active],
+                    "finished": [guild_wars.describe(repo, w) for w in finished[:10]]})
+
+
+# ----------------------------------------------------------------------
+# Partner sync (PSO, Four Cores)
+# ----------------------------------------------------------------------
+
+SYNC_ACTIONS = {"create", "join", "leave", "kick", "promote", "demote", "transfer_leader", "edit", "disband",
+                "avatar", "rival_add", "rival_remove", "war_declare", "war_accept", "war_decline",
+                "war_cancel", "war_end", "achievement", "emblem_approve", "banner_approve", "video_approve",
+                "emblem_remove", "banner_remove", "video_remove"}
+STAFF_ACTIONS = ("_approve", "_remove")
+
+
+@guilds_bp.route("/partner/guilds/changes", methods=["GET"])
+@require_partner
+def partner_guild_changes():
+    """GET /api/partner/guilds/changes?after=<last id>&limit=200
+
+    Every guild change since the last one the partner saw, oldest first, so
+    PSO / Four Cores can keep their copy of guilds and memberships in step.
+    Moderators are never named.
+    """
+    try:
+        after = max(0, int(request.args.get("after") or 0))
+        limit = max(1, min(500, int(request.args.get("limit") or 200)))
+    except ValueError:
+        return jsonify({"error": "after and limit must be numbers"}), 400
+    rows = _repo().changes_after(after, limit)
+    changes = []
+    for r in rows:
+        if r["action"] not in SYNC_ACTIONS:
+            continue
+        action = r["action"]
+        staff = action.endswith(STAFF_ACTIONS) or action == "kick" or (
+            action == "disband" and r["actor_id"] != r.get("leader_id"))
+        changes.append({
+            "id": r["id"], "guild_id": r["guild_id"], "action": action, "at": r["created_at"],
+            # who did it (never a moderator); for kick / promote / demote / transfer_leader,
+            # target is the player it happened to; for rival_* / war_declare, the other guild's id
+            "user_id": None if staff or r["actor_id"] == "system" else r["actor_id"],
+            "target": None if action in ("disband", "edit") or action.endswith(STAFF_ACTIONS)
+            else (r["details"] or None),
+        })
+    last = rows[-1]["id"] if rows else after
+    return jsonify({"changes": changes, "last_id": last, "more": len(rows) == limit})
+
+
+@guilds_bp.route("/partner/guilds/export", methods=["GET"])
+@require_partner
+def partner_guild_export():
+    """Every active guild with its members, roles and identity Avatars: a full copy to start a sync from."""
+    repo = _repo()
+    guilds = repo.list_active()
+    media = repo.approved_media([g["id"] for g in guilds])
+    by_guild: dict = {}
+    for m in repo.all_members():
+        by_guild.setdefault(m["guild_id"], []).append({
+            "summit_user_id": m["user_id"], "display_name": m["display_name"], "role": m["role"],
+            "joined_at": m["joined_at"], "identity_avatar": m.get("identity_avatar"),
+        })
+    return jsonify({
+        "last_id": repo.last_log_id(),
+        "guilds": [{
+            **_guild_card(g, media.get(g["id"], {})),
+            "page_url": _site("/guilds/" + str(g["id"])),
+            "leader_id": g["leader_id"],
+            "members": by_guild.get(g["id"], []),
+            "rivals": [r["id"] for r in repo.rivals(g["id"])],
+        } for g in guilds],
+    })
 
 
 # ----------------------------------------------------------------------

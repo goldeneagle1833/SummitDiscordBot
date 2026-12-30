@@ -59,3 +59,102 @@ def totals(records: dict[str, dict], member_ids) -> dict:
         "games": games,
         "win_rate": round(100 * wins / games, 1) if games else None,
     }
+
+
+def _match_conn():
+    table = live_matches()
+    conn = sqlite3.connect(str(webapp_config.MATCH_RECORDS_DB_PATH), timeout=5)
+    columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    type_filter = f" AND {RANKED}" if "match_type" in columns else ""
+    return conn, table, type_filter
+
+
+def head_to_head(a_ids, b_ids, since: str | None = None, until: str | None = None) -> dict:
+    """Ranked games between two groups: {"a_wins", "b_wins"}.
+
+    Players in both groups are left out. With since/until (UTC
+    "YYYY-MM-DD HH:MM:SS") only games in that window count; without them,
+    this season's games.
+    """
+    a = {str(x) for x in a_ids}
+    b = {str(x) for x in b_ids}
+    both = a & b
+    a, b = sorted(a - both), sorted(b - both)
+    out = {"a_wins": 0, "b_wins": 0}
+    if not a or not b:
+        return out
+    try:
+        conn, table, type_filter = _match_conn()
+        try:
+            if since or until:
+                window = ""
+                params_w: list = []
+                if since:
+                    window += " AND datetime(timestamp) >= datetime(?)"
+                    params_w.append(since)
+                if until:
+                    window += " AND datetime(timestamp) < datetime(?)"
+                    params_w.append(until)
+            else:
+                window, params_w = current_season_clause(conn, table), []
+            for winners, losers, key in ((a, b, "a_wins"), (b, a, "b_wins")):
+                sql = (f"SELECT COUNT(*) FROM {table} WHERE winner_id IN ({','.join('?' * len(winners))})"
+                       f" AND losser_id IN ({','.join('?' * len(losers))}){type_filter}{window}")
+                out[key] = conn.execute(sql, [*winners, *losers, *params_w]).fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning("Guild head-to-head failed: %s", e)
+    return out
+
+
+def recent_games(member_ids, limit: int = 12) -> list[dict]:
+    """Members' newest Ranked results this season: who beat whom and when (no decks)."""
+    ids = sorted({str(u) for u in member_ids if u})
+    if not ids:
+        return []
+    try:
+        conn, table, type_filter = _match_conn()
+        try:
+            marks = ",".join("?" * len(ids))
+            season = current_season_clause(conn, table)
+            rows = conn.execute(
+                f"""SELECT winner_id, winner_display_name, losser_id, losser_display_name, timestamp
+                    FROM {table} WHERE (winner_id IN ({marks}) OR losser_id IN ({marks})){type_filter}{season}
+                    ORDER BY datetime(timestamp) DESC LIMIT ?""",
+                [*ids, *ids, int(limit)],
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning("Guild recent games failed: %s", e)
+        return []
+    members = set(ids)
+    return [{
+        "winner_id": str(w), "winner_name": wn, "loser_id": str(l), "loser_name": ln, "at": ts,
+        "member_won": str(w) in members, "both_members": str(w) in members and str(l) in members,
+    } for w, wn, l, ln, ts in rows]
+
+
+def avatar_wins(member_ids) -> dict:
+    """{avatar: Ranked wins this season} for the members together (no deck lists, names only)."""
+    ids = sorted({str(u) for u in member_ids if u})
+    if not ids:
+        return {}
+    try:
+        from utils.deck_sql import avatar_name
+        conn, table, type_filter = _match_conn()
+        try:
+            marks = ",".join("?" * len(ids))
+            season = current_season_clause(conn, table)
+            rows = conn.execute(
+                f"""SELECT {avatar_name('json_deck_data_winner')} AS av, COUNT(*) FROM {table}
+                    WHERE winner_id IN ({marks}){type_filter}{season} GROUP BY av""",
+                ids,
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        logger.warning("Guild avatar wins failed: %s", e)
+        return {}
+    return {str(av): n for av, n in rows if av}

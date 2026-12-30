@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getInvite, joinGuild } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
-import { GuildEmblem } from '@/components/guilds/GuildBits'
+import { GuildEmblem, IdentityAvatarPicker } from '@/components/guilds/GuildBits'
 
 // /guilds/join/:code — the page an invite link opens
 export default function GuildJoin() {
@@ -12,6 +12,7 @@ export default function GuildJoin() {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [joining, setJoining] = useState(false)
+  const [avatar, setAvatar] = useState('')
   usePageTitle(data?.guild ? `Join ${data.guild.name}` : 'Guild invite')
 
   useEffect(() => {
@@ -26,7 +27,7 @@ export default function GuildJoin() {
   const join = () => {
     setJoining(true)
     setError(null)
-    joinGuild(code).then((d) => navigate(`/guilds/${d.guild.id}`)).catch((e) => { setError(e.message); setJoining(false) })
+    joinGuild(code, avatar).then((d) => navigate(`/guilds/${d.guild.id}`)).catch((e) => { setError(e.message); setJoining(false) })
   }
 
   const full = data.logged_in && !data.already_member && data.guild_count >= data.max_guilds
@@ -61,9 +62,14 @@ export default function GuildJoin() {
                 You're in {data.max_guilds} guilds, the most you can be in. Leave one on its guild page to join this one.
               </p>
             ) : (
+              <>
+              {data.avatars?.length > 0 && (
+                <IdentityAvatarPicker avatars={data.avatars} taken={data.taken_avatars} value={avatar} onChange={setAvatar} className="text-left mb-2" />
+              )}
               <button type="button" onClick={join} disabled={joining} className="w-full px-4 py-2.5 rounded-soft bg-brand-blue text-white font-medium hover:bg-brand-blue-light disabled:opacity-50">
                 {joining ? 'Joining…' : `Join ${g.name}`}
               </button>
+              </>
             )}
             {error && <p className="text-sm text-red-400">{error}</p>}
             <Link to="/guilds" className="block text-xs text-text-muted hover:text-text pt-2">See all guilds</Link>

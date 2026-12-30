@@ -6,6 +6,7 @@ import {
   setIdentityAvatar, addRival, removeRival, declareWar, answerWar, listGuilds,
 } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
+import { HpBar } from '@/components/guilds/BountyBoss'
 import Avatar from '@/components/ui/Avatar'
 import usePageTitle from '@/hooks/usePageTitle'
 import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, ROLE_LABELS, WarRow, timeLeft } from '@/components/guilds/GuildBits'
@@ -633,6 +634,24 @@ function Overview({ data, canManage, onChange, setTab }) {
             <p className="text-[11px] text-text-muted mt-2">Every Ranked game between the two guilds' members scores a point.</p>
           </Panel>
         )}
+        {data.bounty && (
+          <Panel title="Weekly bounty" right={<Link to="/guilds" className="text-xs text-secondary hover:underline">See the boards</Link>}>
+            <div className="flex items-end justify-between gap-2 mb-2">
+              <p className="text-sm">
+                <b>The {data.bounty.avatar}</b>{' '}
+                <span className="text-text-muted text-xs">{data.bounty.slain_at ? 'slain!' : `escapes ${timeLeft(data.bounty.ends_at)}`}</span>
+              </p>
+              <span className="text-xs text-text-muted tabular-nums">{data.bounty.hp_left.toLocaleString()} / {data.bounty.hp.toLocaleString()} HP</span>
+            </div>
+            <HpBar hp={data.bounty.hp} left={data.bounty.hp_left} />
+            <p className="text-xs text-text-muted mt-2">
+              {data.bounty.damage
+                ? <>Your guild has dealt <b className="text-red-300">{data.bounty.damage.toLocaleString()}</b> damage this week{data.bounty.rank ? ` (#${data.bounty.rank} of ${data.bounty.guilds} guilds)` : ''}.</>
+                : <>No hits from your guild yet. Beat a {data.bounty.avatar} to deal damage.</>}
+              {data.bounty.kills > 0 && <> Bosses slain: {data.bounty.kills}.</>}
+            </p>
+          </Panel>
+        )}
         <Activity items={data.activity || []} />
       </div>
       <div className="space-y-4">
@@ -665,7 +684,7 @@ function Activity({ items }) {
         {items.map((i, n) => (
           <li key={n} className="flex items-start gap-2 text-sm">
             <span className="w-5 text-center flex-shrink-0" aria-hidden="true">
-              {i.kind === 'game' ? (i.won ? '🟢' : '🔴') : i.action === 'achievement' ? '🏅' : i.action?.startsWith('war') ? '⚔️' : i.action === 'join' ? '➕' : '•'}
+              {i.kind === 'game' ? (i.won ? '🟢' : '🔴') : i.action === 'boss_slain' ? '💀' : i.action === 'achievement' ? '🏅' : i.action?.startsWith('war') ? '⚔️' : i.action === 'join' ? '➕' : '•'}
             </span>
             <span className="flex-1 min-w-0">
               {i.kind === 'game' ? (
@@ -677,6 +696,8 @@ function Activity({ items }) {
                 </>
               ) : i.action === 'achievement' ? (
                 <>Guild unlocked <b className="text-secondary">{i.detail}</b></>
+              ) : i.action === 'boss_slain' ? (
+                <>Guild helped slay the <b className="text-red-300">bounty boss</b></>
               ) : i.action === 'war_end' ? (
                 <>War ended: {i.detail}</>
               ) : (

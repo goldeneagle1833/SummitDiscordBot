@@ -34,6 +34,8 @@ ACHIEVEMENTS = [
     ("full_roster", "Full Roster", "Every Avatar picked as a member's identity Avatar.", "🧩", ("identity_all", 1)),
     ("war_won", "Victorious", "Win a guild war.", "⚔️", ("wars_won", 1)),
     ("warlords", "Warlords", "Win 5 guild wars.", "🏆", ("wars_won", 5)),
+    ("bounty_hunters", "Bounty Hunters", "Help slay a weekly bounty boss.", "🎯", ("awarded", 1)),
+    ("bounty_slayers", "Bounty Slayers", "Deal the most damage to a slain bounty boss.", "💀", ("awarded", 1)),
 ]
 KEYS = {a[0] for a in ACHIEVEMENTS}
 

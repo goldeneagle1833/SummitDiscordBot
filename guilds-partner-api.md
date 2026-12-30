@@ -39,6 +39,8 @@ player) or 404. Show the error text to the player; it's written for them.
 | `GET /api/guilds/invite/{code}` | Invite preview, which Avatars are free, whether the player can join |
 | `GET /api/player/{summit_id}/guilds` | A player's guilds |
 | `GET /api/guilds/wars` | Running wars (live score) and recent finished ones |
+| `GET /api/guilds/bounty` | This week's bounty boss and damage boards |
+| `GET /api/guilds/tags` | The guild tag shown beside every player's name |
 
 ## Doing (send `X-Summit-User-Id`)
 
@@ -48,6 +50,7 @@ player) or 404. Show the error text to the player; it's written for them.
 | `POST /api/guilds/join/{code}` | `identity_avatar` (optional) |
 | `POST /api/guilds/{id}/leave` | |
 | `POST /api/guilds/{id}/me/avatar` | `avatar` (empty clears) |
+| `POST /api/guilds/{id}/me/main` | show this guild's tag beside the player's name |
 | `PATCH /api/guilds/{id}` | `name`, `tag`, `description` (leader) |
 | `DELETE /api/guilds/{id}` | disband (leader) |
 | `POST /api/guilds/{id}/members/{summit_id}/role` | `role`: `officer` or `member` (leader) |
@@ -76,6 +79,30 @@ Actions: `create`, `join`, `leave`, `kick`, `promote`, `demote`, `transfer_leade
 `target` is the player it happened to (kick/promote/demote/transfer), the other guild's id
 (rival/war), the Avatar (`avatar`) or the achievement key. When in doubt, re-read the guild
 with `GET /api/guilds/{id}`.
+
+## Weekly bounty boss (please send Avatar damage)
+
+Each week (Monday to Monday, Eastern) one boss Avatar has 2,000 hit points, and every game
+against a player on that Avatar chips away at it. `GET /api/guilds/bounty` gives the boss,
+hit points left and the damage boards.
+
+To count the **exact** damage, add two fields to each player's entry in `players` when you
+report a game to `POST /api/report-external-match` (any game type):
+
+```json
+"players": [
+  {"player_id": "...", "deck_url": "...", "played_cards": [...],
+   "avatar": "Druid", "avatar_damage_taken": 14},
+  {"player_id": "...", "deck_url": "...", "played_cards": [...],
+   "avatar": "Sparkmage", "avatar_damage_taken": 20}
+]
+```
+
+`avatar_damage_taken` is the life that player's Avatar lost during the game (20 when it was
+killed from full; up to 40 counted). You can send `life_remaining` instead and we work it out.
+Include `replay_url` (or your game id) so a repeat report replaces the first one. Without
+these fields a game still counts from the result: 20 damage when the boss Avatar lost, 0 when
+it won. Tag games with both fields for every game, not only boss games; we pick out the boss.
 
 ## Guild wars and Avatars
 

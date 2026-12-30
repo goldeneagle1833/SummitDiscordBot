@@ -3334,6 +3334,54 @@ paths:
       responses:
         '200':
           description: Success
+  /api/guilds/bounty:
+    get:
+      tags:
+      - guilds
+      summary: 'Weekly bounty boss: Avatar, hit points left, guild and hunter damage boards, last week''s result.'
+      operationId: guilds_get_bounty
+      responses:
+        '200':
+          description: Success
+  /api/admin/guild-bounty:
+    post:
+      tags:
+      - guilds
+      summary: 'Admin: change this week''s boss (body avatar, hp).'
+      operationId: guilds_post_admin_bounty
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+  /api/guilds/tags:
+    get:
+      tags:
+      - guilds
+      summary: 'Guild tag shown beside each player''s name: {tags: {player id: {id, name, tag}}}.'
+      operationId: guilds_get_tags
+      responses:
+        '200':
+          description: Success
+  /api/guilds/{guild_id}/me/main:
+    post:
+      tags:
+      - guilds
+      summary: 'Show this guild''s tag beside my name.'
+      operationId: guilds_post_main
+      parameters:
+      - name: guild_id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
   /api/fun-stats:
     get:
       tags:

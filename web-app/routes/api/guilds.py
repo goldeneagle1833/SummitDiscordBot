@@ -18,11 +18,11 @@ from flask import Blueprint, jsonify, request, send_file, session
 
 from repositories.guilds import (DESCRIPTION_MAX, INVITE_DAYS, MAX_GUILDS_PER_PLAYER, MAX_MEMBERS, MAX_RIVALS,
                                  MEDIA_KINDS, NAME_MAX, TAG_MAX, TAG_MIN, WAR_DAYS, GuildError, GuildRepository)
-from services import guild_achievements, guild_roles, guild_stats, guild_wars
+from services import guild_achievements, guild_boss, guild_roles, guild_stats, guild_wars
 from services.summit_player_numbers import bot_player_id
 from utils import guild_media
 from utils.api_auth import partner_for_key, provided_api_key
-from utils.auth import is_moderator, require_moderator
+from utils.auth import is_moderator, require_admin, require_moderator
 from utils.profile_pictures import MAX_UPLOAD_BYTES, PictureError
 
 logger = logging.getLogger(__name__)
@@ -309,6 +309,7 @@ def guild_detail(guild_id: int):
         "wars": [guild_wars.describe(repo, w, guild_id) for w in repo.wars_for(guild_id)],
         "activity": _activity(repo, guild_id, ids, names),
         "mvp": _mvp(members, records, names, pictures),
+        "bounty": _guild_bounty(repo, guild_id),
         "my_role": my_role,
         "my_id": me[0] if me else None,
         "is_moderator": moderator,
@@ -393,6 +394,7 @@ LOG_FEED = {
     "create": "founded the guild", "join": "joined", "leave": "left", "transfer_leader": "is the new leader",
     "promote": "became an officer", "war_declare": "declared war", "war_accept": "accepted a war",
     "rival_add": "named a new rival", "achievement": "unlocked", "war_end": "war ended", "avatar": "picked",
+    "boss_slain": "helped slay the bounty boss",
 }
 
 
@@ -453,6 +455,20 @@ def _activity(repo, guild_id: int, member_ids, names: dict) -> list[dict]:
     return items[:20]
 
 
+def _guild_bounty(repo, guild_id: int) -> dict | None:
+    """This guild's part in this week's bounty, plus bosses it has helped slay."""
+    try:
+        boss, table = _bounty_summary(repo)
+    except Exception as e:
+        logger.warning("Bounty unavailable: %s", e)
+        return None
+    mine = next((g for g in table["guilds"] if g["id"] == guild_id), None)
+    rank = next((i + 1 for i, g in enumerate(table["guilds"]) if g["id"] == guild_id), None)
+    return {"avatar": boss["avatar"], "hp": boss["hp"], "hp_left": table["hp_left"], "ends_at": boss["week_end"],
+            "slain_at": boss.get("slain_at"), "damage": mine["damage"] if mine else 0, "rank": rank,
+            "guilds": len(table["guilds"]), **guild_boss.boss_kills(guild_id)}
+
+
 def _mvp(members, records: dict, names: dict, pictures: dict) -> dict | None:
     """The member with the most Ranked wins this season (ties: better win rate)."""
     best = None
@@ -501,6 +517,64 @@ def player_guilds(player_id: str):
         "id": g["id"], "name": g["name"], "tag": g["tag"], "role": g["role"], "is_main": i == 0,
         "emblem_url": guild_media.public_url(media.get(g["id"], {}).get("emblem")),
     } for i, g in enumerate(rows)]})
+
+
+def _bounty_table(repo, boss: dict) -> dict:
+    mains = repo.main_guilds()
+    table = guild_boss.standings(boss, mains)
+    names = _names([h["user_id"] for h in table["hunters"]])
+    for h in table["hunters"]:
+        h["name"] = names.get(h["user_id"]) or h["name"]
+    return table
+
+
+def _bounty_summary(repo) -> tuple[dict, dict]:
+    boss = guild_boss.current_boss()
+    table = _bounty_table(repo, boss)
+    boss = guild_boss.settle(boss, table, repo)
+    return boss, table
+
+
+@guilds_bp.route("/guilds/bounty", methods=["GET"])
+def guild_bounty():
+    """This week's bounty boss: Avatar, hit points left, the guild and hunter boards, last week's result."""
+    repo = _repo()
+    try:
+        boss, table = _bounty_summary(repo)
+    except Exception as e:
+        logger.warning("Bounty unavailable: %s", e)
+        return jsonify({"boss": None})
+    out = {"boss": {
+        "id": boss["id"], "avatar": boss["avatar"], "hp": boss["hp"], "starts_at": boss["week_start"],
+        "ends_at": boss["week_end"], "slain_at": boss.get("slain_at"),
+        "top_guild_id": boss.get("top_guild_id"), "full_life": guild_boss.FULL_LIFE,
+    }, **table}
+    last = guild_boss.previous_boss(boss)
+    if last:
+        last_table = _bounty_table(repo, last)
+        last = guild_boss.settle(last, last_table, repo)
+        out["previous"] = {"avatar": last["avatar"], "hp": last["hp"], "damage": last_table["damage"],
+                           "slain_at": last.get("slain_at"),
+                           "top_guild": last_table["guilds"][0] if last_table["guilds"] else None}
+    return jsonify(out)
+
+
+@guilds_bp.route("/admin/guild-bounty", methods=["POST"])
+@require_admin
+def set_guild_bounty():
+    """Admin: change this week's boss. Body {avatar, hp}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        avatar = _clean_avatar(data.get("avatar"))
+        hp = int(data.get("hp") or guild_boss.DEFAULT_HP)
+    except (GuildError, ValueError) as e:
+        return _error(e)
+    if not avatar or not 100 <= hp <= 100000:
+        return jsonify({"error": "Pick an Avatar and hit points between 100 and 100,000"}), 400
+    me = _me() or ("api", "API")
+    boss = guild_boss.set_boss(avatar, hp, me[0])
+    _log_staff(me, "guild_bounty_set", f"{avatar} {hp}")
+    return jsonify({"boss": boss})
 
 
 @guilds_bp.route("/guilds/tags", methods=["GET"])
@@ -954,7 +1028,7 @@ def list_wars():
 
 SYNC_ACTIONS = {"create", "join", "leave", "kick", "promote", "demote", "transfer_leader", "edit", "disband",
                 "avatar", "rival_add", "rival_remove", "war_declare", "war_accept", "war_decline",
-                "war_cancel", "war_end", "achievement", "emblem_approve", "banner_approve", "video_approve",
+                "war_cancel", "war_end", "achievement", "boss_slain", "emblem_approve", "banner_approve", "video_approve",
                 "emblem_remove", "banner_remove", "video_remove"}
 STAFF_ACTIONS = ("_approve", "_remove")
 

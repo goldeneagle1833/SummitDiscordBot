@@ -340,6 +340,7 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.guilds.invite_preview",
     "api.guilds.player_guilds",
     "api.guilds.list_wars",
+    "api.guilds.guild_bounty",  # weekly bounty boss: hit points and damage boards
     "api.guilds.guild_tags",  # guild tag beside each player's name (leaderboards)  # running and finished guild wars (scores only)
     "api.store.get_private_product",
     "api.store.list_storefronts",

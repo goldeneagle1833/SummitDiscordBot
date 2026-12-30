@@ -170,6 +170,13 @@ class GuildRepository:
                     user_id TEXT NOT NULL,
                     PRIMARY KEY (war_id, user_id)
                 );
+                -- Weekly bounty bosses this guild helped slay (services/guild_boss.py)
+                CREATE TABLE IF NOT EXISTS guild_boss_kills (
+                    guild_id INTEGER NOT NULL,
+                    boss_id INTEGER NOT NULL,
+                    top_damage INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, boss_id)
+                );
                 CREATE TABLE IF NOT EXISTS guild_achievements (
                     guild_id INTEGER NOT NULL,
                     key TEXT NOT NULL,
@@ -610,6 +617,16 @@ class GuildRepository:
         won = sum(1 for r in rows if r["winner_id"] == int(guild_id))
         drawn = sum(1 for r in rows if r["winner_id"] is None)
         return {"won": won, "lost": len(rows) - won - drawn, "drawn": drawn}
+
+    def add_boss_kill(self, guild_id: int, boss_id: int, top_damage: bool = False) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("INSERT OR IGNORE INTO guild_boss_kills (guild_id, boss_id, top_damage) VALUES (?, ?, ?)",
+                         (int(guild_id), int(boss_id), int(bool(top_damage))))
+            self._log(conn, guild_id, "system", "Summit", "boss_slain", str(boss_id))
+            conn.commit()
+        finally:
+            conn.close()
 
     def achievements(self, guild_id: int) -> dict:
         """{key: earned_at} of the guild's saved achievements."""

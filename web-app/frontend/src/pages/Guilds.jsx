@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { listGuilds, createGuild, listWars } from '@/api/guilds'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
+import BountyBoss from '@/components/guilds/BountyBoss'
 import { AchievementIcons, GuildEmblem, IdentityAvatarPicker, SeasonRecord, WarRow } from '@/components/guilds/GuildBits'
 
 // /guilds: every guild, most Ranked wins this season first, plus "Start a guild".
@@ -65,6 +66,8 @@ export default function Guilds() {
           </Link>
         )}
       </header>
+
+      <BountyBoss />
 
       <WarFront />
 

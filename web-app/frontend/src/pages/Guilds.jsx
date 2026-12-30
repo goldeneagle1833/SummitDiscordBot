@@ -8,7 +8,7 @@ import { useAvatarImage } from '@/components/player/EventAvatarBadges'
 
 // /guilds: every guild, most Ranked wins this season first, plus "Start a guild".
 export default function Guilds() {
-  usePageTitle('Guilds')
+  usePageTitle('Community Groups')
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [creating, setCreating] = useState(false)
@@ -23,25 +23,25 @@ export default function Guilds() {
 
   const q = query.trim().toLowerCase()
   const shown = q
-    ? data.guilds.filter((g) => g.name.toLowerCase().includes(q) || g.tag.toLowerCase().includes(q))
-    : data.guilds
+    ? data.groups.filter((g) => g.name.toLowerCase().includes(q) || g.tag.toLowerCase().includes(q))
+    : data.groups
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       <header className="bg-gradient-to-br from-brand-panel to-bg-surface border border-brand-line rounded-lg p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end gap-4">
         <div className="flex-1 min-w-0">
-          <h1 className="font-display text-3xl text-secondary">Guilds</h1>
+          <h1 className="font-display text-3xl text-secondary">Community Groups</h1>
           <p className="text-sm text-text-muted mt-1 max-w-xl">
-            Team up with your playgroup. Every guild has a leader who invites members with a link.
-            You can be in up to {data.limits.max_guilds} guilds.
+            Your local playgroup or team, on the Summit. Every group has a leader who invites members with a link.
+            You can be in up to {data.limits.max_groups} groups.
           </p>
           {data.mine.length > 0 && (
             <p className="text-sm mt-3">
-              <span className="text-text-muted">Your guilds: </span>
+              <span className="text-text-muted">Your groups: </span>
               {data.mine.map((g, i) => (
                 <span key={g.id}>
                   {i > 0 && ', '}
-                  <Link to={`/guilds/${g.id}`} className="text-secondary hover:underline">{g.name}</Link>
+                  <Link to={`/groups/${g.id}`} className="text-secondary hover:underline">{g.name}</Link>
                   {g.role !== 'member' && <span className="text-text-muted text-xs"> ({g.role})</span>}
                 </span>
               ))}
@@ -55,14 +55,14 @@ export default function Guilds() {
               onClick={() => setCreating(true)}
               className="px-4 py-2 rounded-soft bg-brand-blue text-white font-medium hover:bg-brand-blue-light self-start sm:self-auto"
             >
-              + Start a guild
+              + Start a group
             </button>
           ) : (
-            <p className="text-xs text-text-muted sm:max-w-[14rem]">You're in {data.limits.max_guilds} guilds, the most you can be in.</p>
+            <p className="text-xs text-text-muted sm:max-w-[14rem]">You're in {data.limits.max_groups} groups, the most you can be in.</p>
           )
         ) : (
-          <Link to={`/login?next=${encodeURIComponent('/guilds')}`} className="px-4 py-2 rounded-soft bg-brand-blue text-white font-medium hover:bg-brand-blue-light self-start sm:self-auto">
-            Log in to start a guild
+          <Link to={`/login?next=${encodeURIComponent('/groups')}`} className="px-4 py-2 rounded-soft bg-brand-blue text-white font-medium hover:bg-brand-blue-light self-start sm:self-auto">
+            Log in to start a group
           </Link>
         )}
       </header>
@@ -70,19 +70,19 @@ export default function Guilds() {
 
       {creating && <CreateGuildForm limits={data.limits} avatars={data.avatars} onCancel={() => setCreating(false)} />}
 
-      {data.guilds.length > 6 && (
+      {data.groups.length > 6 && (
         <input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Find a guild by name or tag"
+          placeholder="Find a group by name or tag"
           className="w-full sm:w-72 bg-bg-elevated border border-border rounded px-3 py-2 text-sm"
         />
       )}
 
-      {data.guilds.length === 0 ? (
+      {data.groups.length === 0 ? (
         <div className="text-center py-16 bg-bg-surface border border-dashed border-border rounded-lg px-4">
-          <p className="text-text">No guilds yet. Start the first one!</p>
+          <p className="text-text">No groups yet. Start the first one!</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -119,7 +119,7 @@ export function GuildCard({ guild, rank }) {
   const rate = guild.season?.win_rate
   return (
     <Link
-      to={`/guilds/${guild.id}`}
+      to={`/groups/${guild.id}`}
       className="group flex flex-col bg-bg-surface border border-border rounded-xl overflow-hidden hover:border-secondary transition-colors"
     >
       <div className="relative aspect-[4/3] bg-gradient-to-br from-brand-panel to-bg-elevated overflow-hidden">
@@ -186,17 +186,17 @@ function CreateGuildForm({ limits, avatars = [], onCancel }) {
     setSaving(true)
     setError(null)
     createGuild({ name, tag, description, identity_avatar: avatar || null })
-      .then((d) => navigate(`/guilds/${d.guild.id}?new=1`))
+      .then((d) => navigate(`/groups/${d.group.id}?new=1`))
       .catch((err) => { setError(err.message); setSaving(false) })
   }
 
   const field = 'w-full bg-bg-elevated border border-border rounded px-3 py-2 text-sm'
   return (
     <form onSubmit={submit} className="bg-bg-surface border border-border rounded-lg p-5 space-y-4">
-      <h2 className="font-display text-xl text-secondary">Start a guild</h2>
+      <h2 className="font-display text-xl text-secondary">Start a group</h2>
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_9rem] gap-3">
         <label className="block">
-          <span className="text-xs text-text-muted">Guild name</span>
+          <span className="text-xs text-text-muted">Group name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={limits.name_max} required className={field} placeholder="The Frog Squad" />
         </label>
         <label className="block">
@@ -212,7 +212,7 @@ function CreateGuildForm({ limits, avatars = [], onCancel }) {
         </label>
       </div>
       <label className="block">
-        <span className="text-xs text-text-muted">About the guild (optional)</span>
+        <span className="text-xs text-text-muted">About the group (optional)</span>
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={limits.description_max} rows={3} className={field} placeholder="Who you are, when you play, what you're about." />
       </label>
       {avatars.length > 0 && <IdentityAvatarPicker avatars={avatars} value={avatar} onChange={setAvatar} />}
@@ -222,7 +222,7 @@ function CreateGuildForm({ limits, avatars = [], onCancel }) {
       {error && <p className="text-sm text-red-400">{error}</p>}
       <div className="flex gap-2">
         <button type="submit" disabled={saving} className="px-4 py-2 rounded-soft bg-brand-blue text-white font-medium hover:bg-brand-blue-light disabled:opacity-50">
-          {saving ? 'Creating…' : 'Create guild'}
+          {saving ? 'Creating…' : 'Create group'}
         </button>
         <button type="button" onClick={onCancel} className="px-4 py-2 rounded-soft text-text-muted hover:text-text">Cancel</button>
       </div>

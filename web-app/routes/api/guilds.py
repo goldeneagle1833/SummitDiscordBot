@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 guilds_bp = Blueprint("guilds", __name__)
 
-REVIEW_PATH = "/mod-tools?tab=guilds"
+REVIEW_PATH = "/mod-tools?tab=community-groups"
 KIND_LABELS = {"emblem": "emblem", "banner": "banner", "video": "video"}
 
 
@@ -164,7 +164,7 @@ def _names(user_ids) -> dict:
 # players added to it on Admin > Pilots can see or use guilds.
 # ----------------------------------------------------------------------
 
-PILOT = "guilds"
+PILOT = "community_groups"
 # Read by every page (tags beside names, profile chips): answer "no guilds" instead of 404
 PILOT_EMPTY = {
     "guilds.guild_tags": {"tags": {}},
@@ -173,7 +173,7 @@ PILOT_EMPTY = {
 
 
 def pilot_open_to_viewer() -> bool:
-    """Guilds are on for everyone, or for this admin / pilot player / partner's player."""
+    """Groups are on for everyone, or for this admin / pilot player / partner's player."""
     from services.pilots import is_pilot_active
     from utils.auth import is_admin
 
@@ -185,7 +185,8 @@ def pilot_open_to_viewer() -> bool:
         partner = _partner_user()
         if partner is not None:  # PSO / Four Cores acting for a player: that player must be in the pilot
             return is_pilot_active(PILOT, partner[0])
-        return is_admin()  # server-to-server key (sync export etc.)
+        # A partner key with no player (sync export, reading lists) or a Summit server key
+        return bool(partner_for_key(provided_api_key())) or is_admin()
     return False
 
 
@@ -200,7 +201,34 @@ def _pilot_gate():
         resp = jsonify(PILOT_EMPTY[endpoint])
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
-    return jsonify({"error": "Guild not found"}), 404
+    return jsonify({"error": "Group not found"}), 404
+
+
+# Players and partners never see the word "guild": every JSON answer from this
+# blueprint renames these keys on the way out (the code and database keep "guild").
+_OUT_KEYS = {"guild": "group", "guilds": "groups", "guild_id": "group_id", "guild_name": "group_name",
+             "guild_tag": "group_tag", "max_guilds": "max_groups", "guild_count": "group_count"}
+
+
+def _rename_keys(value):
+    if isinstance(value, dict):
+        return {_OUT_KEYS.get(k, k): _rename_keys(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rename_keys(v) for v in value]
+    return value
+
+
+@guilds_bp.after_request
+def _group_words(resp):
+    if resp.is_json and not resp.direct_passthrough:
+        try:
+            import json as _json
+            data = resp.get_json(silent=True)
+            if data is not None:
+                resp.set_data(_json.dumps(_rename_keys(data)))
+        except Exception:
+            logger.warning("renaming group keys failed", exc_info=True)
+    return resp
 
 
 def _media_urls(values: dict) -> dict:
@@ -244,8 +272,8 @@ def _achievements(repo, guild: dict, member_ids, records: dict, media: dict, sea
         if row["key"] == "founded":
             continue
         _dm(guild["leader_id"], f"{guild['name']} earned an achievement",
-            f"Your guild **{guild['name']}** unlocked **{row['title']}**: {row['description']}\n\n"
-            f"{_site('/guilds/' + str(guild['id']))}")
+            f"Your group **{guild['name']}** unlocked **{row['title']}**: {row['description']}\n\n"
+            f"{_site('/groups/' + str(guild['id']))}")
     return rows
 
 
@@ -275,8 +303,8 @@ def _clean_avatar(raw) -> str | None:
 # Public reads
 # ----------------------------------------------------------------------
 
-TILE_EVENTS = {"join": "joined the guild", "achievement": "unlocked", "promote": "became an officer",
-               "create": "founded the guild", "rival_add": "named a new rival"}
+TILE_EVENTS = {"join": "joined the group", "achievement": "unlocked", "promote": "became an officer",
+               "create": "founded the group", "rival_add": "named a new rival"}
 
 
 def _tile(repo, guild: dict, summary: dict, names: dict) -> dict:
@@ -319,7 +347,7 @@ def _tile(repo, guild: dict, summary: dict, names: dict) -> dict:
     return out
 
 
-@guilds_bp.route("/guilds", methods=["GET"])
+@guilds_bp.route("/community-groups", methods=["GET"])
 def list_guilds():
     repo = _repo()
     guilds = repo.list_active()
@@ -356,12 +384,12 @@ def list_guilds():
     })
 
 
-@guilds_bp.route("/guilds/<int:guild_id>", methods=["GET"])
+@guilds_bp.route("/community-groups/<int:guild_id>", methods=["GET"])
 def guild_detail(guild_id: int):
     repo = _repo()
     guild = repo.get(guild_id)
     if guild is None:
-        return jsonify({"error": "Guild not found"}), 404
+        return jsonify({"error": "Group not found"}), 404
     me = _me()
     my_role = _role_in(repo, guild_id, me[0] if me else None)
     moderator = _staff()
@@ -413,7 +441,7 @@ def guild_detail(guild_id: int):
             media[kind] = {
                 "pending": bool(pending),
                 "pending_submitted_at": pending["submitted_at"] if pending else None,
-                "pending_preview": (f"/api/guilds/{guild_id}/media/{pending['id']}/preview"
+                "pending_preview": (f"/api/community-groups/{guild_id}/media/{pending['id']}/preview"
                                     if pending and kind != "video" else None),
                 "pending_video_id": pending["value"] if pending and kind == "video" else None,
                 "rejected_reason": (rejected["reason"] or "No reason given") if rejected else None,
@@ -458,7 +486,7 @@ def _rivals(repo, guild_id: int, member_ids) -> list[dict]:
 
 
 LOG_FEED = {
-    "create": "founded the guild", "join": "joined", "leave": "left", "transfer_leader": "is the new leader",
+    "create": "founded the group", "join": "joined", "leave": "left", "transfer_leader": "is the new leader",
     "promote": "became an officer",
     "rival_add": "named a new rival", "achievement": "unlocked", "avatar": "picked",
 }
@@ -639,17 +667,17 @@ def _reaction_dm(repo, guild: dict, receiver_id: str, giver_name: str, what: str
         return
     _dm(receiver_id, f"{guild['name']}: {giver_name} {what}",
         f"**{giver_name}** {what} in **{guild['name']}** [{guild['tag']}]. "
-        f"You get one message like this a day; see everything on the guild page.\n\n{_site('/guilds/' + str(guild['id']))}")
+        f"You get one message like this a day; see everything on the group page.\n\n{_site('/groups/' + str(guild['id']))}")
 
 
 def _reaction_target(repo, guild_id: int):
-    """(repo, guild, me, item key, receiver id) for a member reacting to an activity item, or an error."""
+    """(repo, group, me, item key, receiver id) for a member reacting to an activity item, or an error."""
     me = _me()
     guild = repo.get(guild_id)
     if guild is None:
-        return None, (jsonify({"error": "Guild not found"}), 404)
+        return None, (jsonify({"error": "Group not found"}), 404)
     if not repo.member(guild_id, me[0]):
-        return None, (jsonify({"error": "Only guild members can do that"}), 403)
+        return None, (jsonify({"error": "Only group members can do that"}), 403)
     data = request.get_json(silent=True) or {}
     key = str(data.get("key") or "").strip()
     if not _KEY_RE.match(key):
@@ -660,7 +688,7 @@ def _reaction_target(repo, guild_id: int):
     return (guild, me, key, receiver, data), None
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/activity/props", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/activity/props", methods=["POST"])
 @require_player
 def give_props(guild_id: int):
     """Body {key, user_id}: give Props on an activity item, or take them back. Members only."""
@@ -679,7 +707,7 @@ def give_props(guild_id: int):
                     "props": len(repo.props_for(guild_id, [key]).get(key, []))})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/activity/replies", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/activity/replies", methods=["POST"])
 @require_player
 def add_activity_reply(guild_id: int):
     """Body {key, user_id, body}: a short reply (up to 140 letters) on an activity item. Members only."""
@@ -703,7 +731,7 @@ def add_activity_reply(guild_id: int):
     return jsonify({"success": True, "reply": {"id": reply_id, "user_id": me[0], "name": me[1], "body": body}})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/activity/replies/<int:reply_id>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/activity/replies/<int:reply_id>", methods=["DELETE"])
 @require_player
 def remove_activity_reply(guild_id: int, reply_id: int):
     """The reply's author, the guild's leader/officers, or a moderator can take a reply down."""
@@ -719,14 +747,14 @@ def remove_activity_reply(guild_id: int, reply_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/invite/<code>", methods=["GET"])
+@guilds_bp.route("/community-groups/invite/<code>", methods=["GET"])
 def invite_preview(code: str):
     repo = _repo()
     invite = repo.get_invite(code)
     problem = repo.invite_problem(invite)
     guild = repo.get(invite["guild_id"]) if invite else None
     if invite and guild is None:
-        problem = "That guild doesn't exist anymore."
+        problem = "That group doesn't exist anymore."
     me = _me()
     out = {"problem": problem, "logged_in": bool(me)}
     if guild:
@@ -741,7 +769,7 @@ def invite_preview(code: str):
     return jsonify(out)
 
 
-@guilds_bp.route("/player/<player_id>/guilds", methods=["GET"])
+@guilds_bp.route("/player/<player_id>/community-groups", methods=["GET"])
 def player_guilds(player_id: str):
     repo = _repo()
     rows = repo.guilds_for(bot_player_id(player_id))
@@ -761,7 +789,7 @@ def player_guilds(player_id: str):
     } for i, g in enumerate(rows)]})
 
 
-@guilds_bp.route("/guilds/me/banner", methods=["POST"])
+@guilds_bp.route("/community-groups/me/banner", methods=["POST"])
 @require_player
 def set_banner_shown():
     """Body {show}: show (or hide) your main guild's banner behind your profile and leaderboard row."""
@@ -771,7 +799,7 @@ def set_banner_shown():
     return jsonify({"success": True, "show_banner": bool(data.get("show", True))})
 
 
-@guilds_bp.route("/guilds/tags", methods=["GET"])
+@guilds_bp.route("/community-groups/tags", methods=["GET"])
 def guild_tags():
     """{"tags": {player id: {id, name, tag, banner_url, emblem_url}}}: the guild tag shown beside each
     player's name, and the banner shown behind their leaderboard row / profile (None when they turned it off)."""
@@ -795,12 +823,12 @@ def guild_tags():
 # Players
 # ----------------------------------------------------------------------
 
-@guilds_bp.route("/guilds", methods=["POST"])
+@guilds_bp.route("/community-groups", methods=["POST"])
 @require_player
 def create_guild():
     me = _me()
     if me is None:
-        return jsonify({"error": "Log in to create a guild"}), 401
+        return jsonify({"error": "Log in to create a group"}), 401
     data = request.get_json(silent=True) or {}
     try:
         avatar = _clean_avatar(data.get("identity_avatar"))
@@ -811,7 +839,7 @@ def create_guild():
     return jsonify({"guild": {"id": guild["id"], "name": guild["name"], "tag": guild["tag"]}}), 201
 
 
-@guilds_bp.route("/guilds/join/<code>", methods=["POST"])
+@guilds_bp.route("/community-groups/join/<code>", methods=["POST"])
 @require_player
 def join_guild(code: str):
     me = _me()
@@ -828,20 +856,20 @@ def join_guild(code: str):
     else:
         guild_roles.ensure_role(repo, guild, [m["user_id"] for m in repo.members(guild["id"])])
     _dm(guild["leader_id"], f"{me[1]} joined {guild['name']}",
-        f"**{me[1]}** joined your guild **{guild['name']}** [{guild['tag']}].\n\n{_site('/guilds/' + str(guild['id']))}")
+        f"**{me[1]}** joined your group **{guild['name']}** [{guild['tag']}].\n\n{_site('/groups/' + str(guild['id']))}")
     return jsonify({"guild": {"id": guild["id"], "name": guild["name"]}})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/leave", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/leave", methods=["POST"])
 @require_player
 def leave_guild(guild_id: int):
     me = _me()
     repo = _repo()
     role = _role_in(repo, guild_id, me[0] if me else None)
     if role is None:
-        return jsonify({"error": "You're not in this guild"}), 400
+        return jsonify({"error": "You're not in this group"}), 400
     if role == "leader":
-        return jsonify({"error": "Leaders can't leave. Hand the guild to another member first, or disband it."}), 400
+        return jsonify({"error": "Leaders can't leave. Hand the group to another member first, or disband it."}), 400
     repo.remove_member(guild_id, me[0], me[0], me[1], action="leave")
     guild = repo.get(guild_id)
     if guild and guild.get("discord_role_id"):
@@ -854,23 +882,23 @@ def leave_guild(guild_id: int):
 # ----------------------------------------------------------------------
 
 def _manager(guild_id: int, leader_only: bool = False):
-    """(repo, guild, me, role) for a leader/officer (or moderator), else an error response."""
+    """(repo, group, me, role) for a leader/officer (or moderator), else an error response."""
     repo = _repo()
     guild = repo.get(guild_id)
     if guild is None:
-        return None, (jsonify({"error": "Guild not found"}), 404)
+        return None, (jsonify({"error": "Group not found"}), 404)
     me = _me()
     if me is None:
         return None, (jsonify({"error": "Log in first"}), 401)
     role = _role_in(repo, guild_id, me[0])
     allowed = ("leader",) if leader_only else ("leader", "officer")
     if role not in allowed and not _staff():
-        who = "the guild leader" if leader_only else "the guild leader or an officer"
+        who = "the group leader" if leader_only else "the group leader or an officer"
         return None, (jsonify({"error": f"Only {who} can do that"}), 403)
     return (repo, guild, me, role), None
 
 
-@guilds_bp.route("/guilds/<int:guild_id>", methods=["PATCH"])
+@guilds_bp.route("/community-groups/<int:guild_id>", methods=["PATCH"])
 @require_player
 def edit_guild(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -891,7 +919,7 @@ def edit_guild(guild_id: int):
                               "description": updated["description"]}})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>", methods=["DELETE"])
 @require_player
 def disband_guild(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -901,14 +929,14 @@ def disband_guild(guild_id: int):
     reason = str((request.get_json(silent=True) or {}).get("reason") or "").strip()[:500]
     members = repo.members(guild_id)
     if not repo.disband(guild_id, me[0], me[1], reason):
-        return jsonify({"error": "Guild not found"}), 404
+        return jsonify({"error": "Group not found"}), 404
     if guild.get("discord_role_id"):
         guild_roles.delete_role(guild["discord_role_id"], guild["name"])
     by_staff = role != "leader"
     for m in members:
         if m["user_id"] == me[0]:
             continue
-        body = f"The guild **{guild['name']}** [{guild['tag']}] was disbanded"
+        body = f"The group **{guild['name']}** [{guild['tag']}] was disbanded"
         body += " by a Summit moderator." if by_staff else " by its leader."
         if by_staff and reason:
             body += f"\n\n**Reason:** {reason}"
@@ -918,7 +946,7 @@ def disband_guild(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/members/<user_id>/role", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/members/<user_id>/role", methods=["POST"])
 @require_player
 def set_member_role(guild_id: int, user_id: str):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -933,7 +961,7 @@ def set_member_role(guild_id: int, user_id: str):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/members/<user_id>/kick", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/members/<user_id>/kick", methods=["POST"])
 @require_player
 def kick_member(guild_id: int, user_id: str):
     ctx, err = _manager(guild_id)
@@ -942,22 +970,22 @@ def kick_member(guild_id: int, user_id: str):
     repo, guild, me, role = ctx
     target = repo.member(guild_id, user_id)
     if target is None:
-        return jsonify({"error": "That player isn't in the guild"}), 404
+        return jsonify({"error": "That player isn't in the group"}), 404
     if target["role"] == "leader":
         return jsonify({"error": "The leader can't be removed"}), 400
     if role == "officer" and target["role"] == "officer":
         return jsonify({"error": "Officers can't remove other officers. Ask the leader."}), 403
     if target["user_id"] == me[0]:
-        return jsonify({"error": "Use Leave guild to leave"}), 400
+        return jsonify({"error": "Use Leave group to leave"}), 400
     repo.remove_member(guild_id, user_id, me[0], me[1])
     if guild.get("discord_role_id"):
         guild_roles.take(user_id, guild["discord_role_id"], guild["name"])
     _dm(user_id, f"You were removed from {guild['name']}",
-        f"You're no longer a member of the guild **{guild['name']}** [{guild['tag']}].")
+        f"You're no longer a member of the group **{guild['name']}** [{guild['tag']}].")
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/transfer", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/transfer", methods=["POST"])
 @require_player
 def transfer_leadership(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -975,7 +1003,7 @@ def transfer_leadership(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/invites", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/invites", methods=["POST"])
 @require_player
 def create_invite(guild_id: int):
     ctx, err = _manager(guild_id)
@@ -991,10 +1019,10 @@ def create_invite(guild_id: int):
         return _error(e if isinstance(e, GuildError) else GuildError("Bad invite settings"))
     return jsonify({"invite": {"code": invite["code"], "expires_at": invite["expires_at"],
                                "max_uses": invite["max_uses"], "uses": 0,
-                               "url": _site(f"/guilds/join/{invite['code']}")}}), 201
+                               "url": _site(f"/groups/join/{invite['code']}")}}), 201
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/invites/<code>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/invites/<code>", methods=["DELETE"])
 @require_player
 def revoke_invite(guild_id: int, code: str):
     ctx, err = _manager(guild_id)
@@ -1006,7 +1034,7 @@ def revoke_invite(guild_id: int, code: str):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/media/<kind>", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/media/<kind>", methods=["POST"])
 @require_player
 def submit_media(guild_id: int, kind: str):
     """Emblem/banner: multipart field "image" (+ optional crop_x, crop_y, crop_w).
@@ -1036,13 +1064,13 @@ def submit_media(guild_id: int, kind: str):
     if kind != "video":
         for old in media.get("superseded", []):
             guild_media.delete(old)
-    _notify("discord_mod", "guild-review", f"Guild {KIND_LABELS[kind]} to review",
+    _notify("discord_mod", "guild-review", f"Group {KIND_LABELS[kind]} to review",
             f"**{guild['name']}** [{guild['tag']}] sent a new {KIND_LABELS[kind]} for review "
-            f"(by {me[1]}).\n\nReview it in Mod Tools > Guilds: {_site(REVIEW_PATH)}")
+            f"(by {me[1]}).\n\nReview it in Mod Tools > Groups: {_site(REVIEW_PATH)}")
     return jsonify({"success": True, "status": "pending"}), 201
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/media/<kind>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/media/<kind>", methods=["DELETE"])
 @require_player
 def clear_media(guild_id: int, kind: str):
     if kind not in MEDIA_KINDS:
@@ -1059,14 +1087,14 @@ def clear_media(guild_id: int, kind: str):
         guild_media.delete(removed["value"])
     if role != "leader":
         _log_staff(me, f"guild_{kind}_remove", f"guild={guild_id} {guild['name']}", reason)
-        body = f"A Summit moderator took down the {kind} of your guild **{guild['name']}**."
+        body = f"A Summit moderator took down the {kind} of your group **{guild['name']}**."
         if reason:
             body += f"\n\n**Reason:** {reason}"
-        _dm(guild["leader_id"], f"Your guild {kind} was taken down", body)
+        _dm(guild["leader_id"], f"Your group {kind} was taken down", body)
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/media/<int:media_id>/preview", methods=["GET"])
+@guilds_bp.route("/community-groups/<int:guild_id>/media/<int:media_id>/preview", methods=["GET"])
 @require_player
 def preview_pending(guild_id: int, media_id: int):
     """A pending emblem/banner, only for that guild's leader/officers and moderators."""
@@ -1091,7 +1119,7 @@ def preview_pending(guild_id: int, media_id: int):
 # Identity Avatar, rivals
 # ----------------------------------------------------------------------
 
-@guilds_bp.route("/guilds/<int:guild_id>/me/avatar", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/me/avatar", methods=["POST"])
 @require_player
 def set_identity_avatar(guild_id: int):
     """Body {avatar}: the Avatar this member stands for (empty clears it). One member per Avatar."""
@@ -1104,7 +1132,7 @@ def set_identity_avatar(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/me/main", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/me/main", methods=["POST"])
 @require_player
 def set_main_guild(guild_id: int):
     """Show this guild's tag beside my name (I can be in up to 3)."""
@@ -1116,7 +1144,7 @@ def set_main_guild(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/rivals", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/rivals", methods=["POST"])
 @require_player
 def add_rival(guild_id: int):
     """Body {rival_id}. Leader or officer; up to MAX_RIVALS."""
@@ -1128,7 +1156,7 @@ def add_rival(guild_id: int):
     try:
         rival_id = int(data.get("rival_id"))
     except (TypeError, ValueError):
-        return jsonify({"error": "Pick a guild"}), 400
+        return jsonify({"error": "Pick a group"}), 400
     try:
         repo.add_rival(guild_id, rival_id, me[0], me[1])
     except GuildError as e:
@@ -1136,12 +1164,12 @@ def add_rival(guild_id: int):
     rival = repo.get(rival_id)
     if rival:
         _dm(rival["leader_id"], f"{guild['name']} named you a rival",
-            f"**{guild['name']}** [{guild['tag']}] named your guild **{rival['name']}** as a rival.\n\n"
-            f"{_site('/guilds/' + str(guild_id))}")
+            f"**{guild['name']}** [{guild['tag']}] named your group **{rival['name']}** as a rival.\n\n"
+            f"{_site('/groups/' + str(guild_id))}")
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/rivals/<int:rival_id>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/rivals/<int:rival_id>", methods=["DELETE"])
 @require_player
 def remove_rival(guild_id: int, rival_id: int):
     ctx, err = _manager(guild_id)
@@ -1163,10 +1191,10 @@ SYNC_ACTIONS = {"create", "join", "leave", "kick", "promote", "demote", "transfe
 STAFF_ACTIONS = ("_approve", "_remove")
 
 
-@guilds_bp.route("/partner/guilds/changes", methods=["GET"])
+@guilds_bp.route("/partner/community-groups/changes", methods=["GET"])
 @require_partner
 def partner_guild_changes():
-    """GET /api/partner/guilds/changes?after=<last id>&limit=200
+    """GET /api/partner/community-groups/changes?after=<last id>&limit=200
 
     Every guild change since the last one the partner saw, oldest first, so
     PSO / Four Cores can keep their copy of guilds and memberships in step.
@@ -1197,10 +1225,10 @@ def partner_guild_changes():
     return jsonify({"changes": changes, "last_id": last, "more": len(rows) == limit})
 
 
-@guilds_bp.route("/partner/guilds/export", methods=["GET"])
+@guilds_bp.route("/partner/community-groups/export", methods=["GET"])
 @require_partner
 def partner_guild_export():
-    """Every active guild with its members, roles and identity Avatars: a full copy to start a sync from."""
+    """Every active group with its members, roles and identity Avatars: a full copy to start a sync from."""
     repo = _repo()
     guilds = repo.list_active()
     media = repo.approved_media([g["id"] for g in guilds])
@@ -1214,7 +1242,7 @@ def partner_guild_export():
         "last_id": repo.last_log_id(),
         "guilds": [{
             **_guild_card(g, media.get(g["id"], {})),
-            "page_url": _site("/guilds/" + str(g["id"])),
+            "page_url": _site("/groups/" + str(g["id"])),
             "leader_id": g["leader_id"],
             "members": by_guild.get(g["id"], []),
             "rivals": [r["id"] for r in repo.rivals(g["id"])],
@@ -1241,12 +1269,12 @@ def _review_row(m: dict) -> dict:
         "submitted_by": m["submitted_by"], "submitted_by_name": m["submitted_by_name"],
         "submitted_at": m["submitted_at"], "reviewed_by_name": m.get("reviewed_by_name"),
         "reviewed_at": m.get("reviewed_at"), "reason": m.get("reason"),
-        "preview": (f"/api/mod/guilds/media/{m['id']}/file" if m["kind"] != "video" else None),
+        "preview": (f"/api/mod/community-groups/media/{m['id']}/file" if m["kind"] != "video" else None),
         "video_id": m["value"] if m["kind"] == "video" else None,
     }
 
 
-@guilds_bp.route("/mod/guilds", methods=["GET"])
+@guilds_bp.route("/mod/community-groups", methods=["GET"])
 @require_moderator
 def mod_guilds():
     repo = _repo()
@@ -1259,13 +1287,13 @@ def mod_guilds():
     })
 
 
-@guilds_bp.route("/mod/guilds/pending-count", methods=["GET"])
+@guilds_bp.route("/mod/community-groups/pending-count", methods=["GET"])
 @require_moderator
 def mod_pending_count():
     return jsonify({"pending": _repo().pending_count()})
 
 
-@guilds_bp.route("/mod/guilds/media/<int:media_id>/file", methods=["GET"])
+@guilds_bp.route("/mod/community-groups/media/<int:media_id>/file", methods=["GET"])
 @require_moderator
 def mod_media_file(media_id: int):
     media = _repo().get_media(media_id)
@@ -1282,7 +1310,7 @@ def mod_media_file(media_id: int):
     return resp
 
 
-@guilds_bp.route("/mod/guilds/media/<int:media_id>/<action>", methods=["POST"])
+@guilds_bp.route("/mod/community-groups/media/<int:media_id>/<action>", methods=["POST"])
 @require_moderator
 def mod_review_media(media_id: int, action: str):
     if action not in ("approve", "reject"):
@@ -1295,10 +1323,10 @@ def mod_review_media(media_id: int, action: str):
         return jsonify({"error": "Not found"}), 404
     guild = repo.get(item["guild_id"])
     if guild is None:
-        return jsonify({"error": "That guild was disbanded"}), 400
+        return jsonify({"error": "That group was disbanded"}), 400
     approve = action == "approve"
     if approve and item["kind"] != "video" and not guild_media.publish(item["value"]):
-        return jsonify({"error": "The picture file is missing. Ask the guild to upload it again."}), 400
+        return jsonify({"error": "The picture file is missing. Ask the group to upload it again."}), 400
     try:
         item, previous = repo.review_media(media_id, approve, me[0], me[1], reason)
     except GuildError as e:
@@ -1311,13 +1339,13 @@ def mod_review_media(media_id: int, action: str):
     _log_staff(me, f"guild_{item['kind']}_{action}", f"guild={guild['id']} {guild['name']}", reason)
     label = KIND_LABELS[item["kind"]]
     if approve:
-        body = f"Your new {label} for **{guild['name']}** was approved and is live.\n\n{_site('/guilds/' + str(guild['id']))}"
-        subject = f"Guild {label} approved"
+        body = f"Your new {label} for **{guild['name']}** was approved and is live.\n\n{_site('/groups/' + str(guild['id']))}"
+        subject = f"Group {label} approved"
     else:
         body = f"Your new {label} for **{guild['name']}** wasn't approved."
         if reason:
             body += f"\n\n**Reason:** {reason}"
-        body += f"\n\nYou can send a different one from the guild page: {_site('/guilds/' + str(guild['id']))}"
-        subject = f"Guild {label} not approved"
+        body += f"\n\nYou can send a different one from the group page: {_site('/groups/' + str(guild['id']))}"
+        subject = f"Group {label} not approved"
     _dm(item["submitted_by"], subject, body)
     return jsonify({"success": True, "status": item["status"]})

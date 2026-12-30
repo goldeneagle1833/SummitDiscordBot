@@ -28,7 +28,7 @@ export default function GuildReviewSection() {
       <section className="space-y-3">
         <div>
           <h2 className="font-display text-xl text-secondary">Waiting for review ({data.pending.length})</h2>
-          <p className="text-xs text-text-muted">Nobody but the guild's leader and officers can see these until you approve them. Reject anything with nudity, gore, hate or that breaks the server rules.</p>
+          <p className="text-xs text-text-muted">Nobody but the group's leader and officers can see these until you approve them. Reject anything with nudity, gore, hate or that breaks the server rules.</p>
         </div>
         {data.pending.length === 0 ? (
           <p className="text-sm text-text-muted bg-bg-surface border border-dashed border-border rounded-lg p-6 text-center">Nothing to review.</p>
@@ -46,7 +46,7 @@ export default function GuildReviewSection() {
             {data.recent.map((r) => (
               <li key={r.id} className="px-3 py-2 flex flex-wrap gap-x-3 gap-y-0.5">
                 <span className={r.status === 'approved' ? 'text-accent-green' : 'text-red-300'}>{r.status === 'approved' ? 'Approved' : r.status === 'removed' ? 'Taken down' : 'Rejected'}</span>
-                <span>{KIND[r.kind]} for <Link to={`/guilds/${r.guild_id}`} className="text-secondary hover:underline">{r.guild_name}</Link></span>
+                <span>{KIND[r.kind]} for <Link to={`/groups/${r.group_id}`} className="text-secondary hover:underline">{r.group_name}</Link></span>
                 <span className="text-text-muted">by {r.reviewed_by_name} · {when(r.reviewed_at)}</span>
                 {r.reason && <span className="text-text-muted w-full text-xs">Reason: {r.reason}</span>}
               </li>
@@ -56,13 +56,13 @@ export default function GuildReviewSection() {
       )}
 
       <section className="space-y-2">
-        <h2 className="font-display text-lg text-secondary">All guilds ({data.guilds.length})</h2>
-        <p className="text-xs text-text-muted">Open a guild and use Manage to take down a picture or video, or disband it (members get your reason).</p>
+        <h2 className="font-display text-lg text-secondary">All groups ({data.groups.length})</h2>
+        <p className="text-xs text-text-muted">Open a group and use Manage to take down a picture or video, or disband it (members get your reason).</p>
         <ul className="bg-bg-surface border border-border rounded-lg divide-y divide-border text-sm">
-          {data.guilds.map((g) => (
+          {data.groups.map((g) => (
             <li key={g.id} className="px-3 py-2 flex items-center gap-3">
               <span className="font-mono text-xs text-text-muted w-12">[{g.tag}]</span>
-              <Link to={`/guilds/${g.id}?tab=manage`} className="flex-1 hover:text-secondary">{g.name}</Link>
+              <Link to={`/groups/${g.id}?tab=manage`} className="flex-1 hover:text-secondary">{g.name}</Link>
               <span className="text-xs text-text-muted">{g.member_count} members</span>
             </li>
           ))}
@@ -95,8 +95,8 @@ function ReviewCard({ item, onDone }) {
       <div className="p-3 space-y-2 flex-1 flex flex-col">
         <p className="text-sm">
           <span className="font-semibold">{KIND[item.kind]}</span> for{' '}
-          <Link to={`/guilds/${item.guild_id}`} className="text-secondary hover:underline">{item.guild_name}</Link>{' '}
-          <span className="text-text-muted">[{item.guild_tag}]</span>
+          <Link to={`/groups/${item.group_id}`} className="text-secondary hover:underline">{item.group_name}</Link>{' '}
+          <span className="text-text-muted">[{item.group_tag}]</span>
         </p>
         <p className="text-xs text-text-muted">Sent by {item.submitted_by_name} · {when(item.submitted_at)}</p>
         {item.kind === 'video' && (

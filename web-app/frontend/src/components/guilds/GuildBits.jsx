@@ -48,7 +48,7 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
   const [guilds, setGuilds] = useState([])
   const [props, setProps] = useState(0)
   const [showBanner, setShowBanner] = useState(true)
-  const take = (d) => { setGuilds(d.guilds || []); setProps(d.props_received || 0); setShowBanner(d.show_banner !== false) }
+  const take = (d) => { setGuilds(d.groups || []); setProps(d.props_received || 0); setShowBanner(d.show_banner !== false) }
   const load = () => getPlayerGuilds(playerId).then(take).catch(() => {})
   useEffect(() => {
     let live = true
@@ -58,11 +58,11 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
   if (!guilds.length) return null
   const makeMain = (g) => setMainGuild(g.id).then(() => { resetGuildTagsCache(); load() }).catch(() => {})
   return (
-    <div className="flex flex-wrap items-center gap-1.5" aria-label="Guilds">
+    <div className="flex flex-wrap items-center gap-1.5" aria-label="Groups">
       {guilds.map((g) => (
         <Link
           key={g.id}
-          to={`/guilds/${g.id}`}
+          to={`/groups/${g.id}`}
           title={`${g.name} (${ROLE_LABELS[g.role] || g.role})`}
           className="inline-flex items-center gap-1.5 pl-0.5 pr-2.5 py-0.5 rounded-full border border-border bg-bg-elevated/70 hover:border-secondary text-xs"
         >
@@ -73,8 +73,8 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
         </Link>
       ))}
       {props > 0 && (
-        <span className="text-[11px] text-secondary font-semibold" title="Props from guildmates on their activity">
-          {props} Props from guildmates
+        <span className="text-[11px] text-secondary font-semibold" title="Props from group members on their activity">
+          {props} Props from group members
         </span>
       )}
       {isOwner && (
@@ -85,12 +85,12 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
               setShowBanner(show)
               setGuildBanner(show).then(() => resetGuildTagsCache()).catch(() => setShowBanner(!show))
             }} />
-          Guild banner on my profile
+          Group banner on my profile
         </label>
       )}
       {isOwner && guilds.length > 1 && (
         <select
-          aria-label="Guild tag beside your name"
+          aria-label="Group tag beside your name"
           value={guilds.find((g) => g.is_main)?.id || ''}
           onChange={(e) => makeMain(guilds.find((g) => String(g.id) === e.target.value))}
           className="text-[11px] bg-bg-elevated border border-border rounded px-1.5 py-0.5 text-text-muted"
@@ -103,7 +103,7 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
 }
 
 // Pick the Avatar you stand for in a guild. Taken ones (by other members) are greyed out.
-export function IdentityAvatarPicker({ avatars = [], taken = [], value, onChange, className = '', label = 'Your guild Avatar' }) {
+export function IdentityAvatarPicker({ avatars = [], taken = [], value, onChange, className = '', label = 'Your group Avatar' }) {
   const takenSet = new Set((taken || []).map((a) => a.toLowerCase()))
   return (
     <label className={`block ${className}`}>
@@ -120,7 +120,7 @@ export function IdentityAvatarPicker({ avatars = [], taken = [], value, onChange
         })}
       </select>
       <span className="block text-[11px] text-text-muted mt-1">
-        The Avatar you stand for in this guild. You don't have to play it. One member per Avatar.
+        The Avatar you stand for in this group. You don't have to play it. One member per Avatar.
       </span>
     </label>
   )
@@ -236,9 +236,9 @@ export function GuildTag({ playerId, className = '' }) {
   if (!g) return null
   return (
     <Link
-      to={`/guilds/${g.id}`}
-      title={`Guild: ${g.name}`}
-      aria-label={`Guild: ${g.name}`}
+      to={`/groups/${g.id}`}
+      title={`Group: ${g.name}`}
+      aria-label={`Group: ${g.name}`}
       className={`text-[11px] font-bold tracking-wider text-secondary/80 hover:text-secondary align-middle ${className}`}
     >
       [{g.tag}]

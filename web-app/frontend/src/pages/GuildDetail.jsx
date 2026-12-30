@@ -26,7 +26,7 @@ export default function GuildDetail() {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const tab = params.get('tab') || 'overview'
-  usePageTitle(data ? `${data.name} [${data.tag}]` : 'Guild')
+  usePageTitle(data ? `${data.name} [${data.tag}]` : 'Group')
 
   const load = useCallback(() => {
     getGuild(id).then(setData).catch((e) => setError(e.message))
@@ -60,7 +60,7 @@ export default function GuildDetail() {
 
       {params.get('new') && (
         <div className="bg-brand-panel border border-brand-line rounded-lg p-4 text-sm">
-          <p className="font-semibold text-secondary">Your guild is ready.</p>
+          <p className="font-semibold text-secondary">Your group is ready.</p>
           <p className="text-text-muted mt-1">
             Next: add an emblem and banner, then make an invite link for your friends. Both are under{' '}
             <button type="button" onClick={() => setTab('manage')} className="text-secondary underline">Manage</button>.
@@ -68,7 +68,7 @@ export default function GuildDetail() {
         </div>
       )}
 
-      <div role="tablist" aria-label="Guild" className="flex flex-wrap gap-1 bg-bg-surface border border-border rounded-full p-1 w-fit max-w-full">
+      <div role="tablist" aria-label="Group" className="flex flex-wrap gap-1 bg-bg-surface border border-border rounded-full p-1 w-fit max-w-full">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -147,7 +147,7 @@ function Members({ data, onChange }) {
   }
   const leave = () => {
     if (!window.confirm(`Leave ${data.name}?`)) return
-    leaveGuild(data.id).then(() => navigate('/guilds')).catch((e) => setError(e.message))
+    leaveGuild(data.id).then(() => navigate('/groups')).catch((e) => setError(e.message))
   }
 
   return (
@@ -189,7 +189,7 @@ function Members({ data, onChange }) {
                   )}
                   {canKick && (
                     <button type="button" className={`${btn} hover:!border-red-400 text-red-300`} disabled={busy}
-                      onClick={() => run(`k${m.user_id}`, () => kickMember(data.id, m.user_id), `Remove ${m.name} from the guild?`)}>
+                      onClick={() => run(`k${m.user_id}`, () => kickMember(data.id, m.user_id), `Remove ${m.name} from the group?`)}>
                       Remove
                     </button>
                   )}
@@ -201,10 +201,10 @@ function Members({ data, onChange }) {
       </ul>
       {data.my_role && <MyAvatar data={data} onChange={onChange} />}
       {data.my_role && data.my_role !== 'leader' && (
-        <button type="button" onClick={leave} className="text-sm text-text-muted hover:text-red-300">Leave guild</button>
+        <button type="button" onClick={leave} className="text-sm text-text-muted hover:text-red-300">Leave group</button>
       )}
       {!data.my_role && (
-        <p className="text-sm text-text-muted">Want in? Ask the guild leader for an invite link.</p>
+        <p className="text-sm text-text-muted">Want in? Ask the group leader for an invite link.</p>
       )}
     </section>
   )
@@ -315,7 +315,7 @@ function Invites({ data, onChange }) {
   const [fresh, setFresh] = useState(null)
   const [copied, setCopied] = useState(null)
   const [error, setError] = useState(null)
-  const urlFor = (code) => `${window.location.origin}/guilds/join/${code}`
+  const urlFor = (code) => `${window.location.origin}/groups/join/${code}`
 
   const make = () => {
     setError(null)
@@ -383,7 +383,7 @@ function Details({ data, onChange }) {
       .catch((e) => setMsg(e.message))
   }
   return (
-    <Card title="Guild details" note={data.discord_role
+    <Card title="Group details" note={data.discord_role
       ? `Members get the Discord role "${data.discord_role}" automatically.`
       : 'The Discord role for members will be made the next time someone joins.'}>
       <div className="grid grid-cols-[1fr_7rem] gap-2">
@@ -406,8 +406,8 @@ function Details({ data, onChange }) {
 }
 
 const MEDIA = [
-  { kind: 'emblem', label: 'Emblem', hint: 'Square picture, shown on the guild and next to members\' names.', aspect: 'aspect-square w-24' },
-  { kind: 'banner', label: 'Banner', hint: 'Wide picture (3:1) across the top of the guild page.', aspect: 'aspect-[3/1] w-full' },
+  { kind: 'emblem', label: 'Emblem', hint: 'Square picture, shown on the group and next to members\' names.', aspect: 'aspect-square w-24' },
+  { kind: 'banner', label: 'Banner', hint: 'Wide picture (3:1) across the top of the group page.', aspect: 'aspect-[3/1] w-full' },
 ]
 
 function MediaPanel({ data, onChange }) {
@@ -504,7 +504,7 @@ function VideoSlot({ data, state, canRemove, onChange }) {
         <h3 className="font-semibold text-sm">Video</h3>
         {data.video_id && canRemove && <button type="button" onClick={remove} className="text-xs text-text-muted hover:text-red-300">Remove</button>}
       </div>
-      <p className="text-xs text-text-muted">A YouTube video about your guild, shown on the About tab. Paste its link.</p>
+      <p className="text-xs text-text-muted">A YouTube video about your group, shown on the About tab. Paste its link.</p>
       {data.video_id && <p className="text-xs">Live: <a className="text-secondary hover:underline" href={`https://youtu.be/${data.video_id}`} target="_blank" rel="noreferrer">youtu.be/{data.video_id}</a></p>}
       {state.pending_video_id && <p className="text-xs">In review: <a className="text-secondary hover:underline" href={`https://youtu.be/${state.pending_video_id}`} target="_blank" rel="noreferrer">youtu.be/{state.pending_video_id}</a></p>}
       <ReviewNote state={state} />
@@ -523,10 +523,10 @@ function Danger({ data }) {
   const disband = () => {
     if (!window.confirm(`Disband ${data.name}? Every member is removed and this can't be undone.`)) return
     const reason = data.is_moderator && data.my_role !== 'leader' ? window.prompt('Reason (sent to the members)') || '' : ''
-    disbandGuild(data.id, reason).then(() => navigate('/guilds')).catch((e) => setError(e.message))
+    disbandGuild(data.id, reason).then(() => navigate('/groups')).catch((e) => setError(e.message))
   }
   return (
-    <Card title="Disband guild" note="Removes every member and takes the guild page down.">
+    <Card title="Disband group" note="Removes every member and takes the group page down.">
       <button type="button" onClick={disband} className="px-3 py-1.5 rounded-soft text-sm font-medium bg-accent-red text-white hover:opacity-90">Disband {data.name}</button>
       {error && <p className="text-sm text-red-400">{error}</p>}
     </Card>
@@ -534,7 +534,7 @@ function Danger({ data }) {
 }
 
 const LOG_LABELS = {
-  create: 'created the guild', edit: 'edited', join: 'joined', leave: 'left', kick: 'removed a member',
+  create: 'created the group', edit: 'edited', join: 'joined', leave: 'left', kick: 'removed a member',
   promote: 'made an officer', demote: 'made a member', transfer_leader: 'handed over leadership',
   invite_create: 'made an invite link', invite_revoke: 'turned off an invite link',
   emblem_submit: 'sent an emblem', banner_submit: 'sent a banner', video_submit: 'sent a video',
@@ -699,7 +699,7 @@ function Reactions({ item, guild, member, update }) {
               className="flex-1 min-w-0 bg-bg-elevated border border-border rounded px-2 py-1.5 text-sm" />
             <button type="submit" disabled={busy || !text.trim()} className="px-3 py-1.5 rounded bg-secondary text-bg-base text-sm font-semibold disabled:opacity-50">Reply</button>
           </form>
-          <p className="text-[11px] text-text-muted">Only guild members see replies. {text.length}/140</p>
+          <p className="text-[11px] text-text-muted">Only group members see replies. {text.length}/140</p>
         </div>
       )}
       {error && <p className="text-xs text-red-300 mt-1" role="alert">{error}</p>}
@@ -718,13 +718,13 @@ export function activityKind(i) {
 
 export function activityBadge(i) {
   if (i.kind === 'game') {
-    if (i.internal) return 'Guild practice'
+    if (i.internal) return 'Group practice'
     if (i.rival) return i.won ? 'Rival win' : 'Rival loss'
     return null
   }
   if (i.action === 'streak') return 'Hot streak'
   if (i.action === 'wins') return 'Milestone'
-  if (i.action === 'achievement') return 'Guild achievement'
+  if (i.action === 'achievement') return 'Group achievement'
   if (i.action === 'join' || i.action === 'create') return 'New member'
   if (i.action === 'promote') return 'Officer'
   if (i.action === 'transfer_leader') return 'New leader'
@@ -747,7 +747,7 @@ function Activity({ items: initial, guild }) {
   const matching = items.filter((i) => filter === 'all' || activityKind(i) === filter)
   const shown = all ? matching : matching.slice(0, 10)
   return (
-    <Panel title="Guild activity" right={
+    <Panel title="Group activity" right={
       <div className="flex flex-wrap gap-1" role="group" aria-label="Show">
         {ACTIVITY_FILTERS.map(([key, label]) => (
           <button key={key} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key}
@@ -779,7 +779,7 @@ function Activity({ items: initial, guild }) {
                         {' '}in Ranked
                       </>
                     ) : i.action === 'achievement' ? (
-                      <>The guild unlocked <b className="text-secondary">{i.detail}</b></>
+                      <>The group unlocked <b className="text-secondary">{i.detail}</b></>
                     ) : (
                       <>
                         {i.user_id ? <Link to={`/player/${i.user_id}`} className="font-semibold hover:text-secondary">{i.name}</Link> : <b>{i.name}</b>}
@@ -816,7 +816,7 @@ function Rivals({ data, canManage, onChange }) {
   const rivals = data.rivals || []
   const open = () => {
     setAdding(true)
-    listGuilds().then((d) => setOptions(d.guilds.filter((g) => g.id !== data.id && !rivals.some((r) => r.id === g.id))))
+    listGuilds().then((d) => setOptions(d.groups.filter((g) => g.id !== data.id && !rivals.some((r) => r.id === g.id))))
   }
   const add = () => {
     setError(null)
@@ -831,7 +831,7 @@ function Rivals({ data, canManage, onChange }) {
         {rivals.map((r) => (
           <li key={r.id} className="flex items-center gap-2">
             <GuildEmblem url={r.emblem_url} tag={r.tag} size="h-9 w-9" />
-            <Link to={`/guilds/${r.id}`} className="flex-1 min-w-0 truncate font-semibold text-sm hover:text-secondary">{r.name}</Link>
+            <Link to={`/groups/${r.id}`} className="flex-1 min-w-0 truncate font-semibold text-sm hover:text-secondary">{r.name}</Link>
             <span className="text-xs text-text-muted text-right">
               <b className={r.season_wins > r.season_losses ? 'text-green-400' : r.season_wins < r.season_losses ? 'text-red-300' : 'text-text'}>
                 {r.season_wins}-{r.season_losses}</b> vs them
@@ -846,7 +846,7 @@ function Rivals({ data, canManage, onChange }) {
       {adding && (
         <div className="flex gap-2 mt-3">
           <select value={pick} onChange={(e) => setPick(e.target.value)} className={field}>
-            <option value="">Pick a guild…</option>
+            <option value="">Pick a group…</option>
             {options.map((g) => <option key={g.id} value={g.id}>{g.name} [{g.tag}]</option>)}
           </select>
           <button type="button" className={btnPrimary} disabled={!pick} onClick={add}>Add</button>
@@ -855,7 +855,7 @@ function Rivals({ data, canManage, onChange }) {
       )}
       {data.rivaled_by?.length > 0 && (
         <p className="text-[11px] text-text-muted mt-3">
-          Rival of: {data.rivaled_by.map((g, i) => <span key={g.id}>{i > 0 && ', '}<Link to={`/guilds/${g.id}`} className="hover:text-secondary">{g.name}</Link></span>)}
+          Rival of: {data.rivaled_by.map((g, i) => <span key={g.id}>{i > 0 && ', '}<Link to={`/groups/${g.id}`} className="hover:text-secondary">{g.name}</Link></span>)}
         </p>
       )}
       {rivals.length > 0 && <p className="text-[11px] text-text-muted mt-2">Ranked games between members this season.</p>}

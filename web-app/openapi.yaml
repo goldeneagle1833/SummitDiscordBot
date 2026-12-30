@@ -2842,33 +2842,33 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds:
+  /api/community-groups:
     get:
       tags:
-      - guilds
-      summary: "Every guild with season totals, plus the viewer's guilds (no login needed)."
-      operationId: guilds_get_guilds
+      - community-groups
+      summary: "Every group with season totals, plus the viewer's groups (no login needed)."
+      operationId: community_groups_get_community_groups
       responses:
         '200':
           description: Success
     post:
       tags:
-      - guilds
-      summary: 'Create a guild (name, tag, description); the creator becomes leader. Max 3 guilds per player.'
-      operationId: guilds_post_guilds
+      - community-groups
+      summary: 'Create a group (name, tag, description); the creator becomes leader. Max 3 groups per player.'
+      operationId: community_groups_post_community_groups
       security:
       - SessionAuth: []
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}:
+  /api/community-groups/{group_id}:
     get:
       tags:
-      - guilds
-      summary: 'One guild: approved media, members with season records; staff also get invites + media review state.'
-      operationId: guilds_get_guilds_guild_id
+      - community-groups
+      summary: 'One group: approved media, members with season records; staff also get invites + media review state.'
+      operationId: community_groups_get_community_groups_group_id
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -2878,11 +2878,11 @@ paths:
           description: Success
     patch:
       tags:
-      - guilds
+      - community-groups
       summary: 'Edit name/tag/description (leader or moderator).'
-      operationId: guilds_patch_guilds_guild_id
+      operationId: community_groups_patch_community_groups_group_id
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -2894,11 +2894,11 @@ paths:
           description: Success
     delete:
       tags:
-      - guilds
-      summary: 'Disband the guild (leader, or moderator with a reason).'
-      operationId: guilds_delete_guilds_guild_id
+      - community-groups
+      summary: 'Disband the group (leader, or moderator with a reason).'
+      operationId: community_groups_delete_community_groups_group_id
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -2908,12 +2908,12 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/invite/{code}:
+  /api/community-groups/invite/{code}:
     get:
       tags:
-      - guilds
+      - community-groups
       summary: 'Invite link preview and whether it still works.'
-      operationId: guilds_get_guilds_invite_code
+      operationId: community_groups_get_community_groups_invite_code
       parameters:
       - name: code
         in: path
@@ -2923,12 +2923,12 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/join/{code}:
+  /api/community-groups/join/{code}:
     post:
       tags:
-      - guilds
-      summary: 'Join a guild with an invite link.'
-      operationId: guilds_post_guilds_join_code
+      - community-groups
+      summary: 'Join a group with an invite link.'
+      operationId: community_groups_post_community_groups_join_code
       parameters:
       - name: code
         in: path
@@ -2940,14 +2940,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/leave:
+  /api/community-groups/{group_id}/leave:
     post:
       tags:
-      - guilds
-      summary: 'Leave a guild (not the leader).'
-      operationId: guilds_post_guilds_guild_id_leave
+      - community-groups
+      summary: 'Leave a group (not the leader).'
+      operationId: community_groups_post_community_groups_group_id_leave
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -2957,14 +2957,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/members/{user_id}/role:
+  /api/community-groups/{group_id}/members/{user_id}/role:
     post:
       tags:
-      - guilds
+      - community-groups
       summary: 'Make a member an officer or back (leader).'
-      operationId: guilds_post_guilds_guild_id_members_user_id_role
+      operationId: community_groups_post_community_groups_group_id_members_user_id_role
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -2979,14 +2979,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/members/{user_id}/kick:
+  /api/community-groups/{group_id}/members/{user_id}/kick:
     post:
       tags:
-      - guilds
+      - community-groups
       summary: 'Remove a member (leader; officers can remove members).'
-      operationId: guilds_post_guilds_guild_id_members_user_id_kick
+      operationId: community_groups_post_community_groups_group_id_members_user_id_kick
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3001,14 +3001,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/transfer:
+  /api/community-groups/{group_id}/transfer:
     post:
       tags:
-      - guilds
+      - community-groups
       summary: 'Hand leadership to another member (leader).'
-      operationId: guilds_post_guilds_guild_id_transfer
+      operationId: community_groups_post_community_groups_group_id_transfer
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3018,14 +3018,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/invites:
+  /api/community-groups/{group_id}/invites:
     post:
       tags:
-      - guilds
+      - community-groups
       summary: 'Make an invite link (days 1/7/30/0, optional max_uses).'
-      operationId: guilds_post_guilds_guild_id_invites
+      operationId: community_groups_post_community_groups_group_id_invites
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3035,14 +3035,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/invites/{code}:
+  /api/community-groups/{group_id}/invites/{code}:
     delete:
       tags:
-      - guilds
+      - community-groups
       summary: 'Turn off an invite link.'
-      operationId: guilds_delete_guilds_guild_id_invites_code
+      operationId: community_groups_delete_community_groups_group_id_invites_code
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3057,14 +3057,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/media/{kind}:
+  /api/community-groups/{group_id}/media/{kind}:
     post:
       tags:
-      - guilds
+      - community-groups
       summary: 'Send an emblem/banner (multipart image) or YouTube video link for moderator review.'
-      operationId: guilds_post_guilds_guild_id_media_kind
+      operationId: community_groups_post_community_groups_group_id_media_kind
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3081,11 +3081,11 @@ paths:
           description: Success
     delete:
       tags:
-      - guilds
+      - community-groups
       summary: 'Take down the live emblem/banner/video (leader or moderator).'
-      operationId: guilds_delete_guilds_guild_id_media_kind
+      operationId: community_groups_delete_community_groups_group_id_media_kind
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3100,14 +3100,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/media/{media_id}/preview:
+  /api/community-groups/{group_id}/media/{media_id}/preview:
     get:
       tags:
-      - guilds
-      summary: "A pending picture, for the guild's leader/officers and moderators (image/webp)."
-      operationId: guilds_get_guilds_guild_id_media_media_id_preview
+      - community-groups
+      summary: "A pending picture, for the group's leader/officers and moderators (image/webp)."
+      operationId: community_groups_get_community_groups_group_id_media_media_id_preview
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3122,12 +3122,12 @@ paths:
       responses:
         '200':
           description: Success
-  /api/player/{player_id}/guilds:
+  /api/player/{player_id}/community-groups:
     get:
       tags:
-      - guilds
-      summary: "A player's guilds for profile chips."
-      operationId: guilds_get_player_player_id_guilds
+      - community-groups
+      summary: "A player's groups for profile chips."
+      operationId: community_groups_get_player_player_id_community_groups
       parameters:
       - name: player_id
         in: path
@@ -3137,34 +3137,34 @@ paths:
       responses:
         '200':
           description: Success
-  /api/mod/guilds:
+  /api/mod/community-groups:
     get:
       tags:
-      - guilds
-      summary: 'Mod Tools > Guilds: media waiting for review, recent reviews, all guilds.'
-      operationId: guilds_get_mod_guilds
+      - community-groups
+      summary: 'Mod Tools > Community groups: media waiting for review, recent reviews, all groups.'
+      operationId: community_groups_get_mod_community_groups
       security:
       - SessionAuth: []
       responses:
         '200':
           description: Success
-  /api/mod/guilds/pending-count:
+  /api/mod/community-groups/pending-count:
     get:
       tags:
-      - guilds
-      summary: 'How many guild pictures/videos wait for review.'
-      operationId: guilds_get_mod_guilds_pending_count
+      - community-groups
+      summary: 'How many group pictures/videos wait for review.'
+      operationId: community_groups_get_mod_community_groups_pending_count
       security:
       - SessionAuth: []
       responses:
         '200':
           description: Success
-  /api/mod/guilds/media/{media_id}/file:
+  /api/mod/community-groups/media/{media_id}/file:
     get:
       tags:
-      - guilds
-      summary: 'A pending guild picture for review (image/webp).'
-      operationId: guilds_get_mod_guilds_media_media_id_file
+      - community-groups
+      summary: 'A pending group picture for review (image/webp).'
+      operationId: community_groups_get_mod_community_groups_media_media_id_file
       parameters:
       - name: media_id
         in: path
@@ -3176,12 +3176,12 @@ paths:
       responses:
         '200':
           description: Success
-  /api/mod/guilds/media/{media_id}/{action}:
+  /api/mod/community-groups/media/{media_id}/{action}:
     post:
       tags:
-      - guilds
-      summary: 'Approve or reject a pending guild picture/video (reason DMed on reject).'
-      operationId: guilds_post_mod_guilds_media_media_id_action
+      - community-groups
+      summary: 'Approve or reject a pending group picture/video (reason DMed on reject).'
+      operationId: community_groups_post_mod_community_groups_media_media_id_action
       parameters:
       - name: media_id
         in: path
@@ -3198,14 +3198,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/me/avatar:
+  /api/community-groups/{group_id}/me/avatar:
     post:
       tags:
-      - guilds
-      summary: 'Pick the identity Avatar you stand for in this guild (body avatar; empty clears). One member per Avatar.'
-      operationId: guilds_post_identity_avatar
+      - community-groups
+      summary: 'Pick the identity Avatar you stand for in this group (body avatar; empty clears). One member per Avatar.'
+      operationId: community_groups_post_identity_avatar
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3216,14 +3216,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/activity/props:
+  /api/community-groups/{group_id}/activity/props:
     post:
       tags:
-      - guilds
+      - community-groups
       summary: 'Give Props on an activity item, or take them back (body key, user_id; members only).'
-      operationId: guilds_post_activity_props
+      operationId: community_groups_post_activity_props
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3234,14 +3234,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/activity/replies:
+  /api/community-groups/{group_id}/activity/replies:
     post:
       tags:
-      - guilds
+      - community-groups
       summary: 'Reply to an activity item (body key, user_id, body up to 140 letters; members only).'
-      operationId: guilds_post_activity_reply
+      operationId: community_groups_post_activity_reply
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3252,14 +3252,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/activity/replies/{reply_id}:
+  /api/community-groups/{group_id}/activity/replies/{reply_id}:
     delete:
       tags:
-      - guilds
-      summary: 'Remove a reply (its author, the guild leader/officers, or a moderator).'
-      operationId: guilds_delete_activity_reply
+      - community-groups
+      summary: 'Remove a reply (its author, the group leader/officers, or a moderator).'
+      operationId: community_groups_delete_activity_reply
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3275,26 +3275,26 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/me/banner:
+  /api/community-groups/me/banner:
     post:
       tags:
-      - guilds
-      summary: 'Show or hide your main guild''s banner behind your profile and leaderboard row (body show).'
-      operationId: guilds_post_me_banner
+      - community-groups
+      summary: 'Show or hide your main group''s banner behind your profile and leaderboard row (body show).'
+      operationId: community_groups_post_me_banner
       security:
       - SessionAuth: []
       - ApiKeyAuth: []
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/rivals:
+  /api/community-groups/{group_id}/rivals:
     post:
       tags:
-      - guilds
-      summary: 'Name a rival guild (body rival_id; leader/officer, up to 3).'
-      operationId: guilds_post_rival
+      - community-groups
+      summary: 'Name a rival group (body rival_id; leader/officer, up to 3).'
+      operationId: community_groups_post_rival
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3305,14 +3305,14 @@ paths:
       responses:
         '200':
           description: Success
-  /api/guilds/{guild_id}/rivals/{rival_id}:
+  /api/community-groups/{group_id}/rivals/{rival_id}:
     delete:
       tags:
-      - guilds
+      - community-groups
       summary: 'Drop a rival.'
-      operationId: guilds_delete_rival
+      operationId: community_groups_delete_rival
       parameters:
-      - name: guild_id
+      - name: group_id
         in: path
         required: true
         schema:
@@ -3328,23 +3328,23 @@ paths:
       responses:
         '200':
           description: Success
-  /api/partner/guilds/changes:
+  /api/partner/community-groups/changes:
     get:
       tags:
-      - guilds
-      summary: 'Partner sync (PSO, Four Cores): guild changes after ?after=<last id>, oldest first. Moderators never named.'
-      operationId: guilds_partner_changes
+      - community-groups
+      summary: 'Partner sync (PSO, Four Cores): group changes after ?after=<last id>, oldest first. Moderators never named.'
+      operationId: community_groups_partner_changes
       security:
       - ApiKeyAuth: []
       responses:
         '200':
           description: Success
-  /api/partner/guilds/export:
+  /api/partner/community-groups/export:
     get:
       tags:
-      - guilds
-      summary: 'Partner sync: every active guild with members, roles, identity Avatars and rivals, plus last_id to follow changes from.'
-      operationId: guilds_partner_export
+      - community-groups
+      summary: 'Partner sync: every active group with members, roles, identity Avatars and rivals, plus last_id to follow changes from.'
+      operationId: community_groups_partner_export
       security:
       - ApiKeyAuth: []
       responses:

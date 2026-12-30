@@ -47,9 +47,9 @@ def _now() -> str:
 def clean_name(value) -> str:
     name = " ".join(str(value or "").split())
     if len(name) < 3:
-        raise GuildError("Guild names need at least 3 characters.")
+        raise GuildError("Group names need at least 3 characters.")
     if len(name) > NAME_MAX:
-        raise GuildError(f"Guild names can be up to {NAME_MAX} characters.")
+        raise GuildError(f"Group names can be up to {NAME_MAX} characters.")
     return name
 
 
@@ -231,8 +231,8 @@ class GuildRepository:
         if row is None:
             return None
         if row["name"].lower() == name.lower():
-            return "Another guild already has that name."
-        return "Another guild already has that tag."
+            return "Another group already has that name."
+        return "Another group already has that tag."
 
     def guild_count_for(self, user_id: str, conn=None) -> int:
         own = conn is None
@@ -254,7 +254,7 @@ class GuildRepository:
         try:
             conn.execute("BEGIN IMMEDIATE")
             if self.guild_count_for(user_id, conn) >= MAX_GUILDS_PER_PLAYER:
-                raise GuildError(f"You're already in {MAX_GUILDS_PER_PLAYER} guilds, the most you can be in. "
+                raise GuildError(f"You're already in {MAX_GUILDS_PER_PLAYER} groups, the most you can be in. "
                                  "Leave one first.")
             taken = self._name_taken(conn, name, tag)
             if taken:
@@ -283,7 +283,7 @@ class GuildRepository:
                description=None) -> dict:
         guild = self.get(guild_id)
         if guild is None:
-            raise GuildError("Guild not found.")
+            raise GuildError("Group not found.")
         new_name = clean_name(name) if name is not None else guild["name"]
         new_tag = clean_tag(tag) if tag is not None else guild["tag"]
         new_desc = clean_description(description) if description is not None else guild["description"]
@@ -387,7 +387,7 @@ class GuildRepository:
         return out
 
     def banner_hidden(self) -> set[str]:
-        """Players who turned their guild banner off."""
+        """Players who turned their group banner off."""
         conn = self._connect()
         try:
             return {r[0] for r in conn.execute("SELECT user_id FROM guild_player_prefs WHERE show_banner = 0")}
@@ -408,7 +408,7 @@ class GuildRepository:
     # Rivals
 
     def rivals(self, guild_id: int) -> list[dict]:
-        """Guilds this guild picked as rivals (active ones only)."""
+        """Groups this group picked as rivals (active ones only)."""
         conn = self._connect()
         try:
             rows = conn.execute(
@@ -548,9 +548,9 @@ class GuildRepository:
 
     def add_rival(self, guild_id: int, rival_id: int, actor_id: str, actor_name: str) -> None:
         if int(guild_id) == int(rival_id):
-            raise GuildError("A guild can't be its own rival.")
+            raise GuildError("A group can't be its own rival.")
         if self.get(rival_id) is None:
-            raise GuildError("That guild doesn't exist.")
+            raise GuildError("That group doesn't exist.")
         conn = self._connect()
         try:
             count = conn.execute("SELECT COUNT(*) FROM guild_rivals r JOIN guilds g ON g.id = r.rival_id "
@@ -648,7 +648,7 @@ class GuildRepository:
         return [dict(r) for r in rows]
 
     def all_members(self) -> list[dict]:
-        """Every member of every active guild (for the guild list stats)."""
+        """Every member of every active group (for the group list stats)."""
         conn = self._connect()
         try:
             rows = conn.execute(
@@ -779,9 +779,9 @@ class GuildRepository:
         if invite["revoked_at"]:
             return "This invite link was turned off."
         if invite["expires_at"] and invite["expires_at"] <= _now():
-            return "This invite link has expired. Ask the guild for a new one."
+            return "This invite link has expired. Ask the group for a new one."
         if invite["max_uses"] and invite["uses"] >= invite["max_uses"]:
-            return "This invite link has been used up. Ask the guild for a new one."
+            return "This invite link has been used up. Ask the group for a new one."
         return None
 
     def invites(self, guild_id: int) -> list[dict]:
@@ -810,7 +810,7 @@ class GuildRepository:
             conn.close()
 
     def join(self, code: str, user_id: str, display_name: str, identity_avatar=None) -> dict:
-        """Join a guild with an invite link; returns the guild."""
+        """Join a group with an invite link; returns the group."""
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -822,16 +822,16 @@ class GuildRepository:
             guild = conn.execute("SELECT * FROM guilds WHERE id = ? AND status = 'active'",
                                  (invite["guild_id"],)).fetchone()
             if guild is None:
-                raise GuildError("That guild doesn't exist anymore.")
+                raise GuildError("That group doesn't exist anymore.")
             if conn.execute("SELECT 1 FROM guild_members WHERE guild_id = ? AND user_id = ?",
                             (guild["id"], str(user_id))).fetchone():
                 raise GuildError("You're already in this guild.")
             if self.guild_count_for(user_id, conn) >= MAX_GUILDS_PER_PLAYER:
-                raise GuildError(f"You're already in {MAX_GUILDS_PER_PLAYER} guilds, the most you can be in. "
+                raise GuildError(f"You're already in {MAX_GUILDS_PER_PLAYER} groups, the most you can be in. "
                                  "Leave one first.")
             size = conn.execute("SELECT COUNT(*) FROM guild_members WHERE guild_id = ?", (guild["id"],)).fetchone()[0]
             if size >= MAX_MEMBERS:
-                raise GuildError(f"This guild is full ({MAX_MEMBERS} members).")
+                raise GuildError(f"This group is full ({MAX_MEMBERS} members).")
             avatar = (str(identity_avatar).strip() or None) if identity_avatar else None
             if avatar:
                 holder = self._avatar_taken(conn, guild["id"], avatar)
@@ -1043,7 +1043,7 @@ class GuildRepository:
         )
 
     def changes_after(self, after_id: int, limit: int = 200) -> list[dict]:
-        """Log entries of every guild after after_id, oldest first (partner sync)."""
+        """Log entries of every group after after_id, oldest first (partner sync)."""
         conn = self._connect()
         try:
             rows = conn.execute(

@@ -32,10 +32,10 @@ KNOWN_PILOTS = {
         "description": "Shows the Limited leaderboard to everyone (admins always see it).",
         "where": "website",
     },
-    "guilds": {
-        "label": "Guilds",
-        "description": "Guilds: /guilds pages, the menu link, [TAG] beside names, guild banners on leaderboard "
-                       "rows and profiles, and the guild API (PSO / Four Cores act only for players added here). "
+    "community_groups": {
+        "label": "Community Groups",
+        "description": "Community Groups: /groups pages, the menu link, [TAG] beside names, group banners on leaderboard "
+                       "rows and profiles, and the group API (PSO / Four Cores act only for players added here). "
                        "Admins always see it. Moderators can always review guild images.",
         "where": "website",
     },
@@ -59,7 +59,7 @@ KNOWN_PILOTS = {
 }
 
 # Pilots any visitor's browser may ask about (front-end switches)
-PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout", "token_creator", "guilds")
+PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout", "token_creator", "community_groups")
 
 # Pilots whose feature is now live for everyone and whose switch is gone.
 # A leftover row in the pilots table is not listed on Admin > Pilots.
@@ -76,9 +76,27 @@ def _player_key(user_id) -> str:
     return bot_player_id(user_id)
 
 
+# Pilots renamed since they were saved: old name -> new name (moved over once per process)
+RENAMED_PILOTS = {"guilds": "community_groups"}
+_renamed_done = False
+
+
+def _move_renamed() -> None:
+    global _renamed_done
+    if _renamed_done:
+        return
+    _renamed_done = True
+    for old, new in RENAMED_PILOTS.items():
+        try:
+            pilots_repo.rename_pilot(old, new)
+        except Exception:
+            logger.warning("pilot rename %s -> %s failed", old, new, exc_info=True)
+
+
 def is_pilot_active(name: str, user_id=None) -> bool:
     """Whether a pilot is on: on for everyone, or (given user_id) for a player
     added to it on Admin > Pilots. False if the pilot doesn't exist."""
+    _move_renamed()
     try:
         if pilots_repo.get_enabled(name):
             return True
@@ -105,6 +123,7 @@ def public_pilots(user_id=None) -> dict:
 
 def admin_list() -> list[dict]:
     """Known pilots plus any others saved in the table, with their state."""
+    _move_renamed()
     saved = {p["name"]: p["enabled"] for p in pilots_repo.list_pilots()}
     users: dict[str, list] = {}
     for u in pilots_repo.list_users():

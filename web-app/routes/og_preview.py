@@ -11,6 +11,7 @@ import logging
 import re
 import os
 import time
+from urllib.parse import quote
 
 from flask import Blueprint, request, send_from_directory
 
@@ -30,6 +31,9 @@ og_preview_bp = Blueprint("og_preview", __name__)
 SITE_URL = "https://sorcererssummit.com"
 SITE_NAME = "Sorcerers Summit"
 DEFAULT_IMAGE = f"{SITE_URL}/static/images/favicon-512.png"
+# Wide Summit banner used whenever a page has no picture of its own
+DEFAULT_BANNER = f"{SITE_URL}/img/og/page/page/home.png"
+BANNER_SIZE = {"width": 1200, "height": 630}
 THEME_COLOR = "#1a1a2e"
 
 # Path to the React SPA build output
@@ -119,7 +123,11 @@ def _og_tags(title: str, description: str, url: str, image: str | None = None,
     """The <meta> tags for a link card. large_image={'width','height','alt'}
     marks a wide banner image: Reddit, X, Discord and others then show it
     full width (twitter:card summary_large_image) at the right size."""
-    image = image or DEFAULT_IMAGE
+    if not image:
+        # No picture of its own: the wide Summit banner, never the square logo
+        # (apps crop that to a small icon)
+        image = DEFAULT_BANNER
+        large_image = large_image or {**BANNER_SIZE, "alt": title}
     esc = _esc
     tags = [
         f'<meta property="og:title" content="{esc(title)}" />',
@@ -164,7 +172,8 @@ def _og_html(title: str, description: str, url: str, image: str | None = None,
 </html>"""
 
 
-_GENERIC_OG = re.compile(r'\s*<meta\s+(?:property="og:[^"]*"|name="theme-color")[^>]*>', re.I)
+_GENERIC_OG = re.compile(
+    r'\s*<meta\s+(?:property="og:[^"]*"|name="(?:theme-color|twitter:[^"]*|description)")[^>]*>', re.I)
 _TITLE_TAG = re.compile(r"<title>.*?</title>", re.I | re.S)
 
 
@@ -200,25 +209,69 @@ def _serve_spa_with_card(title: str, description: str, url: str, image: str | No
     return resp
 
 
+def _with_banner(card: dict, kind: str, ident: str, b: dict) -> dict:
+    """Point the card's og:image at a wide banner drawn from the page's data
+    (see page_share_image below)."""
+    from services import page_share_card as psc
+    card["image"] = f"{SITE_URL}/img/og/page/{kind}/{quote(str(ident), safe='')}.png?v={psc.banner_key(b)}"
+    card["large_image"] = {**BANNER_SIZE, "alt": b["title"]}
+    card["_banner"] = b
+    return card
+
+
+def _public_card(card: dict) -> dict:
+    """The card without its private _banner key, ready for _og_tags."""
+    return {k: v for k, v in card.items() if not k.startswith("_")}
+
+
+def _events_list_card(_ident: str = "") -> dict:
+    from services.page_share_card import banner
+    try:
+        events = EventRepository().get_all_events()
+        count = len(events) if events else 0
+        description = f"Browse {count} tournament events with top 8 decklists for Sorcery: Contested Realm"
+    except Exception:
+        description = "Tournament top 8 decklists for Sorcery: Contested Realm"
+    card = dict(title="Top 8 Events — Sorcerers Summit", description=description, url=f"{SITE_URL}/top-8")
+    return _with_banner(card, "page", "top-8", banner("Top 8", "Top 8 Events", "Tournament decklists from paper and online events"))
+
+
 @og_preview_bp.route("/top-8")
 def og_events_list():
     """OG preview for the events listing page."""
     if not _is_bot():
         return _serve_spa()
+    return _og_html(**_public_card(_events_list_card()))
 
-    try:
-        repo = EventRepository()
-        events = repo.get_all_events()
-        count = len(events) if events else 0
-        description = f"Browse {count} tournament events with top 8 decklists for Sorcery: Contested Realm"
-    except Exception:
-        description = "Tournament top 8 decklists for Sorcery: Contested Realm"
 
-    return _og_html(
-        title="Top 8 Events — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/top-8",
-    )
+def _event_card(event_folder: str) -> dict | None:
+    """Card for one Top 8 event; None when there's no such event."""
+    from services.page_share_card import banner
+    repo = EventRepository()
+    decks = repo.get_event_decks(event_folder)
+    if decks is None:
+        return None
+    description_text = repo.get_event_description(event_folder)
+    event_name = format_event_name(event_folder)
+    winner = winner_avatar = ""
+    if decks and decks.get("top8_decks"):
+        top8 = decks["top8_decks"]
+        deck_count = len(top8) + len(decks.get("all_decks") or [])
+        winner = top8[0].get("player", "") if top8 else ""
+        winner_avatar = top8[0].get("avatar", "") if top8 else ""
+        if description_text:
+            description = description_text
+        elif winner:
+            description = f"{deck_count} decklists | Won by {winner}"
+        else:
+            description = f"{deck_count} decklists from {event_name}"
+        sub = f"{deck_count} decklists" + (f"  ·  Won by {winner}" if winner else "")
+    else:
+        description = description_text or f"Decklists from {event_name}"
+        sub = "Tournament decklists"
+    card = dict(title=f"{event_name} — Sorcerers Summit", description=description,
+                url=f"{SITE_URL}/top-8/{event_folder}")
+    return _with_banner(card, "event", event_folder, banner("Top 8 event", event_name, sub, winner_avatar))
 
 
 @og_preview_bp.route("/top-8/<event_folder>")
@@ -226,41 +279,27 @@ def og_event_detail(event_folder: str):
     """OG preview for a specific event page."""
     if not _is_bot():
         return _serve_spa()
-
     try:
-        repo = EventRepository()
-        decks = repo.get_event_decks(event_folder)
-        description_text = repo.get_event_description(event_folder)
-        event_name = format_event_name(event_folder)
-
-        if decks and decks.get("top8_decks"):
-            top8 = decks["top8_decks"]
-            deck_count = len(top8) + len(decks.get("all_decks") or [])
-            winner = top8[0].get("player", "") if top8 else ""
-            winner_avatar = top8[0].get("avatar", "") if top8 else ""
-
-            if description_text:
-                description = description_text
-            elif winner:
-                description = f"{deck_count} decklists | Won by {winner}"
-            else:
-                description = f"{deck_count} decklists from {event_name}"
-
-            image = _resolve_avatar_image_url(winner_avatar)
-        else:
-            description = description_text or f"Decklists from {event_name}"
-            image = None
+        card = _event_card(event_folder)
     except Exception:
+        logger.exception("Event OG preview failed for %s", event_folder)
+        card = None
+    if card is None:
         event_name = format_event_name(event_folder)
-        description = f"Decklists from {event_name}"
-        image = None
+        card = dict(title=f"{event_name} — Sorcerers Summit", description=f"Decklists from {event_name}",
+                    url=f"{SITE_URL}/top-8/{event_folder}")
+    return _og_html(**_public_card(card))
 
-    return _og_html(
-        title=f"{event_name} — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/top-8/{event_folder}",
-        image=image,
+
+def _deck_rec_list_card(_ident: str = "") -> dict:
+    from services.page_share_card import banner
+    card = dict(
+        title="Deck Recommendations — Sorcerers Summit",
+        description="Browse tournament-proven archetypes and community deck recommendations for Sorcery: Contested Realm",
+        url=f"{SITE_URL}/deck-rec",
     )
+    return _with_banner(card, "page", "deck-rec", banner("Deck Rec", "Deck Recommendations",
+                                                         "Tournament-proven decks for every Avatar"))
 
 
 @og_preview_bp.route("/deck-rec")
@@ -268,12 +307,33 @@ def og_deck_rec_list():
     """OG preview for the deck recommendations listing page."""
     if not _is_bot():
         return _serve_spa()
+    return _og_html(**_public_card(_deck_rec_list_card()))
 
-    return _og_html(
-        title="Deck Recommendations — Sorcerers Summit",
-        description="Browse tournament-proven archetypes and community deck recommendations for Sorcery: Contested Realm",
-        url=f"{SITE_URL}/deck-rec",
-    )
+
+def _deck_rec_card(deck_id: str) -> dict | None:
+    """Card for one Deck Rec deck; None when there's no such deck."""
+    from services.page_share_card import banner
+    seed = _get_deck_summaries().get(deck_id)
+    if not seed:
+        return None
+    title = seed["deck_name"] or "Deck Recommendation"
+    parts = []
+    if seed["avatar_name"]:
+        parts.append(seed["avatar_name"])
+    if seed["player_name"]:
+        parts.append(f"by {seed['player_name']}")
+    if seed["event_name"]:
+        parts.append(f"from {seed['event_name']}")
+    if seed["primer"]:
+        description = seed["primer"]
+    elif parts:
+        description = " | ".join(parts)
+    else:
+        description = "Sorcery: Contested Realm deck recommendation"
+    card = dict(title=f"{title} — Sorcerers Summit", description=description,
+                url=f"{SITE_URL}/deck-rec/{deck_id}")
+    return _with_banner(card, "deck-rec", deck_id,
+                        banner("Deck recommendation", title, "  ·  ".join(parts), seed["avatar_name"]))
 
 
 @og_preview_bp.route("/deck-rec/<deck_id>")
@@ -285,41 +345,15 @@ def og_deck_detail(deck_id: str):
     chat apps) show the deck instead of the site's generic card.
     """
     try:
-        seed = _get_deck_summaries().get(deck_id)
-
-        if seed:
-            title = seed["deck_name"] or "Deck Recommendation"
-            parts = []
-            if seed["avatar_name"]:
-                parts.append(seed["avatar_name"])
-            if seed["player_name"]:
-                parts.append(f"by {seed['player_name']}")
-            if seed["event_name"]:
-                parts.append(f"from {seed['event_name']}")
-
-            if seed["primer"]:
-                description = seed["primer"]
-            elif parts:
-                description = " | ".join(parts)
-            else:
-                description = "Sorcery: Contested Realm deck recommendation"
-
-            image = _resolve_avatar_image_url(seed["avatar_name"])
-        else:
-            title = "Deck Recommendation"
-            description = "Sorcery: Contested Realm deck recommendation"
-            image = None
+        card = _deck_rec_card(deck_id)
     except Exception:
-        title = "Deck Recommendation"
-        description = "Sorcery: Contested Realm deck recommendation"
-        image = None
-
-    card = dict(
-        title=f"{title} — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/deck-rec/{deck_id}",
-        image=image,
-    )
+        logger.exception("Deck rec OG preview failed for %s", deck_id)
+        card = None
+    if card is None:
+        card = dict(title="Deck Recommendation — Sorcerers Summit",
+                    description="Sorcery: Contested Realm deck recommendation",
+                    url=f"{SITE_URL}/deck-rec/{deck_id}")
+    card = _public_card(card)
     if not _is_bot():
         return _serve_spa_with_card(**card)
     return _og_html(**card)
@@ -418,19 +452,15 @@ def _get_avatar_stats(avatar_name: str) -> dict | None:
     return {"wins": wins, "losses": losses, "total": total, "win_rate": round(wins / total * 100, 1)}
 
 
-@og_preview_bp.route("/player/<player_id>")
-def og_player(player_id: str):
-    """OG preview for a player profile page."""
-    if not _is_bot():
-        return _serve_spa()
-
+def _player_card(player_id: str, require_known: bool = False) -> dict | None:
+    """Card for a player profile (name, rating, record)."""
+    from services.page_share_card import banner
     try:
         elo_repo = EloRepository()
-        player_service = PlayerService()
-
-        elo_data = elo_repo.get_user_elo(player_id)
         standings = elo_repo.get_all_standings()
         player_row = next((p for p in standings if str(p["user_id"]) == str(player_id)), None)
+        if player_row is None and require_known:
+            return None
 
         name = player_row["display_name"] if player_row else "Player"
         elo = player_row["online_elo"] if player_row else 1500
@@ -440,7 +470,7 @@ def og_player(player_id: str):
             if provisional.is_provisional(games):
                 elo = provisional.g2.provisional_label(games)
 
-        stats = player_service.get_player_stats(player_id)
+        stats = PlayerService().get_player_stats(player_id)
         wins = stats["wins"] if stats else 0
         losses = stats["losses"] if stats else 0
         win_rate = stats["win_rate"] if stats else None
@@ -451,14 +481,25 @@ def og_player(player_id: str):
 
         description = " | ".join(parts)
     except Exception:
+        if require_known:
+            raise
         name = "Player"
         description = "Sorcery: Contested Realm player profile"
+        parts = []
 
-    return _og_html(
-        title=f"{name} — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/player/{player_id}",
-    )
+    card = dict(title=f"{name} — Sorcerers Summit", description=description,
+                url=f"{SITE_URL}/player/{player_id}")
+    if name == "Player":
+        return card
+    return _with_banner(card, "player", player_id, banner("Player profile", name, "  ·  ".join(parts)))
+
+
+@og_preview_bp.route("/player/<player_id>")
+def og_player(player_id: str):
+    """OG preview for a player profile page."""
+    if not _is_bot():
+        return _serve_spa()
+    return _og_html(**_public_card(_player_card(player_id)))
 
 
 @og_preview_bp.route("/elo")
@@ -488,16 +529,14 @@ def og_elo():
     except Exception:
         description = "Rating leaderboard for Sorcery: Contested Realm — see top ranked players"
 
-    return _og_html(
-        title="Rating Leaderboard — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/elo",
-    )
+    card = dict(title="Rating Leaderboard — Sorcerers Summit", description=description, url=f"{SITE_URL}/elo")
+    return _og_html(**_public_card(_with_banner(card, "page", "elo", _static_banner("elo"))))
 
 
-def _meta_report_og(slug: str | None):
+def _meta_report_card(slug: str | None) -> dict | None:
     from repositories.meta_reports import MetaReportRepository
     from services.meta_report import Period
+    from services.page_share_card import banner
 
     repo = MetaReportRepository()
     if slug is None:
@@ -510,11 +549,15 @@ def _meta_report_og(slug: str | None):
     label = Period.from_slug(report["slug"]).label()
     description = " ".join(s.get("headline", "") for s in story[:2]) or \
         "What the Summit is playing and winning with."
-    return _og_html(
-        title=f"Meta Report: {label} — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/meta-report/{report['slug']}",
-    )
+    headline = (story[0].get("headline") if story else "") or "What the Summit is playing and winning with"
+    card = dict(title=f"Meta Report: {label} — Sorcerers Summit", description=description,
+                url=f"{SITE_URL}/meta-report/{report['slug']}")
+    return _with_banner(card, "meta-report", report["slug"], banner("Meta Report", label, headline))
+
+
+def _meta_report_og(slug: str | None):
+    card = _meta_report_card(slug)
+    return _og_html(**_public_card(card)) if card else None
 
 
 @og_preview_bp.route("/meta-report")
@@ -528,18 +571,20 @@ def og_meta_report(slug: str | None = None):
     except Exception:
         logger.exception("Meta report OG preview failed")
         html = None
-    return html or _og_html(
-        title="Meta Report — Sorcerers Summit",
-        description="What the Summit is playing and winning with, twice a month.",
-        url=f"{SITE_URL}/meta-report",
-    )
+    if html:
+        return html
+    card = dict(title="Meta Report — Sorcerers Summit",
+                description="What the Summit is playing and winning with, twice a month.",
+                url=f"{SITE_URL}/meta-report")
+    return _og_html(**_public_card(_with_banner(card, "page", "meta-report", _static_banner("meta-report"))))
 
 
 # Nginx sends every path under these prefixes to Flask (see
 # nginx/summit-web-cloudflare.conf), but only some of them have an OG route.
 # Deeper SPA pages such as /avatars/top-players or /elo/limited would 404 on a
-# hard load or shared link, so serve them the SPA. Single-segment paths like
-# /player/<id> still go to their own OG routes, which outrank a <path:> rule.
+# hard load or shared link, so serve them the SPA (bots get that page's card).
+# Single-segment paths like /player/<id> still go to their own OG routes,
+# which outrank a <path:> rule.
 @og_preview_bp.route("/avatars/<path:_subpath>")
 @og_preview_bp.route("/elo/<path:_subpath>")
 @og_preview_bp.route("/player/<path:_subpath>")
@@ -548,7 +593,9 @@ def og_meta_report(slug: str | None = None):
 @og_preview_bp.route("/meta-report/<path:_subpath>")
 def spa_subpage(_subpath: str):
     """Serve the React SPA for nested pages that have no OG preview."""
-    return _serve_spa()
+    # Everyone gets the app; its <head> carries the page's link card for
+    # link previews (bots and browser-like unfurlers alike)
+    return _serve_spa_with_card(**_public_card(_static_page_card(request.path)))
 
 
 @og_preview_bp.route("/avatars")
@@ -556,12 +603,30 @@ def og_avatars_list():
     """OG preview for the avatars listing page."""
     if not _is_bot():
         return _serve_spa()
+    return _og_html(**_public_card(_static_page_card("/avatars")))
 
-    return _og_html(
-        title="Avatar Stats — Sorcerers Summit",
-        description="Win rates, match counts, and top players for every avatar in Sorcery: Contested Realm",
-        url=f"{SITE_URL}/avatars",
-    )
+
+def _avatar_card(avatar_name: str, with_stats: bool = True) -> dict | None:
+    """Card for an Avatar page; None when no Avatar has that name."""
+    from services.page_share_card import banner
+    try:
+        known = CardCatalogRepository().get_card(avatar_name)
+    except Exception:
+        known = None
+    if not known or "avatar" not in str(known.get("card_type") or known.get("type") or "").lower():
+        return None
+    name = known["name"]
+    stats = _get_avatar_stats(avatar_name) if with_stats else None
+    if stats:
+        description = (
+            f"{stats['total']} matches | {stats['win_rate']}% win rate "
+            f"({stats['wins']}W – {stats['losses']}L)"
+        )
+    else:
+        description = f"Match stats and win rate for {name} in Sorcery: Contested Realm"
+    card = dict(title=f"{name} — Sorcerers Summit", description=description,
+                url=f"{SITE_URL}/avatar/{avatar_name}")
+    return _with_banner(card, "avatar", name, banner("Avatar", name, "Win rates, matchups, decks and top players", name))
 
 
 @og_preview_bp.route("/avatar/<path:avatar_name>")
@@ -570,23 +635,33 @@ def og_avatar_detail(avatar_name: str):
     if not _is_bot():
         return _serve_spa()
 
-    stats = _get_avatar_stats(avatar_name)
-    image = _resolve_avatar_image_url(avatar_name)
+    card = _avatar_card(avatar_name)
+    if card is None:
+        stats = _get_avatar_stats(avatar_name)
+        if stats:
+            description = (
+                f"{stats['total']} matches | {stats['win_rate']}% win rate "
+                f"({stats['wins']}W – {stats['losses']}L)"
+            )
+        else:
+            description = f"Match stats and win rate for {avatar_name} in Sorcery: Contested Realm"
+        card = dict(title=f"{avatar_name} — Sorcerers Summit", description=description,
+                    url=f"{SITE_URL}/avatar/{avatar_name}", image=_resolve_avatar_image_url(avatar_name))
+    return _og_html(**_public_card(card))
 
-    if stats:
-        description = (
-            f"{stats['total']} matches | {stats['win_rate']}% win rate "
-            f"({stats['wins']}W – {stats['losses']}L)"
-        )
-    else:
-        description = f"Match stats and win rate for {avatar_name} in Sorcery: Contested Realm"
 
-    return _og_html(
-        title=f"{avatar_name} — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/avatar/{avatar_name}",
-        image=image,
-    )
+def _card_page_card(card_name: str) -> dict | None:
+    """Card for a card page; None when there's no such card."""
+    from services.page_share_card import banner
+    card = CardCatalogRepository().get_card(card_name)
+    if not card:
+        return None
+    parts = [card[k] for k in ("card_type", "elements", "rarity") if card.get(k)]
+    description = " · ".join(parts) if parts else "Card stats for Sorcery: Contested Realm"
+    out = dict(title=f"{card['name']} — Sorcerers Summit", description=description,
+               url=f"{SITE_URL}/card/{card_name}")
+    return _with_banner(out, "card", card["name"],
+                        banner("Card stats", card["name"], "  ·  ".join(parts), card["name"]))
 
 
 @og_preview_bp.route("/card/<path:card_name>")
@@ -594,32 +669,16 @@ def og_card_detail(card_name: str):
     """OG preview for a specific card's stats page."""
     if not _is_bot():
         return _serve_spa()
-
     try:
-        catalog = CardCatalogRepository()
-        card = catalog.get_card(card_name)
-        if card:
-            parts = []
-            if card.get("card_type"):
-                parts.append(card["card_type"])
-            if card.get("elements"):
-                parts.append(card["elements"])
-            if card.get("rarity"):
-                parts.append(card["rarity"])
-            description = " · ".join(parts) if parts else "Card stats for Sorcery: Contested Realm"
-            title = card["name"]
-        else:
-            title = card_name
-            description = "Card stats for Sorcery: Contested Realm"
+        card = _card_page_card(card_name)
     except Exception:
-        title = card_name
-        description = "Card stats for Sorcery: Contested Realm"
-
-    return _og_html(
-        title=f"{title} — Sorcerers Summit",
-        description=description,
-        url=f"{SITE_URL}/card/{card_name}",
-    )
+        logger.exception("Card OG preview failed for %s", card_name)
+        card = None
+    if card is None:
+        card = dict(title=f"{card_name} — Sorcerers Summit",
+                    description="Card stats for Sorcery: Contested Realm",
+                    url=f"{SITE_URL}/card/{card_name}")
+    return _og_html(**_public_card(card))
 
 
 # ---------------------------------------------------------------------------
@@ -629,11 +688,7 @@ def og_card_detail(card_name: str):
 @og_preview_bp.route("/articles")
 def og_articles_list():
     """OG preview for the Player Articles blog."""
-    card = dict(
-        title="Player Articles — Sorcerers Summit",
-        description="Strategy, deck guides and tournament stories written by the Summit community.",
-        url=f"{SITE_URL}/articles",
-    )
+    card = _public_card(_static_page_card("/articles"))
     if not _is_bot():
         return _serve_spa_with_card(**card)
     return _og_html(**card)
@@ -752,11 +807,17 @@ def _saved_deck_card(deck: dict, owner_name: str) -> dict:
     )
 
 
-_DECK_BUILDER_CARD = dict(
-    title="Deck Builder — Sorcerers Summit",
-    description="Build, save and share Sorcery: Contested Realm decks.",
-    url=f"{SITE_URL}/deck-builder",
-)
+def _deck_builder_card() -> dict:
+    return _public_card(_static_page_card("/deck-builder"))
+
+
+def _private_deck_card(deck_id: str | None) -> dict:
+    """A deck that isn't Public (or doesn't exist): a plain deck banner that
+    shows nothing about the deck itself."""
+    card = _public_card(_static_page_card("/decks"))
+    if deck_id:
+        card["url"] = f"{SITE_URL}/decks/{deck_id}"
+    return card
 
 
 def _deck_page(deck_id: str | None, fallback: dict | None):
@@ -764,26 +825,28 @@ def _deck_page(deck_id: str | None, fallback: dict | None):
     card = _saved_deck_card(*found) if found else fallback
     if not _is_bot():
         return _serve_spa_with_card(**card) if card else _serve_spa()
-    return _og_html(**(card or _DECK_BUILDER_CARD))
+    return _og_html(**(card or _deck_builder_card()))
 
 
 @og_preview_bp.route("/decks/<deck_id>")
 def og_saved_deck(deck_id: str):
     """A saved deck builder deck (Public ones get a card with a deck banner)."""
-    return _deck_page(deck_id, None)
+    return _deck_page(deck_id, _private_deck_card(deck_id))
 
 
 @og_preview_bp.route("/deck-builder/build")
 def og_deck_builder_build():
     """Builder links with ?deck=<id> preview like /decks/<id> when the deck is Public."""
-    return _deck_page(request.args.get("deck"), _DECK_BUILDER_CARD)
+    deck_id = request.args.get("deck")
+    return _deck_page(deck_id, _private_deck_card(deck_id) if deck_id else _deck_builder_card())
 
 
 @og_preview_bp.route("/deck-builder")
 def og_deck_builder():
+    card = _deck_builder_card()
     if not _is_bot():
-        return _serve_spa_with_card(**_DECK_BUILDER_CARD)
-    return _og_html(**_DECK_BUILDER_CARD)
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
 
 
 @og_preview_bp.route("/deck-builder/<path:_subpath>")
@@ -804,6 +867,165 @@ def deck_share_image(deck_id: str):
         data = get_png(*found)
     except Exception:
         logger.exception("Deck share image failed for %s", deck_id)
+        abort(404)
+    resp = make_response(data)
+    resp.headers["Content-Type"] = "image/png"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Every other page: a wide banner with the page's name
+# ---------------------------------------------------------------------------
+
+# path -> (kicker, page title, line under the title / link description).
+# Looked up by full path first, then by its first segment; anything else
+# gets the home page's card. Keys double as the banner's image name.
+_STATIC_PAGES: dict[str, tuple[str, str, str]] = {
+    "/": ("Sorcery: Contested Realm", "Sorcerers Summit",
+          "Ranked matchmaking, leaderboards, Meta Reports, Top 8 decks and more"),
+    "/elo": ("Leaderboard", "Rating Leaderboard", "The top ranked Sorcery players on the Summit"),
+    "/elo/limited": ("Leaderboard", "Limited Leaderboard", "The best Limited players on the Summit"),
+    "/elo/global": ("Leaderboard", "Lifetime Leaderboard", "Every ranked game, every season"),
+    "/season": ("Leaderboard", "Past Seasons", "Final standings from every Summit season"),
+    "/precon": ("Precon ladder", "Lavamancer vs Frostmage", "The precon ladder on the Summit"),
+    "/lmfm": ("Precon ladder", "Lavamancer vs Frostmage", "The precon ladder on the Summit"),
+    "/player": ("Player profile", "Player Profile", "Ratings, decks and match history"),
+    "/deck-stats": ("Player stats", "Deck Stats", "A player's decks and matchups"),
+    "/match-history": ("Ranked", "Match History", "The latest ranked games on the Summit"),
+    "/standings": ("Season", "Season Standings", "Who's in the running for the top cut"),
+    "/brackets": ("Season", "Brackets", "Top cut brackets, live and past"),
+    "/top-8": ("Top 8", "Top 8 Events", "Tournament decklists from paper and online events"),
+    "/stats": ("Top 8", "Event Stats", "Avatars and cards from tournament Top 8s"),
+    "/deck-rec": ("Deck Rec", "Deck Recommendations", "Tournament-proven decks for every Avatar"),
+    "/deck-archetypes": ("Decks", "Deck Archetypes", "Every archetype in the Summit meta"),
+    "/meta-report": ("Meta Report", "Meta Report", "What the Summit is playing and winning with"),
+    "/avatars": ("Avatars", "Avatar Stats", "Win rates, matchups and top players for every Avatar"),
+    "/avatars/top-players": ("Avatars", "Top Avatar Players", "The best player on every Avatar"),
+    "/cards": ("Cards", "Card Stats", "Win rates and play rates for every card"),
+    "/card-stats": ("Cards", "Card Stats", "Win rates and play rates for every card"),
+    "/popular-cards": ("Cards", "Popular Cards", "The most played cards on the Summit"),
+    "/elements": ("Elements", "Elements", "How each element is doing in the meta"),
+    "/fun-stats": ("Fun Stats", "Fun Stats", "Streaks, records and odd facts from Summit games"),
+    "/year-in-review": ("Year in review", "Year in Review", "A year of Sorcery on the Summit"),
+    "/articles": ("Player articles", "Player Articles",
+                  "Strategy, deck guides and tournament stories written by the Summit community."),
+    "/community": ("Community", "Community", "Streams, videos and links from Summit players"),
+    "/life-counter": ("Tools", "Life Counter", "Track life and report paper games"),
+    "/deck-builder": ("Deck builder", "Deck Builder", "Build, save and share Sorcery: Contested Realm decks."),
+    "/decks": ("Summit deck", "Sorcery Deck", "A deck on Sorcerers Summit"),
+    "/token-creator": ("Tools", "Token Creator", "Make your own Sorcery tokens"),
+    "/store": ("Summit Store", "Summit Store", "Token packs, coaching and more from Sorcerers Summit"),
+    "/coaching": ("Coaching", "Sorcery Coaching", "Book a session with a Summit coach"),
+    "/sell": ("Summit Store", "Sell on the Summit", "Sell your tokens in the Summit Store"),
+    "/explorer": ("Explorer Series", "Explorer Series", "Community Sorcery events near you"),
+    "/explorer-series": ("Explorer Series", "Explorer Series", "Community Sorcery events near you"),
+    "/find": ("Events", "Find the Summit", "Find us at the event"),
+    "/rumble": ("Rumble", "Rumble", "Sorcery on the Summit"),
+    "/search": ("Search", "Search", "Players, cards, decks and pages"),
+    "/about": ("About", "About Sorcerers Summit", "The ranked community for Sorcery: Contested Realm"),
+    "/contact": ("Contact", "Contact Us", "Get in touch with Sorcerers Summit"),
+    "/help": ("Help", "Help", "How the Summit works"),
+    "/deck-help": ("Help", "Deck Help", "How to link and check your deck"),
+    "/summit-format": ("Format", "The Summit Format", "The rules we play by"),
+    "/new-features": ("What's new", "New Features", "The latest changes to Sorcerers Summit"),
+    "/feedback": ("Feedback", "Feedback Board", "Ideas and bug reports from Summit players"),
+    "/privacy": ("Legal", "Privacy Policy", "How Sorcerers Summit handles your data"),
+    "/terms": ("Legal", "Terms of Use", "The rules for using Sorcerers Summit"),
+    "/data-terms": ("Legal", "Data Terms", "How Summit data may be used"),
+    "/creator": ("Creators", "Creator Hub", "For Sorcery content creators"),
+    "/login": ("Sign in", "Sign in to Sorcerers Summit", "Ranked matchmaking for Sorcery: Contested Realm"),
+}
+
+def _static_key(path: str) -> str:
+    path = "/" + (path or "").strip("/")
+    if path in _STATIC_PAGES:
+        return path
+    first = "/" + path.strip("/").split("/", 1)[0]
+    return first if first in _STATIC_PAGES else "/"
+
+
+def _static_banner(key: str) -> dict:
+    from services.page_share_card import banner
+    kicker, title, sub = _STATIC_PAGES[_static_key(key)]
+    return banner(kicker, title, sub)
+
+
+def _static_page_card(path: str) -> dict:
+    """Card for any page without data of its own: its name on a Summit banner."""
+    key = _static_key(path)
+    kicker, title, sub = _STATIC_PAGES[key]
+    card = dict(
+        title="Sorcerers Summit" if key == "/" else f"{title} — Sorcerers Summit",
+        description=sub if key != "/" else
+        "Leaderboards, events, deck recommendations and more for Sorcery: Contested Realm",
+        url=f"{SITE_URL}{path if path.startswith('/') else '/' + path}",
+    )
+    name = "home" if key == "/" else key.strip("/").replace("/", "~")
+    return _with_banner(card, "page", name, _static_banner(key))
+
+
+def og_any_page(_sub: str = ""):
+    """The other site pages (see _STATIC_PAGES).
+
+    nginx sends only link-preview bots here (normal visitors get the React
+    app straight from disk), so they see the page's name on a wide Summit
+    banner instead of the square logo. A browser that lands here anyway still
+    gets the app.
+    """
+    card = _public_card(_static_page_card(request.path))
+    if not _is_bot():
+        return _serve_spa_with_card(**card)
+    return _og_html(**card)
+
+
+# Pages that have their own preview routes above
+_OWN_ROUTES = {"/player", "/top-8", "/deck-rec", "/meta-report", "/avatars", "/articles", "/deck-builder", "/decks", "/elo"}
+for _key in _STATIC_PAGES:
+    if _key in _OWN_ROUTES or _key.count("/") > 1:
+        continue  # nested keys (/elo/limited...) are served by spa_subpage
+    og_preview_bp.add_url_rule(_key, "og_any_page", og_any_page)
+    if _key != "/":
+        og_preview_bp.add_url_rule(f"{_key}/<path:_sub>", "og_any_page", og_any_page)
+
+
+def _static_image_card(name: str) -> dict | None:
+    key = "/" if name == "home" else "/" + name.replace("~", "/")
+    return _static_page_card(key) if key in _STATIC_PAGES else None
+
+
+# kind -> builds the page's card (with its banner) from the page's own data,
+# or None when there's no such page. The image route draws only these.
+_BANNER_KINDS = {
+    "page": _static_image_card,
+    "event": _event_card,
+    "deck-rec": _deck_rec_card,
+    "player": lambda ident: _player_card(ident, require_known=True),
+    "meta-report": lambda slug: _meta_report_card(slug) if re.match(r"^\d{4}-\d{2}-[ab]$", slug) else None,
+    "avatar": lambda name: _avatar_card(name, with_stats=False),
+    "card": _card_page_card,
+}
+
+
+@og_preview_bp.route("/img/og/page/<kind>/<path:ident>.png")
+def page_share_image(kind: str, ident: str):
+    """1200x630 share banner for a page (og:image)."""
+    from flask import abort, make_response
+    from services.page_share_card import get_png
+    build = _BANNER_KINDS.get(kind)
+    if build is None:
+        abort(404)
+    try:
+        card = build(ident)
+    except Exception:
+        logger.exception("Page share card lookup failed for %s/%s", kind, ident)
+        card = None
+    if not card or not card.get("_banner"):
+        abort(404)
+    try:
+        data = get_png(card["_banner"])
+    except Exception:
+        logger.exception("Page share image failed for %s/%s", kind, ident)
         abort(404)
     resp = make_response(data)
     resp.headers["Content-Type"] = "image/png"

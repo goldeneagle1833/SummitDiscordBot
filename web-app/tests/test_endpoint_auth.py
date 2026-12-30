@@ -358,6 +358,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.og_deck_builder",
     "og_preview.deck_builder_subpage",
     "og_preview.deck_share_image",  # share banner, Public decks only
+    "og_preview.page_share_image",  # share banners drawn from each page's own public data
+    "og_preview.og_any_page",  # link-preview bots on every other page (nginx sends only bots)
 
     # -- Sign-in for AI apps (OAuth 2.1; each endpoint checks its own client/code/token) --
     "mcp_wellknown.authorization_server_metadata",

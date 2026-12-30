@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 guilds_bp = Blueprint("guilds", __name__)
 
-REVIEW_PATH = "/mod-tools?tab=guilds"
+REVIEW_PATH = "/mod-tools?tab=community-groups"
 KIND_LABELS = {"emblem": "emblem", "banner": "banner", "video": "video"}
 
 
@@ -164,7 +164,7 @@ def _names(user_ids) -> dict:
 # players added to it on Admin > Pilots can see or use guilds.
 # ----------------------------------------------------------------------
 
-PILOT = "guilds"
+PILOT = "community_groups"
 # Read by every page (tags beside names, profile chips): answer "no guilds" instead of 404
 PILOT_EMPTY = {
     "guilds.guild_tags": {"tags": {}},
@@ -202,6 +202,33 @@ def _pilot_gate():
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
     return jsonify({"error": "Group not found"}), 404
+
+
+# Players and partners never see the word "guild": every JSON answer from this
+# blueprint renames these keys on the way out (the code and database keep "guild").
+_OUT_KEYS = {"guild": "group", "guilds": "groups", "guild_id": "group_id", "guild_name": "group_name",
+             "guild_tag": "group_tag", "max_guilds": "max_groups", "guild_count": "group_count"}
+
+
+def _rename_keys(value):
+    if isinstance(value, dict):
+        return {_OUT_KEYS.get(k, k): _rename_keys(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rename_keys(v) for v in value]
+    return value
+
+
+@guilds_bp.after_request
+def _group_words(resp):
+    if resp.is_json and not resp.direct_passthrough:
+        try:
+            import json as _json
+            data = resp.get_json(silent=True)
+            if data is not None:
+                resp.set_data(_json.dumps(_rename_keys(data)))
+        except Exception:
+            logger.warning("renaming group keys failed", exc_info=True)
+    return resp
 
 
 def _media_urls(values: dict) -> dict:
@@ -320,7 +347,7 @@ def _tile(repo, guild: dict, summary: dict, names: dict) -> dict:
     return out
 
 
-@guilds_bp.route("/guilds", methods=["GET"])
+@guilds_bp.route("/community-groups", methods=["GET"])
 def list_guilds():
     repo = _repo()
     guilds = repo.list_active()
@@ -357,7 +384,7 @@ def list_guilds():
     })
 
 
-@guilds_bp.route("/guilds/<int:guild_id>", methods=["GET"])
+@guilds_bp.route("/community-groups/<int:guild_id>", methods=["GET"])
 def guild_detail(guild_id: int):
     repo = _repo()
     guild = repo.get(guild_id)
@@ -414,7 +441,7 @@ def guild_detail(guild_id: int):
             media[kind] = {
                 "pending": bool(pending),
                 "pending_submitted_at": pending["submitted_at"] if pending else None,
-                "pending_preview": (f"/api/guilds/{guild_id}/media/{pending['id']}/preview"
+                "pending_preview": (f"/api/community-groups/{guild_id}/media/{pending['id']}/preview"
                                     if pending and kind != "video" else None),
                 "pending_video_id": pending["value"] if pending and kind == "video" else None,
                 "rejected_reason": (rejected["reason"] or "No reason given") if rejected else None,
@@ -661,7 +688,7 @@ def _reaction_target(repo, guild_id: int):
     return (guild, me, key, receiver, data), None
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/activity/props", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/activity/props", methods=["POST"])
 @require_player
 def give_props(guild_id: int):
     """Body {key, user_id}: give Props on an activity item, or take them back. Members only."""
@@ -680,7 +707,7 @@ def give_props(guild_id: int):
                     "props": len(repo.props_for(guild_id, [key]).get(key, []))})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/activity/replies", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/activity/replies", methods=["POST"])
 @require_player
 def add_activity_reply(guild_id: int):
     """Body {key, user_id, body}: a short reply (up to 140 letters) on an activity item. Members only."""
@@ -704,7 +731,7 @@ def add_activity_reply(guild_id: int):
     return jsonify({"success": True, "reply": {"id": reply_id, "user_id": me[0], "name": me[1], "body": body}})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/activity/replies/<int:reply_id>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/activity/replies/<int:reply_id>", methods=["DELETE"])
 @require_player
 def remove_activity_reply(guild_id: int, reply_id: int):
     """The reply's author, the guild's leader/officers, or a moderator can take a reply down."""
@@ -720,7 +747,7 @@ def remove_activity_reply(guild_id: int, reply_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/invite/<code>", methods=["GET"])
+@guilds_bp.route("/community-groups/invite/<code>", methods=["GET"])
 def invite_preview(code: str):
     repo = _repo()
     invite = repo.get_invite(code)
@@ -742,7 +769,7 @@ def invite_preview(code: str):
     return jsonify(out)
 
 
-@guilds_bp.route("/player/<player_id>/guilds", methods=["GET"])
+@guilds_bp.route("/player/<player_id>/community-groups", methods=["GET"])
 def player_guilds(player_id: str):
     repo = _repo()
     rows = repo.guilds_for(bot_player_id(player_id))
@@ -762,7 +789,7 @@ def player_guilds(player_id: str):
     } for i, g in enumerate(rows)]})
 
 
-@guilds_bp.route("/guilds/me/banner", methods=["POST"])
+@guilds_bp.route("/community-groups/me/banner", methods=["POST"])
 @require_player
 def set_banner_shown():
     """Body {show}: show (or hide) your main guild's banner behind your profile and leaderboard row."""
@@ -772,7 +799,7 @@ def set_banner_shown():
     return jsonify({"success": True, "show_banner": bool(data.get("show", True))})
 
 
-@guilds_bp.route("/guilds/tags", methods=["GET"])
+@guilds_bp.route("/community-groups/tags", methods=["GET"])
 def guild_tags():
     """{"tags": {player id: {id, name, tag, banner_url, emblem_url}}}: the guild tag shown beside each
     player's name, and the banner shown behind their leaderboard row / profile (None when they turned it off)."""
@@ -796,7 +823,7 @@ def guild_tags():
 # Players
 # ----------------------------------------------------------------------
 
-@guilds_bp.route("/guilds", methods=["POST"])
+@guilds_bp.route("/community-groups", methods=["POST"])
 @require_player
 def create_guild():
     me = _me()
@@ -812,7 +839,7 @@ def create_guild():
     return jsonify({"guild": {"id": guild["id"], "name": guild["name"], "tag": guild["tag"]}}), 201
 
 
-@guilds_bp.route("/guilds/join/<code>", methods=["POST"])
+@guilds_bp.route("/community-groups/join/<code>", methods=["POST"])
 @require_player
 def join_guild(code: str):
     me = _me()
@@ -833,7 +860,7 @@ def join_guild(code: str):
     return jsonify({"guild": {"id": guild["id"], "name": guild["name"]}})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/leave", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/leave", methods=["POST"])
 @require_player
 def leave_guild(guild_id: int):
     me = _me()
@@ -871,7 +898,7 @@ def _manager(guild_id: int, leader_only: bool = False):
     return (repo, guild, me, role), None
 
 
-@guilds_bp.route("/guilds/<int:guild_id>", methods=["PATCH"])
+@guilds_bp.route("/community-groups/<int:guild_id>", methods=["PATCH"])
 @require_player
 def edit_guild(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -892,7 +919,7 @@ def edit_guild(guild_id: int):
                               "description": updated["description"]}})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>", methods=["DELETE"])
 @require_player
 def disband_guild(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -919,7 +946,7 @@ def disband_guild(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/members/<user_id>/role", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/members/<user_id>/role", methods=["POST"])
 @require_player
 def set_member_role(guild_id: int, user_id: str):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -934,7 +961,7 @@ def set_member_role(guild_id: int, user_id: str):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/members/<user_id>/kick", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/members/<user_id>/kick", methods=["POST"])
 @require_player
 def kick_member(guild_id: int, user_id: str):
     ctx, err = _manager(guild_id)
@@ -958,7 +985,7 @@ def kick_member(guild_id: int, user_id: str):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/transfer", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/transfer", methods=["POST"])
 @require_player
 def transfer_leadership(guild_id: int):
     ctx, err = _manager(guild_id, leader_only=True)
@@ -976,7 +1003,7 @@ def transfer_leadership(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/invites", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/invites", methods=["POST"])
 @require_player
 def create_invite(guild_id: int):
     ctx, err = _manager(guild_id)
@@ -995,7 +1022,7 @@ def create_invite(guild_id: int):
                                "url": _site(f"/groups/join/{invite['code']}")}}), 201
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/invites/<code>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/invites/<code>", methods=["DELETE"])
 @require_player
 def revoke_invite(guild_id: int, code: str):
     ctx, err = _manager(guild_id)
@@ -1007,7 +1034,7 @@ def revoke_invite(guild_id: int, code: str):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/media/<kind>", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/media/<kind>", methods=["POST"])
 @require_player
 def submit_media(guild_id: int, kind: str):
     """Emblem/banner: multipart field "image" (+ optional crop_x, crop_y, crop_w).
@@ -1043,7 +1070,7 @@ def submit_media(guild_id: int, kind: str):
     return jsonify({"success": True, "status": "pending"}), 201
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/media/<kind>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/media/<kind>", methods=["DELETE"])
 @require_player
 def clear_media(guild_id: int, kind: str):
     if kind not in MEDIA_KINDS:
@@ -1067,7 +1094,7 @@ def clear_media(guild_id: int, kind: str):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/media/<int:media_id>/preview", methods=["GET"])
+@guilds_bp.route("/community-groups/<int:guild_id>/media/<int:media_id>/preview", methods=["GET"])
 @require_player
 def preview_pending(guild_id: int, media_id: int):
     """A pending emblem/banner, only for that guild's leader/officers and moderators."""
@@ -1092,7 +1119,7 @@ def preview_pending(guild_id: int, media_id: int):
 # Identity Avatar, rivals
 # ----------------------------------------------------------------------
 
-@guilds_bp.route("/guilds/<int:guild_id>/me/avatar", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/me/avatar", methods=["POST"])
 @require_player
 def set_identity_avatar(guild_id: int):
     """Body {avatar}: the Avatar this member stands for (empty clears it). One member per Avatar."""
@@ -1105,7 +1132,7 @@ def set_identity_avatar(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/me/main", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/me/main", methods=["POST"])
 @require_player
 def set_main_guild(guild_id: int):
     """Show this guild's tag beside my name (I can be in up to 3)."""
@@ -1117,7 +1144,7 @@ def set_main_guild(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/rivals", methods=["POST"])
+@guilds_bp.route("/community-groups/<int:guild_id>/rivals", methods=["POST"])
 @require_player
 def add_rival(guild_id: int):
     """Body {rival_id}. Leader or officer; up to MAX_RIVALS."""
@@ -1142,7 +1169,7 @@ def add_rival(guild_id: int):
     return jsonify({"success": True})
 
 
-@guilds_bp.route("/guilds/<int:guild_id>/rivals/<int:rival_id>", methods=["DELETE"])
+@guilds_bp.route("/community-groups/<int:guild_id>/rivals/<int:rival_id>", methods=["DELETE"])
 @require_player
 def remove_rival(guild_id: int, rival_id: int):
     ctx, err = _manager(guild_id)
@@ -1164,10 +1191,10 @@ SYNC_ACTIONS = {"create", "join", "leave", "kick", "promote", "demote", "transfe
 STAFF_ACTIONS = ("_approve", "_remove")
 
 
-@guilds_bp.route("/partner/guilds/changes", methods=["GET"])
+@guilds_bp.route("/partner/community-groups/changes", methods=["GET"])
 @require_partner
 def partner_guild_changes():
-    """GET /api/partner/guilds/changes?after=<last id>&limit=200
+    """GET /api/partner/community-groups/changes?after=<last id>&limit=200
 
     Every guild change since the last one the partner saw, oldest first, so
     PSO / Four Cores can keep their copy of guilds and memberships in step.
@@ -1198,7 +1225,7 @@ def partner_guild_changes():
     return jsonify({"changes": changes, "last_id": last, "more": len(rows) == limit})
 
 
-@guilds_bp.route("/partner/guilds/export", methods=["GET"])
+@guilds_bp.route("/partner/community-groups/export", methods=["GET"])
 @require_partner
 def partner_guild_export():
     """Every active group with its members, roles and identity Avatars: a full copy to start a sync from."""
@@ -1242,12 +1269,12 @@ def _review_row(m: dict) -> dict:
         "submitted_by": m["submitted_by"], "submitted_by_name": m["submitted_by_name"],
         "submitted_at": m["submitted_at"], "reviewed_by_name": m.get("reviewed_by_name"),
         "reviewed_at": m.get("reviewed_at"), "reason": m.get("reason"),
-        "preview": (f"/api/mod/guilds/media/{m['id']}/file" if m["kind"] != "video" else None),
+        "preview": (f"/api/mod/community-groups/media/{m['id']}/file" if m["kind"] != "video" else None),
         "video_id": m["value"] if m["kind"] == "video" else None,
     }
 
 
-@guilds_bp.route("/mod/guilds", methods=["GET"])
+@guilds_bp.route("/mod/community-groups", methods=["GET"])
 @require_moderator
 def mod_guilds():
     repo = _repo()
@@ -1260,13 +1287,13 @@ def mod_guilds():
     })
 
 
-@guilds_bp.route("/mod/guilds/pending-count", methods=["GET"])
+@guilds_bp.route("/mod/community-groups/pending-count", methods=["GET"])
 @require_moderator
 def mod_pending_count():
     return jsonify({"pending": _repo().pending_count()})
 
 
-@guilds_bp.route("/mod/guilds/media/<int:media_id>/file", methods=["GET"])
+@guilds_bp.route("/mod/community-groups/media/<int:media_id>/file", methods=["GET"])
 @require_moderator
 def mod_media_file(media_id: int):
     media = _repo().get_media(media_id)
@@ -1283,7 +1310,7 @@ def mod_media_file(media_id: int):
     return resp
 
 
-@guilds_bp.route("/mod/guilds/media/<int:media_id>/<action>", methods=["POST"])
+@guilds_bp.route("/mod/community-groups/media/<int:media_id>/<action>", methods=["POST"])
 @require_moderator
 def mod_review_media(media_id: int, action: str):
     if action not in ("approve", "reject"):

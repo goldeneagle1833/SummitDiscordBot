@@ -568,7 +568,7 @@ export default function ModTools() {
     { key: 'counts', label: 'Block & report counts' },
     { key: 'actions', label: 'Recent actions' },
     { key: 'no_contests', label: 'No contests' },
-    { key: 'guilds', label: 'Groups' },
+    { key: 'community-groups', label: 'Groups' },
     ...(user?.is_admin ? [{ key: 'moderators', label: 'Moderators' }] : []),
   ]
 
@@ -594,7 +594,7 @@ export default function ModTools() {
       {tab === 'counts' && <CountsTab onShowReports={showReports} />}
       {tab === 'actions' && <ActionsTab />}
       {tab === 'no_contests' && <NoContestsSection />}
-      {tab === 'guilds' && <GuildReviewSection />}
+      {tab === 'community-groups' && <GuildReviewSection />}
       {tab === 'moderators' && user?.is_admin && <ModeratorsTab />}
     </div>
   )

@@ -13,7 +13,7 @@ export default function GuildJoin() {
   const [error, setError] = useState(null)
   const [joining, setJoining] = useState(false)
   const [avatar, setAvatar] = useState('')
-  usePageTitle(data?.guild ? `Join ${data.guild.name}` : 'Group invite')
+  usePageTitle(data?.group ? `Join ${data.group.name}` : 'Group invite')
 
   useEffect(() => {
     getInvite(code).then(setData).catch((e) => setError(e.message))
@@ -21,16 +21,16 @@ export default function GuildJoin() {
 
   if (error) return <p className="text-red-400 text-sm text-center py-10">{error}</p>
   if (!data) return <Spinner className="py-16" />
-  const g = data.guild
+  const g = data.group
   const here = `/groups/join/${code}`
 
   const join = () => {
     setJoining(true)
     setError(null)
-    joinGuild(code, avatar).then((d) => navigate(`/groups/${d.guild.id}`)).catch((e) => { setError(e.message); setJoining(false) })
+    joinGuild(code, avatar).then((d) => navigate(`/groups/${d.group.id}`)).catch((e) => { setError(e.message); setJoining(false) })
   }
 
-  const full = data.logged_in && !data.already_member && data.guild_count >= data.max_guilds
+  const full = data.logged_in && !data.already_member && data.group_count >= data.max_groups
 
   return (
     <div className="max-w-md mx-auto py-6">
@@ -59,7 +59,7 @@ export default function GuildJoin() {
               </Link>
             ) : full ? (
               <p className="text-sm text-text-muted">
-                You're in {data.max_guilds} groups, the most you can be in. Leave one on its group page to join this one.
+                You're in {data.max_groups} groups, the most you can be in. Leave one on its group page to join this one.
               </p>
             ) : (
               <>

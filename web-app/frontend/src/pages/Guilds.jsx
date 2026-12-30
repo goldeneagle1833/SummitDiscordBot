@@ -23,8 +23,8 @@ export default function Guilds() {
 
   const q = query.trim().toLowerCase()
   const shown = q
-    ? data.guilds.filter((g) => g.name.toLowerCase().includes(q) || g.tag.toLowerCase().includes(q))
-    : data.guilds
+    ? data.groups.filter((g) => g.name.toLowerCase().includes(q) || g.tag.toLowerCase().includes(q))
+    : data.groups
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -33,7 +33,7 @@ export default function Guilds() {
           <h1 className="font-display text-3xl text-secondary">Community Groups</h1>
           <p className="text-sm text-text-muted mt-1 max-w-xl">
             Your local playgroup or team, on the Summit. Every group has a leader who invites members with a link.
-            You can be in up to {data.limits.max_guilds} groups.
+            You can be in up to {data.limits.max_groups} groups.
           </p>
           {data.mine.length > 0 && (
             <p className="text-sm mt-3">
@@ -58,7 +58,7 @@ export default function Guilds() {
               + Start a group
             </button>
           ) : (
-            <p className="text-xs text-text-muted sm:max-w-[14rem]">You're in {data.limits.max_guilds} groups, the most you can be in.</p>
+            <p className="text-xs text-text-muted sm:max-w-[14rem]">You're in {data.limits.max_groups} groups, the most you can be in.</p>
           )
         ) : (
           <Link to={`/login?next=${encodeURIComponent('/groups')}`} className="px-4 py-2 rounded-soft bg-brand-blue text-white font-medium hover:bg-brand-blue-light self-start sm:self-auto">
@@ -70,7 +70,7 @@ export default function Guilds() {
 
       {creating && <CreateGuildForm limits={data.limits} avatars={data.avatars} onCancel={() => setCreating(false)} />}
 
-      {data.guilds.length > 6 && (
+      {data.groups.length > 6 && (
         <input
           type="search"
           value={query}
@@ -80,7 +80,7 @@ export default function Guilds() {
         />
       )}
 
-      {data.guilds.length === 0 ? (
+      {data.groups.length === 0 ? (
         <div className="text-center py-16 bg-bg-surface border border-dashed border-border rounded-lg px-4">
           <p className="text-text">No groups yet. Start the first one!</p>
         </div>
@@ -186,7 +186,7 @@ function CreateGuildForm({ limits, avatars = [], onCancel }) {
     setSaving(true)
     setError(null)
     createGuild({ name, tag, description, identity_avatar: avatar || null })
-      .then((d) => navigate(`/groups/${d.guild.id}?new=1`))
+      .then((d) => navigate(`/groups/${d.group.id}?new=1`))
       .catch((err) => { setError(err.message); setSaving(false) })
   }
 

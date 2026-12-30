@@ -1210,13 +1210,13 @@ def _guild_card(guild_id: str, invite_code: str | None = None) -> dict | None:
         sub = f"You're invited to join [{guild['tag']}] on Sorcerers Summit"
         url = f"{SITE_URL}/groups/join/{invite_code}"
         desc = f"Join {name} on Sorcerers Summit. {about}".strip()
-        kind, ident = "guild-invite", invite_code
+        kind, ident = "group-invite", invite_code
     else:
         kicker, title = "Community group", name
         sub = about[:90] or (f"Led by {leader}" if leader else "A community group on Sorcerers Summit")
         url = f"{SITE_URL}/groups/{guild['id']}"
         desc = about or f"{name}, a group of Sorcery players on Sorcerers Summit"
-        kind, ident = "guild", str(guild["id"])
+        kind, ident = "group", str(guild["id"])
     card = dict(title=f"{title} — Sorcerers Summit", description=desc[:300], url=url)
     return _with_banner(card, kind, ident, banner(
         kicker, title, sub, photo=emblem or banner_url, backdrop=banner_url, tiles=tiles))
@@ -1269,8 +1269,8 @@ _BANNER_KINDS = {
     "store": _store_item_card,
     "store-p": _store_private_card,
     "deck": _private_deck_banner_card,
-    "guild": _guild_card,
-    "guild-invite": _guild_invite_card,
+    "group": _guild_card,
+    "group-invite": _guild_invite_card,
 }
 
 

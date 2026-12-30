@@ -48,7 +48,7 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
   const [guilds, setGuilds] = useState([])
   const [props, setProps] = useState(0)
   const [showBanner, setShowBanner] = useState(true)
-  const take = (d) => { setGuilds(d.guilds || []); setProps(d.props_received || 0); setShowBanner(d.show_banner !== false) }
+  const take = (d) => { setGuilds(d.groups || []); setProps(d.props_received || 0); setShowBanner(d.show_banner !== false) }
   const load = () => getPlayerGuilds(playerId).then(take).catch(() => {})
   useEffect(() => {
     let live = true

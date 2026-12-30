@@ -97,12 +97,12 @@ def _art_image(name: str):
 
 
 def _photo_image(url: str):
-    """A store upload (/static/uploads/store/<file>) or an approved guild picture
-    (/static/uploads/guilds/<file>), never anything else."""
+    """A store upload (/static/uploads/store/<file>) or an approved group picture
+    (/static/uploads/community-groups/<file>), never anything else."""
     if not url:
         return None
     for prefix, folder in (("/static/uploads/store/", webapp_config.STORE_UPLOADS_DIR),
-                           ("/static/uploads/guilds/", webapp_config.GUILD_UPLOADS_DIR)):
+                           ("/static/uploads/community-groups/", webapp_config.GUILD_UPLOADS_DIR)):
         if url.startswith(prefix):
             break
     else:

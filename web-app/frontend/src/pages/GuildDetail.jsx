@@ -816,7 +816,7 @@ function Rivals({ data, canManage, onChange }) {
   const rivals = data.rivals || []
   const open = () => {
     setAdding(true)
-    listGuilds().then((d) => setOptions(d.guilds.filter((g) => g.id !== data.id && !rivals.some((r) => r.id === g.id))))
+    listGuilds().then((d) => setOptions(d.groups.filter((g) => g.id !== data.id && !rivals.some((r) => r.id === g.id))))
   }
   const add = () => {
     setError(null)

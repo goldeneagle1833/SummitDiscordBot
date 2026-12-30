@@ -72,8 +72,18 @@ EVENT_MAP_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 PROFILE_PICTURE_UPLOADS_DIR = STATIC_DIR / "uploads" / "profile-pictures"
 PROFILE_PICTURE_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 # Guild emblems/banners once a moderator approved them (public)
-GUILD_UPLOADS_DIR = STATIC_DIR / "uploads" / "guilds"
+GUILD_UPLOADS_DIR = STATIC_DIR / "uploads" / "community-groups"
 GUILD_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+# Approved pictures saved before the rename (uploads/guilds): copied over once, kept in place
+_OLD_GUILD_UPLOADS = STATIC_DIR / "uploads" / "guilds"
+if _OLD_GUILD_UPLOADS.is_dir():
+    import shutil as _shutil
+    for _f in _OLD_GUILD_UPLOADS.glob("*.webp"):
+        if not (GUILD_UPLOADS_DIR / _f.name).exists():
+            try:
+                _shutil.copy2(_f, GUILD_UPLOADS_DIR / _f.name)
+            except OSError:
+                pass
 # Guild pictures waiting for review live OUTSIDE static/: nobody sees them
 # until a moderator approves (only Mod Tools can open them, via the API)
 GUILD_PENDING_UPLOADS_DIR = Path(

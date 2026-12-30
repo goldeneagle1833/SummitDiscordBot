@@ -25,7 +25,7 @@ from utils.profile_pictures import MAX_UPLOAD_BYTES, PictureError, _open
 
 EMBLEM_SIZE = 400                 # square
 BANNER_SIZE = (1500, 500)         # 3:1
-URL_PREFIX = "/static/uploads/guilds/"
+URL_PREFIX = "/static/uploads/community-groups/"
 _FILE_RE = re.compile(r"^g\d+-(emblem|banner)-[0-9a-f]{12}\.webp$")
 _YT_ID = r"([A-Za-z0-9_-]{11})"
 _YT_PATTERNS = [

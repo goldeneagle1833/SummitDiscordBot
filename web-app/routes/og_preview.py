@@ -87,6 +87,7 @@ def _get_deck_summaries() -> dict[str, dict]:
                 "player_name": deck.player_name,
                 "event_name": deck.event_name,
                 "primer": deck.primer,
+                "cards": _slim_cards(deck.card_details),
             }
             for deck in DeckRecRepository().load_seed_decks()
             if deck.deck_id
@@ -98,6 +99,81 @@ def _get_deck_summaries() -> dict[str, dict]:
     _deck_summaries = summaries
     _deck_summaries_time = now
     return summaries
+
+
+def _slim_cards(details) -> tuple:
+    """(name, copies, type) per card: all a deck banner needs."""
+    out = []
+    for c in details or []:
+        if isinstance(c, dict) and c.get("name"):
+            try:
+                qty = int(c.get("qty") or c.get("quantity") or 1)
+            except (TypeError, ValueError):
+                qty = 1
+            out.append((c["name"], qty, str(c.get("type") or "")))
+    return tuple(out)
+
+
+# Decks that aren't seeds (a full event list, or one only on sorcerytcg.com),
+# looked up once and kept for an hour so repeat visits cost nothing.
+_OTHER_DECKS: dict[str, tuple[float, dict | None]] = {}
+_OTHER_DECK_TTL = 3600
+
+
+def _other_deck_summary(deck_id: str, allow_fetch: bool) -> dict | None:
+    """Summary for a Deck Rec deck that isn't a seed: a deck saved in an event
+    file, else (link-preview bots only) the copy the deck page itself loads
+    from sorcerytcg.com, cached like the page's own fetch."""
+    if not deck_id or not re.match(r"^[A-Za-z0-9_-]{2,64}$", deck_id):
+        return None
+    now = time.monotonic()
+    hit = _OTHER_DECKS.get(deck_id)
+    if hit and now - hit[0] < _OTHER_DECK_TTL and (hit[1] is not None or not allow_fetch):
+        return hit[1]
+    from repositories.deck_rec_repo import _get_card_details
+    raw, event = None, ""
+    try:
+        saved = DeckRecRepository().find_event_deck(deck_id)
+        if saved:
+            raw, event = saved
+        elif allow_fetch:
+            from routes.api.deck_recommendations import _fetch_live_deck
+            raw = _fetch_live_deck(f"https://sorcerytcg.com/decks/{deck_id}")
+    except Exception:
+        logger.exception("Deck rec preview lookup failed for %s", deck_id)
+        raw = None
+    summary = None
+    if isinstance(raw, dict) and (raw.get("spellbook") or raw.get("avatar")):
+        avatars = raw.get("avatar") or [{}]
+        summary = {
+            "deck_name": raw.get("name") or "Unnamed Deck",
+            "avatar_name": (avatars[0] or {}).get("name") or "",
+            "player_name": raw.get("username") or "",
+            "event_name": event,
+            "primer": "",
+            "cards": _slim_cards(_get_card_details(raw.get("spellbook") or [], raw.get("atlas") or [])),
+        }
+    if len(_OTHER_DECKS) > 2000:
+        _OTHER_DECKS.clear()
+    _OTHER_DECKS[deck_id] = (now, summary)
+    return summary
+
+
+def _deck_rec_summary(deck_id: str, allow_fetch: bool = False) -> dict | None:
+    return _get_deck_summaries().get(deck_id) or _other_deck_summary(deck_id, allow_fetch)
+
+
+def _deck_rec_banner_deck(deck_id: str, seed: dict) -> dict:
+    """The deck in the shape services/deck_share_card draws."""
+    kicker = "Top 8 deck" if seed.get("event_name") else "Deck recommendation"
+    return {
+        "id": f"rec-{deck_id}",
+        "name": seed.get("deck_name") or "Deck",
+        "avatar": {"name": seed.get("avatar_name") or ""},
+        "mainboard": [{"name": n, "quantity": q, "type": t} for n, q, t in seed.get("cards") or ()],
+        "sideboard": [],
+        "kicker": kicker,
+    }
 
 
 def _resolve_avatar_image_url(avatar_name: str) -> str | None:
@@ -321,8 +397,9 @@ def og_deck_rec_list():
 
 def _deck_rec_card(deck_id: str) -> dict | None:
     """Card for one Deck Rec deck; None when there's no such deck."""
+    from services import deck_share_card as dsc
     from services.page_share_card import banner
-    seed = _get_deck_summaries().get(deck_id)
+    seed = _deck_rec_summary(deck_id, allow_fetch=_is_bot())
     if not seed:
         return None
     title = seed["deck_name"] or "Deck Recommendation"
@@ -344,9 +421,43 @@ def _deck_rec_card(deck_id: str) -> dict | None:
     tiles = [(seed["avatar_name"], "avatar")] if seed["avatar_name"] else []
     if seed["player_name"]:
         tiles.append((seed["player_name"], "piloted by"))
-    sub = f"from {seed['event_name']}" if seed["event_name"] else "Tournament-proven deck"
+    sub = f"from {format_event_name(seed['event_name'])}" if seed["event_name"] else "Tournament-proven deck"
+    if seed.get("cards"):
+        # The full deck banner: Avatar card + key cards fanned + element chips
+        deck = _deck_rec_banner_deck(deck_id, seed)
+        owner = seed["player_name"] or ""
+        try:
+            shares = dsc.element_shares(deck)
+        except Exception:
+            shares = []
+        if shares:
+            card["description"] = f"{description} | " + ", ".join(
+                f"{dsc.EL_NAME[el]} {pct}%" for el, pct in shares)
+        card["image"] = f"{SITE_URL}/img/og/deck-rec/{quote(deck_id, safe='')}.png?v={dsc.card_key(deck, owner)}"
+        card["large_image"] = {"width": dsc.WIDTH, "height": dsc.HEIGHT, "alt": title}
+        card["_banner"] = banner("Deck recommendation", title, sub, seed["avatar_name"], tiles=tiles)
+        return card
     return _with_banner(card, "deck-rec", deck_id,
                         banner("Deck recommendation", title, sub, seed["avatar_name"], tiles=tiles))
+
+
+@og_preview_bp.route("/img/og/deck-rec/<deck_id>.png")
+def deck_rec_share_image(deck_id: str):
+    """1200x630 deck banner for a Deck Rec / Top 8 deck (og:image)."""
+    from flask import abort, make_response
+    from services import deck_share_card as dsc
+    seed = _deck_rec_summary(deck_id, allow_fetch=True)
+    if not seed or not seed.get("cards"):
+        abort(404)
+    try:
+        data = dsc.get_png(_deck_rec_banner_deck(deck_id, seed), seed.get("player_name") or "")
+    except Exception:
+        logger.exception("Deck rec share image failed for %s", deck_id)
+        abort(404)
+    resp = make_response(data)
+    resp.headers["Content-Type"] = "image/png"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 @og_preview_bp.route("/deck-rec/<deck_id>")

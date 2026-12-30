@@ -368,7 +368,8 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.deck_share_image",  # share banner, Public decks only
     "og_preview.page_share_image",  # share banners drawn from each page's own public data
     "og_preview.og_any_page",
-    "og_preview.og_store",  # store page / shared item links (public listings only)
+    "og_preview.og_store",
+    "og_preview.deck_rec_share_image",  # Deck Rec / Top 8 deck banner (public event decks)  # store page / shared item links (public listings only)
     "og_preview.og_store_private",  # private listing link previews that item
     "og_preview.og_store_subpage",  # link-preview bots on every other page (nginx sends only bots)
 

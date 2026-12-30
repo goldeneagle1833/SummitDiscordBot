@@ -33,8 +33,8 @@ KNOWN_PILOTS = {
         "where": "website",
     },
     "guilds": {
-        "label": "Guilds",
-        "description": "Guilds: /guilds pages, the menu link, [TAG] beside names, guild banners on leaderboard "
+        "label": "Community Groups",
+        "description": "Community Groups (guilds in the code): /groups pages, the menu link, [TAG] beside names, guild banners on leaderboard "
                        "rows and profiles, and the guild API (PSO / Four Cores act only for players added here). "
                        "Admins always see it. Moderators can always review guild images.",
         "where": "website",

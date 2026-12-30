@@ -60,7 +60,7 @@ export const ALL_NAV_OPTIONS = [
   { to: '/new-features', label: 'New Features' },
   { to: '/feedback', label: 'Feedback' },
   { to: '/community', label: 'Community' },
-  { to: '/guilds', label: 'Guilds' },
+  { to: '/groups', label: 'Groups' },
 ]
 
 const DEFAULT_NAV_LABELS = PERMANENT_LINKS
@@ -495,7 +495,7 @@ function NavCustomizeModal({ activeLabels, onSave, onClose, hideGuilds = false }
           <p className="text-xs text-text-muted mb-4">Choose which links appear in your navigation bar.</p>
 
           <div className="space-y-1 max-h-72 overflow-y-auto">
-            {ALL_NAV_OPTIONS.filter((opt) => !(hideGuilds && opt.to === '/guilds')).map(({ label }) => {
+            {ALL_NAV_OPTIONS.filter((opt) => !(hideGuilds && opt.to === '/groups')).map(({ label }) => {
               const isPermanent = PERMANENT_LINKS.includes(label)
               const isActive = isPermanent || selected.has(label)
               return (
@@ -656,7 +656,7 @@ export default function Nav() {
   const activeNavLinks = [
     ...PERMANENT_LINKS.filter((label) => !TRAILING_LINKS.includes(label)).map(findLink),
     ...ALL_NAV_OPTIONS.filter((opt) =>
-      navLabels.includes(opt.label) && !PERMANENT_LINKS.includes(opt.label) && (guildsOn || opt.to !== '/guilds')
+      navLabels.includes(opt.label) && !PERMANENT_LINKS.includes(opt.label) && (guildsOn || opt.to !== '/groups')
     ),
     ...TRAILING_LINKS.map(findLink),
   ]
@@ -954,7 +954,7 @@ export default function Nav() {
           <SidebarLink to="/new-features" dot={isNew('/new-features')} label="New Features" location={location} onClick={close} />
 
           <SidebarHeading label="Community" />
-          {guildsOn && <SidebarLink to="/guilds" dot={isNew('/guilds')} label="Guilds" location={location} onClick={close} match={['/guilds']} />}
+          {guildsOn && <SidebarLink to="/groups" dot={isNew('/groups')} label="Groups" location={location} onClick={close} match={['/groups', '/groups']} />}
           <SidebarLink to="/community" dot={isNew('/community')} label="Community Links" location={location} onClick={close} />
           {/* Own link again (lost when it was folded into Help on 2026-10-15) */}
           <SidebarLink to="/feedback" dot={isNew('/feedback')} label="Feedback" location={location} onClick={close} />

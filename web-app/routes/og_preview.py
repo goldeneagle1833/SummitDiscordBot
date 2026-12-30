@@ -927,7 +927,7 @@ def deck_share_image(deck_id: str):
 _STATIC_PAGES: dict[str, tuple[str, str, str]] = {
     "/": ("Sorcery: Contested Realm", "Sorcerers Summit",
           "Ranked matchmaking, leaderboards, Meta Reports, Top 8 decks and more"),
-    "/guilds": ("Community", "Guilds", "Teams of Sorcery players with a guild page, Props and achievements"),
+    "/groups": ("Community", "Community Groups", "Local playgroups and teams of Sorcery players on the Summit"),
     "/elo": ("Leaderboard", "Rating Leaderboard", "The top ranked Sorcery players on the Summit"),
     "/elo/limited": ("Leaderboard", "Limited Leaderboard", "The best Limited players on the Summit"),
     "/elo/global": ("Leaderboard", "Lifetime Leaderboard", "Every ranked game, every season"),
@@ -1206,16 +1206,16 @@ def _guild_card(guild_id: str, invite_code: str | None = None) -> dict | None:
     name = f"{guild['name']} [{guild['tag']}]"
     about = (guild.get("description") or "").strip()
     if invite_code:
-        kicker, title = "Guild invite", f"Join {guild['name']}"
+        kicker, title = "Group invite", f"Join {guild['name']}"
         sub = f"You're invited to join [{guild['tag']}] on Sorcerers Summit"
-        url = f"{SITE_URL}/guilds/join/{invite_code}"
+        url = f"{SITE_URL}/groups/join/{invite_code}"
         desc = f"Join {name} on Sorcerers Summit. {about}".strip()
         kind, ident = "guild-invite", invite_code
     else:
-        kicker, title = "Guild", name
-        sub = about[:90] or (f"Led by {leader}" if leader else "A guild on Sorcerers Summit")
-        url = f"{SITE_URL}/guilds/{guild['id']}"
-        desc = about or f"{name}, a guild of Sorcery players on Sorcerers Summit"
+        kicker, title = "Community group", name
+        sub = about[:90] or (f"Led by {leader}" if leader else "A community group on Sorcerers Summit")
+        url = f"{SITE_URL}/groups/{guild['id']}"
+        desc = about or f"{name}, a group of Sorcery players on Sorcerers Summit"
         kind, ident = "guild", str(guild["id"])
     card = dict(title=f"{title} — Sorcerers Summit", description=desc[:300], url=url)
     return _with_banner(card, kind, ident, banner(
@@ -1236,18 +1236,20 @@ def _guild_page(card_fn, ident: str):
     except Exception:
         logger.exception("Guild preview failed for %s", ident)
         card = None
-    card = _public_card(card or _static_page_card("/guilds"))
+    card = _public_card(card or _static_page_card("/groups"))
     if not _is_bot():
         return _serve_spa_with_card(**card)
     return _og_html(**card)
 
 
+@og_preview_bp.route("/groups/<guild_id>")
 @og_preview_bp.route("/guilds/<guild_id>")
 def og_guild(guild_id: str):
     """A guild's page: its name, emblem, banner and season record."""
     return _guild_page(_guild_card, guild_id)
 
 
+@og_preview_bp.route("/groups/join/<code>")
 @og_preview_bp.route("/guilds/join/<code>")
 def og_guild_invite(code: str):
     """An invite link: "Join <guild>" with its emblem."""

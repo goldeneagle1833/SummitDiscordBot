@@ -15,19 +15,19 @@ from datetime import datetime, timezone
 
 # key, title, description, icon, (what it measures, target)
 ACHIEVEMENTS = [
-    ("founded", "Founded", "Start the guild.", "🏰", ("always", 1)),
+    ("founded", "Founded", "Start the group.", "🏰", ("always", 1)),
     ("party", "Full Party", "Have 5 members.", "👥", ("members", 5)),
     ("warband", "Warband", "Have 10 members.", "⚔️", ("members", 10)),
     ("legion", "Legion", "Have 25 members.", "🛡️", ("members", 25)),
     ("banner_raised", "Banner Raised", "Get an emblem and a banner approved.", "🚩", ("media", 2)),
-    ("on_camera", "On Camera", "Get a guild video approved.", "🎬", ("video", 1)),
+    ("on_camera", "On Camera", "Get a group video approved.", "🎬", ("video", 1)),
     ("first_win", "First Blood", "Win a Ranked game this season.", "🗡️", ("wins", 1)),
     ("wins_25", "Seasoned", "25 Ranked wins in one season.", "🔥", ("wins", 25)),
     ("wins_100", "Conquerors", "100 Ranked wins in one season.", "👑", ("wins", 100)),
     ("wins_250", "Unstoppable", "250 Ranked wins in one season.", "🐉", ("wins", 250)),
     ("all_play", "All Hands", "Every member plays Ranked this season (3+ members).", "🤝", ("all_play", 1)),
     ("winning_season", "Winning Season", "55% Ranked win rate over 50+ games in a season.", "📈", ("win_rate", 1)),
-    ("veterans", "Veterans", "Guild is 90 days old.", "⏳", ("age_days", 90)),
+    ("veterans", "Veterans", "Group is 90 days old.", "⏳", ("age_days", 90)),
     ("avatars_10", "Jack of All Avatars", "10 Ranked wins with every Avatar in one season (members together).", "🎴", ("avatar_wins", 10)),
     ("avatars_50", "Master of Many", "50 Ranked wins with every Avatar in one season.", "🌟", ("avatar_wins", 50)),
     ("avatars_100", "Pantheon", "100 Ranked wins with every Avatar in one season.", "🏛️", ("avatar_wins", 100)),

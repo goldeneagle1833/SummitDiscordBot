@@ -94,7 +94,7 @@ def test_invite_join_and_three_guild_limit(client, tmp_path):
     for code in codes[:3]:
         assert client.post(f"/api/guilds/join/{code}").status_code == 200
     resp = client.post(f"/api/guilds/join/{codes[3]}")
-    assert resp.status_code == 400 and "3 guilds" in resp.get_json()["error"]
+    assert resp.status_code == 400 and "3 groups" in resp.get_json()["error"]
     # Already in, and can't create a 4th either
     assert client.post(f"/api/guilds/join/{codes[0]}").status_code == 400
     assert client.post("/api/guilds", json={"name": "Mine", "tag": "MINE"}).status_code == 400
@@ -654,12 +654,13 @@ def test_guild_link_previews(client):
     gid = _create(client)
     code = _invite(client, gid)
     bot = {"User-Agent": "Discordbot/2.0"}
-    page = client.get(f"/guilds/{gid}", headers=bot).get_data(as_text=True)
+    page = client.get(f"/groups/{gid}", headers=bot).get_data(as_text=True)
     assert "Frog Squad [FROG]" in page and f"/img/og/page/guild/{gid}.png" in page
-    invite = client.get(f"/guilds/join/{code}", headers=bot).get_data(as_text=True)
+    invite = client.get(f"/groups/join/{code}", headers=bot).get_data(as_text=True)
+    assert "Join Frog Squad" in client.get(f"/guilds/join/{code}", headers=bot).get_data(as_text=True)  # old links
     assert "Join Frog Squad" in invite and f"/img/og/page/guild-invite/{code}.png" in invite
     img = client.get(f"/img/og/page/guild/{gid}.png")
     assert img.status_code == 200 and img.mimetype == "image/png"
     # Unknown guild / dead invite: the plain Guilds card, no image for it
-    assert "Frog" not in client.get("/guilds/join/nope", headers=bot).get_data(as_text=True)
+    assert "Frog" not in client.get("/groups/join/nope", headers=bot).get_data(as_text=True)
     assert client.get("/img/og/page/guild/999.png").status_code == 404

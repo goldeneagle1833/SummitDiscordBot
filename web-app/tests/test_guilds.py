@@ -624,6 +624,10 @@ def test_guilds_pilot(client, monkeypatch, tmp_path):
 
     monkeypatch.setattr(webapp_config, "ELO_DB_PATH", tmp_path / "elo.db")
     monkeypatch.setattr(guilds_routes, "pilot_open_to_viewer", ORIGINAL_PILOT_CHECK)
+    # A partner key with no player can read and sync during the pilot
+    monkeypatch.setattr(guilds_routes, "partner_for_key", lambda key: "pso" if key == "pk" else None)
+    assert client.get("/api/partner/guilds/export", headers={"X-API-Key": "pk"}).status_code == 200
+    assert client.get("/api/guilds", headers={"X-API-Key": "pk", "X-Summit-User-Id": "333333333333333333"}).status_code == 404
     # Logged out / not in the pilot: no guild pages, no tags, empty profile chips
     assert client.get("/api/guilds").status_code == 404
     assert client.get("/api/guilds/tags").get_json() == {"tags": {}}

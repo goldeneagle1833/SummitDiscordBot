@@ -185,7 +185,8 @@ def pilot_open_to_viewer() -> bool:
         partner = _partner_user()
         if partner is not None:  # PSO / Four Cores acting for a player: that player must be in the pilot
             return is_pilot_active(PILOT, partner[0])
-        return is_admin()  # server-to-server key (sync export etc.)
+        # A partner key with no player (sync export, reading lists) or a Summit server key
+        return bool(partner_for_key(provided_api_key())) or is_admin()
     return False
 
 

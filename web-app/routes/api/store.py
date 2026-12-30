@@ -709,6 +709,13 @@ def admin_set_order_status(order_id: int):
                      "Refund paid orders in Stripe, then mark them refunded."
         }), 400
     if status == "refunded":
+        storefront = repo.get_storefront(order.get("storefront_id")) or {}
+        if storefront.get("seller_mode") and not is_store_admin():
+            # Invited sellers' buyers paid Summit, so only Summit can refund
+            return jsonify({
+                "error": "Buyers paid Summit for this order, so Summit does the "
+                         "refund. Message a Summit store admin with the order number."
+            }), 403
         # Records a refund done in Stripe; it does not move any money.
         if not repo.refund_order(order_id):
             return jsonify({
@@ -723,6 +730,11 @@ def admin_set_order_status(order_id: int):
             queue_role_removals(repo, refunded)
         except Exception:
             logger.exception(f"Discord role removal enqueue failed for order {order_id}")
+        try:
+            from services.sellers import on_order_refunded as seller_order_refunded
+            seller_order_refunded(repo, refunded)
+        except Exception:
+            logger.exception(f"Seller refund notice failed for order {order_id}")
         if repo.order_is_coaching(refunded):
             try:
                 from services.coaching import on_order_refunded
@@ -1417,6 +1429,9 @@ def admin_me():
                 "role": "owner" if full else roles[s["id"]],
                 "accepts_payments": repo.accepts_payments(s),
                 "uses_summit_stripe": s["slug"] == DEFAULT_STOREFRONT_SLUG,
+                # Invited seller: Summit takes the payments and pays them out
+                "seller_mode": bool(s.get("seller_mode")),
+                "seller_payouts_enabled": bool(s.get("seller_payouts_enabled")),
                 # None when this user isn't on the storefront's team
                 "sale_alerts": alerts.get(s["id"]),
                 **_key_status(s),
@@ -1601,6 +1616,8 @@ def admin_storefront_stripe_onboard(storefront_id: int):
         return _not_found("Storefront")
     if storefront["slug"] == DEFAULT_STOREFRONT_SLUG:
         return jsonify({"error": "Summit Store uses Summit's own Stripe account"}), 400
+    if storefront.get("seller_mode"):
+        return jsonify({"error": "Invited sellers set up payouts on the Sell page"}), 409
     if storefront.get("stripe_key_env"):
         return jsonify({"error": f"{storefront['name']} uses its own Stripe key"}), 409
     service = StoreCheckoutService(repo)
@@ -1638,6 +1655,8 @@ def admin_storefront_stripe_link(storefront_id: int):
         return _not_found("Storefront")
     if storefront["slug"] == DEFAULT_STOREFRONT_SLUG:
         return jsonify({"error": "Summit Store uses Summit's own Stripe account"}), 400
+    if storefront.get("seller_mode"):
+        return jsonify({"error": "Invited sellers set up payouts on the Sell page"}), 409
     if storefront.get("stripe_account_id") or storefront.get("stripe_key_env"):
         return jsonify({"error": "This storefront already has a Stripe account. "
                                  "A full store admin can disconnect it first."}), 409

@@ -46,6 +46,7 @@ from routes.api.rumble import rumble_bp
 from routes.api.deck_builder import deck_builder_bp
 from routes.api.store import store_bp
 from routes.api.coaching import coaching_bp
+from routes.api.sellers import sellers_bp
 from routes.api.coach_applications import coach_applications_bp
 from routes.api.card_points import card_points_bp
 from routes.api.reaction_roles import reaction_roles_bp
@@ -111,6 +112,7 @@ api_bp.register_blueprint(rumble_bp)
 api_bp.register_blueprint(deck_builder_bp, url_prefix="/deck-builder")
 api_bp.register_blueprint(store_bp)
 api_bp.register_blueprint(coaching_bp)
+api_bp.register_blueprint(sellers_bp)
 api_bp.register_blueprint(coach_applications_bp)
 api_bp.register_blueprint(card_points_bp, url_prefix="/card-points")
 api_bp.register_blueprint(reaction_roles_bp, url_prefix="/reaction-roles")

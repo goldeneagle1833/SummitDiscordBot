@@ -469,6 +469,12 @@ def _loop() -> None:
                     pass  # another worker is on it
                 else:
                     CoachPayoutService().run_monthly()
+                    try:
+                        # Invited sellers are paid on the same tick and lock
+                        from services.seller_payouts import SellerPayoutService
+                        SellerPayoutService().run_auto()
+                    except Exception:
+                        logger.exception("Seller payout run failed")
         except Exception:
             logger.exception("Coaching payout scheduler iteration failed")
         time.sleep(TICK_SECONDS)

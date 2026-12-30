@@ -20,6 +20,7 @@ import LinkifiedText from '@/components/ui/LinkifiedText'
 import { DEFAULT_SHIPPING_RULES, cartShipping } from '@/utils/storeShipping'
 import usePageTitle from '@/hooks/usePageTitle'
 import CoachingAdmin from '@/components/store/CoachingAdmin'
+import SellersAdmin from '@/components/store/SellersAdmin'
 import MessageBuyer from '@/components/store/MessageBuyer'
 
 const inputCls =
@@ -2159,6 +2160,21 @@ function PaymentsCard({ storefront, canConnect, canLink, checkStripe, stripeErro
       .catch((e) => setError(e.message))
   }, [checkStripe, storefront.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (storefront.seller_mode) {
+    // Invited seller: buyers pay Summit, which pays the seller out
+    return storefront.seller_payouts_enabled ? (
+      <p className="text-xs text-text-muted mb-2">
+        Buyers pay through the Summit website and Summit pays {storefront.name} out.{' '}
+        <a href="/sell" className="text-primary hover:underline">Earnings and payouts</a>
+      </p>
+    ) : (
+      <div className="bg-secondary/10 border border-secondary/30 rounded-lg px-4 py-3 my-3 text-sm">
+        {storefront.name} can't take orders until its payouts are set up.{' '}
+        <a href="/sell" className="text-primary hover:underline font-medium">Set up payouts</a>
+      </div>
+    )
+  }
+
   if (storefront.accepts_payments) {
     return (
       <p className="text-xs text-text-muted mb-2">
@@ -2289,10 +2305,11 @@ export default function StoreAdmin() {
     (full || selected?.role === 'manager') && { key: 'team', label: 'Admins' },
     full && { key: 'storefronts', label: 'Storefronts' },
     full && { key: 'coaching', label: 'Coaching' },
+    full && { key: 'sellers', label: 'Sellers' },
   ].filter(Boolean)
   const current = tabs.some((t) => t.key === tab) ? tab : 'orders'
   // Tabs about the whole store, not the storefront picked above
-  const storeWide = current === 'storefronts' || current === 'coaching'
+  const storeWide = current === 'storefronts' || current === 'coaching' || current === 'sellers'
   const pills = storefronts.length > 1
     ? [{ id: null, name: 'All storefronts' }, ...storefronts]
     : storefronts
@@ -2386,6 +2403,7 @@ export default function StoreAdmin() {
           : <p className="text-sm text-text-muted">Pick a storefront above to see and change its admins.</p>
       )}
       {current === 'coaching' && <CoachingAdmin />}
+      {current === 'sellers' && <SellersAdmin />}
       {current === 'storefronts' && <StorefrontsPanel storefronts={storefronts} keyEnvs={me.stripe_key_envs || []} onChanged={loadMe} />}
     </div>
   )

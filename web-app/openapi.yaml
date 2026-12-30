@@ -3275,6 +3275,18 @@ paths:
       responses:
         '200':
           description: Success
+  /api/guilds/me/banner:
+    post:
+      tags:
+      - guilds
+      summary: 'Show or hide your main guild''s banner behind your profile and leaderboard row (body show).'
+      operationId: guilds_post_me_banner
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
   /api/guilds/{guild_id}/rivals:
     post:
       tags:

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getGuildTags, getPlayerGuilds, setMainGuild } from '@/api/guilds'
+import { getGuildTags, getPlayerGuilds, setGuildBanner, setMainGuild } from '@/api/guilds'
 
 // A guild's emblem, or its tag on a gold-ringed tile when it has none yet
 export function GuildEmblem({ url, tag, size = 'h-12 w-12', className = '' }) {
@@ -47,7 +47,8 @@ export const ROLE_LABELS = { leader: 'Leader', officer: 'Officer', member: 'Memb
 export function ProfileGuilds({ playerId, isOwner = false }) {
   const [guilds, setGuilds] = useState([])
   const [props, setProps] = useState(0)
-  const take = (d) => { setGuilds(d.guilds || []); setProps(d.props_received || 0) }
+  const [showBanner, setShowBanner] = useState(true)
+  const take = (d) => { setGuilds(d.guilds || []); setProps(d.props_received || 0); setShowBanner(d.show_banner !== false) }
   const load = () => getPlayerGuilds(playerId).then(take).catch(() => {})
   useEffect(() => {
     let live = true
@@ -75,6 +76,17 @@ export function ProfileGuilds({ playerId, isOwner = false }) {
         <span className="text-[11px] text-secondary font-semibold" title="Props from guildmates on their activity">
           {props} Props from guildmates
         </span>
+      )}
+      {isOwner && (
+        <label className="inline-flex items-center gap-1.5 text-[11px] text-text-muted cursor-pointer">
+          <input type="checkbox" checked={showBanner} className="accent-secondary"
+            onChange={(e) => {
+              const show = e.target.checked
+              setShowBanner(show)
+              setGuildBanner(show).then(() => resetGuildTagsCache()).catch(() => setShowBanner(!show))
+            }} />
+          Guild banner on my profile
+        </label>
       )}
       {isOwner && guilds.length > 1 && (
         <select
@@ -139,10 +151,23 @@ function loadTags() {
   return tagsInflight
 }
 
-/** Drop the cached tags (after switching main guild, and in tests). */
+const tagListeners = new Set()
+
+/** Drop the cached tags (after switching main guild, and in tests); tags on the page reload. */
 export function resetGuildTagsCache(preload = null) {
   tagsCache = preload
   tagsInflight = null
+  tagListeners.forEach((fn) => fn())
+}
+
+function useTagsVersion() {
+  const [version, setVersion] = useState(0)
+  useEffect(() => {
+    const fn = () => setVersion((v) => v + 1)
+    tagListeners.add(fn)
+    return () => { tagListeners.delete(fn) }
+  }, [])
+  return version
 }
 
 const lookup = (all, id) => {
@@ -154,13 +179,55 @@ const lookup = (all, id) => {
 
 export function useGuildTag(playerId) {
   const [tag, setTag] = useState(() => lookup(tagsCache, playerId))
+  const version = useTagsVersion()
   useEffect(() => {
     if (playerId == null) return undefined
     let live = true
     loadTags().then((all) => { if (live) setTag(lookup(all, playerId)) })
     return () => { live = false }
-  }, [playerId])
+  }, [playerId, version])
   return tag
+}
+
+/** Every player's main guild ({ id: {id, name, tag, banner_url, emblem_url} }), for tables of players. */
+export function useGuildTags() {
+  const [all, setAll] = useState(tagsCache)
+  const version = useTagsVersion()
+  useEffect(() => {
+    let live = true
+    loadTags().then((t) => { if (live) setAll(t) })
+    return () => { live = false }
+  }, [version])
+  return useCallback((playerId) => lookup(all, playerId), [all])
+}
+
+/**
+ * The guild banner (or, with none, the emblem) behind a leaderboard row or a profile header,
+ * under a dark wash so the text on top stays readable. null when there's nothing to show.
+ * direction "row": fades left to right; "header": fades top to bottom.
+ */
+export function guildBackdrop(g, direction = 'row') {
+  if (!g) return null
+  const wash = direction === 'row'
+    ? 'linear-gradient(90deg, rgba(13,17,23,0.93) 0%, rgba(13,17,23,0.78) 45%, rgba(13,17,23,0.5) 100%)'
+    : 'linear-gradient(180deg, rgba(22,27,34,0.3) 0%, rgba(22,27,34,0.78) 55%, rgb(22,27,34) 100%)'
+  if (g.banner_url) {
+    return {
+      backgroundImage: `${wash}, url("${g.banner_url}")`,
+      backgroundSize: direction === 'row' ? '100% 100%, cover' : '100% 100%, 100% auto',
+      backgroundPosition: direction === 'row' ? 'center, center' : 'center, top center',
+      backgroundRepeat: 'no-repeat',
+    }
+  }
+  if (g.emblem_url) {
+    return {
+      backgroundImage: `${wash}, url("${g.emblem_url}")`,
+      backgroundSize: direction === 'row' ? '100% 100%, auto 160%' : '100% 100%, 260px auto',
+      backgroundPosition: direction === 'row' ? 'center, right 8% center' : 'center, right 6% top 20%',
+      backgroundRepeat: 'no-repeat',
+    }
+  }
+  return null
 }
 
 export function GuildTag({ playerId, className = '' }) {

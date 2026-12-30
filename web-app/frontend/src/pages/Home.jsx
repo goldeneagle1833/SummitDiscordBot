@@ -9,6 +9,7 @@ import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
 import { rowLink } from '@/utils/rowClick'
 import { getUnderdogLeaderboard } from '@/api/brackets'
 import NameBadges from '@/components/player/NameBadges'
+import { guildBackdrop, useGuildTags } from '@/components/guilds/GuildBits'
 import RingedPicture from '@/components/player/RingedPicture'
 import AvatarBadges, { AvatarCell } from '@/components/leaderboard/AvatarBadges'
 import { getAvatarImageFiles, getSeasonAvatarBadges } from '@/api/cards'
@@ -503,6 +504,8 @@ const SHOW_OPTIONS = [
 // picture, Avatar art behind), a record bar and win % per row, and a
 // Top 16/32/50/All switch. Other ladders keep the plain table.
 function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges = {}, avatarMode = false, avatarImageFiles = [], userId = null, bestOnly = false, ticketOnly = false, topCutMinGames = 0, championMode = false, podium = false }) {
+  // Guild members: their main guild's banner behind the row
+  const guildOf = useGuildTags()
   const navigate = useNavigate()
   const [showCount, setShowCount] = useState(50)
   if (!leaderboard.length) {
@@ -551,6 +554,7 @@ function EventLeaderboardTable({ leaderboard, eloKey = 'event_elo', avatarBadges
         className={`${rowClass} ${(rank != null && rank <= 3) || isPinned ? 'font-semibold' : ''} cursor-pointer`}
         onClick={rowLink(navigate, `/player/${player.id}`)}
         data-track-label="Leaderboard row"
+        style={guildBackdrop(guildOf(player.id), 'row') || undefined}
       >
         <td className="py-2.5 px-4">
           {rank != null && <RankCell rank={isPinned ? `#${rank}` : rank} pinned={isPinned} />}

@@ -707,16 +707,39 @@ def player_guilds(player_id: str):
         props = repo.props_received(uid)
     except Exception:
         props = 0
-    return jsonify({"props_received": props, "guilds": [{
+    try:
+        show_banner = uid not in repo.banner_hidden()
+    except Exception:
+        show_banner = True
+    return jsonify({"props_received": props, "show_banner": show_banner, "guilds": [{
         "id": g["id"], "name": g["name"], "tag": g["tag"], "role": g["role"], "is_main": i == 0,
         "emblem_url": guild_media.public_url(media.get(g["id"], {}).get("emblem")),
     } for i, g in enumerate(rows)]})
 
 
+@guilds_bp.route("/guilds/me/banner", methods=["POST"])
+@require_player
+def set_banner_shown():
+    """Body {show}: show (or hide) your main guild's banner behind your profile and leaderboard row."""
+    data = request.get_json(silent=True) or {}
+    me = _me()
+    _repo().set_show_banner(me[0], bool(data.get("show", True)))
+    return jsonify({"success": True, "show_banner": bool(data.get("show", True))})
+
+
 @guilds_bp.route("/guilds/tags", methods=["GET"])
 def guild_tags():
-    """{"tags": {player id: {id, name, tag}}}: the guild tag shown beside each player's name."""
-    tags = _repo().main_guilds()
+    """{"tags": {player id: {id, name, tag, banner_url, emblem_url}}}: the guild tag shown beside each
+    player's name, and the banner shown behind their leaderboard row / profile (None when they turned it off)."""
+    repo = _repo()
+    tags = repo.main_guilds()
+    media = repo.approved_media(list({t["id"] for t in tags.values()}))
+    hidden = repo.banner_hidden()
+    for uid, t in tags.items():
+        m = media.get(t["id"], {})
+        show = uid not in hidden
+        t["banner_url"] = guild_media.public_url(m.get("banner")) if show else None
+        t["emblem_url"] = guild_media.public_url(m.get("emblem")) if show else None
     resp = jsonify({"tags": tags})
     resp.headers["Cache-Control"] = "public, max-age=120"
     return resp

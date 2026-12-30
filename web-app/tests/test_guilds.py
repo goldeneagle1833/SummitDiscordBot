@@ -590,3 +590,25 @@ def test_guild_list_tiles(client, match_db):
     # The newest thing wins: an achievement unlocked today beats older games
     assert tile["news"]["text"].startswith("unlocked") and tile["news"]["name"] == "Frog Squad"
     assert tile["season"]["win_rate"] == 100.0
+
+
+def test_guild_banner_behind_rows_and_profile(client, admin_session):
+    gid = _create(client)
+    assert client.post(f"/api/guilds/{gid}/media/banner", data={"image": (io.BytesIO(_png(1500, 500)), "b.png")},
+                       content_type="multipart/form-data").status_code == 201
+    # Not shown until a moderator approves it
+    assert client.get("/api/guilds/tags").get_json()["tags"]["111111111111111111"]["banner_url"] is None
+    _login(client, "admin_user_1", "AdminUser")
+    banner = next(q for q in client.get("/api/mod/guilds").get_json()["pending"] if q["kind"] == "banner")
+    assert client.post(f"/api/mod/guilds/media/{banner['id']}/approve").status_code == 200
+    tag = client.get("/api/guilds/tags").get_json()["tags"]["111111111111111111"]
+    assert tag["banner_url"].startswith("/static/uploads/guilds/")
+    assert client.get("/api/player/111111111111111111/guilds").get_json()["show_banner"] is True
+    # The player can turn it off (row and profile both)
+    _login(client, "111111111111111111", "Leader")
+    assert client.post("/api/guilds/me/banner", json={"show": False}).status_code == 200
+    assert client.get("/api/guilds/tags").get_json()["tags"]["111111111111111111"]["banner_url"] is None
+    assert client.get("/api/player/111111111111111111/guilds").get_json()["show_banner"] is False
+    with client.session_transaction() as sess:
+        sess.clear()
+    assert client.post("/api/guilds/me/banner", json={"show": True}).status_code == 401

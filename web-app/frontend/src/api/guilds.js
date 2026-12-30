@@ -50,6 +50,8 @@ export const giveProps = (id, key, userId) => post(`/api/guilds/${id}/activity/p
 export const replyToActivity = (id, key, userId, body) => post(`/api/guilds/${id}/activity/replies`, { key, user_id: userId, body })
 // Remove a reply (author, leader/officers, moderators)
 export const removeActivityReply = (id, replyId) => del(`/api/guilds/${id}/activity/replies/${replyId}`)
+// Show or hide your main guild's banner behind your profile and leaderboard row
+export const setGuildBanner = (show) => post('/api/guilds/me/banner', { show })
 export const removeRival = (id, rivalId) => del(`/api/guilds/${id}/rivals/${rivalId}`)
 
 // Mod Tools > Guilds: { pending, recent, guilds }

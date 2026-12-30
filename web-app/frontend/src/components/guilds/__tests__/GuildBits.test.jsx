@@ -20,3 +20,17 @@ describe('timeLeft', () => {
     expect(timeLeft('2000-01-01 00:00:00')).toBe('now')
   })
 })
+
+describe('guildBackdrop', () => {
+  it('puts the banner (else the emblem) under a dark wash', async () => {
+    const { guildBackdrop } = await import('../GuildBits')
+    expect(guildBackdrop(null)).toBeNull()
+    expect(guildBackdrop({ tag: 'X' })).toBeNull()
+    const row = guildBackdrop({ banner_url: '/static/uploads/guilds/b.webp', emblem_url: '/e.webp' }, 'row')
+    expect(row.backgroundImage).toContain('linear-gradient(90deg')
+    expect(row.backgroundImage).toContain('url("/static/uploads/guilds/b.webp")')
+    const head = guildBackdrop({ emblem_url: '/e.webp' }, 'header')
+    expect(head.backgroundImage).toContain('linear-gradient(180deg')
+    expect(head.backgroundImage).toContain('url("/e.webp")')
+  })
+})

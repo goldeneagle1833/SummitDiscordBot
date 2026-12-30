@@ -162,6 +162,11 @@ class GuildRepository:
                     removed_by TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_guild_replies_item ON guild_replies (guild_id, item_key);
+                -- Player choices that aren't about one guild (banner behind their profile / leaderboard row)
+                CREATE TABLE IF NOT EXISTS guild_player_prefs (
+                    user_id TEXT PRIMARY KEY,
+                    show_banner INTEGER NOT NULL DEFAULT 1
+                );
                 -- One Discord message a day per player about new Props / replies
                 CREATE TABLE IF NOT EXISTS guild_reaction_dms (
                     receiver_id TEXT NOT NULL,
@@ -380,6 +385,24 @@ class GuildRepository:
         for r in rows:
             out.setdefault(r["user_id"], {"id": r["id"], "name": r["name"], "tag": r["tag"]})
         return out
+
+    def banner_hidden(self) -> set[str]:
+        """Players who turned their guild banner off."""
+        conn = self._connect()
+        try:
+            return {r[0] for r in conn.execute("SELECT user_id FROM guild_player_prefs WHERE show_banner = 0")}
+        finally:
+            conn.close()
+
+    def set_show_banner(self, user_id: str, show: bool) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("""INSERT INTO guild_player_prefs (user_id, show_banner) VALUES (?, ?)
+                            ON CONFLICT(user_id) DO UPDATE SET show_banner = excluded.show_banner""",
+                         (str(user_id), int(bool(show))))
+            conn.commit()
+        finally:
+            conn.close()
 
     # ------------------------------------------------------------------
     # Rivals

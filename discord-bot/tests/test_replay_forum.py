@@ -122,6 +122,52 @@ def test_production_layout_without_match_id_column(tmp_path, monkeypatch):
     assert match["match_id"] == 1 and match["winner_avatar"] is None
 
 
+
+def test_avatars_from_saved_decks_when_row_has_none(tmp_path, monkeypatch):
+    """Casual games, and every game while no season runs, save no Avatar
+    columns; the post names each Avatar from that side's saved deck instead
+    (2026-12-30: posts read "Unknown Avatar vs Unknown Avatar")."""
+    import json
+    import utils.match_tables as mt
+
+    db = tmp_path / "prod.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "CREATE TABLE match_records (reporter_id INTEGER, winner_id INTEGER, winner_display_name TEXT, "
+        "losser_id INTEGER, losser_display_name TEXT, timestamp TEXT, match_type TEXT, pairing_id INTEGER, "
+        "replay_url TEXT, winner_avatar TEXT, loser_avatar TEXT, event_id INTEGER, "
+        "json_deck_data_winner TEXT, json_deck_data_loser TEXT)"
+    )
+    winner_deck = json.dumps({"avatar": [{"name": "Necromancer", "quantity": 1}], "spellbook": [{"name": "X"}]})
+    loser_deck = json.dumps({"avatar": [{"name": "Sorcerer", "quantity": 1}]})
+    conn.execute(
+        "INSERT INTO match_records (winner_id, winner_display_name, losser_id, losser_display_name, timestamp, "
+        "match_type, pairing_id, replay_url, winner_avatar, loser_avatar, event_id, "
+        "json_deck_data_winner, json_deck_data_loser) "
+        "VALUES (?, 'A', ?, 'B', ?, 'ranked', 6, ?, NULL, NULL, NULL, ?, ?)",
+        (P1, P2, datetime.now().isoformat(), REPLAY, winner_deck, loser_deck),
+    )
+    # A row that does carry Avatars keeps them, and an empty deck stays unknown
+    conn.execute(
+        "INSERT INTO match_records (winner_id, winner_display_name, losser_id, losser_display_name, timestamp, "
+        "match_type, pairing_id, replay_url, winner_avatar, loser_avatar, json_deck_data_winner, "
+        "json_deck_data_loser) VALUES (?, 'A', ?, 'B', ?, 'casual', 7, ?, 'Druid', NULL, ?, '{}')",
+        (P1, P2, datetime.now().isoformat(), REPLAY, winner_deck),
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(repo, "DB_NAME", str(db))
+    monkeypatch.setattr(mt, "MATCH_DB", str(db))
+
+    match = repo.find_replay_match(pairing_id=6)
+    assert match["winner_avatar"] == "Necromancer" and match["loser_avatar"] == "Sorcerer"
+    assert not any("deck" in key for key in match)
+    assert rf.post_title(match).startswith("Necromancer vs Sorcerer")
+
+    other = repo.find_replay_match(pairing_id=7)
+    assert other["winner_avatar"] == "Druid" and other["loser_avatar"] is None
+
+
 # ── posting ──
 
 

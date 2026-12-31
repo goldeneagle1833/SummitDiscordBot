@@ -939,6 +939,13 @@ SET_DRAFT_SHARE = 0.85   # share of a deck's known cards that must be printed in
 MIN_SET_CARDS = 10       # known cards needed before a deck gets a format
 NON_DRAFT_SETS = {"Promotional"}
 CUBE = "Cube"
+# Limited league formats that mix sets on purpose (a sealed pool from two sets'
+# boosters). From the first day (UTC) on, a deck whose known cards are nearly
+# all from those sets is that format, not Cube; a game is that format when both
+# decks fit it, or one deck is unknown. (first day, sets, label)
+MIXED_FORMATS = (
+    ("2027-01-01", frozenset({"Arthurian Legends", "Gothic"}), "Arthurian Legends + Gothic"),
+)
 _card_sets_cache: dict = {"at": 0.0, "sets": None, "order": None}
 
 
@@ -985,12 +992,32 @@ def _card_sets() -> tuple[dict[str, frozenset], dict[str, int]]:
     return frozen, order
 
 
-def deck_format(card_names) -> str | None:
-    """The set a Limited deck was drafted from, "Cube" for a mix, None if unknown."""
+def _mixed_format(known: list, day: str | None) -> str | None:
+    """The mixed-set league format (MIXED_FORMATS) this deck fits on that day, if any."""
+    if not day:
+        return None
+    for first_day, set_names, label in MIXED_FORMATS:
+        if day < first_day:
+            continue
+        inside = sum(1 for card_sets in known if card_sets & set_names)
+        if inside / len(known) >= SET_DRAFT_SHARE:
+            return label
+    return None
+
+
+def deck_format(card_names, day: str | None = None) -> str | None:
+    """The set a Limited deck was drafted from, "Cube" for a mix, None if unknown.
+
+    With the game's day, a deck that fits a mixed-set league format running
+    then (MIXED_FORMATS) gets that format's name instead.
+    """
     sets, order = _card_sets()
     known = [sets[n.casefold()] for n in card_names if n and n.casefold() in sets]
     if len(known) < MIN_SET_CARDS:
         return None
+    mixed = _mixed_format(known, day)
+    if mixed:
+        return mixed
     counts: dict[str, int] = {}
     for card_sets in known:
         for name in card_sets:
@@ -1011,7 +1038,7 @@ def game_format(winner_format: str | None, loser_format: str | None) -> str | No
     return found.pop()
 
 
-def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | None]:
+def _limited_deck(raw_json, day: str | None = None) -> tuple[str | None, str | None, frozenset, str | None]:
     """(Avatar, colour label, spellbook card names, format) for a Limited deck; None when unknown."""
     if not _has_deck(raw_json):
         return None, None, frozenset(), None
@@ -1029,7 +1056,7 @@ def _limited_deck(raw_json) -> tuple[str | None, str | None, frozenset, str | No
     names = frozenset(c["name"] for c in (raw.get("spellbook") or [])
                       if isinstance(c, dict) and c.get("name"))
     every = names | {c["name"] for c in (raw.get("atlas") or []) if isinstance(c, dict) and c.get("name")}
-    return avatar, colours, names, deck_format(every)
+    return avatar, colours, names, deck_format(every, day)
 
 
 def _limited_first(winner_went_first, loser_went_first) -> bool | None:
@@ -1100,8 +1127,8 @@ def limited_games(period_from: str, period_through: str, db_path=None) -> list[d
                     w_json = run_decks.get(w_run)
                 if live and not _has_deck(l_json):
                     l_json = run_decks.get(l_run)
-                w_av, w_col, w_cards, w_fmt = _limited_deck(w_json)
-                l_av, l_col, l_cards, l_fmt = _limited_deck(l_json)
+                w_av, w_col, w_cards, w_fmt = _limited_deck(w_json, day)
+                l_av, l_col, l_cards, l_fmt = _limited_deck(l_json, day)
                 try:
                     mins = int(mins) if mins is not None and 0 < int(mins) < 240 else None
                 except (TypeError, ValueError):

@@ -31,7 +31,7 @@ from utils.card_images import resolve_card_image
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path(tempfile.gettempdir()) / "summit-web-cache" / "og-decks"
-_VERSION = "3"  # bump when the layout changes so old cached images are redrawn
+_VERSION = "4"  # bump when the layout changes so old cached images are redrawn
 KEY_CARDS = 2
 
 ELEMENTS = ("air", "earth", "fire", "water")
@@ -146,7 +146,7 @@ def count_line(deck: dict) -> str:
 
 def card_key(deck: dict, owner_name: str = "") -> str:
     """Short hash of everything the image shows (used for cache + ?v=)."""
-    parts = [_VERSION, str(deck.get("id")), deck.get("name") or "", avatar_name(deck),
+    parts = [_VERSION, str(deck.get("id")), deck.get("name") or "", avatar_name(deck), deck.get("kicker") or "",
              owner_name or "", count_line(deck), element_line(deck), *key_cards(deck)]
     return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()[:12]
 
@@ -293,7 +293,7 @@ def render(deck: dict, owner_name: str = "") -> bytes:
 
     avatar = avatar_name(deck)
     shares = element_shares(deck)
-    _deck_glow(img, shares)
+    # (No element-colour gradient behind the cards: Bruce, 2026-12-30)
     _watermark_logo(img, WIDTH - 335, HEIGHT // 2, width=860, strength=0.14)
     front = _card_image(avatar)
     # Key cards that have art (skip any we have no image for)
@@ -308,7 +308,8 @@ def render(deck: dict, owner_name: str = "") -> bytes:
     max_w = text_right - left
 
     draw.rectangle((left, 70, left + 6, 100), fill=GOLD)
-    draw.text((left + 20, 70), "SUMMIT DECK", font=_font(_SANS_FONT, 26, 700), fill=GOLD)
+    draw.text((left + 20, 70), (deck.get("kicker") or "SUMMIT DECK").upper()[:40],
+              font=_font(_SANS_FONT, 26, 700), fill=GOLD)
 
     title_top = 124
     title_bottom = 300 if shares else 340

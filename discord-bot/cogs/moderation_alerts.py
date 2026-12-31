@@ -108,11 +108,6 @@ def profile_url(user_id) -> str:
 
 
 NO_CONTESTS_URL = f"{MOD_TOOLS_URL}?tab=no_contests"
-NO_CONTEST_QUEUE_LABELS = {
-    "ranked": "Ranked", "testing": "Casual", "unranked": "Unranked",
-    "dragonlord": "Dragonlord Only", "limited": "Limited", "points": "Omens",
-    "rumble": "Rumble", "precon": "Precon",
-}
 # Daily no contest report: posted at this Eastern time, covering that day
 NO_CONTEST_REPORT_TIME = datetime.time(hour=23, minute=55, tzinfo=ZoneInfo("America/New_York"))
 NO_CONTEST_FAST_SECONDS = 120
@@ -1616,16 +1611,24 @@ class ModerationAlertsCog(commands.Cog):
         return True
 
     async def build_no_contest_embed(self, day) -> discord.Embed:
-        """The day's no contest games (Eastern day) for the mod channel."""
+        """The day's Ranked no contest games (Eastern day) for the mod channel.
+
+        Other queues (Casual, Unranked, Limited, ...) are left out; they are
+        still on the Mod Tools No contests page.
+        """
         start, end = eastern_day_window(day)
-        games = no_contest_games_between(start, end)
+        all_games = no_contest_games_between(start, end)
+        games = [g for g in all_games if g.get("queue_type") == "ranked"]
+        others = len(all_games) - len(games)
         embed = discord.Embed(
-            title=f"No contests today: {day:%a %b %d}",
+            title=f"Ranked no contests today: {day:%a %b %d}",
             url=NO_CONTESTS_URL,
             color=discord.Color.dark_gold(),
         )
         if not games:
-            embed.description = "No games were reported as not played today."
+            embed.description = "No Ranked games were reported as not played today."
+            if others:
+                embed.description += f" ({others} in other queues, on the No contests page.)"
             embed.set_footer(text="Posted every night at 11:55 PM Eastern.")
             return embed
         ids = {g["player1_id"] for g in games} | {g["player2_id"] for g in games}
@@ -1671,11 +1674,7 @@ class ModerationAlertsCog(commands.Cog):
                 t = when.astimezone(EASTERN).strftime("%I:%M %p").lstrip("0")  # naive = server local
             p1, p2 = names.get(g["player1_id"]), names.get(g["player2_id"])
             secs = seconds(g)
-            parts = [
-                t,
-                NO_CONTEST_QUEUE_LABELS.get(g["queue_type"], str(g["queue_type"]).capitalize()),
-                f"{p1} vs {p2}",
-            ]
+            parts = [t, f"{p1} vs {p2}"]
             if g["reporter_id"]:
                 parts.append(f"reported by {names.get(g['reporter_id'])}")
             if secs is not None:
@@ -1686,6 +1685,12 @@ class ModerationAlertsCog(commands.Cog):
                 parts.append(f"{reason}{note}")
             lines.append(" · ".join(p for p in parts if p))
         embed.add_field(name="Games today", value=_join_lines(lines), inline=False)
+        if others:
+            embed.add_field(
+                name="Other queues",
+                value=f"{others} no contest(s) in Casual/Unranked/other queues, not listed here.",
+                inline=False,
+            )
         embed.set_footer(text="Posted every night at 11:55 PM Eastern. Pick a winner on the No contests page.")
         return embed
 

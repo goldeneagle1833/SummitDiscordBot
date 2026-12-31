@@ -16,6 +16,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
+from utils.avatars import avatar_from_deck
 from utils.match_tables import live_matches
 
 logger = logging.getLogger("discord_bot")
@@ -122,6 +123,10 @@ def find_replay_match(match_id=None, pairing_id=None, player_id=None, opponent_i
         optional = {
             "match_type": "match_type", "replay_url": "replay_url", "pairing_id": "pairing_id",
             "winner_avatar": "winner_avatar", "loser_avatar": "loser_avatar", "event_id": "event_id",
+            # Read only to name each side's Avatar when the row has none
+            # (Casual games, or any game while no season is running, keep
+            # no Avatar columns). Dropped before returning: never deck data.
+            "json_deck_data_winner": "_winner_deck", "json_deck_data_loser": "_loser_deck",
         }
         # Production's match_records predates match_id: the id is the rowid.
         select = [
@@ -165,6 +170,10 @@ def find_replay_match(match_id=None, pairing_id=None, player_id=None, opponent_i
     match["replay_url"] = match.get("replay_url") or pairing_replay
     match["winner_avatar"] = match.get("winner_avatar") or pairing_avatars.get(match["winner_id"])
     match["loser_avatar"] = match.get("loser_avatar") or pairing_avatars.get(match["loser_id"])
+    for side in ("winner", "loser"):
+        deck = match.pop(f"_{side}_deck", None)
+        if not match[f"{side}_avatar"]:
+            match[f"{side}_avatar"] = avatar_from_deck(deck)
     match["event_name"] = _event_name(match.pop("event_id", None))
     return match
 

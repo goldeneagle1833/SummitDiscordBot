@@ -913,6 +913,18 @@ def get_active_limited_event():
     return dict(row) if row else None
 
 
+def get_latest_limited_event():
+    """The most recently started limited event (running or not), or None."""
+    create_limited_tables()
+    conn = sqlite3.connect("elo.db")
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM limited_events ORDER BY event_id DESC LIMIT 1")
+    row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
 def start_limited_event(event_name: str) -> dict:
     """Start a new limited event. Returns the new event info."""
     create_limited_tables()
@@ -957,6 +969,57 @@ def end_limited_event() -> dict | None:
     event["end_date"] = end_date
     logger.info("Ended limited event %d: %s", event["event_id"], event["event_name"])
     return event
+
+
+def rename_limited_event(event_id: int, new_name: str) -> int:
+    """Rename a limited season everywhere its name is saved.
+
+    Updates the limited_events row and that season's archived standings rows.
+    Returns the number of limited_events rows changed (0 if no such season).
+    """
+    create_limited_tables()
+    create_limited_archive_tables()
+    conn = sqlite3.connect("elo.db")
+    cur = conn.cursor()
+    cur.execute("UPDATE limited_events SET event_name = ? WHERE event_id = ?", (new_name, event_id))
+    changed = cur.rowcount
+    if changed:
+        cur.execute(
+            "UPDATE limited_event_standings_archive SET event_name = ? WHERE event_id = ?",
+            (new_name, event_id),
+        )
+    conn.commit()
+    conn.close()
+    if changed:
+        logger.info("Renamed limited event %d to %s", event_id, new_name)
+    return changed
+
+
+def sync_limited_archive_names() -> int:
+    """Give archived standings their own season's name back.
+
+    !start_limited_season used to archive the ending season under the NEW
+    season's name. The season's limited_events row kept the right name, so
+    copy it onto any archive rows that disagree. Returns rows fixed.
+    """
+    create_limited_tables()
+    create_limited_archive_tables()
+    conn = sqlite3.connect("elo.db")
+    cur = conn.cursor()
+    cur.execute(
+        """UPDATE limited_event_standings_archive
+           SET event_name = (SELECT e.event_name FROM limited_events e
+                             WHERE e.event_id = limited_event_standings_archive.event_id)
+           WHERE EXISTS (SELECT 1 FROM limited_events e
+                         WHERE e.event_id = limited_event_standings_archive.event_id
+                           AND e.event_name IS NOT limited_event_standings_archive.event_name)"""
+    )
+    fixed = cur.rowcount
+    conn.commit()
+    conn.close()
+    if fixed:
+        logger.info("Fixed season name on %d archived limited standings rows", fixed)
+    return fixed
 
 
 def reset_limited_elo_to_default():

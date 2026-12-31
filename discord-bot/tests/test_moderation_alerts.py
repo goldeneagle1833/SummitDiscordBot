@@ -1212,11 +1212,11 @@ async def test_report_and_block_alerts_link_both_profiles():
 
 
 def _no_contest(pairing_id, reporter, reason=None, note=None, paired="2026-12-25T20:00:00",
-                reported="2026-12-25T20:01:30"):
+                reported="2026-12-25T20:01:30", queue="ranked"):
     from repositories import no_contest_repo
     no_contest_repo.record_no_contest(
         {"pairing_id": pairing_id, "player1_id": REPORTER, "player2_id": REPORTED, "created_at": paired},
-        "ranked", reporter_id=reporter, reason=reason, reason_note=note,
+        queue, reporter_id=reporter, reason=reason, reason_note=note,
         reported_at=_dt.datetime.fromisoformat(reported),
     )
 
@@ -1236,7 +1236,7 @@ async def test_daily_no_contest_report_posts_once_with_reasons_and_link():
     kwargs = bot.mod_channel.send.await_args.kwargs
     embed = kwargs["embed"]
     fields = {f.name: f.value for f in embed.fields}
-    assert embed.title.startswith("No contests today")
+    assert embed.title.startswith("Ranked no contests today")
     assert fields["Games"] == "2"
     assert fields["Within 2 min of pairing"] == "1"
     assert "Opponent didn't show up: 1" in fields["Reasons"]
@@ -1247,12 +1247,44 @@ async def test_daily_no_contest_report_posts_once_with_reasons_and_link():
 
 
 @pytest.mark.asyncio
+async def test_daily_no_contest_report_lists_ranked_games_only():
+    create_moderation_tables()
+    _no_contest(11, REPORTER, "opponent_no_show")
+    _no_contest(12, REPORTED, "other", "casual one", queue="testing", reported="2026-12-25T20:05:00")
+    _no_contest(13, REPORTED, "other", "unranked one", queue="unranked", reported="2026-12-25T20:06:00")
+    bot, _owner = _bot()
+    cog = _cog(bot)
+    with patch.object(mod, "eastern_day_window",
+                      return_value=("2026-12-25T05:00:00", "2026-12-26T05:00:00")):
+        embed = await cog.build_no_contest_embed(_dt.date(2026, 12, 25))
+    fields = {f.name: f.value for f in embed.fields}
+    assert fields["Games"] == "1"
+    assert "casual one" not in fields["Games today"]
+    assert "unranked one" not in fields["Games today"]
+    assert "Other: " not in fields["Reasons"]
+    assert fields["Other queues"].startswith("2 ")
+
+
+@pytest.mark.asyncio
+async def test_daily_no_contest_report_only_other_queues_says_no_ranked():
+    create_moderation_tables()
+    _no_contest(21, REPORTER, "other", "casual", queue="testing")
+    bot, _owner = _bot()
+    cog = _cog(bot)
+    with patch.object(mod, "eastern_day_window",
+                      return_value=("2026-12-25T05:00:00", "2026-12-26T05:00:00")):
+        embed = await cog.build_no_contest_embed(_dt.date(2026, 12, 25))
+    assert "No Ranked games" in embed.description
+    assert "1 in other queues" in embed.description
+
+
+@pytest.mark.asyncio
 async def test_daily_no_contest_report_with_none_still_posts():
     create_moderation_tables()
     bot, _owner = _bot()
     cog = _cog(bot)
     assert await cog.post_no_contest_report(day=_dt.date(2026, 12, 20))
-    assert "No games" in bot.mod_channel.send.await_args.kwargs["embed"].description
+    assert "No Ranked games" in bot.mod_channel.send.await_args.kwargs["embed"].description
 
 
 def test_eastern_day_window_covers_one_day():

@@ -2510,6 +2510,7 @@ class LFGCog(commands.Cog):
                 "`!spot_limited_elo @user <elo>` - Set a player's limited ELO\n"
                 "`!start_limited_season <name>` - Archive limited data, reset limited ELO & start a new limited season\n"
                 "`!end_limited_season` - End & archive the active limited season without starting a new one\n"
+                "`!rename_limited_season <new name>` - Change the running limited season's name\n"
                 "`!reset_limited_elo` - **DANGER:** Reset ALL limited data"
             ),
             inline=False,
@@ -4985,7 +4986,9 @@ class LFGCog(commands.Cog):
             limited_seeded = limited_top_cut() if active_limited else []
 
             # Archive current limited data (also ends the active limited event)
-            limited_summary = archive_limited_for_event(event_id, season_name)
+            # Archive under the ENDING season's own name, not the new one
+            archive_name = active_limited["event_name"] if active_limited else "Limited Season"
+            limited_summary = archive_limited_for_event(event_id, archive_name)
 
             drafted = None
             if active_limited:
@@ -5063,6 +5066,82 @@ class LFGCog(commands.Cog):
             await ctx.send("You need administrator permissions to use this command.")
         else:
             logger.error(f"start_limited_season error: {error}")
+            await ctx.send(f"An error occurred: {error}")
+
+    @commands.command()
+    @is_bot_admin()
+    async def rename_limited_season(self, ctx, *, new_name: str = None):
+        """
+        Rename the running limited season (or the latest one if none is running).
+        Nothing else changes: ratings, games and runs stay as they are.
+        Usage: !rename_limited_season <new name>
+        """
+        from repositories.limited_repo import (
+            get_active_limited_event,
+            get_latest_limited_event,
+            rename_limited_event,
+            sync_limited_archive_names,
+        )
+
+        new_name = (new_name or "").strip()
+        if not new_name:
+            await ctx.send("Please give the new name: `!rename_limited_season <new name>`")
+            return
+        if len(new_name) > 100:
+            await ctx.send("That name is too long. Keep it to 100 characters or fewer.")
+            return
+
+        try:
+            season = get_active_limited_event()
+            running = season is not None
+            if not season:
+                season = get_latest_limited_event()
+            if not season:
+                await ctx.send("There is no limited season to rename yet.")
+                return
+
+            old_name = season["event_name"]
+            rename_limited_event(season["event_id"], new_name)
+            fixed = sync_limited_archive_names()
+
+            embed = discord.Embed(
+                title="Limited Season Renamed",
+                description=f"**{old_name}** is now **{new_name}**.",
+                color=discord.Color.green(),
+            )
+            if not running:
+                embed.add_field(
+                    name="Note",
+                    value="No limited season is running, so the most recent one was renamed.",
+                    inline=False,
+                )
+            if fixed:
+                embed.add_field(
+                    name="Past seasons",
+                    value="Also fixed past seasons that were saved under the wrong name.",
+                    inline=False,
+                )
+            embed.set_footer(text=f"Renamed by {ctx.author.display_name}")
+            await ctx.send(embed=embed)
+
+            log_admin_action(
+                ctx.author.id,
+                ctx.author.display_name,
+                "rename_limited_season",
+                previous_state={"event_id": season["event_id"], "event_name": old_name},
+                new_state={"event_id": season["event_id"], "event_name": new_name},
+                details=f"Limited season '{old_name}' renamed to '{new_name}' by {ctx.author.display_name}",
+            )
+        except Exception as e:
+            await ctx.send(f"Couldn't rename the limited season: {e}")
+            logger.error(f"rename_limited_season failed: {e}")
+
+    @rename_limited_season.error
+    async def rename_limited_season_error(self, ctx, error):
+        if isinstance(error, commands.MissingPermissions):
+            await ctx.send("You need administrator permissions to use this command.")
+        else:
+            logger.error(f"rename_limited_season error: {error}")
             await ctx.send(f"An error occurred: {error}")
 
     @commands.command()

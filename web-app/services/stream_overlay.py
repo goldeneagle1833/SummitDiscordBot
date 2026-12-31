@@ -24,6 +24,7 @@ DEFAULT_SETTINGS = {
     "show_text": False,
 }
 HOLD_MAX = 120
+DEFAULT_MATCH = {"game": 1, "best_of": 3, "score": [0, 0]}
 NAME_MAX = 80
 # Hover writes closer together than this are dropped (mouse sweeping across a row)
 HOVER_MIN_GAP = 0.15
@@ -80,7 +81,15 @@ def full_state(state: dict | None) -> dict:
         "period_label": state.get("period_label") or "",
         "title": state.get("title") or "",
         "settings": settings,
+        "match": _full_match(state.get("match")),
     }
+
+
+def _full_match(raw) -> dict:
+    match = dict(DEFAULT_MATCH)
+    if isinstance(raw, dict):
+        match.update({k: raw[k] for k in DEFAULT_MATCH if k in raw})
+    return match
 
 
 def get_admin_view() -> dict:
@@ -153,6 +162,26 @@ def update_from_admin(changes: dict) -> dict:
         state["period_label"] = re.sub(r"\s+", " ", str(changes["period_label"] or "")).strip()[:NAME_MAX]
     if "title" in changes:
         state["title"] = re.sub(r"\s+", " ", str(changes["title"] or "")).strip()[:NAME_MAX]
+    if "match" in changes:
+        raw = changes["match"]
+        if not isinstance(raw, dict):
+            raise ValueError("Bad match")
+        match = state["match"]
+        try:
+            if "best_of" in raw:
+                match["best_of"] = int(raw["best_of"])
+                if match["best_of"] not in (1, 3, 5, 7):
+                    raise ValueError("best_of must be 1, 3, 5 or 7")
+            if "game" in raw:
+                match["game"] = max(1, min(match["best_of"], int(raw["game"])))
+            if "score" in raw:
+                score = raw["score"]
+                if not isinstance(score, list) or len(score) != 2:
+                    raise ValueError("score must be [left, right]")
+                cap = match["best_of"] // 2 + 1
+                match["score"] = [max(0, min(cap, int(n))) for n in score]
+        except (TypeError, ValueError) as e:
+            raise ValueError(str(e) if "must" in str(e) else "Bad match numbers")
     if "settings" in changes:
         raw = changes["settings"] or {}
         if not isinstance(raw, dict):

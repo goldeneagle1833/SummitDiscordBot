@@ -472,6 +472,10 @@ const router = createBrowserRouter([
     path: '/stream-overlay/players',
     element: <Suspense fallback={null}><StreamOverlay mode="players" /></Suspense>,
   },
+  {
+    path: '/stream-overlay/scene',
+    element: <Suspense fallback={null}><StreamOverlay mode="scene" /></Suspense>,
+  },
   // Print views live outside the site chrome so only the form is printed
   {
     path: '/admin/store/orders/print',

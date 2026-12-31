@@ -5,7 +5,7 @@ import { useCardDetails, pct } from './useOverlay'
  * The card pop-up: card image, name and Summit stats underneath. It fills the
  * width it is given, so the OBS Browser Source size decides how big it is.
  */
-export default function OverlayCardPanel({ name, visible, settings = {} }) {
+export default function OverlayCardPanel({ name, visible, settings = {}, bare = false }) {
   const card = useCardDetails(name)
   const showStats = settings.show_stats !== false
   const shown = visible && card
@@ -16,12 +16,12 @@ export default function OverlayCardPanel({ name, visible, settings = {} }) {
       data-testid="overlay-card"
       aria-hidden={!shown}
     >
-      {card && <CardBody key={card.name} card={card} showStats={showStats} showText={!!settings.show_text} />}
+      {card && <CardBody key={card.name} card={card} showStats={showStats} showText={!!settings.show_text} bare={bare} />}
     </div>
   )
 }
 
-function CardBody({ card, showStats, showText }) {
+function CardBody({ card, showStats, showText, bare }) {
   const src = card.image ? `/card-images/${card.image}` : null
   const isSite = card.type === 'Site'
   const games = card.total_matches
@@ -29,7 +29,7 @@ function CardBody({ card, showStats, showText }) {
     .filter(Boolean).join(' · ')
 
   return (
-    <div className="rounded-2xl border-2 border-secondary/80 bg-[#0d1117]/90 p-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)] animate-[overlayIn_300ms_ease-out]">
+    <div className={`animate-[overlayIn_300ms_ease-out] ${bare ? '' : 'rounded-2xl border-2 border-secondary/80 bg-[#0d1117]/90 p-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)]'}`}>
       {src ? (
         isSite
           ? <SiteImage src={src} alt={card.name} className="rounded-xl" />

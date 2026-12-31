@@ -5892,7 +5892,7 @@ paths:
     post:
       tags:
       - stream-overlay
-      summary: Change the overlay (card, hidden, players, players_hidden, period, period_label, title, settings).
+      summary: Change the overlay (card, hidden, players, players_hidden, period, period_label, title, settings, match {game, best_of, score}).
       operationId: stream_overlay_update_overlay_admin
       security:
       - SessionAuth: []

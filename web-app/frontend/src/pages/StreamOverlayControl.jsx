@@ -3,6 +3,7 @@ import Button from '@/components/ui/Button'
 import Spinner from '@/components/ui/Spinner'
 import OverlayCardPanel from '@/components/streamOverlay/OverlayCardPanel'
 import OverlayPlayersBar from '@/components/streamOverlay/OverlayPlayersBar'
+import OverlayScene from '@/components/streamOverlay/OverlayScene'
 import { useOverlayState, useCardVisible } from '@/components/streamOverlay/useOverlay'
 import { getOverlayAdmin, updateOverlay, rotateOverlayKey } from '@/api/streamOverlay'
 import { searchArticleCards } from '@/api/articles'
@@ -57,6 +58,7 @@ export default function StreamOverlayControl() {
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="space-y-6 min-w-0">
           <NowShowing state={admin.state} onSave={save} saving={saving} />
+          <SeriesScore state={admin.state} onSave={save} saving={saving} />
           <MatchSetup state={admin.state} onSave={save} saving={saving} />
           <Settings state={admin.state} onSave={save} />
           <Setup overlayKey={admin.key} onRotate={async () => {
@@ -131,6 +133,42 @@ function NowShowing({ state, onSave, saving }) {
           ))}
         </ul>
       )}
+    </Section>
+  )
+}
+
+function SeriesScore({ state, onSave, saving }) {
+  const m = state.match || { game: 1, best_of: 3, score: [0, 0] }
+  const [a, b] = state.players || []
+  const win = (i) => {
+    const score = [...m.score]
+    score[i] += 1
+    const done = score[0] + score[1]
+    onSave({ match: { score, game: Math.min(m.best_of, done + 1) } })
+  }
+  const Btn = ({ children, ...p }) => (
+    <button type="button" disabled={saving} className="rounded-lg border border-border px-3 py-2 text-sm hover:border-secondary disabled:opacity-50" {...p}>{children}</button>
+  )
+  return (
+    <Section title="Series score" hint="Shown in the match box of the full scene. Tap who won after each game.">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="rounded-lg bg-bg-dark px-4 py-2 text-2xl font-bold text-secondary tabular-nums">
+          {m.score[0]} – {m.score[1]}
+        </div>
+        <div className="text-sm text-text-muted">Game {m.game} of best of {m.best_of}</div>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Btn onClick={() => win(0)}>{a?.name || 'Left player'} won</Btn>
+        <Btn onClick={() => win(1)}>{b?.name || 'Right player'} won</Btn>
+        <Btn onClick={() => onSave({ match: { game: Math.max(1, m.game - 1) } })}>Game −</Btn>
+        <Btn onClick={() => onSave({ match: { game: Math.min(m.best_of, m.game + 1) } })}>Game +</Btn>
+        <select value={m.best_of} disabled={saving} aria-label="Best of"
+          onChange={(e) => onSave({ match: { best_of: Number(e.target.value) } })}
+          className="rounded-lg border border-border bg-bg-dark px-3 py-2 text-sm">
+          {[1, 3, 5, 7].map((n) => <option key={n} value={n}>Best of {n}</option>)}
+        </select>
+        <Btn onClick={() => onSave({ match: { game: 1, score: [0, 0] } })}>Reset</Btn>
+      </div>
     </Section>
   )
 }
@@ -332,8 +370,9 @@ function Setup({ overlayKey, onRotate }) {
     <Section title="Set up (once)">
       <ol className="list-decimal pl-5 space-y-4 text-sm">
         <li>
-          In OBS add a <b>Browser</b> source for each link. Drag and resize them anywhere on your scene.
+          In OBS add a <b>Browser</b> source. Use the full scene on its own, or the card pop-up and player bar as separate pieces you drag anywhere.
           <div className="mt-2 space-y-3">
+            <CopyRow label="Full scene (easiest)" value={`${origin}/stream-overlay/scene?key=${k}`} hint="Width 1920, height 1080, on top of everything. Put your PSO Window Capture under it, cropped to the table and fitted into the gold board frame, and your webcam into the webcam frame. Close PSO's TV chat panel first." />
             <CopyRow label="Card pop-up" value={`${origin}/stream-overlay/card?key=${k}`} hint="Width 400, height 900 works well. Add &size=20 to the link for bigger text." />
             <CopyRow label="Player bar" value={`${origin}/stream-overlay/players?key=${k}`} hint="Width 1600, height 220." />
           </div>
@@ -367,6 +406,10 @@ function LivePreview({ overlayKey }) {
       </div>
       <div className="rounded-xl border border-dashed border-border p-2 text-[8px] bg-[repeating-conic-gradient(#1b2230_0_25%,#141a24_0_50%)] bg-[length:20px_20px]">
         <OverlayPlayersBar state={state} />
+      </div>
+      <div className="text-xs uppercase tracking-wider text-text-muted">Full scene</div>
+      <div className="rounded-xl border border-dashed border-border overflow-hidden bg-[repeating-conic-gradient(#1b2230_0_25%,#141a24_0_50%)] bg-[length:20px_20px]">
+        <OverlayScene state={state} cardVisible={visible} fixedScale={300 / 1920} />
       </div>
     </aside>
   )

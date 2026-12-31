@@ -62,3 +62,18 @@ describe('OverlayPlayersBar', () => {
     expect(screen.getAllByText('vs Druid').length).toBeGreaterThan(0)
   })
 })
+
+import OverlayScene from '../OverlayScene'
+
+describe('OverlayScene', () => {
+  it('shows the match box with game and series score, and a placeholder with no card', () => {
+    render(<OverlayScene fixedScale={0.5} cardVisible={false} state={{
+      title: 'Season 8 Finals', match: { game: 2, best_of: 3, score: [1, 0] },
+      players: [{ id: '1', name: 'Yellow Knight' }, { id: '2', name: 'Sirmurrmurr' }], settings: {},
+    }} />)
+    expect(screen.getAllByText('Season 8 Finals').length).toBeGreaterThan(0)
+    expect(screen.getByText('Game 2 · Best of 3')).toBeInTheDocument()
+    expect(screen.getByText('Yellow Knight')).toBeInTheDocument()
+    expect(screen.getByText('Sorcerers Summit')).toBeInTheDocument()
+  })
+})

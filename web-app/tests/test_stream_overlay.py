@@ -149,3 +149,21 @@ class TestAdminUpdate:
         }).get_json()["state"]
         assert state["players"][0] is None
         assert state["players"][1]["id"] == "google_99"
+
+
+class TestMatchScore:
+    def test_defaults_and_update(self, admin_session):
+        key = _key(admin_session)
+        state = admin_session.get(f"/api/stream-overlay/state?key={key}").get_json()["state"]
+        assert state["match"] == {"game": 1, "best_of": 3, "score": [0, 0]}
+        state = admin_session.post("/api/stream-overlay/admin", json={"match": {"game": 2, "score": [1, 0]}}).get_json()["state"]
+        assert state["match"] == {"game": 2, "best_of": 3, "score": [1, 0]}
+
+    def test_clamped(self, admin_session):
+        state = admin_session.post("/api/stream-overlay/admin", json={"match": {"game": 9, "score": [5, -2]}}).get_json()["state"]
+        assert state["match"]["game"] == 3
+        assert state["match"]["score"] == [2, 0]
+
+    @pytest.mark.parametrize("match", [{"best_of": 4}, {"score": [1]}, {"game": "two"}, "x"])
+    def test_bad(self, admin_session, match):
+        assert admin_session.post("/api/stream-overlay/admin", json={"match": match}).status_code == 400

@@ -65,6 +65,9 @@ EXEMPT_ENDPOINTS = frozenset(
         # FEEDBACK_AUTOMATION_KEY inside (404 when no key is set)
         "api.feedback.automation_claim",
         "api.feedback.automation_result",
+        # OBS stream overlay hover script: runs on Play Sorcery Online's page
+        # (no site token there); checked against the overlay key inside
+        "api.stream_overlay.push_hover",
     }
 )
 

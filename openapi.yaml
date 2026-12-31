@@ -5814,6 +5814,119 @@ paths:
                 type: object
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/stream-overlay/state:
+    get:
+      tags:
+      - stream-overlay
+      summary: OBS overlay state (card on screen, players, settings). Polled by the OBS Browser Sources.
+      operationId: stream_overlay_get_overlay_state
+      parameters:
+      - name: key
+        in: query
+        required: true
+        description: The overlay key from /stream-overlay/control (or X-Overlay-Key header)
+        schema:
+          type: string
+      - name: v
+        in: query
+        required: false
+        description: Last version seen; when unchanged only {version, server_time, unchanged} comes back
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Wrong or missing overlay key
+  /api/stream-overlay/hover:
+    post:
+      tags:
+      - stream-overlay
+      summary: The PSO hover script reports the card under the streamer's mouse. Exempt from the site gate; checked against the overlay key. Only catalog card names are shown.
+      operationId: stream_overlay_push_hover
+      parameters:
+      - name: X-Overlay-Key
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                card:
+                  type: string
+                key:
+                  type: string
+      responses:
+        '200':
+          description: '{shown, card} or {shown: false, reason}'
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Wrong or missing overlay key
+  /api/stream-overlay/admin:
+    get:
+      tags:
+      - stream-overlay
+      summary: Admin view of the overlay (key, version, state). Creates the key the first time.
+      operationId: stream_overlay_get_overlay_admin
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      tags:
+      - stream-overlay
+      summary: Change the overlay (card, hidden, players, players_hidden, period, period_label, title, settings).
+      operationId: stream_overlay_update_overlay_admin
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: '{version, state}'
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Bad input (unknown card, bad players/period/settings)
+  /api/stream-overlay/admin/rotate-key:
+    post:
+      tags:
+      - stream-overlay
+      summary: Make a new overlay key; old OBS links and the script key stop working.
+      operationId: stream_overlay_rotate_overlay_key
+      security:
+      - SessionAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          description: '{key}'
+          content:
+            application/json:
+              schema:
+                type: object
   /api/streamers:
     get:
       tags:

@@ -202,6 +202,8 @@ class TestExemptions:
             "api.public_matches.search_public_players",
             "api.feedback.automation_claim",
             "api.feedback.automation_result",
+            # OBS overlay hover script on PSO's page, overlay key checked inside
+            "api.stream_overlay.push_hover",
         }
 
     def test_feedback_automation_is_off_without_its_key(self, gated, monkeypatch):

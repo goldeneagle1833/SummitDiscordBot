@@ -47,6 +47,8 @@ const DeckBuilderBuild = lazyPage(() => import('@/pages/DeckBuilderBuild'))
 const DeckBuilderNew = lazyPage(() => import('@/pages/DeckBuilderNew'))
 const SavedDeckView = lazyPage(() => import('@/pages/SavedDeckView'))
 const TokenCreator = lazyPage(() => import('@/pages/TokenCreator'))
+const StreamOverlay = lazyPage(() => import('@/pages/StreamOverlay'))
+const StreamOverlayControl = lazyPage(() => import('@/pages/StreamOverlayControl'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
@@ -378,6 +380,8 @@ const router = createBrowserRouter([
       { path: '/decks/:deckId', element: <SavedDeckView /> },
       // Summit Token Creator, behind the token_creator pilot
       { path: '/token-creator', element: <TokenCreator /> },
+      // OBS stream overlay control (admins); the overlay pages themselves are below, outside the site chrome
+      { path: '/stream-overlay/control', element: <AdminGuard><StreamOverlayControl /></AdminGuard> },
       { path: '/secret-fart-leaderboard', element: <FartLeaderboard /> },
       { path: '/feedback', element: <Feedback /> },
       // Post-season survey: unlisted, the link goes out in the announcement
@@ -458,6 +462,15 @@ const router = createBrowserRouter([
       { path: 'admin/fees', element: <ExplorerAdminGuard><ExplorerFees /></ExplorerAdminGuard> },
       { path: '*', element: <Navigate to={ES_BASE} replace /> },
     ],
+  },
+  // OBS Browser Sources for live streams: no menu, see-through background
+  {
+    path: '/stream-overlay/card',
+    element: <Suspense fallback={null}><StreamOverlay mode="card" /></Suspense>,
+  },
+  {
+    path: '/stream-overlay/players',
+    element: <Suspense fallback={null}><StreamOverlay mode="players" /></Suspense>,
   },
   // Print views live outside the site chrome so only the form is printed
   {

@@ -53,6 +53,8 @@ MCP_AUTH_DB_PATH = Path(os.environ.get("MCP_AUTH_DB_PATH", BASE_DIR / "mcp_auth.
 YEAR_REVIEW_DB_PATH = Path(os.environ.get("YEAR_REVIEW_DB_PATH", BASE_DIR / "year_review.db"))
 # Player guilds (repositories/guilds.py): guilds, members, invite links, media reviews
 GUILDS_DB_PATH = Path(os.environ.get("GUILDS_DB_PATH", BASE_DIR / "guilds.db"))
+# OBS stream overlay state (repositories/stream_overlay.py): key + current card/players
+STREAM_OVERLAY_DB_PATH = Path(os.environ.get("STREAM_OVERLAY_DB_PATH", BASE_DIR / "stream_overlay.db"))
 
 # Upload directories
 STATIC_DIR = BASE_DIR / "static"

@@ -49,6 +49,7 @@ file web-app/monitoring.db
 file web-app/rumble.db
 file web-app/skill_wait_estimates.db
 file web-app/store.db
+file web-app/stream_overlay.db
 file web-app/year_review.db
 
 # Folders

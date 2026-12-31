@@ -98,11 +98,11 @@ function NowShowing({ state, onSave, saving }) {
 
   const card = state.card
   return (
-    <Section title="Card on screen" hint="Cards pop up on their own when you hover them in PSO. Search here to show one by hand.">
+    <Section title="Card on screen" hint="Cards pop up on their own from PSO (hover or click, see Settings). Search here to show one by hand.">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-text-muted">Last card:</span>
         <span className="font-semibold">{card ? card.name : 'none yet'}</span>
-        {card && <span className="text-xs text-text-muted">({card.source === 'hover' ? 'from PSO hover' : 'picked by hand'})</span>}
+        {card && <span className="text-xs text-text-muted">({{ hover: 'from PSO hover', click: 'from PSO click' }[card.source] || 'picked by hand'})</span>}
         <div className="ml-auto flex gap-2">
           <Button variant={state.hidden ? 'secondary' : 'ghost'} disabled={saving} onClick={() => onSave({ hidden: !state.hidden })}>
             {state.hidden ? 'Show card again' : 'Hide card'}
@@ -326,6 +326,16 @@ function Settings({ state, onSave }) {
   const [hold, setHold] = useState(String(s.hold_seconds ?? 8))
   return (
     <Section title="Settings">
+      <div className="mb-4 text-sm">
+        <span className="text-text-muted block">Show a card when</span>
+        <div className="mt-1 inline-flex rounded-lg border border-border overflow-hidden" role="group" aria-label="Show a card when">
+          {[['hover', 'Mouse rests on it'], ['click', 'I click it']].map(([v, label]) => (
+            <button key={v} type="button" aria-pressed={(s.trigger || 'hover') === v}
+              className={`px-3 py-2 ${(s.trigger || 'hover') === v ? 'bg-secondary text-black' : 'text-text-muted hover:text-text-primary'}`}
+              onClick={() => onSave({ settings: { trigger: v } })}>{label}</button>
+          ))}
+        </div>
+      </div>
       <div className="flex flex-wrap items-end gap-4 text-sm">
         <label>
           <span className="text-text-muted block">Seconds a card stays up (0 = until the next card)</span>
@@ -372,7 +382,7 @@ function Setup({ overlayKey, onRotate }) {
         <li>
           In OBS add a <b>Browser</b> source. Use the full scene on its own, or the card pop-up and player bar as separate pieces you drag anywhere.
           <div className="mt-2 space-y-3">
-            <CopyRow label="Full scene (easiest)" value={`${origin}/stream-overlay/scene?key=${k}`} hint="Width 1920, height 1080, on top of everything. Put your PSO Window Capture under it, cropped to the table and fitted into the gold board frame, and your webcam into the webcam frame. Close PSO's TV chat panel first." />
+            <CopyRow label="Full scene (easiest)" value={`${origin}/stream-overlay/scene?key=${k}`} hint="Width 1920, height 1080, on top. Put your PSO Window Capture under it, cropped to the table (hold Alt while dragging an edge) and fitted into the board frame on the right. Close PSO's TV chat panel first." />
             <CopyRow label="Card pop-up" value={`${origin}/stream-overlay/card?key=${k}`} hint="Width 400, height 900 works well. Add &size=20 to the link for bigger text." />
             <CopyRow label="Player bar" value={`${origin}/stream-overlay/players?key=${k}`} hint="Width 1600, height 220." />
           </div>

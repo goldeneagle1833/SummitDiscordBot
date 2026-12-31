@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Summit Stream Overlay (PSO card hover)
 // @namespace    https://sorcererssummit.com/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Sends the Play Sorcery Online card under your mouse to the Sorcerers Summit OBS overlay.
 // @match        https://playsorceryonline.com/*
 // @match        https://playsorcery.online/*
@@ -22,6 +22,10 @@
  * moment, this script posts that name to sorcererssummit.com with your overlay
  * key, and the OBS overlay shows the card with Summit stats. It only reads
  * the page; it never clicks or changes anything in PSO.
+ *
+ * It sends both hovers and clicks; the control page's "Show a card when"
+ * setting decides which ones pop up (hover = mouse rests on it, click =
+ * only when you click it).
  *
  * Alt+O pauses / resumes. Tampermonkey menu: set the key, pause.
  */
@@ -99,15 +103,15 @@
 
   // --- sending --------------------------------------------------------------
 
-  function send(name) {
+  function send(name, via = 'hover') {
     const k = key()
     if (!k) return
-    lastSent = { name, at: Date.now() }
+    if (via === 'hover') lastSent = { name, at: Date.now() }
     GM_xmlhttpRequest({
       method: 'POST',
       url: API,
       headers: { 'Content-Type': 'application/json', 'X-Overlay-Key': k },
-      data: JSON.stringify({ card: name }),
+      data: JSON.stringify({ card: name, via }),
       timeout: 5000,
       onload: (res) => {
         if (res.status === 401) {
@@ -134,6 +138,13 @@
     dwellTimer = setTimeout(() => {
       if (current === name && (lastSent.name !== name || Date.now() - lastSent.at > REFRESH_MS)) send(name)
     }, DWELL_MS)
+  }, true)
+
+  // A click on a card always sends it (it never stops PSO's own click)
+  document.addEventListener('pointerdown', (e) => {
+    if (paused || e.button !== 0) return
+    const name = cardNameAt(e.target)
+    if (name) send(name, 'click')
   }, true)
 
   // Mouse left the PSO window: stop keeping the card up

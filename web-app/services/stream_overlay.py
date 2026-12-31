@@ -22,7 +22,10 @@ DEFAULT_SETTINGS = {
     "hold_seconds": 8,
     "show_stats": True,
     "show_text": False,
+    # "hover": card under the mouse pops up; "click": only a clicked card does
+    "trigger": "hover",
 }
+TRIGGERS = ("hover", "click")
 HOLD_MAX = 120
 DEFAULT_MATCH = {"game": 1, "best_of": 3, "score": [0, 0]}
 NAME_MAX = 80
@@ -192,6 +195,10 @@ def update_from_admin(changes: dict) -> dict:
             except (TypeError, ValueError):
                 raise ValueError("hold_seconds must be a number")
             state["settings"]["hold_seconds"] = max(0, min(HOLD_MAX, hold))
+        if "trigger" in raw:
+            if raw["trigger"] not in TRIGGERS:
+                raise ValueError("trigger must be hover or click")
+            state["settings"]["trigger"] = raw["trigger"]
         for flag in ("show_stats", "show_text"):
             if flag in raw:
                 state["settings"][flag] = bool(raw[flag])
@@ -200,23 +207,26 @@ def update_from_admin(changes: dict) -> dict:
     return {"version": version, "state": state}
 
 
-def record_hover(raw_card) -> dict:
-    """A card the PSO hover script saw under the mouse."""
+def record_hover(raw_card, via: str = "hover") -> dict:
+    """A card the PSO script saw under the mouse (via "hover") or clicked (via "click")."""
     global _last_hover_write
+    via = via if via in TRIGGERS else "hover"
+    repo = _repo()
+    state = full_state(repo.get(create=True)["state"])
+    if state["settings"]["trigger"] == "click" and via != "click":
+        return {"shown": False, "reason": "click mode"}
     name = resolve_card_name(raw_card)
     if not name:
         return {"shown": False, "reason": "unknown card"}
-    repo = _repo()
-    state = full_state(repo.get(create=True)["state"])
     now = time.time()
     current = state.get("card") or {}
-    if current.get("name") == name and not state["hidden"]:
+    if via == "hover" and current.get("name") == name and not state["hidden"]:
         # Same card still under the mouse: keep it up, at most one write a second
         if now - float(current.get("at") or 0) < 1.0:
             return {"shown": True, "card": name}
-    elif now - _last_hover_write < HOVER_MIN_GAP:
+    elif via == "hover" and now - _last_hover_write < HOVER_MIN_GAP:
         return {"shown": False, "reason": "too fast"}
-    state["card"] = {"name": name, "at": now, "source": "hover"}
+    state["card"] = {"name": name, "at": now, "source": via}
     state["hidden"] = False
     _last_hover_write = now
     repo.save_state(state)

@@ -29,7 +29,7 @@ function CardBody({ card, showStats, showText, bare }) {
     .filter(Boolean).join(' · ')
 
   return (
-    <div className={`animate-[overlayIn_300ms_ease-out] ${bare ? '' : 'rounded-2xl border-2 border-secondary/80 bg-[#0d1117]/90 p-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)]'}`}>
+    <div className={`animate-[overlayIn_300ms_ease-out] ${bare ? '' : 'rounded-xl border border-white/10 bg-[#0f1319]/95 p-3 shadow-[0_8px_30px_rgba(0,0,0,0.5)]'}`}>
       {src ? (
         isSite
           ? <SiteImage src={src} alt={card.name} className="rounded-xl" />
@@ -40,7 +40,7 @@ function CardBody({ card, showStats, showText, bare }) {
         </div>
       )}
       <div className="mt-2 px-1">
-        <div className="font-display text-[1.6em] leading-tight text-secondary">{card.name}</div>
+        <div className="font-display text-[1.6em] leading-tight text-secondary/85">{card.name}</div>
         {meta && <div className="text-[0.85em] text-text-muted">{meta}</div>}
         {showText && card.text && (
           <p className="mt-1 text-[0.85em] text-text-primary whitespace-pre-line">{card.text}</p>
@@ -51,7 +51,7 @@ function CardBody({ card, showStats, showText, bare }) {
             <Stat label="Ranked games" value={games ? games.toLocaleString() : '0'} />
           </div>
         )}
-        <div className="mt-2 text-[0.7em] uppercase tracking-[0.18em] text-text-muted text-right">sorcererssummit.com</div>
+        <div className="mt-2 text-[0.7em] uppercase tracking-[0.18em] text-text-muted/60 text-right">sorcererssummit.com</div>
       </div>
     </div>
   )
@@ -59,9 +59,9 @@ function CardBody({ card, showStats, showText, bare }) {
 
 function Stat({ label, value }) {
   return (
-    <div className="rounded-lg border border-brand-line bg-brand-panel/80 px-2 py-1.5 text-center">
+    <div className="rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-center">
       <div className="text-[1.4em] font-bold text-text-primary leading-none">{value}</div>
-      <div className="mt-1 text-[0.7em] uppercase tracking-wider text-brand-sky">{label}</div>
+      <div className="mt-1 text-[0.7em] uppercase tracking-wider text-text-muted">{label}</div>
     </div>
   )
 }

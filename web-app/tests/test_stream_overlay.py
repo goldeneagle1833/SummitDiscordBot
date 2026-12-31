@@ -167,3 +167,23 @@ class TestMatchScore:
     @pytest.mark.parametrize("match", [{"best_of": 4}, {"score": [1]}, {"game": "two"}, "x"])
     def test_bad(self, admin_session, match):
         assert admin_session.post("/api/stream-overlay/admin", json={"match": match}).status_code == 400
+
+
+class TestClickMode:
+    def test_click_mode_ignores_hovers(self, admin_session):
+        key = _key(admin_session)
+        admin_session.post("/api/stream-overlay/admin", json={"settings": {"trigger": "click"}})
+        hover = admin_session.post("/api/stream-overlay/hover", json={"key": key, "card": "Pathfinder"}).get_json()
+        assert hover == {"shown": False, "reason": "click mode"}
+        click = admin_session.post("/api/stream-overlay/hover", json={"key": key, "card": "Pathfinder", "via": "click"}).get_json()
+        assert click["shown"] is True
+        state = admin_session.get(f"/api/stream-overlay/state?key={key}").get_json()["state"]
+        assert state["card"]["source"] == "click"
+
+    def test_hover_mode_takes_clicks_too(self, admin_session):
+        key = _key(admin_session)
+        resp = admin_session.post("/api/stream-overlay/hover", json={"key": key, "card": "Pathfinder", "via": "click"})
+        assert resp.get_json()["shown"] is True
+
+    def test_bad_trigger(self, admin_session):
+        assert admin_session.post("/api/stream-overlay/admin", json={"settings": {"trigger": "wiggle"}}).status_code == 400

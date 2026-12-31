@@ -70,7 +70,7 @@ def push_hover():
     if not overlay.key_matches(_provided_key()):
         return _cors(jsonify({"error": "Invalid or missing overlay key"})), 401
     data = request.get_json(silent=True) or {}
-    return _cors(jsonify(overlay.record_hover(data.get("card"))))
+    return _cors(jsonify(overlay.record_hover(data.get("card"), data.get("via") or "hover")))
 
 
 push_hover._auth_required = True  # overlay key checked inside

@@ -65,6 +65,22 @@ CARD_STATS_QUESTION = re.compile(
     r"best (?:deck|avatar|build)s?|matchups?|deck ?(?:list|tech|advice|build))\b",
     re.IGNORECASE,
 )
+# A message that is only "/name" (maybe with words after it) was a slash command
+# typed as plain text: Discord sends it as a message when nobody picks the
+# command from the menu. Mitch did this with /schedule on 2026-12-31, and
+# Discord's own scheduled-messages beta and other bots can show a /schedule too.
+TYPED_SLASH = re.compile(r"^\s*/([a-z0-9_-]{1,32})\b(.*)$", re.IGNORECASE | re.DOTALL)
+
+# Extra notes for commands where "who can run it" or "how to find it" matters.
+SLASH_NOTES = {
+    "schedule": (
+        "Only admins and the **Bracket Organizer** role can start one. "
+        "If Discord lists more than one /schedule, pick the one by Summit-Bot "
+        "(or use **/schedule-poll**, same thing)."
+    ),
+    "schedule-poll": "Same as /schedule. Only admins and the **Bracket Organizer** role can start one.",
+}
+
 CARD_STATS_REPLY = (
     "I stick to how Summit works (ratings, leaderboards, pairing, seasons, the bot "
     "and the site), so I don't do card or deck stats. For those, check the Card "
@@ -116,6 +132,12 @@ Docs that explain Elo K-values describe Seasons 1-8 (and Elo seasons); don't \
 use them for a Glicko-2 season. Players often say "ELO" for any rating: that \
 doesn't mean the season is Elo. For season dates, the LIVE SEASON block's end \
 time wins over your own date maths.
+- Bot commands: the BOT SLASH COMMANDS block at the end lists every slash \
+command Summit Bot has right now, read from the bot itself. If someone names one \
+of them (with or without the slash), explain what it does and how to run it: \
+type / in the message box, pick the command by Summit-Bot from Discord's menu \
+and fill in its boxes. Never say a command in that list doesn't exist, and \
+don't answer a command question with something else (like the season calendar).
 - If they're reporting a bug or asking for a feature, tell them they can send it \
 with "@Summit Bot feedback: <what happened>" so it lands on the feedback board.
 
@@ -232,7 +254,56 @@ class AskBotCog(commands.Cog):
         # The live season block (rating system, end time) goes there too: it
         # comes from the database and can change between questions.
         extra = today_line() + ("\n\n" + live if live else "")
+        commands_text = self._slash_commands_text()
+        if commands_text:
+            extra += "\n\n" + commands_text
         return self._system + [{"type": "text", "text": extra}]
+
+    def _slash_commands(self) -> dict:
+        """Summit Bot's own slash commands, by name, read from the command tree."""
+        found = {}
+        try:
+            for cmd in list(self.bot.tree.get_commands()):
+                name = getattr(cmd, "name", None)
+                if isinstance(name, str) and name:
+                    found[name.lower()] = cmd
+        except Exception:
+            return {}
+        return found
+
+    def _slash_commands_text(self) -> str:
+        cmds = self._slash_commands()
+        if not cmds:
+            return ""
+        lines = ["BOT SLASH COMMANDS (Summit Bot's own, live from the bot; type / and pick it by Summit-Bot):"]
+        for name in sorted(cmds):
+            desc = getattr(cmds[name], "description", "") or ""
+            desc = desc if isinstance(desc, str) else ""
+            note = SLASH_NOTES.get(name, "")
+            lines.append(f"- /{name}: {desc}" + (f" ({note})" if note else ""))
+        return "\n".join(lines)
+
+    def typed_slash_reply(self, text: str) -> str | None:
+        """Help text when a message is one of our slash commands typed as plain text."""
+        match = TYPED_SLASH.match(text or "")
+        if not match:
+            return None
+        name = match.group(1).lower()
+        cmd = self._slash_commands().get(name)
+        if cmd is None:
+            return None
+        desc = getattr(cmd, "description", "") or ""
+        desc = desc if isinstance(desc, str) else ""
+        reply = (
+            f"**/{name}** is one of my slash commands{': ' + desc if desc else ''}\n"
+            f"It only works when you pick it from Discord's menu, not as a typed message. "
+            f"Type `/{name}`, wait for the list to pop up, tap the one by **Summit-Bot**, "
+            f"then fill in the boxes and send."
+        )
+        note = SLASH_NOTES.get(name)
+        if note:
+            reply += "\n" + note
+        return reply
 
     def _rate_limited(self, user_id: int) -> str | None:
         today = time.strftime("%Y-%m-%d")
@@ -292,6 +363,16 @@ class AskBotCog(commands.Cog):
         if (message.content or "").startswith("!"):
             return  # a command; let the command handlers have it
         if not self._is_for_me(message):
+            # Just "/schedule" (one of our commands, nothing else) sent as a
+            # plain message: the menu was missed, so say how to run it.
+            content = (message.content or "").strip()
+            if re.fullmatch(r"/[A-Za-z0-9_-]{1,32}", content) and (
+                not CHANNEL_IDS or message.channel.id in CHANNEL_IDS
+            ):
+                hint = self.typed_slash_reply(content)
+                if hint:
+                    await message.reply(hint, mention_author=False,
+                                        allowed_mentions=discord.AllowedMentions.none())
             return
         intake = self.bot.get_cog("FeedbackIntakeCog")
         if intake and intake.is_feedback_location(message.channel):
@@ -307,6 +388,11 @@ class AskBotCog(commands.Cog):
             return
         if answer_guard.is_secrets_question(text):
             await message.reply(answer_guard.SECRETS_REPLY, mention_author=False,
+                                allowed_mentions=discord.AllowedMentions.none())
+            return
+        hint = self.typed_slash_reply(text)
+        if hint:
+            await message.reply(hint, mention_author=False,
                                 allowed_mentions=discord.AllowedMentions.none())
             return
         if CARD_STATS_QUESTION.search(text):

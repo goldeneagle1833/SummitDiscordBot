@@ -483,6 +483,9 @@ class SchedulePollCog(commands.Cog):
         return self._locks.setdefault(poll_id, asyncio.Lock())
 
     # -- the command
+    # /schedule-poll is the same command under a name nothing else uses:
+    # Discord's scheduled-messages beta and other bots can also show a
+    # /schedule, so players may not spot ours in the menu (2026-12-31).
     @app_commands.command(name="schedule", description="📅 Ask a group which times work, in one poll")
     @app_commands.describe(
         title="What it's for, e.g. Limited Top 8 Draft",
@@ -500,6 +503,28 @@ class SchedulePollCog(commands.Cog):
                        ping: discord.Role | discord.Member | None = None,
                        tz: app_commands.Choice[str] | None = None,
                        closes: app_commands.Choice[int] | None = None):
+        await self._start_builder(interaction, title, ping, tz, closes)
+
+    @app_commands.command(name="schedule-poll", description="📅 Same as /schedule: ask a group which times work, in one poll")
+    @app_commands.describe(
+        title="What it's for, e.g. Limited Top 8 Draft",
+        ping="Who to ask: any role or person",
+        tz="The time zone you're picking times in (players see their own)",
+        closes="When answers close (default: in 2 days)",
+    )
+    @app_commands.choices(
+        tz=[app_commands.Choice(name=v[0], value=k) for k, v in TIMEZONES.items()],
+        closes=CLOSE_CHOICES,
+    )
+    @app_commands.rename(tz="timezone")
+    @app_commands.guild_only()
+    async def schedule_poll(self, interaction: discord.Interaction, title: app_commands.Range[str, 1, 100],
+                            ping: discord.Role | discord.Member | None = None,
+                            tz: app_commands.Choice[str] | None = None,
+                            closes: app_commands.Choice[int] | None = None):
+        await self._start_builder(interaction, title, ping, tz, closes)
+
+    async def _start_builder(self, interaction: discord.Interaction, title: str, ping, tz, closes):
         if not is_organizer(interaction.user):
             await interaction.response.send_message(
                 f"Only admins and the **{ORGANIZER_ROLE_NAME}** role can start a schedule poll.",

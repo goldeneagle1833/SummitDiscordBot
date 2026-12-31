@@ -461,3 +461,64 @@ class TestSubmitSavesToDb(TestSubmitFallback):
         """With a db present the item lands there instead."""
         self._patch(monkeypatch, [_Resp(401, text="bad key"), _Resp(403, text="blocked")])
         assert await self._submit() == 1
+
+
+class _Cmd(SimpleNamespace):
+    pass
+
+
+def _cog_with_commands(me, client=None):
+    cog = _cog(me, client=client)
+    cog.bot.tree.get_commands = MagicMock(return_value=[
+        _Cmd(name="schedule", description="📅 Ask a group which times work, in one poll"),
+        _Cmd(name="schedule-poll", description="📅 Same as /schedule"),
+        _Cmd(name="giveaway", description="Draw winners"),
+    ])
+    return cog
+
+
+class TestSlashCommandHelp:
+    """2026-12-31: '@Summit-Bot /schedule' got the season calendar and
+    'I don't know of a /schedule command'."""
+
+    async def test_tagged_slash_command_gets_how_to_run_it_without_ai(self):
+        client = MagicMock()
+        client.beta.messages.create = AsyncMock()
+        msg, me = _message("/schedule")
+        cog = _cog_with_commands(me, client=client)
+        await cog.on_message(msg)
+        reply = msg.reply.await_args.args[0]
+        assert "/schedule" in reply and "Summit-Bot" in reply
+        assert "Bracket Organizer" in reply and "/schedule-poll" in reply
+        client.beta.messages.create.assert_not_called()
+
+    async def test_plain_typed_command_gets_a_hint(self):
+        msg, me = _message("/schedule", mention=False)
+        cog = _cog_with_commands(me, client=MagicMock())
+        await cog.on_message(msg)
+        assert "pick it from Discord's menu" in msg.reply.await_args.args[0]
+
+    async def test_plain_unknown_command_or_chat_is_ignored(self):
+        for text in ("/shrug", "/schedule is broken lol", "schedule"):
+            msg, me = _message(text, mention=False)
+            cog = _cog_with_commands(me, client=MagicMock())
+            await cog.on_message(msg)
+            msg.reply.assert_not_called()
+
+    async def test_command_list_goes_to_the_ai(self):
+        response = SimpleNamespace(stop_reason="end_turn",
+                                   content=[SimpleNamespace(type="text", text="Use /schedule.")])
+        client = MagicMock()
+        client.beta.messages.create = AsyncMock(return_value=response)
+        msg, me = _message("how do I make a poll for top 8 times?")
+        cog = _cog_with_commands(me, client=client)
+        await cog.on_message(msg)
+        system = client.beta.messages.create.await_args.kwargs["system"]
+        assert "- /schedule: 📅 Ask a group" in system[-1]["text"]
+        assert "Never say a command in that list doesn't exist" in system[0]["text"]
+
+    async def test_no_tree_means_no_hint(self):
+        msg, me = _message("/schedule", mention=False)
+        cog = _cog(me, client=MagicMock())  # MagicMock tree: not a real list
+        await cog.on_message(msg)
+        msg.reply.assert_not_called()

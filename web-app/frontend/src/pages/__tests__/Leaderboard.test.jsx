@@ -8,7 +8,13 @@ vi.mock('@/api/leaderboard', () => ({
   getEvents: vi.fn(),
   getArchivedLeaderboard: vi.fn(),
   getPreconStandings: vi.fn(),
+  getLifetimeAvatarLeaderboards: vi.fn(),
 }))
+
+vi.mock('@/api/cards', () => ({ getAvatarImageFiles: vi.fn(() => Promise.resolve([])) }))
+
+const pilot = vi.hoisted(() => ({ on: false }))
+vi.mock('@/hooks/useLifetimeAvatarPilot', () => ({ default: () => pilot.on }))
 
 vi.mock('@/api/brackets', () => ({
   getBracketMarks: vi.fn(() => Promise.resolve({ marks: {} })),
@@ -20,6 +26,7 @@ import {
   getEvents,
   getArchivedLeaderboard,
   getPreconStandings,
+  getLifetimeAvatarLeaderboards,
 } from '@/api/leaderboard'
 import Leaderboard from '../Leaderboard'
 
@@ -214,5 +221,29 @@ describe('Leaderboard page', () => {
     expect(await screen.findByRole('link', { name: 'Alice' })).toBeInTheDocument()
     expect(screen.getByText('1612')).toBeInTheDocument()
     expect(getPreconStandings).toHaveBeenCalledWith(3)
+  })
+
+  it('has no Lifetime Avatar board while the pilot is off', async () => {
+    pilot.on = false
+    await renderPage('/elo?board=lifetime-avatars')
+    expect(sidebar().queryByRole('button', { name: /Lifetime Avatar ratings/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Season 8' })).toBeInTheDocument()
+    expect(getLifetimeAvatarLeaderboards).not.toHaveBeenCalled()
+  })
+
+  it('shows the Lifetime Avatar board when the pilot is on', async () => {
+    pilot.on = true
+    getLifetimeAvatarLeaderboards.mockResolvedValue({
+      avatars: [{ avatar: 'Sparkmage', entries: [{ user_id: 1, name: 'duckworthy_', elo: 1710, games: 40, provisional: false }] }],
+    })
+    try {
+      await renderPage()
+      await userEvent.click(sidebar().getByRole('button', { name: /Lifetime Avatar ratings/ }))
+      expect(screen.getByRole('heading', { level: 2, name: 'Lifetime Avatar Ratings' })).toBeInTheDocument()
+      expect(await screen.findByText('1710')).toBeInTheDocument()
+      expect(screen.getAllByText('Sparkmage').length).toBeGreaterThan(0)
+    } finally {
+      pilot.on = false
+    }
   })
 })

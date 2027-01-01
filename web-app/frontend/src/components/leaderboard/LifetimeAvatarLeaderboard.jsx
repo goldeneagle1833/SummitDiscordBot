@@ -17,7 +17,7 @@ function ladderLink(avatar) {
 }
 
 /**
- * The home page's Lifetime board: each player's rating on each avatar across
+ * The Rating Leaderboards page's Lifetime Avatar board: each player's rating on each avatar across
  * every season (Season 9 on), never reset. With no avatar picked it lists
  * every avatar with its #1; picking one shows that avatar's ladder. Settled
  * entries only (8+ games), like the season board's ranks.

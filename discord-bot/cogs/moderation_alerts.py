@@ -65,6 +65,7 @@ from repositories.moderation_repo import (
     get_group_chat_by_channel,
     get_history_counts,
     get_last_match_between,
+    get_last_pairing_between,
     get_new_ban_targets,
     get_open_group_chat,
     get_pending_match_flips,
@@ -107,11 +108,6 @@ def profile_url(user_id) -> str:
 
 
 NO_CONTESTS_URL = f"{MOD_TOOLS_URL}?tab=no_contests"
-NO_CONTEST_QUEUE_LABELS = {
-    "ranked": "Ranked", "testing": "Casual", "unranked": "Unranked",
-    "dragonlord": "Dragonlord Only", "limited": "Limited", "points": "Omens",
-    "rumble": "Rumble", "precon": "Precon",
-}
 # Daily no contest report: posted at this Eastern time, covering that day
 NO_CONTEST_REPORT_TIME = datetime.time(hour=23, minute=55, tzinfo=ZoneInfo("America/New_York"))
 NO_CONTEST_FAST_SECONDS = 120
@@ -1076,34 +1072,92 @@ def _history_line(target_id) -> str:
     return f"{counts['reports']} report(s) and {counts['blocks']} block(s) against them in total"
 
 
+_KIND_LABELS = {"testing": "Casual", "casual": "Casual", "precon": "Precon ladder"}
+
+_PAIRING_STATUS = {
+    "active": "Paired, no result reported yet",
+    "reported": "Result reported",
+    "cancelled": "Cancelled",
+    "expired": "Expired with no result",
+}
+
+
+def _kind(value) -> str:
+    value = str(value or "ranked").lower()
+    return _KIND_LABELS.get(value, value.capitalize())
+
+
+def _short_time(value) -> str:
+    """'2026-12-29 07:51' from an ISO timestamp (date only if no time)."""
+    text = str(value or "").replace("T", " ")
+    return text[:16] if len(text) >= 16 else (text[:10] or "?")
+
+
+def _pairing_lines(pairing: dict) -> list[str]:
+    lines = [f"**Pairing #{pairing['pairing_id']}** · {_kind(pairing.get('match_type'))} · "
+             f"{_short_time(pairing.get('created_at'))}"]
+    if pairing.get("no_contest"):
+        reason = no_contest_reason_label(pairing.get("no_contest_reason"))
+        lines.append("Reported as no contest" + (f" ({reason})" if reason else ""))
+    else:
+        status = str(pairing.get("status") or "").lower()
+        lines.append(_PAIRING_STATUS.get(status, status.capitalize() or "Status unknown"))
+    if pairing.get("replay_url"):
+        lines.append(f"[▶ Watch replay]({pairing['replay_url']})")
+    elif pairing.get("table_url") and str(pairing.get("status") or "").lower() == "active":
+        lines.append(f"[Open game table]({pairing['table_url']})")
+    return lines
+
+
 def last_match_field(player_a, player_b, names: dict, *, report_pairing_id=None, report_match_type=None) -> str:
     """The newest game two players played together: its id and replay link.
 
+    Recorded results come from every game table (season, past seasons,
+    Limited, precon). A queue pairing newer than that result (a game still
+    going, never reported, or a no contest) is shown too, so a block or
+    report sent during or right after a game still names that game.
     When the report came from a queue pairing whose result isn't recorded
     yet (or is a different game), that pairing's replay is shown too.
     """
     lines = []
-    match = None
+    match = pairing = None
     try:
         match = get_last_match_between(player_a, player_b)
     except Exception as e:
         logger.warning(f"Last-match lookup failed for {player_a}/{player_b}: {e}")
+    try:
+        pairing = get_last_pairing_between(player_a, player_b)
+    except Exception as e:
+        logger.warning(f"Last-pairing lookup failed for {player_a}/{player_b}: {e}")
     if match:
-        kind = str(match.get("match_type") or "ranked").capitalize()
         winner_id = str(match.get("winner_id"))
         winner = names.get(winner_id) or match.get("winner_display_name") or winner_id
-        lines.append(f"**Match #{match['match_id']}** · {kind} · {_short_date(match.get('timestamp'))}")
+        lines.append(f"**Match #{match['match_id']}** · {_kind(match.get('match_type'))} · "
+                     f"{_short_date(match.get('timestamp'))}")
         lines.append(f"Winner: {winner}")
         if match.get("replay_url"):
             lines.append(f"[▶ Watch replay]({match['replay_url']})")
         else:
             lines.append("No replay saved for this game.")
-    else:
-        lines.append("No recorded games between these two.")
+
+    # A pairing newer than the recorded result: that game has no result row
+    newer_pairing = bool(pairing) and (
+        not match
+        or (str(match.get("pairing_id") or "") != str(pairing["pairing_id"])
+            and str(pairing.get("created_at") or "").replace("T", " ")
+            > str(match.get("timestamp") or "").replace("T", " "))
+    )
+    if newer_pairing:
+        if lines:
+            lines.append("Newer pairing with no recorded result:")
+        lines.extend(_pairing_lines(pairing))
+    if not lines:
+        lines.append("No recorded games or pairings between these two.")
 
     pairing_id = report_pairing_id
     if (pairing_id and str(report_match_type or "ranked").lower() != "limited"
-            and not (match and str(match.get("pairing_id") or "") == str(pairing_id))):
+            and not (match and str(match.get("pairing_id") or "") == str(pairing_id))
+            and not (newer_pairing and str(pairing["pairing_id"]) == str(pairing_id))):
         try:
             replay = get_pairing_replay(int(pairing_id))
         except Exception:
@@ -1557,16 +1611,24 @@ class ModerationAlertsCog(commands.Cog):
         return True
 
     async def build_no_contest_embed(self, day) -> discord.Embed:
-        """The day's no contest games (Eastern day) for the mod channel."""
+        """The day's Ranked no contest games (Eastern day) for the mod channel.
+
+        Other queues (Casual, Unranked, Limited, ...) are left out; they are
+        still on the Mod Tools No contests page.
+        """
         start, end = eastern_day_window(day)
-        games = no_contest_games_between(start, end)
+        all_games = no_contest_games_between(start, end)
+        games = [g for g in all_games if g.get("queue_type") == "ranked"]
+        others = len(all_games) - len(games)
         embed = discord.Embed(
-            title=f"No contests today: {day:%a %b %d}",
+            title=f"Ranked no contests today: {day:%a %b %d}",
             url=NO_CONTESTS_URL,
             color=discord.Color.dark_gold(),
         )
         if not games:
-            embed.description = "No games were reported as not played today."
+            embed.description = "No Ranked games were reported as not played today."
+            if others:
+                embed.description += f" ({others} in other queues, on the No contests page.)"
             embed.set_footer(text="Posted every night at 11:55 PM Eastern.")
             return embed
         ids = {g["player1_id"] for g in games} | {g["player2_id"] for g in games}
@@ -1612,11 +1674,7 @@ class ModerationAlertsCog(commands.Cog):
                 t = when.astimezone(EASTERN).strftime("%I:%M %p").lstrip("0")  # naive = server local
             p1, p2 = names.get(g["player1_id"]), names.get(g["player2_id"])
             secs = seconds(g)
-            parts = [
-                t,
-                NO_CONTEST_QUEUE_LABELS.get(g["queue_type"], str(g["queue_type"]).capitalize()),
-                f"{p1} vs {p2}",
-            ]
+            parts = [t, f"{p1} vs {p2}"]
             if g["reporter_id"]:
                 parts.append(f"reported by {names.get(g['reporter_id'])}")
             if secs is not None:
@@ -1627,6 +1685,12 @@ class ModerationAlertsCog(commands.Cog):
                 parts.append(f"{reason}{note}")
             lines.append(" · ".join(p for p in parts if p))
         embed.add_field(name="Games today", value=_join_lines(lines), inline=False)
+        if others:
+            embed.add_field(
+                name="Other queues",
+                value=f"{others} no contest(s) in Casual/Unranked/other queues, not listed here.",
+                inline=False,
+            )
         embed.set_footer(text="Posted every night at 11:55 PM Eastern. Pick a winner on the No contests page.")
         return embed
 

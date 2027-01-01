@@ -65,3 +65,13 @@ def test_wait_estimate_answers(client, monkeypatch):
     body = client.get(f"{URL}/{P}/wait-estimate?start=150&max=300&queue=unranked", headers=KEY).get_json()
     assert body["success"] and body["rating"] == 1600 and "avatar" not in body
     assert seen == {"user_id": P, "start": 150, "top": 300, "queue": "unranked"}
+
+
+def test_on_for_everyone_shows_on_until_the_player_turns_it_off(client):
+    from repositories.skill_match_repo import SkillMatchRepository
+
+    SkillMatchRepository().set_everyone("ranked", True)
+    body = client.get(f"{URL}/{P}", headers=KEY).get_json()
+    assert body["skill_match"] is True and body["skill_match_everyone"] == ["ranked"]
+    off = client.post(URL, json={"user_id": P, "skill_match": False}, headers=KEY).get_json()
+    assert off["skill_match"] is False and off["skill_match_opted_out"] is True

@@ -234,3 +234,11 @@ async def test_closed_poll_refuses_votes():
     await cog.handle_press(inter, poll["id"], "vote")
     assert "isn't taking answers" in inter.response.send_message.await_args.args[0]
     assert repo.get_votes(poll["id"]) == []
+
+
+def test_schedule_poll_alias_has_the_same_options():
+    cog_cls = sp.SchedulePollCog
+    names = {c.name: c for c in cog_cls.__cog_app_commands__}
+    assert "schedule" in names and "schedule-poll" in names
+    opts = lambda c: [p.display_name for p in c.parameters]
+    assert opts(names["schedule"]) == opts(names["schedule-poll"])

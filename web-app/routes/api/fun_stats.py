@@ -123,6 +123,11 @@ def _get_event_date_range(event_id):
 
         if event_id == "current":
             cur.execute("SELECT start_date, end_date FROM events WHERE is_active = 1 LIMIT 1")
+            if cur.fetchone() is None:
+                # Between seasons "current" is the season that just ended.
+                cur.execute("SELECT start_date, end_date FROM events ORDER BY event_id DESC LIMIT 1")
+            else:
+                cur.execute("SELECT start_date, end_date FROM events WHERE is_active = 1 LIMIT 1")
         else:
             cur.execute(
                 "SELECT start_date, end_date FROM events WHERE event_id = ?",

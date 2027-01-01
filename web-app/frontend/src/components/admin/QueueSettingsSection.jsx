@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { get } from '@/api/client'
+import { get, post } from '@/api/client'
 import Spinner from '@/components/ui/Spinner'
 
 const ICONS = { voice_only: '🔊', tag_me: '🔔', skill_match: '🎯' }
@@ -76,6 +76,76 @@ function SettingCard({ setting }) {
   )
 }
 
+const SKILL_QUEUES = [
+  ['ranked', 'Ranked'],
+  ['unranked', 'Unranked'],
+  ['testing', 'Casual'],
+]
+
+/** Admin switch: Skill matching on for every player in a queue. */
+function SkillMatchEveryone({ everyone, optedOut, onChange }) {
+  const [saving, setSaving] = useState(null)
+  const [error, setError] = useState(null)
+
+  const toggle = async (queue, on) => {
+    setSaving(queue)
+    setError(null)
+    try {
+      const res = await post('/api/admin/skill-match-everyone', { queue, on })
+      onChange(res.skill_match_everyone || {})
+    } catch (e) {
+      setError(e.message || 'Failed to save')
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  return (
+    <div className="bg-bg-raised border border-border rounded-lg p-4">
+      <div className="text-sm font-semibold text-text-primary">🎯 Skill matching for everyone</div>
+      <p className="text-xs text-text-muted mt-0.5">
+        Turns Skill matching on for every player in that queue, except players who turned it off themselves
+        {typeof optedOut === 'number' ? ` (${optedOut.toLocaleString()} so far)` : ''}. Each player keeps their own
+        range (default 120, widening to 400). Takes effect on the next pairing.
+      </p>
+      {error && <p className="text-xs text-accent-red mt-2">{error}</p>}
+      <div className="mt-3 divide-y divide-border">
+        {SKILL_QUEUES.map(([queue, label]) => {
+          const info = everyone[queue]
+          const on = Boolean(info)
+          return (
+            <div key={queue} className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0">
+                <div className="text-sm text-text-primary">{label}</div>
+                <div className="text-xs text-text-muted">
+                  {on
+                    ? `On for everyone since ${formatWhen(info.set_at)}${info.set_by_name ? ` · ${info.set_by_name}` : ''}`
+                    : 'Only players who turned it on'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                aria-label={`Skill matching for everyone in ${label}`}
+                disabled={saving !== null}
+                onClick={() => toggle(queue, !on)}
+                className={`shrink-0 px-3 py-1.5 text-xs font-semibold rounded border transition-colors disabled:opacity-50 ${
+                  on
+                    ? 'bg-green-500/20 border-green-500 text-green-400'
+                    : 'bg-bg-surface border-border text-text-muted hover:text-text-primary'
+                }`}
+              >
+                {saving === queue ? 'Saving...' : on ? 'On' : 'Off'}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 /** Admin: how many players have each Discord queue setting on or off. */
 export default function QueueSettingsSection() {
   const [data, setData] = useState(null)
@@ -96,6 +166,11 @@ export default function QueueSettingsSection() {
         Out of {data.players.toLocaleString()} Discord players with a rating. Players who never opened Queue
         Settings count at the default.
       </p>
+      <SkillMatchEveryone
+        everyone={data.skill_match_everyone || {}}
+        optedOut={data.skill_match_opted_out}
+        onChange={(everyone) => setData((d) => ({ ...d, skill_match_everyone: everyone }))}
+      />
       <div className="grid gap-3 md:grid-cols-3 items-start">
         {data.settings.map((s) => <SettingCard key={s.key} setting={s} />)}
       </div>

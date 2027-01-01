@@ -69,13 +69,31 @@ def test_builder_link_gets_the_same_card(client, repo):
     assert '<div id="root">' in html and html.count('property="og:title"') == 1
 
 
-def test_private_deck_shows_nothing_of_the_deck(client, repo):
+def test_private_deck_shows_only_avatar_and_elements(client, repo):
+    """A private deck's link shows its Avatar and element mix, never its name or cards."""
     did = _save(repo, public=False)
     for path in (f"/decks/{did}", f"/deck-builder/build?deck={did}"):
         for ua in (BOT_UA, BROWSER_UA):
             html = client.get(path, headers={"User-Agent": ua}).get_data(as_text=True)
-            assert "Wolf" not in html and "Dragonlord" not in html
+            assert "Wolf" not in html and "Pit Vipers" not in html and "Grey Wolves" not in html
+            assert "Dragonlord deck" in html
+            assert f"/img/og/page/deck/{did}.png?v=" in html
     assert client.get(f"/img/og/deck/{did}.png").status_code == 404
+    resp = client.get(f"/img/og/page/deck/{did}.png")
+    assert resp.status_code == 200 and resp.mimetype == "image/png"
+
+
+def test_private_deck_plain_when_switched_off(client, repo, monkeypatch):
+    monkeypatch.setattr(og_preview, "PRIVATE_DECK_DETAIL", False)
+    did = _save(repo, public=False)
+    html = client.get(f"/decks/{did}", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+    assert "Dragonlord" not in html and "Sorcery Deck" in html
+    assert client.get(f"/img/og/page/deck/{did}.png").status_code == 404
+
+
+def test_public_deck_never_uses_the_private_banner(client, repo):
+    did = _save(repo)
+    assert client.get(f"/img/og/page/deck/{did}.png").status_code == 404
 
 
 def test_numeric_row_ids_never_preview(client, repo):
@@ -109,3 +127,26 @@ def test_image_url_changes_when_the_deck_changes(repo):
     did = _save(repo)
     deck = repo.get_any_deck(did)
     assert deck_share_card.card_key(deck) != deck_share_card.card_key({**deck, "name": "New name"})
+
+
+def test_element_shares_from_thresholds():
+    deck = {"mainboard": [
+        {"name": "A", "type": "Minion", "quantity": 4, "thresholds": {"fire": 2}},
+        {"name": "B", "type": "Magic", "quantity": 2, "air_threshold": 1},
+        {"name": "Site", "type": "Site", "quantity": 30, "thresholds": {"water": 1}},  # sites don't count
+    ]}
+    assert deck_share_card.element_shares(deck, meta={}) == [("fire", 80), ("air", 20)]
+    assert deck_share_card.element_line({"mainboard": deck["mainboard"][:1]}) == "Fire 100%"
+
+
+def test_element_shares_fill_in_from_catalog():
+    deck = {"mainboard": [{"name": "Pit Vipers", "type": "Minion", "quantity": 4}]}
+    meta = {"pit vipers": {"thresholds": {"fire": 1}}}
+    assert deck_share_card.element_shares(deck, meta=meta) == [("fire", 100)]
+
+
+def test_card_description_lists_elements(client, repo):
+    main = [{**c, "thresholds": {"fire": 1}} if c["type"] != "Site" else c for c in MAIN]
+    did = repo.save_deck("123", "Burn", main, [], {}, avatar={"name": "Dragonlord"}, is_public=True)
+    html = client.get(f"/decks/{did}", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+    assert "Fire 100%" in html

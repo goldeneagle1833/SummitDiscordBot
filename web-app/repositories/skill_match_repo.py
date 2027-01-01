@@ -51,6 +51,20 @@ class SkillMatchRepository:
             )
         """)
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS skill_match_opt_out (
+                user_id TEXT PRIMARY KEY,
+                set_at TEXT NOT NULL,
+                source TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS skill_match_everyone (
+                queue_type TEXT PRIMARY KEY,
+                set_by TEXT,
+                set_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS skill_match_ranges (
                 user_id TEXT PRIMARY KEY,
                 start_gap INTEGER NOT NULL,
@@ -70,17 +84,67 @@ class SkillMatchRepository:
         return row is not None
 
     def set_skill_match(self, user_id: str, on: bool, source: str = "website") -> bool:
+        """Turn Skill matching on or off. Off is remembered (skill_match_opt_out) so the
+        admin "on for everyone" switch leaves the player out."""
         conn = self._get_connection()
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if on:
             conn.execute(
                 """
                 INSERT INTO skill_match_players (user_id, set_at, source) VALUES (?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET set_at = excluded.set_at, source = excluded.source
                 """,
-                (str(user_id), datetime.datetime.now(datetime.timezone.utc).isoformat(), source),
+                (str(user_id), now, source),
             )
+            conn.execute("DELETE FROM skill_match_opt_out WHERE user_id = ?", (str(user_id),))
         else:
             conn.execute("DELETE FROM skill_match_players WHERE user_id = ?", (str(user_id),))
+            conn.execute(
+                """
+                INSERT INTO skill_match_opt_out (user_id, set_at, source) VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET set_at = excluded.set_at, source = excluded.source
+                """,
+                (str(user_id), now, source),
+            )
+        conn.commit()
+        conn.close()
+        return on
+
+    def opted_out(self, user_id: str) -> bool:
+        """True if the player turned Skill matching off themselves."""
+        conn = self._get_connection()
+        row = conn.execute(
+            "SELECT 1 FROM skill_match_opt_out WHERE user_id = ?", (str(user_id),)
+        ).fetchone()
+        conn.close()
+        return row is not None
+
+    def opted_out_count(self) -> int:
+        conn = self._get_connection()
+        n = conn.execute("SELECT COUNT(*) FROM skill_match_opt_out").fetchone()[0]
+        conn.close()
+        return n
+
+    def everyone_queues(self) -> dict[str, dict]:
+        """Queues where an admin turned Skill matching on for every player: queue -> who/when."""
+        conn = self._get_connection()
+        rows = conn.execute("SELECT queue_type, set_by, set_at FROM skill_match_everyone").fetchall()
+        conn.close()
+        return {str(r[0]): {"set_by": r[1], "set_at": r[2]} for r in rows}
+
+    def set_everyone(self, queue_type: str, on: bool, set_by: str | None = None) -> bool:
+        """Turn Skill matching on or off for every player in one queue (the bot reads it live)."""
+        conn = self._get_connection()
+        if on:
+            conn.execute(
+                """
+                INSERT INTO skill_match_everyone (queue_type, set_by, set_at) VALUES (?, ?, ?)
+                ON CONFLICT(queue_type) DO UPDATE SET set_by = excluded.set_by, set_at = excluded.set_at
+                """,
+                (queue_type, set_by, datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+        else:
+            conn.execute("DELETE FROM skill_match_everyone WHERE queue_type = ?", (queue_type,))
         conn.commit()
         conn.close()
         return on

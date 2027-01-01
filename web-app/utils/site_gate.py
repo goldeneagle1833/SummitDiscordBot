@@ -65,6 +65,9 @@ EXEMPT_ENDPOINTS = frozenset(
         # FEEDBACK_AUTOMATION_KEY inside (404 when no key is set)
         "api.feedback.automation_claim",
         "api.feedback.automation_result",
+        # OBS stream overlay hover script: runs on Play Sorcery Online's page
+        # (no site token there); checked against the overlay key inside
+        "api.stream_overlay.push_hover",
     }
 )
 
@@ -99,6 +102,15 @@ FOUR_CORES_ENDPOINTS = frozenset({
     "api.partner_ratings.get_player_rating",
     "api.external_matches.partner_match_report_status",
     "api.external_matches.partner_match_report_by_game",
+    # Guilds: every player action (acting for a player via X-Summit-User-Id)
+    # and the sync feeds. Never Mod Tools > Guilds (api.guilds.mod_*).
+    *(f"api.guilds.{name}" for name in (
+        "list_guilds", "guild_detail", "invite_preview", "player_guilds", "create_guild", "join_guild",
+        "leave_guild", "edit_guild", "disband_guild", "set_member_role", "kick_member", "transfer_leadership",
+        "create_invite", "revoke_invite", "submit_media", "clear_media", "preview_pending",
+        "set_identity_avatar", "set_main_guild", "guild_tags", "add_rival", "remove_rival", "give_props", "add_activity_reply", "remove_activity_reply", "set_banner_shown",
+        "partner_guild_changes", "partner_guild_export",
+    )),
 })
 
 

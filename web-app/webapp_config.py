@@ -51,6 +51,10 @@ ARTICLES_DB_PATH = Path(os.environ.get("ARTICLES_DB_PATH", BASE_DIR / "articles.
 MCP_AUTH_DB_PATH = Path(os.environ.get("MCP_AUTH_DB_PATH", BASE_DIR / "mcp_auth.db"))
 # Saved Year in Review results (services/year_review.py), own file so builds never lock match_records.db
 YEAR_REVIEW_DB_PATH = Path(os.environ.get("YEAR_REVIEW_DB_PATH", BASE_DIR / "year_review.db"))
+# Player guilds (repositories/guilds.py): guilds, members, invite links, media reviews
+GUILDS_DB_PATH = Path(os.environ.get("GUILDS_DB_PATH", BASE_DIR / "guilds.db"))
+# OBS stream overlay state (repositories/stream_overlay.py): key + current card/players
+STREAM_OVERLAY_DB_PATH = Path(os.environ.get("STREAM_OVERLAY_DB_PATH", BASE_DIR / "stream_overlay.db"))
 
 # Upload directories
 STATIC_DIR = BASE_DIR / "static"
@@ -69,6 +73,24 @@ EVENT_MAP_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 # Players' own profile pictures (uploads and card-art crops), resized on save
 PROFILE_PICTURE_UPLOADS_DIR = STATIC_DIR / "uploads" / "profile-pictures"
 PROFILE_PICTURE_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+# Guild emblems/banners once a moderator approved them (public)
+GUILD_UPLOADS_DIR = STATIC_DIR / "uploads" / "community-groups"
+GUILD_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+# Approved pictures saved before the rename (uploads/guilds): copied over once, kept in place
+_OLD_GUILD_UPLOADS = STATIC_DIR / "uploads" / "guilds"
+if _OLD_GUILD_UPLOADS.is_dir():
+    import shutil as _shutil
+    for _f in _OLD_GUILD_UPLOADS.glob("*.webp"):
+        if not (GUILD_UPLOADS_DIR / _f.name).exists():
+            try:
+                _shutil.copy2(_f, GUILD_UPLOADS_DIR / _f.name)
+            except OSError:
+                pass
+# Guild pictures waiting for review live OUTSIDE static/: nobody sees them
+# until a moderator approves (only Mod Tools can open them, via the API)
+GUILD_PENDING_UPLOADS_DIR = Path(
+    os.environ.get("GUILD_PENDING_UPLOADS_DIR", BASE_DIR / "private_uploads" / "guilds")
+)
 # Player article PDFs live OUTSIDE static/ so nothing is served directly:
 # every download goes through /api/articles/<id>/pdf, which checks status.
 ARTICLE_UPLOADS_DIR = Path(

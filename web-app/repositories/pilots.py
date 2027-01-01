@@ -122,3 +122,21 @@ def remove_user(name: str, user_id: str) -> bool:
         return cur.rowcount > 0
     finally:
         conn.close()
+
+
+def rename_pilot(old: str, new: str) -> None:
+    """Move a renamed pilot's switch and added players to its new name (once; no-op after)."""
+    conn = _connect()
+    try:
+        conn.execute(_CREATE)
+        conn.execute(_CREATE_USERS)
+        if conn.execute("SELECT 1 FROM pilots WHERE name = ?", (new,)).fetchone() is None:
+            conn.execute("UPDATE pilots SET name = ? WHERE name = ?", (new, old))
+        conn.execute("UPDATE OR IGNORE pilot_users SET pilot_name = ? WHERE pilot_name = ?", (new, old))
+        conn.execute("DELETE FROM pilot_users WHERE pilot_name = ?", (old,))
+        conn.execute("DELETE FROM pilots WHERE name = ?", (old,))
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        conn.close()

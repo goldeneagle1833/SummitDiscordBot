@@ -2153,7 +2153,53 @@ def queue_settings_summary():
             })
     finally:
         conn.close()
-    return jsonify({"success": True, "players": len(ids), "settings": settings})
+    from repositories.skill_match_repo import SkillMatchRepository
+
+    everyone = SkillMatchRepository().everyone_queues()
+    for queue_type, info in everyone.items():
+        info["set_by_name"] = resolve_name(str(info["set_by"])) if info.get("set_by") else None
+    return jsonify({
+        "success": True, "players": len(ids), "settings": settings,
+        "skill_match_everyone": everyone,
+        "skill_match_opted_out": SkillMatchRepository().opted_out_count(),
+    })
+
+
+# Queues the admin "Skill matching for everyone" switch covers (bot queue type -> label)
+_SKILL_EVERYONE_QUEUES = {"ranked": "Ranked", "unranked": "Unranked", "testing": "Casual"}
+
+
+@admin_bp.route("/admin/skill-match-everyone", methods=["POST"])
+@require_admin
+def set_skill_match_everyone():
+    """Turn Skill matching on or off for EVERY player in one queue (admin only).
+
+    Body: {"queue": "ranked" | "unranked" | "testing", "on": true/false}.
+    While on, every pair in that queue is checked like both players opted in,
+    each with their own saved range (or the default 120 up to 400). The bot
+    reads it on every pairing check, so it takes effect at once.
+    """
+    data = request.get_json(silent=True) or {}
+    queue_type = data.get("queue")
+    if queue_type not in _SKILL_EVERYONE_QUEUES:
+        return jsonify({"success": False, "error": "queue must be ranked, unranked or testing"}), 400
+    if not isinstance(data.get("on"), bool):
+        return jsonify({"success": False, "error": "on must be true or false"}), 400
+    from repositories.skill_match_repo import SkillMatchRepository
+
+    repo = SkillMatchRepository()
+    was_on = queue_type in repo.everyone_queues()
+    admin_id, admin_name = _get_admin_info()
+    repo.set_everyone(queue_type, data["on"], str(admin_id))
+    label = _SKILL_EVERYONE_QUEUES[queue_type]
+    AuditRepository().log_action(
+        admin_id, admin_name, "web_skill_match_everyone",
+        target_id=queue_type,
+        previous_state={"on": was_on}, new_state={"on": data["on"]},
+        details=f"Skill matching for everyone in {label} turned {'on' if data['on'] else 'off'}",
+    )
+    return jsonify({"success": True, "queue": queue_type, "on": data["on"],
+                    "skill_match_everyone": repo.everyone_queues()})
 
 
 # Queue names as players see them, for the Queue Voice Choices tab

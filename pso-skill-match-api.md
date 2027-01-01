@@ -22,6 +22,9 @@ Base URL: `https://sorcererssummit.com`
   steps of 10.
 - It applies when either player has it on. If both have it on, the pair has to fit both
   players' ranges.
+- Summit admins can turn it on for **everyone** in a queue. Then every player in that
+  queue uses it except players who turned it off themselves. Turning it off (section 2,
+  `skill_match: false`) is how a player opts out.
 
 ## Authentication
 
@@ -63,6 +66,8 @@ X-API-Key: <your-api-key>
   "success": true,
   "user_id": "123456789012345678",
   "skill_match": true,
+  "skill_match_everyone": ["ranked"],
+  "skill_match_opted_out": false,
   "skill_start_gap": 120,
   "skill_max_gap": 400,
   "limits": {
@@ -78,12 +83,15 @@ X-API-Key: <your-api-key>
 
 | Field             | Description                                                      |
 |-------------------|------------------------------------------------------------------|
-| `skill_match`     | `true` if Skill matching is on                                   |
+| `skill_match`     | `true` if Skill matching is on for this player (they turned it on, or it is on for everyone and they haven't turned it off). Show this on the switch |
+| `skill_match_everyone` | Queues where an admin turned it on for everyone: `ranked`, `unranked`, `testing` (Casual) |
+| `skill_match_opted_out` | `true` if the player turned it off themselves                |
 | `skill_start_gap` | Starting range (rating points either side)                       |
 | `skill_max_gap`   | Max range the search widens to                                   |
 | `limits`          | Allowed values, to build sliders or pickers                      |
 
-A player who never set it gets `skill_match: false` with the default range.
+A player who never set it gets `skill_match: false` with the default range (or `true`
+while it is on for everyone).
 The range is kept when Skill matching is turned off, so it is still there when they turn
 it back on.
 

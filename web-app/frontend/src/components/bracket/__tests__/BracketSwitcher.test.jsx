@@ -1,8 +1,21 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, fireEvent } from '@testing-library/react'
 import { Routes, Route, useParams } from 'react-router-dom'
 import { renderWithRouter } from '@/test/test-utils'
 import BracketSwitcher from '../BracketSwitcher'
+
+// Desktop width by default (the phone round view has its own tests)
+const setBracketViewport = (wide) => {
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    matches: query.includes('min-width: 768px') ? wide : false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+}
+beforeEach(() => setBracketViewport(true))
+afterEach(() => { delete window.matchMedia })
+
 
 const BRACKETS = [
   { slug: 'limited-s3', name: 'Limited Season 3 Top 8', status: 'published', format: 'limited' },
@@ -117,5 +130,17 @@ describe('BracketSwitcher community brackets', () => {
   it('leaves the Underdog tab out until there is an underdog bracket', () => {
     renderWithRouter(<BracketSwitcher brackets={BRACKETS} currentSlug="gothic-s8" />)
     expect(screen.queryByRole('button', { name: /Underdog/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('BracketSwitcher on phones', () => {
+  it('picks a bracket from a drop-down instead of a wide strip', async () => {
+    setBracketViewport(false)
+    renderAt('gothic-s8')
+    expect(screen.queryByRole('navigation', { name: 'Brackets' })).not.toBeInTheDocument()
+    const select = screen.getByRole('combobox', { name: 'Bracket' })
+    expect(select).toHaveValue('gothic-s8')
+    fireEvent.change(select, { target: { value: 'gothic-s7' } })
+    expect(screen.getByTestId('slug')).toHaveTextContent('gothic-s7')
   })
 })

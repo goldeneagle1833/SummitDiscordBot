@@ -332,6 +332,14 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "api.coaching.coaching_listing",  # booking modal: options + approved coaches
     "api.coaching.coach_card",  # profile "Coaching available" marker (public coach info)
     "api.coaching.partner_setup",  # PSO setup link; checks its own secret key
+
+    # -- Guilds: public guild list/page, invite preview and profile chips;
+    #    only approved pictures/videos are in them. Editing needs login. --
+    "api.guilds.list_guilds",
+    "api.guilds.guild_detail",
+    "api.guilds.invite_preview",
+    "api.guilds.player_guilds",
+    "api.guilds.guild_tags",  # guild tag beside each player's name (leaderboards)  # running and finished guild wars (scores only)
     "api.store.get_private_product",
     "api.store.list_storefronts",
     "api.store.stripe_webhook",
@@ -358,6 +366,14 @@ KNOWN_PUBLIC_ENDPOINTS = {
     "og_preview.og_deck_builder",
     "og_preview.deck_builder_subpage",
     "og_preview.deck_share_image",  # share banner, Public decks only
+    "og_preview.page_share_image",  # share banners drawn from each page's own public data
+    "og_preview.og_any_page",
+    "og_preview.og_store",
+    "og_preview.deck_rec_share_image",  # Deck Rec / Top 8 deck banner (public event decks)  # store page / shared item links (public listings only)
+    "og_preview.og_store_private",  # private listing link previews that item
+    "og_preview.og_guild",  # guild page link preview (name, emblem, banner, season record)
+    "og_preview.og_guild_invite",  # guild invite link preview ("Join <guild>")
+    "og_preview.og_store_subpage",  # link-preview bots on every other page (nginx sends only bots)
 
     # -- Sign-in for AI apps (OAuth 2.1; each endpoint checks its own client/code/token) --
     "mcp_wellknown.authorization_server_metadata",

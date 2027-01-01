@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import NameBadges from '@/components/player/NameBadges'
+import { guildBackdrop, useGuildTags } from '@/components/guilds/GuildBits'
 import RingedPicture from '@/components/player/RingedPicture'
 import { VoiceGamesCell } from '@/components/leaderboard/VoiceGames'
 import { ProvisionalTag } from '@/components/common/Provisional'
@@ -26,6 +27,7 @@ export default function LeaderboardTable({
   topCutMinGames = 0,
 }) {
   const [showCount, setShowCount] = useState(16)
+  const guildOf = useGuildTags()
   // Avatar-mode seasons rate each player/avatar pair: rows carry an avatar
   const showAvatar = columns === 'event' && data.some((entry) => entry.avatar)
   // Event rows carry a season record once the API has one (live events and
@@ -97,9 +99,11 @@ export default function LeaderboardTable({
               const totalGames = (entry.wins || 0) + (entry.losses || 0)
               const winPct = totalGames > 0 ? ((entry.wins / totalGames) * 100).toFixed(1) : '0.0'
               const playerId = entry.id || entry.user_id
+              // Guild members: their main guild's banner behind the row
+              const backdrop = guildBackdrop(guildOf(playerId), 'row')
 
               return (
-                <tr key={entry.entry_id || playerId} className="hover:bg-bg-elevated transition-colors">
+                <tr key={entry.entry_id || playerId} className="hover:bg-bg-elevated transition-colors" style={backdrop || undefined}>
                   <td className="px-3 py-2 text-sm text-text-muted">{rankDisplay}</td>
                   <td className="px-3 py-2">
                     <div className="flex items-center gap-2.5">

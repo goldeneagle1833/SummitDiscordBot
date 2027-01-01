@@ -8,6 +8,7 @@ import ModerationActions, { moderationSummary } from '@/components/admin/Moderat
 import { REASON_LABELS } from '@/components/admin/PlayerReportsSection'
 import PlayerPicker from '@/components/admin/PlayerPicker'
 import NoContestsSection from '@/components/admin/NoContestsSection'
+import GuildReviewSection from '@/components/admin/GuildReviewSection'
 
 // Mod Tools: player reports, player lookup and timeouts / bans for
 // moderators. Shows report and moderation data only (no profile links);
@@ -567,6 +568,7 @@ export default function ModTools() {
     { key: 'counts', label: 'Block & report counts' },
     { key: 'actions', label: 'Recent actions' },
     { key: 'no_contests', label: 'No contests' },
+    { key: 'community-groups', label: 'Groups' },
     ...(user?.is_admin ? [{ key: 'moderators', label: 'Moderators' }] : []),
   ]
 
@@ -592,6 +594,7 @@ export default function ModTools() {
       {tab === 'counts' && <CountsTab onShowReports={showReports} />}
       {tab === 'actions' && <ActionsTab />}
       {tab === 'no_contests' && <NoContestsSection />}
+      {tab === 'community-groups' && <GuildReviewSection />}
       {tab === 'moderators' && user?.is_admin && <ModeratorsTab />}
     </div>
   )

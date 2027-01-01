@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import useDeckBuilderPilot from '@/hooks/useDeckBuilderPilot'
 import useTokenCreatorPilot from '@/hooks/useTokenCreatorPilot'
+import useGuildsPilot from '@/hooks/useGuildsPilot'
 import { useAuth } from '@/context/AuthContext'
 import { getStreamerBanner } from '@/api/streamers'
 import { getNavChecks } from '@/api/nav'
@@ -16,6 +17,7 @@ import { ES_BASE, ES_PATHS } from '@/utils/explorerSite'
 import { dismissArrival, pageKeyForPath } from '@/utils/newContent'
 import WhatsNewBar from '@/components/layout/WhatsNewBar'
 import NewFeatureBar from '@/components/layout/NewFeatureBar'
+import BottomTabBar from '@/components/layout/BottomTabBar'
 
 // Discord, Patreon and Reddit live in SocialLinks as icons, and the logo is
 // the Home link, so none of them are text options here.
@@ -58,6 +60,7 @@ export const ALL_NAV_OPTIONS = [
   { to: '/new-features', label: 'New Features' },
   { to: '/feedback', label: 'Feedback' },
   { to: '/community', label: 'Community' },
+  { to: '/groups', label: 'Groups' },
 ]
 
 const DEFAULT_NAV_LABELS = PERMANENT_LINKS
@@ -453,7 +456,7 @@ function NotificationBell({ user, checks }) {
   )
 }
 
-function NavCustomizeModal({ activeLabels, onSave, onClose }) {
+function NavCustomizeModal({ activeLabels, onSave, onClose, hideGuilds = false }) {
   const [selected, setSelected] = useState(new Set(activeLabels))
 
   useEffect(() => {
@@ -492,7 +495,7 @@ function NavCustomizeModal({ activeLabels, onSave, onClose }) {
           <p className="text-xs text-text-muted mb-4">Choose which links appear in your navigation bar.</p>
 
           <div className="space-y-1 max-h-72 overflow-y-auto">
-            {ALL_NAV_OPTIONS.map(({ label }) => {
+            {ALL_NAV_OPTIONS.filter((opt) => !(hideGuilds && opt.to === '/groups')).map(({ label }) => {
               const isPermanent = PERMANENT_LINKS.includes(label)
               const isActive = isPermanent || selected.has(label)
               return (
@@ -611,6 +614,7 @@ function NavSearch() {
 export default function Nav() {
   const builderOn = useDeckBuilderPilot()
   const tokenOn = useTokenCreatorPilot()
+  const guildsOn = useGuildsPilot()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [navLabels, setNavLabels] = useState(() => getNavPrefs() || DEFAULT_NAV_LABELS)
@@ -652,7 +656,7 @@ export default function Nav() {
   const activeNavLinks = [
     ...PERMANENT_LINKS.filter((label) => !TRAILING_LINKS.includes(label)).map(findLink),
     ...ALL_NAV_OPTIONS.filter((opt) =>
-      navLabels.includes(opt.label) && !PERMANENT_LINKS.includes(opt.label)
+      navLabels.includes(opt.label) && !PERMANENT_LINKS.includes(opt.label) && (guildsOn || opt.to !== '/groups')
     ),
     ...TRAILING_LINKS.map(findLink),
   ]
@@ -688,8 +692,9 @@ export default function Nav() {
         <div className="max-w-content mx-auto px-4 flex items-center h-16">
           {/* Left: Hamburger (mobile only) + Brand */}
           <div className="flex items-center gap-4 shrink-0">
+            {/* Phones open the menu from the bottom tab bar instead */}
             <button
-              className="relative flex items-center justify-center w-10 h-10 rounded hover:bg-white/10 transition-colors"
+              className="relative hidden md:flex items-center justify-center w-10 h-10 rounded hover:bg-white/10 transition-colors"
               onClick={() => setSidebarOpen(!sidebarOpen)}
               aria-label={menuHasNew || menuStoreNew ? 'Toggle menu (new content)' : 'Toggle menu'}
             >
@@ -803,6 +808,13 @@ export default function Nav() {
           </div>
         </div>
       </nav>
+
+      <BottomTabBar
+        onOpenMenu={() => setSidebarOpen((open) => !open)}
+        menuOpen={sidebarOpen}
+        isNew={isNew}
+        menuHasNew={menuHasNew || menuStoreNew}
+      />
 
       <NewFeatureBar user={user} pathname={location.pathname} />
       <WhatsNewBar pageKey={currentKey} pathname={location.pathname} />
@@ -942,6 +954,7 @@ export default function Nav() {
           <SidebarLink to="/new-features" dot={isNew('/new-features')} label="New Features" location={location} onClick={close} />
 
           <SidebarHeading label="Community" />
+          {guildsOn && <SidebarLink to="/groups" dot={isNew('/groups')} label="Groups" location={location} onClick={close} match={['/groups', '/groups']} />}
           <SidebarLink to="/community" dot={isNew('/community')} label="Community Links" location={location} onClick={close} />
           {/* Own link again (lost when it was folded into Help on 2026-10-15) */}
           <SidebarLink to="/feedback" dot={isNew('/feedback')} label="Feedback" location={location} onClick={close} />
@@ -961,6 +974,7 @@ export default function Nav() {
           activeLabels={navLabels}
           onSave={handleSavePrefs}
           onClose={() => setCustomizeOpen(false)}
+          hideGuilds={!guildsOn}
         />
       )}
     </>

@@ -769,8 +769,13 @@ def create_limited_archive_tables():
         status TEXT,
         created_at TEXT,
         completed_at TEXT,
-        archived_at TEXT
+        archived_at TEXT,
+        json_deck_data TEXT
     )""")
+    # Archives made before 2027-01 dropped the run's card list.
+    run_cols = {r[1] for r in cur.execute("PRAGMA table_info(limited_arena_runs_archive)")}
+    if "json_deck_data" not in run_cols:
+        cur.execute("ALTER TABLE limited_arena_runs_archive ADD COLUMN json_deck_data TEXT")
     conn.commit()
     conn.close()
     logger.info("Limited archive tables created/verified successfully")
@@ -802,6 +807,10 @@ def archive_limited_standings(event_id: int, event_name: str, archived_at: str) 
     return [(uid, name, elo) for uid, name, elo in rows]
 
 
+def _has_card_list(raw) -> bool:
+    return bool(raw) and str(raw).strip() not in ("", "{}", "null")
+
+
 def archive_limited_matches(event_id: int, archived_at: str) -> int:
     """Copy limited_match_records into the archive and clear the live table. Returns count."""
     create_limited_archive_tables()
@@ -812,9 +821,25 @@ def archive_limited_matches(event_id: int, archived_at: str) -> int:
     matches = cur.fetchall()
     cur.execute("PRAGMA table_info(limited_match_records)")
     columns = [col[1] for col in cur.fetchall()]
+    # Limited reports often save '{}' as the game's deck; the card list lives on
+    # the player's run. Copy it onto the game so the archived game keeps its
+    # deck (the Meta Report's Limited tab reads archived games).
+    run_decks = {}
+    try:
+        run_decks = {
+            run_id: deck for run_id, deck in cur.execute(
+                "SELECT run_id, json_deck_data FROM limited_arena_runs")
+            if _has_card_list(deck)
+        }
+    except sqlite3.Error:
+        pass
 
     for match in matches:
         d = dict(zip(columns, match))
+        for side in ("winner", "loser"):
+            if not _has_card_list(d.get(f"json_deck_data_{side}")):
+                d[f"json_deck_data_{side}"] = run_decks.get(
+                    d.get(f"{side}_run_id"), d.get(f"json_deck_data_{side}"))
         cur.execute(
             """INSERT INTO limited_match_records_archive
                (event_id, original_match_id, reporter_id, winner_id, winner_display_name,
@@ -875,8 +900,9 @@ def archive_limited_arena_runs(event_id: int, archived_at: str) -> int:
         cur.execute(
             """INSERT INTO limited_arena_runs_archive
                (event_id, original_run_id, user_id, user_display_name, deck_url,
-                wins, losses, starting_elo, status, created_at, completed_at, archived_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                wins, losses, starting_elo, status, created_at, completed_at, archived_at,
+                json_deck_data)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 event_id,
                 d.get("run_id"),
@@ -890,6 +916,7 @@ def archive_limited_arena_runs(event_id: int, archived_at: str) -> int:
                 d.get("created_at"),
                 d.get("completed_at"),
                 archived_at,
+                d.get("json_deck_data"),
             ),
         )
 
@@ -908,6 +935,18 @@ def get_active_limited_event():
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
     cur.execute("SELECT * FROM limited_events WHERE is_active = 1 LIMIT 1")
+    row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_latest_limited_event():
+    """The most recently started limited event (running or not), or None."""
+    create_limited_tables()
+    conn = sqlite3.connect("elo.db")
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM limited_events ORDER BY event_id DESC LIMIT 1")
     row = cur.fetchone()
     conn.close()
     return dict(row) if row else None
@@ -959,6 +998,57 @@ def end_limited_event() -> dict | None:
     return event
 
 
+def rename_limited_event(event_id: int, new_name: str) -> int:
+    """Rename a limited season everywhere its name is saved.
+
+    Updates the limited_events row and that season's archived standings rows.
+    Returns the number of limited_events rows changed (0 if no such season).
+    """
+    create_limited_tables()
+    create_limited_archive_tables()
+    conn = sqlite3.connect("elo.db")
+    cur = conn.cursor()
+    cur.execute("UPDATE limited_events SET event_name = ? WHERE event_id = ?", (new_name, event_id))
+    changed = cur.rowcount
+    if changed:
+        cur.execute(
+            "UPDATE limited_event_standings_archive SET event_name = ? WHERE event_id = ?",
+            (new_name, event_id),
+        )
+    conn.commit()
+    conn.close()
+    if changed:
+        logger.info("Renamed limited event %d to %s", event_id, new_name)
+    return changed
+
+
+def sync_limited_archive_names() -> int:
+    """Give archived standings their own season's name back.
+
+    !start_limited_season used to archive the ending season under the NEW
+    season's name. The season's limited_events row kept the right name, so
+    copy it onto any archive rows that disagree. Returns rows fixed.
+    """
+    create_limited_tables()
+    create_limited_archive_tables()
+    conn = sqlite3.connect("elo.db")
+    cur = conn.cursor()
+    cur.execute(
+        """UPDATE limited_event_standings_archive
+           SET event_name = (SELECT e.event_name FROM limited_events e
+                             WHERE e.event_id = limited_event_standings_archive.event_id)
+           WHERE EXISTS (SELECT 1 FROM limited_events e
+                         WHERE e.event_id = limited_event_standings_archive.event_id
+                           AND e.event_name IS NOT limited_event_standings_archive.event_name)"""
+    )
+    fixed = cur.rowcount
+    conn.commit()
+    conn.close()
+    if fixed:
+        logger.info("Fixed season name on %d archived limited standings rows", fixed)
+    return fixed
+
+
 def reset_limited_elo_to_default():
     """Reset season limited_elo entries to 1500. Lifetime ELO is preserved."""
     conn = sqlite3.connect("elo.db")
@@ -966,3 +1056,70 @@ def reset_limited_elo_to_default():
     conn.commit()
     conn.close()
     logger.info("Reset all limited season ELO ratings to 1500 (lifetime preserved)")
+
+
+# --- Restoring card lists on archived Limited runs ---
+#
+# Archives made before 2027-01 kept each run's deck link but not its card list,
+# and most Limited games save '{}' as their deck, so archived games showed no
+# decks on the Meta Report. These fill the lists back in from the saved links.
+
+
+def archived_runs_missing_decks() -> list:
+    """(archive_id, deck_url) of archived runs with a deck link but no card list."""
+    create_limited_archive_tables()
+    conn = sqlite3.connect("match_records.db")
+    try:
+        rows = conn.execute(
+            """SELECT archive_id, deck_url FROM limited_arena_runs_archive
+               WHERE deck_url IS NOT NULL AND TRIM(deck_url) != ''
+                 AND (json_deck_data IS NULL OR TRIM(json_deck_data) IN ('', '{}', 'null'))
+               ORDER BY archive_id DESC"""
+        ).fetchall()
+    finally:
+        conn.close()
+    return [(aid, url.strip()) for aid, url in rows]
+
+
+def save_archived_run_deck(archive_id: int, json_deck_data: str) -> None:
+    conn = sqlite3.connect("match_records.db")
+    try:
+        conn.execute("UPDATE limited_arena_runs_archive SET json_deck_data = ? WHERE archive_id = ?",
+                     (json_deck_data, archive_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def copy_archived_run_decks_to_games() -> int:
+    """Give archived games with no deck their run's card list. Returns decks filled in."""
+    create_limited_archive_tables()
+    conn = sqlite3.connect("match_records.db")
+    cur = conn.cursor()
+    filled = 0
+    for side in ("winner", "loser"):
+        cur.execute(
+            f"""UPDATE limited_match_records_archive
+                SET json_deck_data_{side} = (
+                    SELECT r.json_deck_data FROM limited_arena_runs_archive r
+                    WHERE r.event_id = limited_match_records_archive.event_id
+                      AND r.original_run_id = limited_match_records_archive.{side}_run_id
+                      AND r.json_deck_data IS NOT NULL
+                      AND TRIM(r.json_deck_data) NOT IN ('', '{{}}', 'null')
+                    ORDER BY r.archive_id DESC LIMIT 1)
+                WHERE (json_deck_data_{side} IS NULL
+                       OR TRIM(json_deck_data_{side}) IN ('', '{{}}', 'null'))
+                  AND {side}_run_id IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1 FROM limited_arena_runs_archive r
+                    WHERE r.event_id = limited_match_records_archive.event_id
+                      AND r.original_run_id = limited_match_records_archive.{side}_run_id
+                      AND r.json_deck_data IS NOT NULL
+                      AND TRIM(r.json_deck_data) NOT IN ('', '{{}}', 'null'))"""
+        )
+        filled += cur.rowcount
+    conn.commit()
+    conn.close()
+    if filled:
+        logger.info("Filled %d archived limited game decks from their runs", filled)
+    return filled

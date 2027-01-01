@@ -6,6 +6,7 @@ import { useAvatarHonours } from '@/components/player/AvatarHonours'
 import { Trophy, usePaperFinishes } from '@/components/player/PaperFinishes'
 import { FoilAvatar, useEventAvatarBadges } from '@/components/player/EventAvatarBadges'
 import { heroBadgeKeys, profileBadges } from '@/components/player/profileBadges'
+import { GuildTag, useGuildTag } from '@/components/guilds/GuildBits'
 
 /**
  * A player's achievements beside their name on the leaderboards: the same
@@ -79,6 +80,7 @@ export default function NameBadges({ playerId, className = '' }) {
   const eventBadges = useEventAvatarBadges(playerId)
   const honours = useAvatarHonours(playerId)
   const pref = useBadgePref(playerId)
+  const guild = useGuildTag(playerId)
 
   // Season avatar honours stay on the profile: the avatar leaderboard already
   // shows each avatar's current standing, so names here carry event finishes only.
@@ -87,7 +89,7 @@ export default function NameBadges({ playerId, className = '' }) {
   const shown = all.filter((b) => keys.has(b.key))
   // "+N": everything else on their profile (each season honour counts once).
   const more = all.length - shown.length + honours.length
-  if (!shown.length && !more) return null
+  if (!shown.length && !more && !guild) return null
 
   // Postseason hover lists every placement, as the coloured name used to.
   const placements = (marks?.entries || []).map((e) => `${e.label}: ${e.name}`).join('\n')
@@ -98,6 +100,7 @@ export default function NameBadges({ playerId, className = '' }) {
 
   return (
     <span className={`inline-flex items-center gap-1 align-middle ${className}`} aria-label="Achievements">
+      {guild && <GuildTag playerId={playerId} className="mr-0.5" />}
       {shown.map((b) => (
         <Link
           key={b.key}

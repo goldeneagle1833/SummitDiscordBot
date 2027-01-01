@@ -4,7 +4,7 @@ import { useAuth } from '@/context/AuthContext'
 import { getProducts, getStorefronts, formatMoney } from '@/api/store'
 import { DEFAULT_SHIP_AREA, SHIP_AREA_HEADLINE } from '@/utils/storeShipArea'
 import useStoreCart, {
-  DEFAULT_STOREFRONT, cartCount, isCoachingProduct, isRoleOnly, isRoleProduct, maxQuantity, reconcileCart,
+  DEFAULT_STOREFRONT, cartCount, isCoachingProduct, loadCart, saveCart, isRoleOnly, isRoleProduct, maxQuantity, reconcileCart,
 } from '@/hooks/useStoreCart'
 import CoachingBookModal from '@/components/store/CoachingBookModal'
 import Spinner from '@/components/ui/Spinner'
@@ -17,6 +17,7 @@ import { useIsNew } from '@/hooks/useNewContent'
 import { ES_STOREFRONT_SLUG } from '@/utils/explorerSite'
 import { sizedImage } from '../utils/sizedImage'
 import useViewCount from '@/hooks/useViewCount'
+import ShareLinkButton from '@/components/ui/ShareLinkButton'
 
 export function LoginPromptModal({ onClose }) {
   const returnUrl = encodeURIComponent(window.location.href)
@@ -153,9 +154,12 @@ export default function Store({ storefrontSlug = null }) {
   const [params, setParams] = useSearchParams()
   const [allProducts, setAllProducts] = useState([])
   const [allStorefronts, setStorefronts] = useState(FALLBACK_STOREFRONTS)
+  // Invited sellers have no tab of their own: their listings show in the
+  // Tokens tab beside Summit's, each seller checking out separately
+  const sellerFronts = storefrontSlug ? [] : allStorefronts.filter((s) => s.seller_mode)
   const storefronts = storefrontSlug
     ? allStorefronts.filter((s) => s.slug === storefrontSlug)
-    : allStorefronts.filter((s) => !MINI_SITE_STOREFRONTS.includes(s.slug))
+    : allStorefronts.filter((s) => !MINI_SITE_STOREFRONTS.includes(s.slug) && !s.seller_mode)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [showLoginPrompt, setShowLoginPrompt] = useState(false)
@@ -166,8 +170,9 @@ export default function Store({ storefrontSlug = null }) {
 
   // Summit's own storefront shows as two tabs: Tokens (things to buy) and Coaching
   const coachingTab = !storefrontSlug && params.get('storefront') === COACHING_TAB
+  const sellerLink = sellerFronts.some((s) => s.slug === params.get('storefront'))
   const active =
-    (coachingTab ? storefronts[0] : storefronts.find((s) => s.slug === params.get('storefront'))) ||
+    (coachingTab || sellerLink ? storefronts[0] : storefronts.find((s) => s.slug === params.get('storefront'))) ||
     storefronts[0] ||
     { id: -1, slug: storefrontSlug || DEFAULT_STOREFRONT, name: 'Shop', accepts_payments: false }
   // Each storefront has its own cart, because each one checks out separately
@@ -177,10 +182,28 @@ export default function Store({ storefrontSlug = null }) {
     (p.storefront_id == null && active === storefronts[0]),
   )
   const isSummit = !storefrontSlug && active === storefronts[0]
+  const tokensTab = isSummit && !coachingTab
+  const sellerById = Object.fromEntries(sellerFronts.map((s) => [s.id, s]))
+  const sellerProducts = tokensTab ? allProducts.filter((p) => sellerById[p.storefront_id]) : []
+  // One cart per seller ({ slug: { productId: qty } }), saved like any storefront's
+  const [sellerCarts, setSellerCarts] = useState({})
+  const sellerSlugs = sellerFronts.map((s) => s.slug).join(',')
+  useEffect(() => {
+    setSellerCarts(Object.fromEntries(sellerFronts.map((s) => [s.slug, loadCart(s.slug)])))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sellerSlugs])
+  const changeSellerCart = (slug, update) => setSellerCarts((all) => {
+    const next = update(all[slug] || {})
+    saveCart(next, slug)
+    return { ...all, [slug]: next }
+  })
   const hasCoaching = isSummit && products.some(isCoachingProduct)
   // What the grid shows: on Summit, coaching listings live on their own tab
-  const shown = !isSummit || !hasCoaching ? products
-    : products.filter((p) => (coachingTab ? isCoachingProduct(p) : !isCoachingProduct(p)))
+  const shown = [
+    ...(!isSummit || !hasCoaching ? products
+      : products.filter((p) => (coachingTab ? isCoachingProduct(p) : !isCoachingProduct(p)))),
+    ...sellerProducts.filter((p) => !isCoachingProduct(p)),
+  ]
   const tabs = storefronts.flatMap((sf) => (
     sf === storefronts[0] && !storefrontSlug
       ? [{ key: sf.slug, label: 'Tokens', sf, params: {} },
@@ -191,6 +214,8 @@ export default function Store({ storefrontSlug = null }) {
   ))
   const activeTabKey = coachingTab && hasCoaching ? COACHING_TAB : active.slug
   const linkedCoachId = Number(params.get('coach')) || null
+  // Shared item links (/store?item=<id>) open the item's tab and scroll to it
+  const linkedItemId = Number(params.get('item')) || null
 
   // View counts (admin only): each store tab, the Coaching tab, and coaches' own booking links
   const showingCoaching = !loading && coachingTab && hasCoaching
@@ -222,14 +247,53 @@ export default function Store({ storefrontSlug = null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => {
+    if (loading || !linkedItemId) return
+    const item = allProducts.find((p) => p.id === linkedItemId)
+    if (!item) return
+    if (isCoachingProduct(item)) {
+      if (!coachingTab) setParams({ storefront: COACHING_TAB }, { replace: true })
+      return
+    }
+    const front = allStorefronts.find((s) => s.id === item.storefront_id)
+    if (front && !front.seller_mode && front !== storefronts[0] && params.get('storefront') !== front.slug) {
+      setParams({ storefront: front.slug, item: String(item.id) }, { replace: true })
+      return
+    }
+    const el = document.getElementById(`store-item-${item.id}`)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, linkedItemId, allProducts, params])
+
   // A saved cart may reference sold-out, hidden, or over-limit items
   useEffect(() => {
     if (!loading) setCart((c) => reconcileCart(c, products))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, active.slug, allProducts])
+  useEffect(() => {
+    if (loading) return
+    for (const sf of sellerFronts) {
+      changeSellerCart(sf.slug, (c) => reconcileCart(c, allProducts.filter((p) => p.storefront_id === sf.id)))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, sellerSlugs, allProducts])
+
+  const qtyOf = (p) => (sellerById[p.storefront_id] ? (sellerCarts[sellerById[p.storefront_id].slug] || {})[p.id] || 0 : cart[p.id] || 0)
 
   const setQty = (id, qty, max) => {
     const clamped = Math.max(0, Math.min(qty, max))
+    const product = allProducts.find((p) => p.id === id)
+    const seller = product && sellerById[product.storefront_id]
+    const update = (c) => {
+      const next = { ...c }
+      if (clamped === 0) delete next[id]
+      else next[id] = clamped
+      return next
+    }
+    if (seller) {
+      changeSellerCart(seller.slug, update)
+      return
+    }
     setCart((c) => {
       const next = { ...c }
       if (clamped === 0) delete next[id]
@@ -242,6 +306,15 @@ export default function Store({ storefrontSlug = null }) {
   const subtotal = cartItems.reduce((sum, p) => sum + p.price_cents * cart[p.id], 0)
   const totalQty = cartItems.reduce((n, p) => n + cart[p.id], 0)
   const cartIsDigital = cartItems.length > 0 && cartItems.every(isRoleOnly)
+  const sellerCartBars = tokensTab ? sellerFronts.map((sf) => {
+    const c = sellerCarts[sf.slug] || {}
+    const items = sellerProducts.filter((p) => p.storefront_id === sf.id && c[p.id])
+    return {
+      sf, items,
+      qty: items.reduce((n, p) => n + c[p.id], 0),
+      subtotal: items.reduce((sum, p) => sum + p.price_cents * c[p.id], 0),
+    }
+  }).filter((b) => b.items.length) : []
 
   // Storefronts other than Summit can't check out until their Stripe is set up
   const notTakingOrders = active.accepts_payments === false
@@ -274,7 +347,10 @@ export default function Store({ storefrontSlug = null }) {
         {tabs.map((tab) => {
           const { sf } = tab
           const selected = tab.key === activeTabKey
-          const inCart = tab.coaching ? 0 : sf.slug === active.slug ? totalQty : cartCount(sf.slug)
+          const sellersInCart = !tab.coaching && sf === storefronts[0]
+            ? sellerFronts.reduce((n, s) => n + Object.values(sellerCarts[s.slug] || {}).reduce((a, b) => a + b, 0), 0)
+            : 0
+          const inCart = (tab.coaching ? 0 : sf.slug === active.slug ? totalQty : cartCount(sf.slug)) + sellersInCart
           return (
             <button
               key={tab.key}
@@ -360,7 +436,8 @@ export default function Store({ storefrontSlug = null }) {
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {shown.map((p) => {
-            const qty = cart[p.id] || 0
+            const qty = qtyOf(p)
+            const seller = sellerById[p.storefront_id]
             const max = maxQuantity(p)
             const soldOut = p.stock_quantity === 0
             const limitReached = !soldOut && p.remaining_this_month === 0
@@ -371,7 +448,10 @@ export default function Store({ storefrontSlug = null }) {
             return (
               <div
                 key={p.id}
+                id={`store-item-${p.id}`}
                 className={`bg-bg-surface border rounded-lg overflow-hidden flex flex-col transition-all duration-200 ${
+                  p.id === linkedItemId ? 'ring-2 ring-secondary ' : ''
+                }${
                   soldOut
                     ? 'border-border opacity-60'
                     : 'border-border hover:border-secondary/40 hover:-translate-y-0.5 hover:shadow-harsh'
@@ -379,10 +459,19 @@ export default function Store({ storefrontSlug = null }) {
               >
                 <ProductGallery product={p} />
                 <div className="p-4 flex flex-col flex-1">
-                  <h2 className="font-semibold text-text-primary flex items-center gap-2">
-                    {p.name}
-                    {isNewProduct(p.created_at) && <NewTag />}
-                  </h2>
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="font-semibold text-text-primary flex items-center gap-2">
+                      {p.name}
+                      {isNewProduct(p.created_at) && <NewTag />}
+                    </h2>
+                    <ShareLinkButton
+                      path={`/store?item=${p.id}`}
+                      nativeShare
+                      shareTitle={p.name}
+                      hint="Copy a link to this item"
+                      className="shrink-0 text-xs text-text-muted hover:text-primary px-2 py-1 -mr-1 -mt-0.5"
+                    />
+                  </div>
                   {isRole && (
                     <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-[#8f99f7]">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -396,6 +485,11 @@ export default function Store({ storefrontSlug = null }) {
                   {isCoaching && (
                     <p className="mt-1 text-xs font-medium text-secondary">
                       Coaching · pick your options and coach, then chat in a private Discord channel
+                    </p>
+                  )}
+                  {seller && (
+                    <p className="mt-1 text-xs font-medium text-secondary">
+                      Sold and shipped by {seller.name}
                     </p>
                   )}
                   {p.description && (
@@ -480,10 +574,41 @@ export default function Store({ storefrontSlug = null }) {
         </div>
       )}
 
+      {/* Carts stack at the bottom: each seller's, then Summit's */}
+      <div className="sticky bottom-4 mt-8 space-y-2">
+      {sellerCartBars.length > 0 && (
+        <div className="space-y-2">
+          {sellerCartBars.map(({ sf, items, qty, subtotal: sub }) => (
+            <div key={sf.slug} className="bg-bg-elevated border border-secondary/30 rounded-lg p-4 shadow-harsh flex items-center justify-between gap-3">
+              <div className="text-sm">
+                <span className="block text-xs text-text-muted mb-0.5">{sf.name} cart · checks out and ships separately</span>
+                <span className="font-medium text-text-primary">{qty} {qty === 1 ? 'item' : 'items'}</span>
+                {' '}&middot;{' '}
+                <span className="text-secondary font-semibold">{formatMoney(sub)}</span>
+                <span className="text-text-muted ml-1.5 hidden sm:inline">+ shipping at checkout</span>
+                <span className="sr-only">{items.map((p) => p.name).join(', ')}</span>
+              </div>
+              {user ? (
+                <button
+                  onClick={() => navigate(`/store/checkout?storefront=${encodeURIComponent(sf.slug)}`)}
+                  className="bg-primary hover:bg-primary-dark text-white font-medium px-5 py-2.5 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Check out {sf.name}
+                </button>
+              ) : (
+                <button onClick={() => setShowLoginPrompt(true)} className="bg-primary hover:bg-primary-dark text-white font-medium px-5 py-2.5 rounded-lg transition-colors">
+                  Log in to check out
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {cartItems.length > 0 && !(coachingTab && hasCoaching) && (
-        <div className="sticky bottom-4 mt-8 bg-bg-elevated border border-secondary/30 rounded-lg p-4 flex items-center justify-between shadow-harsh">
+        <div className="bg-bg-elevated border border-secondary/30 rounded-lg p-4 flex items-center justify-between shadow-harsh">
           <div className="text-sm">
-            {storefronts.length > 1 && (
+            {(storefronts.length > 1 || sellerCartBars.length > 0) && (
               <span className="block text-xs text-text-muted mb-0.5">{active.name} cart</span>
             )}
             <span className="font-medium text-text-primary">
@@ -520,6 +645,8 @@ export default function Store({ storefrontSlug = null }) {
           )}
         </div>
       )}
+
+      </div>
 
       {showLoginPrompt && <LoginPromptModal onClose={() => setShowLoginPrompt(false)} />}
       {booking && (

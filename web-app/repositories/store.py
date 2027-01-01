@@ -246,6 +246,8 @@ class StoreRepository:
             )
             from repositories.coaching import ensure_schema as ensure_coaching_schema
             ensure_coaching_schema(conn)
+            from repositories.sellers import ensure_schema as ensure_seller_schema
+            ensure_seller_schema(conn)
             # Migrations for columns added after initial schema
             try:
                 conn.execute("ALTER TABLE products ADD COLUMN max_per_user_monthly INTEGER")
@@ -1206,6 +1208,8 @@ class StoreRepository:
                 )
                 from repositories.coaching import session_refunded
                 session_refunded(conn, order_id, now)
+                from repositories.sellers import sale_refunded
+                sale_refunded(conn, order_id, now)
                 if row["status"] == "paid":
                     items = conn.execute(
                         "SELECT product_id, quantity FROM order_items WHERE order_id = ?",
@@ -1723,6 +1727,10 @@ class StoreRepository:
             return False
         if storefront.get("slug") == DEFAULT_STOREFRONT_SLUG:
             return True
+        if storefront.get("seller_mode"):
+            # Invited seller: buyers pay Summit, so it only needs the
+            # seller's payout account to be ready (repositories/sellers.py)
+            return bool(storefront.get("seller_payouts_enabled"))
         key_env = storefront.get("stripe_key_env")
         if key_env:
             return bool(os.environ.get(key_env))

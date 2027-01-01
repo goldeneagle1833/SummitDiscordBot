@@ -41,9 +41,15 @@ def _limits() -> dict:
 def _setting(user_id: str) -> dict:
     repo = SkillMatchRepository()
     start, top = repo.get_range(user_id)
+    everyone = sorted(repo.everyone_queues())
+    opted_out = repo.opted_out(user_id)
+    # On if the player turned it on, or an admin turned it on for everyone and
+    # the player hasn't turned it off themselves (same as the profile shows)
     return {
         "user_id": user_id,
-        "skill_match": repo.wants_skill_match(user_id),
+        "skill_match": repo.wants_skill_match(user_id) or (bool(everyone) and not opted_out),
+        "skill_match_everyone": everyone,
+        "skill_match_opted_out": opted_out,
         "skill_start_gap": start,
         "skill_max_gap": top,
         "limits": _limits(),

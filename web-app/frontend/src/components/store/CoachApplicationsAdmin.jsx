@@ -32,9 +32,10 @@ function Answer({ label, text }) {
   )
 }
 
-function ApplicationCard({ app, questions, defaultPercent, onChanged }) {
+export function ApplicationCard({ app, questions, defaultPercent, onChanged, defaultOpen, bare }) {
   const pending = app.status === 'pending'
-  const [open, setOpen] = useState(pending)
+  const Wrap = bare ? 'div' : 'li'
+  const [open, setOpen] = useState(defaultOpen ?? pending)
   const [percent, setPercent] = useState(defaultPercent)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -60,7 +61,7 @@ function ApplicationCard({ app, questions, defaultPercent, onChanged }) {
 
   const st = STATUS[app.status] || STATUS.pending
   return (
-    <li className={`${card} p-4 ${pending ? 'border-secondary/50' : ''}`}>
+    <Wrap className={bare ? '' : `${card} p-4 ${pending ? 'border-secondary/50' : ''}`}>
       <div className="flex items-center gap-3">
         {app.picture
           ? <img src={app.picture} alt="" className="w-10 h-10 rounded-full object-cover" />
@@ -130,14 +131,27 @@ function ApplicationCard({ app, questions, defaultPercent, onChanged }) {
           {error && <p className="text-sm text-accent-red">{error}</p>}
         </div>
       )}
-    </li>
+    </Wrap>
   )
 }
+
+/** The newest application from this player, preferring the one that was approved. */
+export function applicationForUser(applications, userId) {
+  const mine = (applications || []).filter((a) => String(a.user_id) === String(userId))
+  return mine.find((a) => a.status === 'approved') || mine[0] || null
+}
+
+const FILTERS = [
+  ['pending', 'Waiting'],
+  ['approved', 'Approved'],
+  ['rejected', 'Not now'],
+  ['all', 'All'],
+]
 
 export default function CoachApplicationsAdmin({ onChanged }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
-  const [showAll, setShowAll] = useState(false)
+  const [filter, setFilter] = useState(null)
 
   const load = useCallback(() => {
     adminGetCoachApplications().then(setData).catch((e) => setError(e.message))
@@ -147,8 +161,12 @@ export default function CoachApplicationsAdmin({ onChanged }) {
   if (error) return <p className="text-sm text-accent-red mb-8">{error}</p>
   if (!data) return null
 
-  const list = showAll ? data.applications : data.applications.filter((a) => a.status === 'pending')
-  const others = data.applications.length - data.pending
+  const counts = { all: data.applications.length }
+  for (const a of data.applications) counts[a.status] = (counts[a.status] || 0) + 1
+  // Open on Waiting when someone is waiting, otherwise on Approved so past
+  // applications (and the coaches they made) are one look away
+  const active = filter || (data.pending > 0 || !counts.approved ? 'pending' : 'approved')
+  const list = active === 'all' ? data.applications : data.applications.filter((a) => a.status === active)
   return (
     <section className="mb-8">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -156,15 +174,25 @@ export default function CoachApplicationsAdmin({ onChanged }) {
           Coach applications
           {data.pending > 0 && <span className="ml-2 text-xs align-middle font-sans font-semibold px-2 py-0.5 rounded-full bg-secondary text-black">{data.pending} waiting</span>}
         </h2>
-        {others > 0 && (
-          <button type="button" className="text-xs text-text-muted hover:text-secondary" onClick={() => setShowAll((v) => !v)}>
-            {showAll ? 'Only waiting' : `Show past (${others})`}
-          </button>
+        {counts.all > 0 && (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Which applications">
+            {FILTERS.map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={active === k}
+                onClick={() => setFilter(k)}
+                className={`px-3 py-1 rounded-full text-xs font-medium border ${active === k ? 'bg-brand-blue border-brand-blue-light text-white' : 'border-border text-text-muted hover:text-secondary'}`}
+              >
+                {label} ({counts[k] || 0})
+              </button>
+            ))}
+          </div>
         )}
       </div>
       {list.length === 0 ? (
         <p className="text-sm text-text-muted">
-          No applications waiting. Players who aren't coaches see the application form at{' '}
+          {active === 'pending' ? 'No applications waiting.' : 'None here.'} Players who aren't coaches see the application form at{' '}
           <Link to="/coaching" className="text-primary hover:underline">/coaching</Link>.
         </p>
       ) : (

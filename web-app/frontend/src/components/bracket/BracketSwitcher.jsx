@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import useMediaQuery from '@/hooks/useMediaQuery'
 
 /**
  * The bracket to open on: the newest one being played, else the most recently
@@ -94,6 +95,7 @@ export default function BracketSwitcher({
   canOrganize = false,
 }) {
   const navigate = useNavigate()
+  const isWide = useMediaQuery('(min-width: 768px)')
   const [showAll, setShowAll] = useState(false)
 
   if (!brackets) return null
@@ -246,7 +248,27 @@ export default function BracketSwitcher({
         </div>
       )}
 
-      {visible.length > 1 && (
+      {visible.length > 1 && !isWide && (
+        // Phones: one drop-down instead of a strip five screens wide
+        <label className="block">
+          <span className="sr-only">Bracket</span>
+          <select
+            aria-label="Bracket"
+            value={visible.some((b) => b.slug === currentSlug) ? currentSlug : ''}
+            onChange={(e) => e.target.value && navigate(`/brackets/${e.target.value}`)}
+            className="w-full min-h-[44px] bg-bg-surface border border-border rounded px-3 text-sm text-text-primary"
+          >
+            {!visible.some((b) => b.slug === currentSlug) && <option value="">Pick a bracket</option>}
+            {visible.map((bracket) => (
+              <option key={bracket.slug} value={bracket.slug}>
+                {bracket.name} · {statusLabel(bracket.status)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {visible.length > 1 && isWide && (
         <nav aria-label="Brackets" className="border-b border-border overflow-x-auto">
           <ul className="flex min-w-max">
             {visible.map((bracket) => {

@@ -15,6 +15,7 @@ import FeaturedDeckModal from '@/components/player/FeaturedDeckModal'
 import ShowcaseModal from '@/components/player/ShowcaseModal'
 import ProfilePictureModal from '@/components/player/ProfilePictureModal'
 import { FavoriteCardBox, ProfileBio, RivalBox, useShowcase } from '@/components/player/ProfileShowcase'
+import { ProfileGuilds } from '@/components/guilds/GuildBits'
 import LimitedArena from '@/components/player/LimitedArena'
 import { PreconMatchHistory, PreconStandings, usePreconPlayer, withPreconFilters } from '@/components/player/PlayerPrecon'
 import MatchHistoryTable from '@/components/player/MatchHistoryTable'
@@ -347,7 +348,7 @@ export default function Player() {
 
   return (
     <div className="space-y-6">
-      <Link to="/" className="text-sm text-secondary hover:underline">&larr; Back to Leaderboard</Link>
+      <Link to="/" className="inline-block py-2 -my-2 text-sm text-secondary hover:underline">&larr; Back to Leaderboard</Link>
 
       {/* Admin Controls (admin only) */}
       {data.is_admin && (
@@ -396,7 +397,10 @@ export default function Player() {
         hiddenBadges={data.hidden_badges || []}
         shownBadges={shownBadges === undefined ? (data.shown_badges ?? null) : shownBadges}
         bio={showcase && (
-          <ProfileBio bio={showcase.bio} isOwner={Boolean(data.is_owner)} onEdit={() => setShowcaseFocus('bio')} />
+          <>
+            <ProfileBio bio={showcase.bio} isOwner={Boolean(data.is_owner)} onEdit={() => setShowcaseFocus('bio')} />
+            <ProfileGuilds playerId={playerId} isOwner={Boolean(data.is_owner)} />
+          </>
         )}
         elements={elements}
         themePrompt={showcase && data.is_owner && !pickedElements.length && (

@@ -184,7 +184,7 @@ export default function MatchCard({
 
   return (
     <div
-      className={`bg-bg-surface border rounded-sm overflow-hidden w-60 transition-[opacity,border-color] ${
+      className={`bg-bg-surface border rounded-sm overflow-hidden w-full md:w-60 transition-[opacity,border-color] ${
         following && !onPath ? 'opacity-35' : ''
       } ${onPath ? '!border-primary' : ''} ${
         needsViewer

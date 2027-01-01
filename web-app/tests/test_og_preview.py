@@ -29,6 +29,7 @@ def _clear_deck_summary_cache():
     """Deck summaries are cached at module level — reset between tests."""
     og_preview._deck_summaries = None
     og_preview._deck_summaries_time = 0.0
+    og_preview._OTHER_DECKS.clear()
     yield
     og_preview._deck_summaries = None
     og_preview._deck_summaries_time = 0.0
@@ -197,6 +198,49 @@ class TestOGPreviewRoutes:
         html = resp.data.decode()
         assert 'og:title' in html
         assert 'Deck Recommendation' in html
+
+    @patch("routes.og_preview.DeckRecRepository")
+    def test_non_seed_deck_gets_its_own_deck_banner(self, mock_repo_cls, client, tmp_path, monkeypatch):
+        """Decks that aren't seeds (full event lists, sorcerytcg.com decks)
+        show their name, Avatar, pilot and a deck banner, not the site card."""
+        from services import deck_share_card
+        monkeypatch.setattr(deck_share_card, "CACHE_DIR", tmp_path / "og-decks")
+        raw = {"id": "cmtw5", "name": "Elementalist Midrange", "username": "Sersch",
+               "avatar": [{"name": "Elementalist"}],
+               "spellbook": [{"name": "Lightning Bolt", "type": "Magic", "quantity": 4}],
+               "atlas": [{"name": "Lone Tower", "type": "Site", "quantity": 30}]}
+        mock_repo_cls.return_value.load_seed_decks.return_value = []
+        mock_repo_cls.return_value.find_event_deck.return_value = None
+        with patch("routes.api.deck_recommendations._fetch_live_deck", return_value=raw) as fetch:
+            html = client.get("/deck-rec/cmtw5", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+            assert 'content="Elementalist Midrange — Sorcerers Summit"' in html
+            assert "Elementalist" in html and "Sersch" in html
+            assert "/img/og/deck-rec/cmtw5.png?v=" in html
+            assert '<meta name="twitter:card" content="summary_large_image" />' in html
+            resp = client.get("/img/og/deck-rec/cmtw5.png")
+            assert resp.status_code == 200 and resp.mimetype == "image/png"
+            assert fetch.call_count == 1  # cached after the first lookup
+
+    @patch("routes.og_preview.DeckRecRepository")
+    def test_browsers_never_fetch_unknown_decks(self, mock_repo_cls, client):
+        mock_repo_cls.return_value.load_seed_decks.return_value = []
+        mock_repo_cls.return_value.find_event_deck.return_value = None
+        with patch("routes.api.deck_recommendations._fetch_live_deck") as fetch:
+            client.get("/deck-rec/cmtw5", headers={"User-Agent": BROWSER_UA})
+            fetch.assert_not_called()
+
+    @patch("routes.og_preview.DeckRecRepository")
+    def test_saved_event_deck_preview(self, mock_repo_cls, client):
+        raw = {"id": "ev1", "name": "Troll Magic", "username": "grish", "avatar": [{"name": "Sorcerer"}],
+               "spellbook": [{"name": "Pit Vipers", "type": "Minion"}], "atlas": []}
+        mock_repo_cls.return_value.load_seed_decks.return_value = []
+        mock_repo_cls.return_value.find_event_deck.return_value = (raw, "gen_con_2026")
+        html = client.get("/deck-rec/ev1", headers={"User-Agent": BOT_UA}).get_data(as_text=True)
+        assert "Troll Magic" in html and "grish" in html and "/img/og/deck-rec/ev1.png" in html
+
+    def test_unknown_deck_banner_404(self, client):
+        with patch("routes.og_preview._deck_rec_summary", return_value=None):
+            assert client.get("/img/og/deck-rec/nope.png").status_code == 404
 
     def test_elo_leaderboard_returns_og_tags(self, client):
         """GET /elo with bot UA returns HTML with OG meta tags."""

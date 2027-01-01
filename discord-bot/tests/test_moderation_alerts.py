@@ -1090,7 +1090,7 @@ async def test_report_alert_without_replay_or_games():
 
     embed = await mod.build_report_embed(MagicMock(), {
         "id": 3, "reporter_id": str(a), "reported_id": str(c), "reasons": [], "source": "discord"})
-    assert _field(embed, "Last match together") == "No recorded games between these two."
+    assert _field(embed, "Last match together") == "No recorded games or pairings between these two."
 
 
 @pytest.mark.asyncio
@@ -1105,7 +1105,10 @@ async def test_report_from_unrecorded_pairing_shows_that_replay_too():
         "pairing_id": pairing_id, "match_type": "ranked", "source": "discord"})
     value = _field(embed, "Last match together")
     assert f"Match #{old}" in value
-    assert f"Reported game (pairing {pairing_id}): [▶ Watch replay]({REPLAY_URL})" in value
+    assert f"Pairing #{pairing_id}** · Ranked" in value
+    assert "Paired, no result reported yet" in value
+    assert f"[▶ Watch replay]({REPLAY_URL})" in value
+    assert "Reported game" not in value  # the pairing above is that game
 
 
 @pytest.mark.asyncio
@@ -1115,6 +1118,72 @@ async def test_block_alert_shows_last_match():
     embed = await mod.build_block_embed(MagicMock(), {
         "user_id": str(a), "blocked_user_id": str(b), "reason": "rude", "created_at": "2026-12-01"})
     assert f"Match #{match_id}" in _field(embed, "Last match together")
+
+
+@pytest.mark.asyncio
+async def test_block_during_unreported_game_shows_that_pairing():
+    """Blocked mid-game (or the result never came in): no match row, only the pairing."""
+    from repositories.elo_repo import save_pairing, set_pairing_table
+    a, b = 970000000000000001, 970000000000000002
+    pairing_id = save_pairing(1, b, a, "", "", "ranked")
+    set_pairing_table(pairing_id, "https://playsorcery.online/table/abc")
+    embed = await mod.build_block_embed(MagicMock(), {
+        "user_id": str(a), "blocked_user_id": str(b), "reason": "rude", "created_at": "2026-12-29"})
+    value = _field(embed, "Last match together")
+    assert f"**Pairing #{pairing_id}** · Ranked" in value
+    assert "Paired, no result reported yet" in value
+    assert "[Open game table](https://playsorcery.online/table/abc)" in value
+    assert "No recorded games" not in value
+
+
+@pytest.mark.asyncio
+async def test_pairing_older_than_recorded_match_is_not_repeated():
+    from repositories.elo_repo import save_pairing
+    a, b = 970000000000000011, 970000000000000012
+    save_pairing(1, a, b, "", "", "ranked")
+    match_id = await _record_game(a, b)
+    embed = await mod.build_block_embed(MagicMock(), {
+        "user_id": str(a), "blocked_user_id": str(b), "reason": "", "created_at": "2026-12-29"})
+    value = _field(embed, "Last match together")
+    assert f"Match #{match_id}" in value
+    assert "Pairing #" not in value
+
+
+@pytest.mark.asyncio
+async def test_no_contest_pairing_is_named():
+    from repositories import no_contest_repo
+    from repositories.elo_repo import save_pairing
+    a, b = 970000000000000021, 970000000000000022
+    pairing_id = save_pairing(1, a, b, "", "", "unranked")
+    conn = sqlite3.connect("match_records.db")
+    no_contest_repo.ensure_table(conn)
+    conn.execute(
+        "INSERT INTO no_contest_games (pairing_id, queue_type, player1_id, player2_id, reported_at, reason) "
+        "VALUES (?, 'unranked', ?, ?, '2026-12-29 07:55:00', NULL)",
+        (pairing_id, str(a), str(b)),
+    )
+    conn.commit()
+    conn.close()
+    embed = await mod.build_block_embed(MagicMock(), {
+        "user_id": str(b), "blocked_user_id": str(a), "reason": "", "created_at": "2026-12-29"})
+    value = _field(embed, "Last match together")
+    assert f"**Pairing #{pairing_id}** · Unranked" in value
+    assert "Reported as no contest" in value
+
+
+def test_last_match_lookup_finds_limited_games():
+    from repositories.moderation_repo import get_last_match_between
+    from repositories.limited_repo import create_limited_tables
+    a, b = 970000000000000031, 970000000000000032
+    create_limited_tables()  # the real table layout
+    conn = sqlite3.connect("match_records.db")
+    cur = conn.execute("INSERT INTO limited_match_records (winner_id, winner_display_name, loser_id, "
+                       "timestamp) VALUES (?, 'B', ?, '2099-01-01T10:00:00')", (b, a))
+    conn.commit()
+    conn.close()
+    found = get_last_match_between(a, b)
+    assert found["match_id"] == cur.lastrowid
+    assert found["match_type"] == "limited"
 
 
 def test_last_match_lookup_needs_two_different_players():
@@ -1143,11 +1212,11 @@ async def test_report_and_block_alerts_link_both_profiles():
 
 
 def _no_contest(pairing_id, reporter, reason=None, note=None, paired="2026-12-25T20:00:00",
-                reported="2026-12-25T20:01:30"):
+                reported="2026-12-25T20:01:30", queue="ranked"):
     from repositories import no_contest_repo
     no_contest_repo.record_no_contest(
         {"pairing_id": pairing_id, "player1_id": REPORTER, "player2_id": REPORTED, "created_at": paired},
-        "ranked", reporter_id=reporter, reason=reason, reason_note=note,
+        queue, reporter_id=reporter, reason=reason, reason_note=note,
         reported_at=_dt.datetime.fromisoformat(reported),
     )
 
@@ -1167,7 +1236,7 @@ async def test_daily_no_contest_report_posts_once_with_reasons_and_link():
     kwargs = bot.mod_channel.send.await_args.kwargs
     embed = kwargs["embed"]
     fields = {f.name: f.value for f in embed.fields}
-    assert embed.title.startswith("No contests today")
+    assert embed.title.startswith("Ranked no contests today")
     assert fields["Games"] == "2"
     assert fields["Within 2 min of pairing"] == "1"
     assert "Opponent didn't show up: 1" in fields["Reasons"]
@@ -1178,12 +1247,44 @@ async def test_daily_no_contest_report_posts_once_with_reasons_and_link():
 
 
 @pytest.mark.asyncio
+async def test_daily_no_contest_report_lists_ranked_games_only():
+    create_moderation_tables()
+    _no_contest(11, REPORTER, "opponent_no_show")
+    _no_contest(12, REPORTED, "other", "casual one", queue="testing", reported="2026-12-25T20:05:00")
+    _no_contest(13, REPORTED, "other", "unranked one", queue="unranked", reported="2026-12-25T20:06:00")
+    bot, _owner = _bot()
+    cog = _cog(bot)
+    with patch.object(mod, "eastern_day_window",
+                      return_value=("2026-12-25T05:00:00", "2026-12-26T05:00:00")):
+        embed = await cog.build_no_contest_embed(_dt.date(2026, 12, 25))
+    fields = {f.name: f.value for f in embed.fields}
+    assert fields["Games"] == "1"
+    assert "casual one" not in fields["Games today"]
+    assert "unranked one" not in fields["Games today"]
+    assert "Other: " not in fields["Reasons"]
+    assert fields["Other queues"].startswith("2 ")
+
+
+@pytest.mark.asyncio
+async def test_daily_no_contest_report_only_other_queues_says_no_ranked():
+    create_moderation_tables()
+    _no_contest(21, REPORTER, "other", "casual", queue="testing")
+    bot, _owner = _bot()
+    cog = _cog(bot)
+    with patch.object(mod, "eastern_day_window",
+                      return_value=("2026-12-25T05:00:00", "2026-12-26T05:00:00")):
+        embed = await cog.build_no_contest_embed(_dt.date(2026, 12, 25))
+    assert "No Ranked games" in embed.description
+    assert "1 in other queues" in embed.description
+
+
+@pytest.mark.asyncio
 async def test_daily_no_contest_report_with_none_still_posts():
     create_moderation_tables()
     bot, _owner = _bot()
     cog = _cog(bot)
     assert await cog.post_no_contest_report(day=_dt.date(2026, 12, 20))
-    assert "No games" in bot.mod_channel.send.await_args.kwargs["embed"].description
+    assert "No Ranked games" in bot.mod_channel.send.await_args.kwargs["embed"].description
 
 
 def test_eastern_day_window_covers_one_day():

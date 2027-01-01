@@ -12,6 +12,7 @@ import { ProvisionalTag } from '@/components/common/Provisional'
 import { PROVISIONAL_GAMES } from '@/utils/provisional'
 import { provisionalOf } from '@/utils/provisional'
 import { ELEMENT_FOIL_CLASS, ELEMENT_IMG, ELEMENT_THEMES, pictureRingStyle, themeElements } from '@/components/player/elementTheme'
+import { guildBackdrop, useGuildTag } from '@/components/guilds/GuildBits'
 
 function initials(name) {
   const parts = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/)
@@ -302,6 +303,7 @@ export default function PlayerHeader({
   limitedRuns = null, onLimited,
 }) {
   const marks = useBracketMarks(playerId)
+  const guild = useGuildTag(playerId)
   const honours = useAvatarHonours(playerId)
   const allPaperFinishes = usePaperFinishes(playerId)
   const allEventBadges = useEventAvatarBadges(playerId)
@@ -386,6 +388,7 @@ export default function PlayerHeader({
     <section
       aria-label="Player"
       className="rounded-2xl border border-border bg-bg-surface p-5 sm:p-7 flex flex-wrap gap-6 sm:gap-8 items-center"
+      style={guildBackdrop(guild, 'header') || undefined}
       data-elements={themeElements(elements).join(' ') || undefined}
     >
       <div className="flex items-center gap-5 flex-[1_1_380px] min-w-0">

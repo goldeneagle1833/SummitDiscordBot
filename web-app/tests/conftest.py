@@ -108,6 +108,10 @@ def _patch_db_paths(elo_db, match_db, tmp_path):
     webapp_config.EXPLORER_DB_PATH = tmp_path / "explorer.db"
     webapp_config.YEAR_REVIEW_DB_PATH = tmp_path / "year_review.db"
     webapp_config.SKILL_WAIT_DB_PATH = tmp_path / "skill_wait_estimates.db"
+    webapp_config.GUILDS_DB_PATH = tmp_path / "guilds.db"
+    webapp_config.STREAM_OVERLAY_DB_PATH = tmp_path / "stream_overlay.db"
+    webapp_config.GUILD_UPLOADS_DIR = tmp_path / "guild-uploads"
+    webapp_config.GUILD_PENDING_UPLOADS_DIR = tmp_path / "guild-pending"
 
     # Patch the module-level bindings that repos captured via `from webapp_config import ...`
     repositories.elo.ELO_DB_PATH = elo_db

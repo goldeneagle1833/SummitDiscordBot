@@ -47,6 +47,8 @@ const DeckBuilderBuild = lazyPage(() => import('@/pages/DeckBuilderBuild'))
 const DeckBuilderNew = lazyPage(() => import('@/pages/DeckBuilderNew'))
 const SavedDeckView = lazyPage(() => import('@/pages/SavedDeckView'))
 const TokenCreator = lazyPage(() => import('@/pages/TokenCreator'))
+const StreamOverlay = lazyPage(() => import('@/pages/StreamOverlay'))
+const StreamOverlayControl = lazyPage(() => import('@/pages/StreamOverlayControl'))
 
 // Phase 4: Events & Decks
 const Events = lazyPage(() => import('@/pages/Events'))
@@ -90,6 +92,9 @@ const ArticlesReview = lazyPage(() => import('@/pages/admin/ArticlesReview'))
 const LifeCounter = lazyPage(() => import('@/pages/LifeCounter'))
 const FunStats = lazyPage(() => import('@/pages/FunStats'))
 const YearInReview = lazyPage(() => import('@/pages/YearInReview'))
+const Guilds = lazyPage(() => import('@/pages/Guilds'))
+const GuildDetail = lazyPage(() => import('@/pages/GuildDetail'))
+const GuildJoin = lazyPage(() => import('@/pages/GuildJoin'))
 const FartLeaderboard = lazyPage(() => import('@/pages/FartLeaderboard'))
 const Rumble = lazyPage(() => import('@/pages/Rumble'))
 const DeckBuilder = lazyPage(() => import('@/pages/DeckBuilder'))
@@ -102,6 +107,7 @@ const FindPerson = lazyPage(() => import('@/pages/FindPerson'))
 const StoreSuccess = lazyPage(() => import('@/pages/StoreSuccess'))
 const MyCoaching = lazyPage(() => import('@/pages/MyCoaching'))
 const CoachingPartnerSetup = lazyPage(() => import('@/pages/CoachingPartnerSetup'))
+const SellerSetup = lazyPage(() => import('@/pages/SellerSetup'))
 const StoreCancelled = lazyPage(() => import('@/pages/StoreCancelled'))
 const MyOrders = lazyPage(() => import('@/pages/MyOrders'))
 const Feedback = lazyPage(() => import('@/pages/Feedback'))
@@ -160,6 +166,7 @@ import ErrorPage from '@/pages/ErrorPage'
 import usePolling from '@/hooks/usePolling'
 import { createPageActivityTracker, pageKey } from '@/utils/pageActivity'
 import NotFound from '@/pages/NotFound'
+import GuildsGate, { OldGuildsLink } from '@/components/guilds/GuildsGate'
 
 function LazyPage({ children }) {
   return <Suspense fallback={<Spinner className="py-20" />}>{children}</Suspense>
@@ -263,7 +270,8 @@ function Layout() {
   return (
     <AuthProvider>
       <TrackingProvider>
-        <div className="min-h-screen flex flex-col">
+        {/* Room at the bottom for the phone tab bar */}
+        <div className="min-h-screen flex flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
           <Nav />
           <WelcomeSetupModal />
           <QueueMatchWatcher />
@@ -356,6 +364,13 @@ const router = createBrowserRouter([
       { path: '/explorer/apply', element: <RedirectKeepQuery to={ES_PATHS.host} /> },
       { path: '/fun-stats', element: <FunStats /> },
       { path: '/year-in-review', element: <LoginGuard><YearInReview /></LoginGuard> },
+      // Behind the "guilds" pilot (admins + players added on Admin > Pilots)
+      // Shown to players as "Community Groups"; /guilds links (old invites) still work
+      { path: '/groups', element: <GuildsGate><Guilds /></GuildsGate> },
+      { path: '/groups/join/:code', element: <GuildsGate><GuildJoin /></GuildsGate> },
+      { path: '/groups/:id', element: <GuildsGate><GuildDetail /></GuildsGate> },
+      { path: '/guilds/*', element: <OldGuildsLink /> },
+      { path: '/guilds', element: <OldGuildsLink /> },
       { path: '/rumble', element: <Rumble /> },
       // Omens hidden (Bruce, 2026-12-28): pages kept in the code, links send people home
       { path: '/card-points', element: <Navigate to="/" replace /> },
@@ -365,6 +380,8 @@ const router = createBrowserRouter([
       { path: '/decks/:deckId', element: <SavedDeckView /> },
       // Summit Token Creator, behind the token_creator pilot
       { path: '/token-creator', element: <TokenCreator /> },
+      // OBS stream overlay control (admins); the overlay pages themselves are below, outside the site chrome
+      { path: '/stream-overlay/control', element: <AdminGuard><StreamOverlayControl /></AdminGuard> },
       { path: '/secret-fart-leaderboard', element: <FartLeaderboard /> },
       { path: '/feedback', element: <Feedback /> },
       // Post-season survey: unlisted, the link goes out in the announcement
@@ -386,6 +403,7 @@ const router = createBrowserRouter([
       { path: '/store/orders', element: <LoginGuard><MyOrders /></LoginGuard> },
       { path: '/coaching', element: <MyCoaching /> },
       { path: '/coaching/partner-setup', element: <CoachingPartnerSetup /> },
+      { path: '/sell', element: <SellerSetup /> },
       // Storefront applications are closed; old links land on the store
       { path: '/store/apply', element: <Navigate to="/store" replace /> },
       { path: '/admin/store', element: <StoreAdminGuard><StoreAdmin /></StoreAdminGuard> },
@@ -444,6 +462,19 @@ const router = createBrowserRouter([
       { path: 'admin/fees', element: <ExplorerAdminGuard><ExplorerFees /></ExplorerAdminGuard> },
       { path: '*', element: <Navigate to={ES_BASE} replace /> },
     ],
+  },
+  // OBS Browser Sources for live streams: no menu, see-through background
+  {
+    path: '/stream-overlay/card',
+    element: <Suspense fallback={null}><StreamOverlay mode="card" /></Suspense>,
+  },
+  {
+    path: '/stream-overlay/players',
+    element: <Suspense fallback={null}><StreamOverlay mode="players" /></Suspense>,
+  },
+  {
+    path: '/stream-overlay/scene',
+    element: <Suspense fallback={null}><StreamOverlay mode="scene" /></Suspense>,
   },
   // Print views live outside the site chrome so only the form is printed
   {

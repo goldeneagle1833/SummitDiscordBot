@@ -52,6 +52,17 @@ describe('Store page', () => {
     useAuth.mockReturnValue({ user: false, loading: false })
   })
 
+  it('gives every item a Share link and highlights a shared item', async () => {
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    getProducts.mockResolvedValue({ products: [TOKEN, CAPPED] })
+    renderStore('/store?item=2')
+    await screen.findByText('Rare Token')
+    expect(screen.getAllByRole('button', { name: /Share/ })).toHaveLength(2)
+    expect(document.getElementById('store-item-2').className).toContain('ring-2')
+    expect(document.getElementById('store-item-1').className).not.toContain('ring-2')
+    await waitFor(() => expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled())
+  })
+
   it('sells a Discord role one per order, with no shipping', async () => {
     useAuth.mockReturnValue({ user: { id: '1', auth_provider: 'discord' }, loading: false })
     getProducts.mockResolvedValue({
@@ -384,6 +395,46 @@ describe('Store storefront tabs', () => {
     await userEvent.click(await screen.findByLabelText('Add one Explorer Mat'))
     await userEvent.click(screen.getByRole('button', { name: /Checkout/ }))
     expect(screen.getByText(/checkout page/)).toBeInTheDocument()
+  })
+})
+
+describe('Invited sellers in the Tokens tab', () => {
+  const SUMMIT = { id: 1, slug: 'summit', name: 'Summit Store', description: '' }
+  const POSEY = { id: 7, slug: 'posey-tokens', name: 'Posey Tokens', description: '', seller_mode: 1, accepts_payments: true }
+  const HORNS = { id: 21, name: 'Horns Token', price_cents: 600, currency: 'USD', stock_quantity: 5, max_per_user_monthly: null, storefront_id: 7 }
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    getProducts.mockReset()
+    getStorefronts.mockReset()
+    useAuth.mockReturnValue({ user: { id: 'buyer' }, loading: false })
+    getStorefronts.mockResolvedValue({ storefronts: [SUMMIT, POSEY] })
+    getProducts.mockResolvedValue({ products: [{ ...TOKEN, storefront_id: 1 }, HORNS] })
+  })
+
+  it('shows seller listings beside Summit tokens, with no seller tab', async () => {
+    renderStore()
+    expect(await screen.findByText('Horns Token')).toBeInTheDocument()
+    expect(screen.getByText('Fire Token')).toBeInTheDocument()
+    expect(screen.getByText('Sold and shipped by Posey Tokens')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /Posey Tokens/ })).not.toBeInTheDocument()
+  })
+
+  it("puts a seller's items in their own cart and checks them out separately", async () => {
+    renderStore()
+    await userEvent.click(await screen.findByLabelText('Add one Fire Token'))
+    await userEvent.click(screen.getByLabelText('Add one Horns Token'))
+    expect(loadCart('summit')).toEqual({ 1: 1 })
+    expect(loadCart('posey-tokens')).toEqual({ 21: 1 })
+    expect(screen.getByLabelText('2 in cart')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Check out Posey Tokens' }))
+    expect(screen.getByText(/checkout page/)).toBeInTheDocument()
+  })
+
+  it('opens the Tokens tab from a seller link (checkout cancel)', async () => {
+    renderStore('/store?storefront=posey-tokens')
+    expect(await screen.findByText('Horns Token')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tokens/ })).toHaveAttribute('aria-selected', 'true')
   })
 })
 

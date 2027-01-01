@@ -28,6 +28,9 @@ ROLE_CHANNELS = ("discord_role_add", "discord_role_remove")
 # Coaching sessions: open a private buyer + coach channel (cogs/coaching_sessions.py)
 COACHING_CHANNEL = "coaching_session"
 COACHING_DONE_CHANNEL = "coaching_done"
+# Moderator channel posts (e.g. a guild picture waiting for review): goes to
+# the same channel as block/report alerts (cogs/moderation_alerts.py)
+MOD_CHANNEL = "discord_mod"
 
 
 class RoleGrantProblem(Exception):
@@ -71,10 +74,10 @@ class StoreNotificationsCog(commands.Cog):
                 dict(r) for r in conn.execute(
                     """SELECT * FROM notifications
                        WHERE status = 'pending'
-                         AND channel IN ('discord_dm', 'discord_admin', ?, ?, ?, ?)
+                         AND channel IN ('discord_dm', 'discord_admin', ?, ?, ?, ?, ?)
                          AND attempts < ?
                        ORDER BY created_at ASC LIMIT 10""",
-                    (*ROLE_CHANNELS, COACHING_CHANNEL, COACHING_DONE_CHANNEL, MAX_ATTEMPTS),
+                    (*ROLE_CHANNELS, COACHING_CHANNEL, COACHING_DONE_CHANNEL, MOD_CHANNEL, MAX_ATTEMPTS),
                 ).fetchall()
             ]
         except sqlite3.OperationalError:
@@ -147,6 +150,8 @@ class StoreNotificationsCog(commands.Cog):
             try:
                 if n["channel"] == "discord_admin":
                     await self._send_admin(n)
+                elif n["channel"] == MOD_CHANNEL:
+                    await self._send_mod(n)
                 else:
                     await self._send_dm(n)
                 self._mark(n["id"], success=True)
@@ -291,6 +296,16 @@ class StoreNotificationsCog(commands.Cog):
         channel = self.bot.get_channel(self.store_channel_id)
         if channel is None:
             channel = await self.bot.fetch_channel(self.store_channel_id)
+        await channel.send(embed=self._build_embed(n))
+
+    async def _send_mod(self, n: dict):
+        from cogs.moderation_alerts import alert_channel_id
+        channel_id = alert_channel_id()
+        if not channel_id:
+            # Moderator channel turned off: fall back to the store admin channel
+            await self._send_admin(n)
+            return
+        channel = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
         await channel.send(embed=self._build_embed(n))
 
     @deliver_notifications.before_loop

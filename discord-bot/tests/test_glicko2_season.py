@@ -763,3 +763,53 @@ def test_manual_set_can_set_rd_and_volatility_or_keep_the_rating():
     # Old call shape unchanged: rating only, RD as of that moment
     out = g2.manual_set(entry, 1550, "2027-01-01T00:00:00")
     assert (out.rating, out.rd, out.vol) == (1550.0, 110.0, 0.06)
+
+
+# ── Upset cushion (lifetime gap softens the stronger player's loss) ──
+
+
+def test_upset_cushion_grows_with_the_lifetime_gap():
+    assert g2.upset_cushion(1400, 1550) == 0  # 150 gap: nothing off
+    assert g2.upset_cushion(1400, 1625) == pytest.approx(0.25)
+    assert g2.upset_cushion(1400, 1700) == pytest.approx(0.5)
+    assert g2.upset_cushion(1400, 1900) == pytest.approx(0.5)  # capped at half
+    assert g2.upset_cushion(1700, 1400) == 0  # the stronger player won: no cushion
+    assert g2.upset_cushion(None, 1700) == 0
+    assert g2.upset_cushion(1400, 1700, at="2026-12-31T23:00:00") == 0  # before it started
+
+
+def test_cushion_halves_the_loss_and_leaves_the_winner_alone():
+    at = "2027-01-05T12:00:00"
+    high, low = g2.Rating(1700, 100, 0.06, at), g2.Rating(1400, 90, 0.06, at)
+    w0, l0 = g2.play(low, high, at)
+    w1, l1 = g2.play(low, high, at, cushion=0.5)
+    assert w1.rating == w0.rating
+    assert (l1.rating - 1700) == pytest.approx((l0.rating - 1700) / 2)
+    assert l1.rd == l0.rd
+
+
+def _set_lifetime(ratings):
+    conn = sqlite3.connect("elo.db")
+    for uid, rating in ratings.items():
+        conn.execute("INSERT OR IGNORE INTO overall_standings (user_id, user_display_name) VALUES (?, ?)",
+                     (uid, f"P{uid}"))
+        conn.execute("UPDATE overall_standings SET online_elo = ?, online_rating = ? WHERE user_id = ?",
+                     (rating, rating, uid))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_upset_by_lifetime_gap_is_cushioned_live_and_in_a_rebuild():
+    start_new_event("Season 10", elo_mode="avatar", rating_system="glicko2")
+    _set_lifetime({A: 1400, B: 1800})  # B is 400 above A: half the loss comes off
+    match_id = await _record(winner_id=A, loser_id=B, winner_avatar="Seer", loser_avatar="Witch")
+    row = _rows("SELECT * FROM season_match_records WHERE match_id = ?", (match_id,))[0]
+    # Both fresh at 1500, so without the cushion the loss would mirror the gain
+    assert abs(row["loser_elo_change"]) == pytest.approx(row["winner_elo_change"] / 2, abs=1)
+    assert abs(row["loser_avatar_elo_change"]) == pytest.approx(row["winner_avatar_elo_change"] / 2, abs=1)
+    # The lifetime ladder itself is never cushioned
+    assert row["loser_lifetime_elo_change"] < row["loser_elo_change"]
+    before = _season_snapshot()
+    _rebuild()
+    assert _season_snapshot() == before

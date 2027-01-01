@@ -129,12 +129,12 @@ async def on_ready():
         logger.info(f"Synced {len(synced_guild)} slash commands to guild {GUILD_ID}")
         print(f"✅ Synced {len(synced_guild)} slash commands to guild (instant)")
 
-        # Also sync globally (takes up to 1 hour to propagate) for DMs and other servers
-        synced_global = await bot.tree.sync()
-        logger.info(f"Synced {len(synced_global)} slash commands globally")
-        print(
-            f"✅ Synced {len(synced_global)} slash commands globally (may take up to 1 hour)"
-        )
+        # The commands themselves are global (server + DMs)
+        from utils.command_sync import sync_global_commands
+
+        names = await sync_global_commands(bot)
+        logger.info(f"Synced {len(names)} slash commands globally: {', '.join(names)}")
+        print(f"✅ Synced {len(names)} slash commands globally")
     except Exception as e:
         logger.error(f"Failed to sync slash commands: {e}")
         print(f"Failed to sync slash commands: {e}")

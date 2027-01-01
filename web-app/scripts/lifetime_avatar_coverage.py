@@ -6,7 +6,8 @@ be read from the saved decks (the only way to know the Avatar in those player
 mode seasons). Nothing is written; the databases are opened read-only.
 
 Run inside the web container, e.g.:
-    docker exec summit-web-blue python scripts/lifetime_avatar_coverage.py
+    docker exec -w /app/web-app summit-web-green /opt/venv/web/bin/python scripts/lifetime_avatar_coverage.py
+(use whichever web slot is running, blue or green)
 
 Prints one line per season and a total. Only counts leave the server (no
 player names, decks or ids).

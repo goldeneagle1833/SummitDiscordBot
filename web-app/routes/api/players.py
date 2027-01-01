@@ -12,6 +12,7 @@ from flask import Blueprint, Response, jsonify, session, request
 import re
 
 from webapp_config import MATCH_RECORDS_DB_PATH, ELO_DB_PATH, VALID_API_KEYS, SEASON_FILTERS, VOICE_TRACKING_STARTED
+from services.pilots import is_pilot_active_for_viewer
 from services.match import MatchService
 from services.replays import own_backfilled_replays, viewable_replays
 from repositories.external_matches import ExternalMatchRepository
@@ -3310,16 +3311,18 @@ def player_api(player_id):
             return True
         return visibility.get(section_key, False)
 
-    # Lifetime avatar ELO (Glicko-2, first Glicko-2 season on): shown to
-    # everyone, like the player avatar page (hidden avatars stay hidden from
-    # visitors); empty before that season. The player's own lifetime ELO
-    # keeps its owner/admin-only rule above.
+    # Lifetime avatar ELO (Glicko-2, first Glicko-2 season on): the owner and
+    # admins always see it; other viewers once the lifetime_avatar_ratings
+    # pilot is on for them (hidden avatars stay hidden from visitors). Empty
+    # before that season. The player's own lifetime ELO keeps its
+    # owner/admin-only rule above.
     lifetime_avatar_elo = []
     try:
-        lifetime_avatar_elo = [
-            e for e in get_player_lifetime_avatar_elo(player_id_normalized, ELO_DB_PATH)
-            if is_owner or e["avatar"] not in hidden_avatars
-        ]
+        if show_lifetime or is_pilot_active_for_viewer("lifetime_avatar_ratings"):
+            lifetime_avatar_elo = [
+                e for e in get_player_lifetime_avatar_elo(player_id_normalized, ELO_DB_PATH)
+                if is_owner or e["avatar"] not in hidden_avatars
+            ]
     except Exception:
         logger.exception("Could not load lifetime avatar ELO for %s", player_id_normalized)
 

@@ -18,6 +18,7 @@ import AvatarGuideTab from '@/components/guides/AvatarGuideTab'
 import { AvatarFoilWinners } from '@/components/events/RainbowFoilWinners'
 import DecksLink from '@/components/deck/DecksLink'
 import { getLifetimeAvatarLadder } from '@/api/leaderboard'
+import useLifetimeAvatarPilot from '@/hooks/useLifetimeAvatarPilot'
 
 // Bracket cells with fewer games than this are faded as too thin to read
 const FEW_GAMES = 20
@@ -416,6 +417,7 @@ function TopPlayerBadge({ topPlayers }) {
 export default function AvatarDetail() {
   const { name } = useParams()
   const views = useViewCount('avatar', name)
+  const lifetimePilot = useLifetimeAvatarPilot()
   usePageTitle(`${decodeURIComponent(name)} - Avatar Profile`)
   const { user } = useAuth()
   const isAdmin = user?.is_admin === true
@@ -587,7 +589,7 @@ export default function AvatarDetail() {
         </div>
 
         {/* Best pilots on the lifetime avatar rating */}
-        <LifetimePilots avatarName={avatar.name} />
+        {lifetimePilot && <LifetimePilots avatarName={avatar.name} />}
 
         {/* Rainbow Foil winners (paper event prizes on this Avatar) */}
         <div className="p-6 border-t border-border">

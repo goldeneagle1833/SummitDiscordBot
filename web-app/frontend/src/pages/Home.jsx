@@ -7,6 +7,7 @@ import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
 import LifetimeAvatarLeaderboard from '@/components/leaderboard/LifetimeAvatarLeaderboard'
+import useLifetimeAvatarPilot from '@/hooks/useLifetimeAvatarPilot'
 import { rowLink } from '@/utils/rowClick'
 import { getUnderdogLeaderboard } from '@/api/brackets'
 import NameBadges from '@/components/player/NameBadges'
@@ -820,9 +821,14 @@ export default function Home() {
     }
   }, [])
 
+  // The Lifetime tab is behind the lifetime_avatar_ratings pilot (admins always);
+  // a saved Lifetime choice shows Online while the pilot is off
+  const lifetimePilot = useLifetimeAvatarPilot()
+  const shownSource = source === 'lifetime' && !lifetimePilot ? 'online' : source
+
   useEffect(() => {
-    fetchLeaderboard(source)
-  }, [source, fetchLeaderboard])
+    fetchLeaderboard(shownSource)
+  }, [shownSource, fetchLeaderboard])
 
   // The leaderboard renders after an async fetch, so the browser's native
   // hash jump fires before the target exists. Scroll once it has loaded.
@@ -860,6 +866,8 @@ export default function Home() {
       .catch(() => {})
     return () => { cancelled = true }
   }, [])
+
+  const hiddenTabs = [...(dragonlordShown ? [] : ['dragonlord']), ...(lifetimePilot ? [] : ['lifetime'])]
 
   const handleSourceChange = (src) => {
     setSource(src)
@@ -909,7 +917,7 @@ export default function Home() {
   const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && !isLifetime && avatarMode
   const filtered = canFilter && bestOnly
   // Ticket holders only needs the roster; without it Filtered shows everyone
-  const canFilterTickets = filtered && source === 'online' && eventData?.ticket_roster === true
+  const canFilterTickets = filtered && shownSource === 'online' && eventData?.ticket_roster === true
   const ticketOnly = canFilterTickets && filterWho === 'tickets'
 
   return (
@@ -1028,7 +1036,7 @@ export default function Home() {
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
-              <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
+              <EloToggle source={shownSource} onChange={handleSourceChange} hidden={hiddenTabs} />
               {canFilter && <FilterToggle active={bestOnly} onChange={handleBestOnlyChange} />}
               {canFilterTickets && <WhoToggle value={filterWho} onChange={handleFilterWhoChange} />}
             </div>
@@ -1092,7 +1100,7 @@ export default function Home() {
                         ? 'Filtered: ticket holders only (Patreon counts), each once on their best avatar. This is the race for top cut. '
                         : 'Filtered: each player appears once, on their best avatar. Top cut still gives each player one invite. ')
                       : 'Each avatar is rated separately, so a player can appear once per avatar. Top cut still gives each player one invite. ')}
-                    {eventData.top_cut_min_games > 0 && source === 'online' &&
+                    {eventData.top_cut_min_games > 0 && shownSource === 'online' &&
                       `An entry needs ${eventData.top_cut_min_games} ranked games to count for top cut. `}
                     {endsText && <span className="text-text font-semibold">{endsText}</span>}
                   </p>
@@ -1100,14 +1108,14 @@ export default function Home() {
               </div>
               <EventLeaderboardTable
                 leaderboard={leaderboard}
-                avatarBadges={source === 'online' ? avatarBadges : undefined}
+                avatarBadges={shownSource === 'online' ? avatarBadges : undefined}
                 avatarImageFiles={avatarImageFiles}
                 avatarMode={avatarMode}
                 userId={user ? user.user_id : null}
                 bestOnly={filtered}
                 ticketOnly={ticketOnly}
-                topCutMinGames={source === 'online' ? eventData.top_cut_min_games || 0 : 0}
-                podium={source === 'online'}
+                topCutMinGames={shownSource === 'online' ? eventData.top_cut_min_games || 0 : 0}
+                podium={shownSource === 'online'}
               />
             </>
           )}
@@ -1115,7 +1123,7 @@ export default function Home() {
       ) : (
         <section id={LEADERBOARD_ANCHOR} className="text-center py-4 scroll-mt-20">
           <div className="flex justify-center mb-6">
-            <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
+            <EloToggle source={shownSource} onChange={handleSourceChange} hidden={hiddenTabs} />
           </div>
           <div className="max-w-2xl mx-auto px-6 py-10 mb-8 bg-bg-surface border border-border rounded-[10px]">
             <h2 className="text-3xl font-display text-white mb-2">No Active Event</h2>

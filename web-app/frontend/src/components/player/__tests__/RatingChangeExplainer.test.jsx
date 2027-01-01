@@ -1,8 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import MatchHistoryTable from '../MatchHistoryTable'
 import { winChance, changeReason, odds } from '../RatingChangeExplainer'
+
+// The lifetime row is behind the lifetime_avatar_ratings pilot; on here
+vi.mock('@/hooks/useLifetimeAvatarPilot', () => ({ default: () => true }))
 
 const base = {
   match_id: 1, opponent: 'Bob', opponent_id: '2', date: '2026-12-20 12:00:00',

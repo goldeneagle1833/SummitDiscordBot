@@ -5,6 +5,7 @@ import { get } from '@/api/client'
 import Spinner from '@/components/ui/Spinner'
 import usePageTitle from '@/hooks/usePageTitle'
 import PlayerHeader from '@/components/player/PlayerHeader'
+import useLifetimeAvatarPilot from '@/hooks/useLifetimeAvatarPilot'
 import OverallStats from '@/components/player/OverallStats'
 import EloBrackets from '@/components/player/EloBrackets'
 import AvatarPerformance from '@/components/player/AvatarPerformance'
@@ -61,6 +62,7 @@ const PER_PAGE_OPTIONS = [15, 25, 50]
 export default function Player() {
   usePageTitle('Player')
   const { playerId } = useParams()
+  const lifetimePilot = useLifetimeAvatarPilot()
   const { user: authUser, refreshUser } = useAuth()
   const isAdmin = authUser && authUser.is_admin
   const isOwner = authUser && String(authUser.user_id) === String(playerId)
@@ -380,7 +382,7 @@ export default function Player() {
         playerId={playerId}
         headline={headline}
         avatarEntries={avatarMode ? avatarEntries : []}
-        lifetimeAvatarEntries={data.lifetime_avatar_elo || []}
+        lifetimeAvatarEntries={lifetimePilot ? (data.lifetime_avatar_elo || []) : []}
         eventFilter={eventFilter}
         pastEvents={pastEvents}
         onEventChange={(val) => refetch(val, 1, undefined, 1)}

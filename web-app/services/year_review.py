@@ -166,10 +166,14 @@ def _save(player_id: str, year: int, data: dict) -> None:
 
 
 def _fresh(built_at: float, year: int, now: datetime) -> bool:
+    if time.time() - built_at < REFRESH_SECONDS:
+        # Fresh enough in any year; before this check a past year built on
+        # Jan 1 was rebuilt on every request until Jan 2
+        return True
     if year < now.year:
         # A past year only changes if it was last built before the year ended
         return built_at >= datetime(year + 1, 1, 2, tzinfo=timezone.utc).timestamp()
-    return time.time() - built_at < REFRESH_SECONDS
+    return False
 
 
 def get_year_review(player_id, year: int | None = None, now: datetime | None = None) -> dict:

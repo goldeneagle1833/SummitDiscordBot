@@ -6,6 +6,7 @@ import logging
 import random
 import asyncio
 import sqlite3
+import time
 
 import config
 from repositories.tag_me_repo import send_with_tag_me
@@ -1779,6 +1780,8 @@ class LFGCog(commands.Cog):
         !skill_match range <start> <max> (e.g. !skill_match range 100 300)
         """
         from repositories.skill_match_repo import (
+            everyone_queues,
+            opted_out,
             set_skill_match,
             set_skill_match_range,
             skill_match_range,
@@ -1807,7 +1810,12 @@ class LFGCog(commands.Cog):
         else:
             current = await asyncio.to_thread(wants_skill_match, ctx.author.id)
         rng = await asyncio.to_thread(skill_match_range, ctx.author.id)
-        await ctx.send(skill_match_text(current, *rng))
+        # On for everyone in some queues (admin switch) unless the player turned it off
+        everyone = await asyncio.to_thread(everyone_queues)
+        by_everyone = []
+        if everyone and not current and not await asyncio.to_thread(opted_out, ctx.author.id):
+            by_everyone = sorted(everyone)
+        await ctx.send(skill_match_text(current, *rng, everyone=by_everyone))
 
     @commands.command(aliases=["tagme"])
     async def tag_me(self, ctx, setting: str = None):
@@ -5146,6 +5154,70 @@ class LFGCog(commands.Cog):
 
     @commands.command()
     @is_bot_admin()
+    async def restore_limited_decks(self, ctx):
+        """
+        Fill in card lists on past Limited seasons' runs from their saved deck
+        links, then give those lists to the archived games. Safe to run again:
+        runs that already have a list are skipped.
+        Usage: !restore_limited_decks
+        """
+        from repositories.limited_repo import (
+            archived_runs_missing_decks,
+            copy_archived_run_decks_to_games,
+            save_archived_run_deck,
+        )
+        from utils.deck_checker import scrape_Curosa
+
+        def _has_list(raw):
+            return bool(raw) and str(raw).strip() not in ("", "{}", "null")
+
+        def _restore():
+            missing = archived_runs_missing_decks()
+            fetched, found, failed = {}, 0, 0
+            for archive_id, url in missing:
+                if url not in fetched:
+                    try:
+                        fetched[url] = scrape_Curosa(url, "deck_data_test.json")
+                    except Exception as e:  # one bad link shouldn't stop the rest
+                        logger.warning("restore_limited_decks: %s failed: %s", url, e)
+                        fetched[url] = None
+                    time.sleep(0.5)  # go easy on the deck sites
+                deck = fetched[url]
+                if _has_list(deck):
+                    save_archived_run_deck(archive_id, deck)
+                    found += 1
+                else:
+                    failed += 1
+            return len(missing), found, failed, copy_archived_run_decks_to_games()
+
+        await ctx.send("Restoring card lists on past Limited seasons. This can take a while...")
+        try:
+            total, found, failed, games = await asyncio.to_thread(_restore)
+        except Exception as e:
+            logger.error(f"restore_limited_decks failed: {e}")
+            await ctx.send(f"Couldn't restore the Limited decks: {e}")
+            return
+        embed = discord.Embed(
+            title="Limited Decks Restored",
+            description=(f"Runs missing a card list: **{total}**\n"
+                         f"Card lists found: **{found}**\n"
+                         f"Links that no longer load: **{failed}**\n"
+                         f"Archived game decks filled in: **{games}**"),
+            color=discord.Color.green(),
+        )
+        embed.set_footer(text="The Meta Report's Limited tab shows them within 30 minutes.")
+        await ctx.send(embed=embed)
+
+    @restore_limited_decks.error
+    async def restore_limited_decks_error(self, ctx, error):
+        if isinstance(error, commands.MissingPermissions):
+            await ctx.send("You need administrator permissions to use this command.")
+        else:
+            logger.error(f"restore_limited_decks error: {error}")
+            await ctx.send(f"An error occurred: {error}")
+
+    @commands.command()
+    @is_bot_admin()
     async def end_limited_season(self, ctx):
         """
         End the active limited season and archive its data without starting a new one.
@@ -5597,8 +5669,23 @@ class LFGCog(commands.Cog):
             logger.error(f"Forfeit command failed for {ctx.author} ({user_id}): {e}")
 
 
-def skill_match_text(on, start_gap=120, max_gap=400):
-    """What the bot says about a player's "Skill matching" setting and range."""
+_SKILL_QUEUE_NAMES = {"ranked": "Ranked", "unranked": "Unranked", "testing": "Casual"}
+
+
+def skill_match_text(on, start_gap=120, max_gap=400, everyone=()):
+    """What the bot says about a player's "Skill matching" setting and range.
+
+    ``everyone``: queues where it is on for this player only because an admin
+    turned it on for everyone (they never turned it off themselves).
+    """
+    if everyone and not on:
+        names = " and ".join(_SKILL_QUEUE_NAMES.get(q, q) for q in everyone)
+        return (
+            f"🎯 Skill matching is **on for everyone in {names}**, so it's on for you there: "
+            f"within {start_gap} points at first, widening by 10 every 10 seconds you wait, up to "
+            f"{max_gap}. Change your range with `!skill_match range <start> <max>`, or turn it off "
+            "for yourself with `!skill_match off`."
+        )
     if on:
         return (
             "🎯 Skill matching is **on** (test). In Ranked and Casual you're paired with players near "

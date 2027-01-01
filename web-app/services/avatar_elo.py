@@ -114,6 +114,11 @@ def get_player_avatar_changes(player_id, match_db_path=None) -> dict:
     with its hidden flag True. ``*_before`` / ``*_after`` are that side's avatar
     rating just before and after the game (None where the table has no after
     value, or the side was provisional), so match history can explain the change.
+
+    Eight more values follow: the lifetime avatar rating's ``winner_change,
+    loser_change, winner_before, loser_before, winner_after, loser_after`` and
+    two hidden flags (True while that lifetime entry was provisional, with the
+    three numbers None). All None for games before lifetime avatar ratings.
     """
     changes = {}
     conn = sqlite3.connect(str(match_db_path or MATCH_RECORDS_DB_PATH))
@@ -130,9 +135,15 @@ def get_player_avatar_changes(player_id, match_db_path=None) -> dict:
                 "winner_avatar_elo_after, loser_avatar_elo_after"
                 if "winner_avatar_elo_after" in cols else "NULL, NULL"
             )
-            for ts, winner, loser, w_change, l_change, w_games, l_games, w_after, l_after in conn.execute(
+            lifetime = (
+                ", ".join(f"{side}_avatar_lifetime_{field}" for field in ("change", "before", "after", "games")
+                          for side in ("winner", "loser"))
+                if "winner_avatar_lifetime_games" in cols else ", ".join(["NULL"] * 8)
+            )
+            for (ts, winner, loser, w_change, l_change, w_games, l_games, w_after, l_after,
+                 *life) in conn.execute(
                 f"""SELECT timestamp, winner_id, losser_id, winner_avatar_elo_change,
-                           loser_avatar_elo_change, {games}, {afters}
+                           loser_avatar_elo_change, {games}, {afters}, {lifetime}
                     FROM {table}
                     WHERE (winner_id = ? OR losser_id = ?) AND winner_avatar_elo_change IS NOT NULL""",
                 (player_id, player_id),
@@ -141,12 +152,25 @@ def get_player_avatar_changes(player_id, match_db_path=None) -> dict:
                 changes[(str(ts), str(winner), str(loser))] = (
                     None if w_hidden else w_change, None if l_hidden else l_change, w_hidden, l_hidden,
                     *_before_after(w_after, w_change, w_hidden, l_after, l_change, l_hidden),
+                    *_lifetime_side_values(life),
                 )
     except sqlite3.OperationalError:
         return {}
     finally:
         conn.close()
     return changes
+
+
+def _lifetime_side_values(life) -> tuple:
+    """The lifetime avatar values of get_player_avatar_changes, provisional sides hidden."""
+    w_change, l_change, w_before, l_before, w_after, l_after, w_games, l_games = life
+    if w_games is None and l_games is None:
+        return (None,) * 6 + (False, False)
+    # A side's games count includes this game; its first 8 are provisional
+    w_hidden, l_hidden = provisional.change_hidden(w_games), provisional.change_hidden(l_games)
+    w = (None, None, None) if w_hidden else (w_change, w_before, w_after)
+    l = (None, None, None) if l_hidden else (l_change, l_before, l_after)
+    return (w[0], l[0], w[1], l[1], w[2], l[2], w_hidden, l_hidden)
 
 
 def _decay_fields(entry, is_current, paused=()) -> dict:

@@ -238,24 +238,70 @@ export function ShelfTile({ icon, big, word, sub, title, onClick, to, href, test
   return <span {...common}>{inner}</span>
 }
 
+/** The Top Players page on an avatar's lifetime ladder. */
+function lifetimeTopPlayersLink(avatar) {
+  return `/avatars/top-players?avatar=${encodeURIComponent(avatar)}&ladder=lifetime&sort=elo`
+}
+
+/**
+ * Season | Lifetime switch over the Avatars chips. Season stays the default;
+ * the switch only shows when the player has lifetime avatar entries.
+ */
+function AvatarRatings({ seasonEntries, lifetimeEntries }) {
+  const hasSeason = seasonEntries.length > 0
+  const hasLifetime = lifetimeEntries.length > 0
+  const [view, setView] = useState(hasSeason ? 'season' : 'lifetime')
+  const shown = view === 'lifetime' || !hasSeason ? 'lifetime' : 'season'
+  const btn = (id, text) => (
+    <button
+      type="button"
+      onClick={() => setView(id)}
+      aria-pressed={shown === id}
+      className={`h-8 px-3 text-xs font-semibold transition-colors ${shown === id ? 'bg-secondary text-bg-base' : 'text-text-muted hover:text-text-primary'}`}
+    >
+      {text}
+    </button>
+  )
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3 mb-2.5">
+        <h2 className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Avatars</h2>
+        {hasSeason && hasLifetime && (
+          <div className="inline-flex rounded-full border border-border overflow-hidden" role="group" aria-label="Avatar ratings period">
+            {btn('season', 'Season')}
+            {btn('lifetime', 'Lifetime')}
+          </div>
+        )}
+      </div>
+      {shown === 'lifetime'
+        ? <AvatarProgress entries={lifetimeEntries} lifetime />
+        : <AvatarProgress entries={seasonEntries} />}
+    </>
+  )
+}
+
 /**
  * Event Rating per avatar as one compact, wrapping row of chips: rated
  * avatars first (best rating first) with rating and rank, then provisional
  * ones with a small bar toward 8 games.
  */
-function AvatarProgress({ entries }) {
+function AvatarProgress({ entries, lifetime = false }) {
+  // Lifetime entries carry their rating as `elo`, season ones as `event_elo`
+  const ratingOf = (e) => (lifetime ? e.elo : e.event_elo)
+  const linkFor = lifetime ? lifetimeTopPlayersLink : topPlayersLink
+  const label = lifetime ? 'Lifetime rating per avatar' : 'Event Rating per avatar'
   const rated = entries.filter((e) => !provisionalOf(e))
-    .sort((a, b) => (b.event_elo ?? 0) - (a.event_elo ?? 0))
+    .sort((a, b) => (ratingOf(b) ?? 0) - (ratingOf(a) ?? 0))
   const provisional = entries.filter((e) => provisionalOf(e))
     .sort((a, b) => (provisionalOf(b).games ?? 0) - (provisionalOf(a).games ?? 0))
   const chip = 'inline-flex items-center gap-1.5 h-8 rounded-full border border-border bg-bg-raised/60 px-3 hover:border-secondary transition-colors whitespace-nowrap'
   return (
-    <ul className="flex flex-wrap gap-2 text-sm" aria-label="Event Rating per avatar">
+    <ul className="flex flex-wrap gap-2 text-sm" aria-label={label}>
       {rated.map((entry) => (
         <li key={entry.avatar}>
-          <Link to={topPlayersLink(entry.avatar)} title={`See the ${entry.avatar} standings`} className={chip}>
+          <Link to={linkFor(entry.avatar)} title={`See the ${entry.avatar} ${lifetime ? 'lifetime ' : ''}standings`} className={chip}>
             <strong className="text-text-primary">{entry.avatar}</strong>
-            <span className="text-secondary font-bold tabular-nums">{entry.event_elo}</span>
+            <span className="text-secondary font-bold tabular-nums">{ratingOf(entry)}</span>
             {entry.rank != null && <span className="text-xs text-text-muted tabular-nums">#{entry.rank}</span>}
             <DecayTag decay={entry.decay} inDays={entry.decay_in_days} paused={entry.decay_paused} />
           </Link>
@@ -267,7 +313,7 @@ function AvatarProgress({ entries }) {
         return (
           <li key={entry.avatar}>
             <Link
-              to={topPlayersLink(entry.avatar)}
+              to={linkFor(entry.avatar)}
               title={`${entry.avatar}: ${games} of ${PROVISIONAL_GAMES} games, rating shows after ${PROVISIONAL_GAMES}`}
               className={`${chip} border-dashed bg-transparent`}
             >
@@ -297,7 +343,7 @@ function AvatarProgress({ entries }) {
  * the showcase row (featured deck, favorite card, home store) and bio.
  */
 export default function PlayerHeader({
-  data, playerId, headline = {}, avatarEntries = [], eventFilter, pastEvents, onEventChange,
+  data, playerId, headline = {}, avatarEntries = [], lifetimeAvatarEntries = [], eventFilter, pastEvents, onEventChange,
   canSeeLifetime, onReport, createDeckHref = null, settingsItems = [], onPostseason, featured = null, bio = null, hiddenBadges = [], shownBadges = null,
   onEditPicture, onResetPicture, elements = [], themePrompt = null, views = null, viewsAreOwn = true,
   limitedRuns = null, onLimited,
@@ -483,10 +529,9 @@ export default function PlayerHeader({
         </section>
       )}
 
-      {avatarEntries.length > 0 && (
+      {(avatarEntries.length > 0 || lifetimeAvatarEntries.length > 0) && (
         <section className="basis-full order-2 lg:order-3" aria-label="Avatars">
-          <SectionLabel>Avatars</SectionLabel>
-          <AvatarProgress entries={avatarEntries} />
+          <AvatarRatings seasonEntries={avatarEntries} lifetimeEntries={lifetimeAvatarEntries} />
         </section>
       )}
 

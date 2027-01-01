@@ -236,6 +236,35 @@ class TestEveryone:
         set_everyone_queue("ranked", False)
         assert everyone_queues() == set()
 
+    def test_players_who_turned_it_off_are_left_out(self, lfg_cog, ctx):
+        set_everyone_queue("ranked", True)
+        set_skill_match(999, False)  # the joiner turned it off themselves
+        set_skill_match(222, False)
+        lfg_queue[222] = entry(10)  # 300 apart, neither uses Skill matching
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") == 222
+
+    def test_one_side_turned_off_the_other_still_held_to_range(self, lfg_cog, ctx):
+        set_everyone_queue("ranked", True)
+        set_skill_match(999, False)  # joiner out, but 222 never chose: still in
+        lfg_queue[222] = entry(10)
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") is None
+
+    def test_turning_it_back_on_clears_the_opt_out(self):
+        from repositories.skill_match_repo import opted_out
+
+        set_skill_match(999, False)
+        assert opted_out(999)
+        set_skill_match(999, True)
+        assert not opted_out(999)
+
+    def test_sweep_skips_players_who_turned_it_off(self, lfg_cog):
+        set_everyone_queue("unranked", True)
+        set_skill_match(111, False)
+        set_skill_match(222, False)
+        lfg_queue[111] = entry(5 * 60, queue_type="unranked")
+        lfg_queue[222] = entry(30, queue_type="unranked")
+        assert skill_players_ready(lfg_cog) == []
+
     def test_sweep_pairs_everyone_once_the_gap_widens(self, lfg_cog):
         set_everyone_queue("unranked", True)
         lfg_queue[111] = entry(5 * 60, queue_type="unranked")

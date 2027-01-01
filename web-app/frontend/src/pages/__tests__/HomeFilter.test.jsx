@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, within } from '@testing-library/react'
 import { renderWithRouter } from '@/test/test-utils'
 
-vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null }) }))
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: null }), useOptionalAuth: () => ({ user: null }) }))
 vi.mock('@/api/client', () => ({ get: vi.fn(() => Promise.resolve({})) }))
 vi.mock('@/api/cards', () => ({
   getAvatarImageFiles: vi.fn(() => Promise.resolve([])),
@@ -164,6 +164,17 @@ describe('Home leaderboard Filtered toggle', () => {
 
 describe('Home LM / FM tab (turned off)', () => {
   beforeEach(() => localStorage.clear())
+
+  it('has no Lifetime tab while the lifetime_avatar_ratings pilot is off', async () => {
+    localStorage.setItem('home_elo_source_preference', 'lifetime')
+    try {
+      renderWithRouter(<Home />)
+      expect(await screen.findByRole('button', { name: 'Online' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Lifetime' })).not.toBeInTheDocument()
+    } finally {
+      localStorage.removeItem('home_elo_source_preference')
+    }
+  })
 
   it('has no LM / FM button', async () => {
     renderWithRouter(<Home />)

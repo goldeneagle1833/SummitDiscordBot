@@ -16,7 +16,8 @@ with. Players with no games yet count as the starting rating.
 
 An admin can also turn it on for every player in a queue (Admin > Audit
 Log > Queue Settings, table skill_match_everyone). Then every pair in that
-queue is checked, each player with their own range (or the default).
+queue is checked, each player with their own range (or the default),
+except players who turned Skill matching off themselves (skill_match_opt_out).
 
 Matching normally happens only when someone joins, so as gaps widen two
 waiting players can become a fair pair with nobody new joining. The sweep at
@@ -79,7 +80,7 @@ class SkillGate:
     """
 
     def __init__(self, joiner_id, joiner_avatar, joiner_since, candidates, now,
-                 rating_fn=None, opted_fn=None, ranges_fn=None, everyone=False):
+                 rating_fn=None, opted_fn=None, ranges_fn=None, everyone=False, opted_out_fn=None):
         self.joiner_id = joiner_id
         self.joiner_avatar = joiner_avatar
         self.joiner_since = joiner_since or now
@@ -91,8 +92,17 @@ class SkillGate:
                 from repositories.skill_match_repo import skill_match_ids
 
                 opted_fn = skill_match_ids
-            # An admin turned it on for everyone in this queue: every player counts as opted in
-            self.opted = {joiner_id, *candidates} if everyone else opted_fn([joiner_id, *candidates])
+            if everyone:
+                # An admin turned it on for everyone in this queue: every player counts
+                # as opted in, except those who turned it off themselves
+                if opted_out_fn is None:
+                    from repositories.skill_match_repo import skill_match_opted_out_ids
+
+                    opted_out_fn = skill_match_opted_out_ids
+                players = {joiner_id, *candidates}
+                self.opted = players - opted_out_fn(list(players))
+            else:
+                self.opted = opted_fn([joiner_id, *candidates])
         except Exception as e:
             logger.warning(f"Skill matching: could not read settings, matching as usual: {e}")
             self.opted = set()
@@ -192,7 +202,7 @@ def skill_players_ready(lfg_cog, now=None):
         holding_for_voice,
         normalize_voice_preference,
     )
-    from repositories.skill_match_repo import skill_match_ids
+    from repositories.skill_match_repo import skill_match_ids, skill_match_opted_out_ids
 
     now = now or datetime.datetime.now()
     in_skill_queue = [
@@ -207,6 +217,11 @@ def skill_players_ready(lfg_cog, now=None):
         logger.warning(f"Skill matching sweep: could not read settings: {e}")
         return []
     everyone = _everyone_queues()
+    try:
+        opted_out = skill_match_opted_out_ids(in_skill_queue) if everyone else set()
+    except Exception as e:
+        logger.warning(f"Skill matching sweep: could not read opt-outs: {e}")
+        return []
     ready = []
     taken = set()  # a pair takes both players out of every queue
     for queue_type in SKILL_QUEUES:
@@ -215,7 +230,7 @@ def skill_players_ready(lfg_cog, now=None):
             for uid in in_skill_queue
             if uid in lfg_queue and queue_type in lfg_queue[uid].get("queues", {})
         }
-        queue_opted = set(waiting) if queue_type in everyone else opted
+        queue_opted = set(waiting) - opted_out if queue_type in everyone else opted
         for uid in sorted((u for u in queue_opted if u in waiting), key=lambda u: waiting[u]["timestamp"]):
             entry = waiting[uid]
             if uid in taken or entry.get("ladder_info"):

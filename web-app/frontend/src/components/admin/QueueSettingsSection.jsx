@@ -83,7 +83,7 @@ const SKILL_QUEUES = [
 ]
 
 /** Admin switch: Skill matching on for every player in a queue. */
-function SkillMatchEveryone({ everyone, onChange }) {
+function SkillMatchEveryone({ everyone, optedOut, onChange }) {
   const [saving, setSaving] = useState(null)
   const [error, setError] = useState(null)
 
@@ -104,8 +104,9 @@ function SkillMatchEveryone({ everyone, onChange }) {
     <div className="bg-bg-raised border border-border rounded-lg p-4">
       <div className="text-sm font-semibold text-text-primary">🎯 Skill matching for everyone</div>
       <p className="text-xs text-text-muted mt-0.5">
-        Turns Skill matching on for every player in that queue, whatever their own setting. Each player keeps their
-        own range (default 120, widening to 400). Takes effect on the next pairing.
+        Turns Skill matching on for every player in that queue, except players who turned it off themselves
+        {typeof optedOut === 'number' ? ` (${optedOut.toLocaleString()} so far)` : ''}. Each player keeps their own
+        range (default 120, widening to 400). Takes effect on the next pairing.
       </p>
       {error && <p className="text-xs text-accent-red mt-2">{error}</p>}
       <div className="mt-3 divide-y divide-border">
@@ -167,6 +168,7 @@ export default function QueueSettingsSection() {
       </p>
       <SkillMatchEveryone
         everyone={data.skill_match_everyone || {}}
+        optedOut={data.skill_match_opted_out}
         onChange={(everyone) => setData((d) => ({ ...d, skill_match_everyone: everyone }))}
       />
       <div className="grid gap-3 md:grid-cols-3 items-start">

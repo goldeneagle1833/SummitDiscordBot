@@ -1,8 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import MatchHistoryTable from '../MatchHistoryTable'
 import { winChance, changeReason, odds } from '../RatingChangeExplainer'
+
+// The lifetime row is behind the lifetime_avatar_ratings pilot; on here
+vi.mock('@/hooks/useLifetimeAvatarPilot', () => ({ default: () => true }))
 
 const base = {
   match_id: 1, opponent: 'Bob', opponent_id: '2', date: '2026-12-20 12:00:00',
@@ -68,5 +71,16 @@ describe('rating change explainer', () => {
     renderTable([{ ...base, result: 'Win', elo_change: 12 }], { ratingHelp: false })
     expect(screen.queryByLabelText('How the rating number works')).toBeNull()
     expect(screen.queryByTestId('rating-change')).toBeNull()
+  })
+
+  it('shows the lifetime Avatar change for the game', () => {
+    renderTable([{
+      ...base, result: 'Loss', elo_change: -22, rating_before: 1600, rating_after: 1578, opponent_rating: 1490,
+      lifetime_avatar_change: -14, lifetime_avatar_before: 1710, lifetime_avatar_after: 1696,
+    }])
+    fireEvent.click(screen.getByTestId('rating-change'))
+    const row = screen.getByTestId('lifetime-avatar-change')
+    expect(row).toHaveTextContent('Lifetime Witch rating')
+    expect(row).toHaveTextContent('1710 → 1696 (-14)')
   })
 })

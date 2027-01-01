@@ -1,7 +1,7 @@
 import usePilot from '@/hooks/usePilot'
 import { useOptionalAuth } from '@/context/AuthContext'
 
-/** Lifetime Avatar ratings views (home Lifetime tab, profile switch, Avatar
+/** Lifetime Avatar ratings views (Rating Leaderboards board, profile switch, Avatar
  *  page pilots, match popup row) are behind the lifetime_avatar_ratings pilot.
  *  Admins always see them. False while the pilot list is loading. */
 export default function useLifetimeAvatarPilot() {

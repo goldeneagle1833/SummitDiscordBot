@@ -165,7 +165,7 @@ describe('Home leaderboard Filtered toggle', () => {
 describe('Home LM / FM tab (turned off)', () => {
   beforeEach(() => localStorage.clear())
 
-  it('has no Lifetime tab while the lifetime_avatar_ratings pilot is off', async () => {
+  it('has no Lifetime tab (it lives on the Rating Leaderboards page), even when it was the saved pick', async () => {
     localStorage.setItem('home_elo_source_preference', 'lifetime')
     try {
       renderWithRouter(<Home />)

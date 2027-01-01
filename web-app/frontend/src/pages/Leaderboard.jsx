@@ -5,12 +5,17 @@ import { DECAY_RULE } from '@/components/common/DecayTag'
 import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import Spinner from '@/components/ui/Spinner'
+import LifetimeAvatarLeaderboard from '@/components/leaderboard/LifetimeAvatarLeaderboard'
+import { useOptionalAuth } from '@/context/AuthContext'
+import useLifetimeAvatarPilot from '@/hooks/useLifetimeAvatarPilot'
+import { getAvatarImageFiles } from '@/api/cards'
 import {
   getCombinedLeaderboard,
   getLimitedLeaderboard,
   getEvents,
   getArchivedLeaderboard,
   getPreconStandings,
+  getLifetimeAvatarLeaderboards,
 } from '@/api/leaderboard'
 import usePageTitle from '@/hooks/usePageTitle'
 import { isNum } from '@/utils/provisional'
@@ -20,6 +25,7 @@ import { isNum } from '@/utils/provisional'
 const CURRENT = 'current'
 const LIFETIME = 'lifetime'
 const LIMITED = 'limited'
+const LIFETIME_AVATARS = 'lifetime-avatars'
 const eventKey = (eventId) => `event:${eventId}`
 const preconKey = (seasonId) => `precon:${seasonId}`
 
@@ -245,6 +251,37 @@ function LifetimeBoard({ lifetimeData, elos }) {
   )
 }
 
+// Lifetime Avatar ratings (behind the lifetime_avatar_ratings pilot): loads
+// when picked, not with the rest of the page
+function LifetimeAvatarBoard() {
+  const auth = useOptionalAuth()
+  const [data, setData] = useState(null)
+  const [files, setFiles] = useState([])
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    getLifetimeAvatarLeaderboards()
+      .then((d) => { if (!cancelled) setData(d) })
+      .catch(() => { if (!cancelled) setFailed(true) })
+    getAvatarImageFiles()
+      .then((f) => { if (!cancelled) setFiles(f || []) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+  return (
+    <section>
+      <BoardHeader title="Lifetime Avatar Ratings" meta="The best pilots of every avatar across seasons" />
+      {failed ? (
+        <p className="text-text-muted text-center py-8">Couldn't load lifetime Avatar ratings.</p>
+      ) : data ? (
+        <LifetimeAvatarLeaderboard data={data} avatarImageFiles={files} userId={auth?.user?.user_id ?? null} />
+      ) : (
+        <Spinner className="py-12" />
+      )}
+    </section>
+  )
+}
+
 function LimitedBoard({ limitedData }) {
   const leaderboard = limitedData.leaderboard || limitedData
   const trophyRuns = limitedData.trophy_runs || []
@@ -351,6 +388,7 @@ export default function Leaderboard() {
   const [pastEvents, setPastEvents] = useState([])
   const [preconSeasons, setPreconSeasons] = useState([])
   const [loading, setLoading] = useState(true)
+  const lifetimeAvatarPilot = useLifetimeAvatarPilot()
 
   useEffect(() => {
     const fetchAll = async () => {
@@ -403,6 +441,9 @@ export default function Leaderboard() {
       })
     }
     const allTime = [{ key: LIFETIME, title: 'Lifetime Rating', meta: `${plural(lifetimeData.length, 'player')} · every event` }]
+    if (lifetimeAvatarPilot) {
+      allTime.push({ key: LIFETIME_AVATARS, title: 'Lifetime Avatar ratings', meta: 'Each player on each avatar' })
+    }
     if (limitedData) {
       const stats = limitedData.stats || {}
       allTime.push({
@@ -436,7 +477,7 @@ export default function Leaderboard() {
       })
     }
     return result
-  }, [eventInfo, eventLeaderboard, lifetimeData, limitedData, pastEvents, preconSeasons])
+  }, [eventInfo, eventLeaderboard, lifetimeData, limitedData, pastEvents, preconSeasons, lifetimeAvatarPilot])
 
   const keys = useMemo(() => groups.flatMap((g) => g.items.map((i) => i.key)), [groups])
   const requested = searchParams.get('board') || CURRENT
@@ -470,6 +511,7 @@ export default function Leaderboard() {
         <div className="flex-1 min-w-0">
           {selected === CURRENT && <CurrentEventBoard eventData={eventData} />}
           {selected === LIFETIME && <LifetimeBoard lifetimeData={lifetimeData} elos={elos} />}
+          {selected === LIFETIME_AVATARS && <LifetimeAvatarBoard />}
           {selected === LIMITED && limitedData && <LimitedBoard limitedData={limitedData} />}
           {selectedEvent && <ArchivedEventBoard key={selectedEvent.event_id} event={selectedEvent} />}
           {selectedPrecon && <PreconSeasonBoard key={selectedPrecon.season_id} season={selectedPrecon} />}

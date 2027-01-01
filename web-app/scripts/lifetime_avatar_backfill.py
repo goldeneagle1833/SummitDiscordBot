@@ -61,13 +61,14 @@ def collect_games(match_conn, decks_path):
 
     ranked = RANKED if "match_type" in cols else "1"
     rows = match_conn.execute(
-        f"""SELECT match_id, {col('event_id')}, timestamp, winner_id, winner_display_name,
+        # rowid = archive_id, the archive's own key (it has no match_id column)
+        f"""SELECT rowid, {col('event_id')}, timestamp, winner_id, winner_display_name,
                    losser_id, losser_display_name, {col('winner_avatar')}, {col('loser_avatar')},
                    {col('json_deck_data_winner')}, {col('json_deck_data_loser')}, {col('json_deck_data')}
             FROM match_records_archive WHERE {ranked}"""
     )
     games, counts = [], defaultdict(lambda: {"games": 0, "used": 0})
-    for (match_id, event_id, ts, w_id, w_name, l_id, l_name, w_av, l_av,
+    for (archive_id, event_id, ts, w_id, w_name, l_id, l_name, w_av, l_av,
          w_json, l_json, old_json) in rows:
         counts[event_id]["games"] += 1
         # Older games only saved json_deck_data, the winner's deck
@@ -77,7 +78,7 @@ def collect_games(match_conn, decks_path):
         if not (w_av and l_av and when and w_id and l_id) or w_id == l_id:
             continue
         counts[event_id]["used"] += 1
-        games.append((match_id, event_id, when, w_id, w_name, w_av, l_id, l_name, l_av))
+        games.append((archive_id, event_id, when, w_id, w_name, w_av, l_id, l_name, l_av))
     games.sort(key=lambda g: (g[2], g[0]))
     return games, counts
 

@@ -37,11 +37,14 @@ def _setup(tmp_path):
 
     m = sqlite3.connect(match_db)
     m.execute("""CREATE TABLE match_records_archive (
-        match_id INTEGER PRIMARY KEY, event_id INTEGER, timestamp TEXT, winner_id INTEGER,
+        archive_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, original_match_id INTEGER, timestamp TEXT, winner_id INTEGER,
         winner_display_name TEXT, losser_id INTEGER, losser_display_name TEXT, match_type TEXT,
         winner_avatar TEXT, loser_avatar TEXT, json_deck_data TEXT,
         json_deck_data_winner TEXT, json_deck_data_loser TEXT)""")
-    m.executemany("INSERT INTO match_records_archive VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+    # The live archive's layout: archive_id key, no match_id column
+    m.executemany("INSERT INTO match_records_archive (archive_id, event_id, timestamp, winner_id, "
+                  "winner_display_name, losser_id, losser_display_name, match_type, winner_avatar, loser_avatar, "
+                  "json_deck_data, json_deck_data_winner, json_deck_data_loser) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [
         (1, 7, "2026-09-01T10:00:00+00:00", 1, "Ann old", 2, "Bob", "ranked", None, None, None, _deck("Witch"), _deck("Seer")),
         (2, 7, "2026-09-02T10:00:00", 1, "Ann old", 2, "Bob", None, "Witch", "Seer", None, None, None),
         (3, 7, "2026-09-03T10:00:00Z", 3, "Cat old", 1, "Ann old", "ranked", None, None, _deck("Geomancer"), None, _deck("Witch")),

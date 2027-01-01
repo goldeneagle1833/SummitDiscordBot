@@ -1779,6 +1779,8 @@ class LFGCog(commands.Cog):
         !skill_match range <start> <max> (e.g. !skill_match range 100 300)
         """
         from repositories.skill_match_repo import (
+            everyone_queues,
+            opted_out,
             set_skill_match,
             set_skill_match_range,
             skill_match_range,
@@ -1807,7 +1809,12 @@ class LFGCog(commands.Cog):
         else:
             current = await asyncio.to_thread(wants_skill_match, ctx.author.id)
         rng = await asyncio.to_thread(skill_match_range, ctx.author.id)
-        await ctx.send(skill_match_text(current, *rng))
+        # On for everyone in some queues (admin switch) unless the player turned it off
+        everyone = await asyncio.to_thread(everyone_queues)
+        by_everyone = []
+        if everyone and not current and not await asyncio.to_thread(opted_out, ctx.author.id):
+            by_everyone = sorted(everyone)
+        await ctx.send(skill_match_text(current, *rng, everyone=by_everyone))
 
     @commands.command(aliases=["tagme"])
     async def tag_me(self, ctx, setting: str = None):
@@ -5597,8 +5604,23 @@ class LFGCog(commands.Cog):
             logger.error(f"Forfeit command failed for {ctx.author} ({user_id}): {e}")
 
 
-def skill_match_text(on, start_gap=120, max_gap=400):
-    """What the bot says about a player's "Skill matching" setting and range."""
+_SKILL_QUEUE_NAMES = {"ranked": "Ranked", "unranked": "Unranked", "testing": "Casual"}
+
+
+def skill_match_text(on, start_gap=120, max_gap=400, everyone=()):
+    """What the bot says about a player's "Skill matching" setting and range.
+
+    ``everyone``: queues where it is on for this player only because an admin
+    turned it on for everyone (they never turned it off themselves).
+    """
+    if everyone and not on:
+        names = " and ".join(_SKILL_QUEUE_NAMES.get(q, q) for q in everyone)
+        return (
+            f"🎯 Skill matching is **on for everyone in {names}**, so it's on for you there: "
+            f"within {start_gap} points at first, widening by 10 every 10 seconds you wait, up to "
+            f"{max_gap}. Change your range with `!skill_match range <start> <max>`, or turn it off "
+            "for yourself with `!skill_match off`."
+        )
     if on:
         return (
             "🎯 Skill matching is **on** (test). In Ranked and Casual you're paired with players near "

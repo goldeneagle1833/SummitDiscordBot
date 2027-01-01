@@ -86,3 +86,16 @@ def test_skill_match_for_everyone_bad_requests(admin):
 
 def test_skill_match_for_everyone_needs_admin(client):
     assert client.post("/api/admin/skill-match-everyone", json={"queue": "ranked", "on": True}).status_code in (401, 403)
+
+
+def test_turning_skill_matching_off_is_remembered(admin):
+    from repositories.skill_match_repo import SkillMatchRepository
+
+    repo = SkillMatchRepository()
+    assert not repo.opted_out("100")
+    repo.set_skill_match("100", False)
+    assert repo.opted_out("100")
+    assert admin.get("/api/admin/queue-settings").get_json()["skill_match_opted_out"] == 1
+    repo.set_skill_match("100", True)
+    assert not repo.opted_out("100")
+    assert repo.wants_skill_match("100")

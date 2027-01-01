@@ -130,3 +130,15 @@ class TestSkillMatchRange:
         assert body["ready"] is False and body["estimate"] is None  # not built yet
         c = _discord_user(client, "111")
         assert c.get("/api/player/123456789/queue-settings/wait-estimate").status_code == 403
+
+
+class TestSkillMatchOptOut:
+    def test_profile_shows_the_opt_out_and_a_tag_me_save_leaves_it_alone(self, client):
+        c = _discord_user(client)
+        body = c.get("/api/player/123456789/queue-settings").get_json()
+        assert body["skill_match_opted_out"] is False
+        # Saving another setting without skill_match doesn't count as turning it off
+        c.post("/api/player/123456789/queue-settings", json={"tag_me": False})
+        assert c.get("/api/player/123456789/queue-settings").get_json()["skill_match_opted_out"] is False
+        c.post("/api/player/123456789/queue-settings", json={"skill_match": False})
+        assert c.get("/api/player/123456789/queue-settings").get_json()["skill_match_opted_out"] is True

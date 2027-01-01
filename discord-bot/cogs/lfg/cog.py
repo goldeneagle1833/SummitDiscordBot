@@ -6,6 +6,7 @@ import logging
 import random
 import asyncio
 import sqlite3
+import time
 
 import config
 from repositories.tag_me_repo import send_with_tag_me
@@ -5149,6 +5150,70 @@ class LFGCog(commands.Cog):
             await ctx.send("You need administrator permissions to use this command.")
         else:
             logger.error(f"rename_limited_season error: {error}")
+            await ctx.send(f"An error occurred: {error}")
+
+    @commands.command()
+    @is_bot_admin()
+    async def restore_limited_decks(self, ctx):
+        """
+        Fill in card lists on past Limited seasons' runs from their saved deck
+        links, then give those lists to the archived games. Safe to run again:
+        runs that already have a list are skipped.
+        Usage: !restore_limited_decks
+        """
+        from repositories.limited_repo import (
+            archived_runs_missing_decks,
+            copy_archived_run_decks_to_games,
+            save_archived_run_deck,
+        )
+        from utils.deck_checker import scrape_Curosa
+
+        def _has_list(raw):
+            return bool(raw) and str(raw).strip() not in ("", "{}", "null")
+
+        def _restore():
+            missing = archived_runs_missing_decks()
+            fetched, found, failed = {}, 0, 0
+            for archive_id, url in missing:
+                if url not in fetched:
+                    try:
+                        fetched[url] = scrape_Curosa(url, "deck_data_test.json")
+                    except Exception as e:  # one bad link shouldn't stop the rest
+                        logger.warning("restore_limited_decks: %s failed: %s", url, e)
+                        fetched[url] = None
+                    time.sleep(0.5)  # go easy on the deck sites
+                deck = fetched[url]
+                if _has_list(deck):
+                    save_archived_run_deck(archive_id, deck)
+                    found += 1
+                else:
+                    failed += 1
+            return len(missing), found, failed, copy_archived_run_decks_to_games()
+
+        await ctx.send("Restoring card lists on past Limited seasons. This can take a while...")
+        try:
+            total, found, failed, games = await asyncio.to_thread(_restore)
+        except Exception as e:
+            logger.error(f"restore_limited_decks failed: {e}")
+            await ctx.send(f"Couldn't restore the Limited decks: {e}")
+            return
+        embed = discord.Embed(
+            title="Limited Decks Restored",
+            description=(f"Runs missing a card list: **{total}**\n"
+                         f"Card lists found: **{found}**\n"
+                         f"Links that no longer load: **{failed}**\n"
+                         f"Archived game decks filled in: **{games}**"),
+            color=discord.Color.green(),
+        )
+        embed.set_footer(text="The Meta Report's Limited tab shows them within 30 minutes.")
+        await ctx.send(embed=embed)
+
+    @restore_limited_decks.error
+    async def restore_limited_decks_error(self, ctx, error):
+        if isinstance(error, commands.MissingPermissions):
+            await ctx.send("You need administrator permissions to use this command.")
+        else:
+            logger.error(f"restore_limited_decks error: {error}")
             await ctx.send(f"An error occurred: {error}")
 
     @commands.command()

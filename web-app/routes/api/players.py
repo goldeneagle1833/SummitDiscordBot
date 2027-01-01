@@ -4539,6 +4539,8 @@ def get_queue_settings(player_id):
         "skill_match": SkillMatchRepository().wants_skill_match(key),
         # Queues where an admin turned Skill matching on for everyone
         "skill_match_everyone": sorted(SkillMatchRepository().everyone_queues()),
+        # True once the player turned it off themselves (then "on for everyone" skips them)
+        "skill_match_opted_out": SkillMatchRepository().opted_out(key),
         **_skill_range_json(SkillMatchRepository().get_range(key)),
     })
 

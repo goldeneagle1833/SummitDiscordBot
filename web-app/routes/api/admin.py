@@ -2161,6 +2161,7 @@ def queue_settings_summary():
     return jsonify({
         "success": True, "players": len(ids), "settings": settings,
         "skill_match_everyone": everyone,
+        "skill_match_opted_out": SkillMatchRepository().opted_out_count(),
     })
 
 

@@ -40,6 +40,17 @@ CREATE_EVERYONE = """
     )
 """
 
+# Players who turned Skill matching OFF themselves (row = chose off). Kept
+# apart from "never chose" so the admin "on for everyone" switch can include
+# players who never picked while leaving out those who turned it off.
+CREATE_OPT_OUT = """
+    CREATE TABLE IF NOT EXISTS skill_match_opt_out (
+        user_id TEXT PRIMARY KEY,
+        set_at TEXT NOT NULL,
+        source TEXT
+    )
+"""
+
 DEFAULT_START_GAP = 120
 DEFAULT_MAX_GAP = 400
 # What a player may pick (the website and !skill_match range enforce these)
@@ -62,6 +73,7 @@ def _get_connection():
         """)
         conn.execute(CREATE_RANGES)
         conn.execute(CREATE_EVERYONE)
+        conn.execute(CREATE_OPT_OUT)
         yield conn
         conn.commit()
     except Exception:
@@ -133,10 +145,41 @@ def set_skill_match(user_id, on: bool, source: str = "discord") -> bool:
                 """,
                 (str(user_id), datetime.datetime.now(datetime.timezone.utc).isoformat(), source),
             )
+            conn.execute("DELETE FROM skill_match_opt_out WHERE user_id = ?", (str(user_id),))
         else:
             conn.execute("DELETE FROM skill_match_players WHERE user_id = ?", (str(user_id),))
+            # Remember the choice so "on for everyone" leaves this player out
+            conn.execute(
+                """
+                INSERT INTO skill_match_opt_out (user_id, set_at, source) VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET set_at = excluded.set_at, source = excluded.source
+                """,
+                (str(user_id), datetime.datetime.now(datetime.timezone.utc).isoformat(), source),
+            )
     logger.info(f"Skill matching {'on' if on else 'off'} for {user_id} ({source})")
     return on
+
+
+def opted_out(user_id) -> bool:
+    """True if the player turned Skill matching off themselves."""
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM skill_match_opt_out WHERE user_id = ?", (str(user_id),)
+        ).fetchone()
+    return row is not None
+
+
+def skill_match_opted_out_ids(user_ids) -> set[int]:
+    """The given players who turned Skill matching off themselves, as ints."""
+    ids = [str(u) for u in user_ids if u is not None]
+    if not ids:
+        return set()
+    placeholders = ",".join("?" * len(ids))
+    with _get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT user_id FROM skill_match_opt_out WHERE user_id IN ({placeholders})", ids
+        ).fetchall()
+    return {int(row[0]) for row in rows if str(row[0]).isdigit()}
 
 
 def clean_range(start_gap, max_gap):

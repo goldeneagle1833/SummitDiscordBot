@@ -65,6 +65,7 @@ const RULES = [
   ['Each Avatar has its own rating.', 'The number is how much the rating on the Avatar you played went up or down in that game.'],
   ['The rating gap matters most.', 'Beat someone rated above you and you gain a lot. Lose to someone rated below you and you lose a lot. The expected result only moves it a little.'],
   ['New Avatars swing more.', 'While an Avatar has few games its rating is still settling, so each game moves it further. After about 20 games the swings get smaller.'],
+  ['Big upsets are cushioned.', "If you lose to a player whose lifetime rating is well below yours, part of the loss is taken off: nothing up to a 100-point lifetime gap, rising to half off at a 300-point gap or more. Sorcery is swingy, and one bad game shouldn't cost too much."],
   ["Your opponent's games count too.", 'Against an opponent whose Avatar is still new (provisional), the result counts for less either way.'],
   ['Inactivity decay comes off first.', 'If an Avatar sat idle long enough to decay, that comes off before your next game, so "before" can be lower than where you left it.'],
   ['First 8 games are provisional.', 'Changes show as a dash until an Avatar has 8 games.'],

@@ -105,6 +105,43 @@ def test_player_mode_and_running_seasons_earn_nothing(patched, elo_db, match_db)
     assert get_all_honours() == []
 
 
+def test_honours_are_kept_while_the_ended_seasons_stay_the_same(patched, elo_db, match_db, monkeypatch):
+    """New games (the bot writes all day) don't rebuild the list; a newly ended season does."""
+    from services import avatar_honours
+
+    _add_event(elo_db, 9, "Gothic Season 9")
+    _add_entry(elo_db, 9, A, "Imposter", 1700, 20)
+    builds = []
+    real = avatar_honours._season_honours
+    monkeypatch.setattr(avatar_honours, "_season_honours", lambda *a: builds.append(1) or real(*a))
+
+    avatar_honours.get_all_honours()
+    _add_games(match_db, 9, A, "Imposter", B, "Seer", 2)  # the database file changes
+    avatar_honours.get_all_honours()
+    assert len(builds) == 1
+
+    _add_event(elo_db, 10, "Gothic Season 10")
+    _add_entry(elo_db, 10, B, "Druid", 1600, 11)
+    honours = avatar_honours.get_honours_by_player()
+    assert len(builds) == 3  # both seasons, rebuilt for the new list
+    assert honours["2"][0]["title"] == "Gothic Season 10 Top Druid"
+
+
+def test_honours_cache_expires(patched, elo_db, monkeypatch):
+    from services import avatar_honours
+
+    _add_event(elo_db, 9, "Gothic Season 9")
+    builds = []
+    real = avatar_honours._season_honours
+    monkeypatch.setattr(avatar_honours, "_season_honours", lambda *a: builds.append(1) or real(*a))
+    clock = [1000.0]
+    monkeypatch.setattr(avatar_honours.time, "monotonic", lambda: clock[0])
+    avatar_honours.get_all_honours()
+    clock[0] += avatar_honours.CACHE_SECONDS + 1
+    avatar_honours.get_all_honours()
+    assert len(builds) == 2
+
+
 def test_avatar_honours_route(patched, elo_db, match_db):
     _add_event(elo_db, 9, "Gothic Season 9")
     _add_entry(elo_db, 9, A, "Imposter", 1700, 20)

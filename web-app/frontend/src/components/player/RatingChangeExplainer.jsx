@@ -1,4 +1,5 @@
 import { isNum, signed } from '@/utils/provisional'
+import useLifetimeAvatarPilot from '@/hooks/useLifetimeAvatarPilot'
 
 /** Chance to win going in from two ratings (the plain Elo curve; Glicko-2 also weighs rating certainty). */
 export function winChance(rating, opponentRating) {
@@ -70,9 +71,12 @@ const RULES = [
   ['Inactivity decay comes off first.', 'If an Avatar sat idle long enough to decay, that comes off before your next game, so "before" can be lower than where you left it.'],
   ['First 8 games are provisional.', 'Changes show as a dash until an Avatar has 8 games.'],
 ]
+const LIFETIME_RULE = ['Lifetime Avatar rating never resets.', 'Every Ranked game also moves a second rating on that Avatar that carries across seasons (Season 9 on) and never decays.']
 
 /** Popup explaining a match's rating change, or (with no match) how the number works in general. */
 export default function RatingChangeExplainer({ match, onClose }) {
+  const lifetimeOn = useLifetimeAvatarPilot()
+  const rules = lifetimeOn ? [...RULES, LIFETIME_RULE] : RULES
   const chance = match && !match.opponent_rating_provisional ? winChance(match.rating_before, match.opponent_rating) : null
   const reason = match ? changeReason(match) : null
   const changed = match && isNum(match.elo_change)
@@ -91,7 +95,7 @@ export default function RatingChangeExplainer({ match, onClose }) {
           <button onClick={onClose} aria-label="Close" className="text-text-muted hover:text-text-primary text-lg leading-none">&times;</button>
         </div>
 
-        {match && hasRatingDetail(match) && (
+        {match && (hasRatingDetail(match) || (lifetimeOn && isNum(match.lifetime_avatar_change))) && (
           <div className="rounded border border-border bg-bg-raised/50 p-3 mb-3 text-sm space-y-1.5" data-testid="rating-detail">
             {isNum(match.rating_before) && (
               <div className="flex justify-between gap-3">
@@ -108,6 +112,17 @@ export default function RatingChangeExplainer({ match, onClose }) {
                 {match.opponent_rating_provisional ? 'Provisional' : isNum(match.opponent_rating) ? Math.round(match.opponent_rating) : '-'}
               </span>
             </div>
+            {lifetimeOn && isNum(match.lifetime_avatar_change) && (
+              <div className="flex justify-between gap-3" data-testid="lifetime-avatar-change">
+                <span className="text-text-muted">Lifetime{match.player_avatar ? ` ${match.player_avatar}` : ' Avatar'} rating</span>
+                <span className="font-medium whitespace-nowrap">
+                  {isNum(match.lifetime_avatar_before) && isNum(match.lifetime_avatar_after)
+                    ? <>{Math.round(match.lifetime_avatar_before)} &rarr; {Math.round(match.lifetime_avatar_after)}{' '}</>
+                    : null}
+                  <span className={match.lifetime_avatar_change >= 0 ? 'text-accent-green' : 'text-accent-red'}>({signed(match.lifetime_avatar_change)})</span>
+                </span>
+              </div>
+            )}
             {chance !== null && (
               <div className="flex justify-between gap-3">
                 <span className="text-text-muted">Your win chance going in</span>
@@ -119,7 +134,7 @@ export default function RatingChangeExplainer({ match, onClose }) {
         )}
 
         <ul className="space-y-2 text-xs text-text-secondary">
-          {RULES.map(([head, body]) => (
+          {rules.map(([head, body]) => (
             <li key={head}><span className="font-semibold text-text-primary">{head}</span> {body}</li>
           ))}
         </ul>

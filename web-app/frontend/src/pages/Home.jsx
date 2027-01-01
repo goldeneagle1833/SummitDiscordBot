@@ -2,10 +2,12 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { get } from '@/api/client'
-import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
+import { getDragonlordLeaderboard, getEventLeaderboard, getLifetimeAvatarLeaderboards, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
 import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
+import LifetimeAvatarLeaderboard from '@/components/leaderboard/LifetimeAvatarLeaderboard'
+import useLifetimeAvatarPilot from '@/hooks/useLifetimeAvatarPilot'
 import { rowLink } from '@/utils/rowClick'
 import { getUnderdogLeaderboard } from '@/api/brackets'
 import NameBadges from '@/components/player/NameBadges'
@@ -323,8 +325,9 @@ const STORAGE_KEY = 'home_elo_source_preference'
 // Paper is hidden: nobody plays on the paper ladder.
 // The LM / FM precon ladder tab is turned off too (2026-12-28). To show it again,
 // add `precon: 'LM / FM'` back after `limited` below; its loading code is still here.
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', dragonlord: 'Dragonlord', underdog: 'Underdog' }
+const SOURCE_LABELS = { online: 'Online', lifetime: 'Lifetime', limited: 'Limited', dragonlord: 'Dragonlord', underdog: 'Underdog' }
 const SOURCE_TITLES = {
+  lifetime: 'Lifetime Avatar ratings: each player on each avatar across seasons',
   dragonlord: 'Dragonlord ladder: one rating per player per champion dragon',
   precon: 'Lavamancer vs Frostmage precon ladder',
   underdog: "The season's weakest avatars and who each sends to the underdog bracket",
@@ -789,7 +792,10 @@ export default function Home() {
   const fetchLeaderboard = useCallback(async (src) => {
     setLoading(true)
     try {
-      if (src === 'underdog') {
+      if (src === 'lifetime') {
+        const data = await getLifetimeAvatarLeaderboards()
+        setEventData({ lifetime: true, ...data })
+      } else if (src === 'underdog') {
         const data = await getUnderdogLeaderboard()
         setEventData({ underdog: true, ...data })
       } else if (src === 'dragonlord') {
@@ -815,9 +821,14 @@ export default function Home() {
     }
   }, [])
 
+  // The Lifetime tab is behind the lifetime_avatar_ratings pilot (admins always);
+  // a saved Lifetime choice shows Online while the pilot is off
+  const lifetimePilot = useLifetimeAvatarPilot()
+  const shownSource = source === 'lifetime' && !lifetimePilot ? 'online' : source
+
   useEffect(() => {
-    fetchLeaderboard(source)
-  }, [source, fetchLeaderboard])
+    fetchLeaderboard(shownSource)
+  }, [shownSource, fetchLeaderboard])
 
   // The leaderboard renders after an async fetch, so the browser's native
   // hash jump fires before the target exists. Scroll once it has loaded.
@@ -855,6 +866,8 @@ export default function Home() {
       .catch(() => {})
     return () => { cancelled = true }
   }, [])
+
+  const hiddenTabs = [...(dragonlordShown ? [] : ['dragonlord']), ...(lifetimePilot ? [] : ['lifetime'])]
 
   const handleSourceChange = (src) => {
     setSource(src)
@@ -895,15 +908,16 @@ export default function Home() {
   const isPrecon = eventData?.precon === true
   const isUnderdog = eventData?.underdog === true
   const isDragonlord = eventData?.dragonlord === true
-  const hasEvent = isLimited || isPrecon || isDragonlord || eventData?.event != null
+  const isLifetime = eventData?.lifetime === true
+  const hasEvent = isLimited || isPrecon || isDragonlord || isLifetime || eventData?.event != null
   const leaderboard = (eventData?.dragonlord ? eventData?.standings : eventData?.leaderboard) || []
   const avatarMode = eventData?.event?.elo_mode === 'avatar'
   const endsText = eventEndsText(eventData?.event?.scheduled_end_at)
   // Limited already lists each player once, so Filtered only applies to avatar seasons
-  const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && avatarMode
+  const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && !isLifetime && avatarMode
   const filtered = canFilter && bestOnly
   // Ticket holders only needs the roster; without it Filtered shows everyone
-  const canFilterTickets = filtered && source === 'online' && eventData?.ticket_roster === true
+  const canFilterTickets = filtered && shownSource === 'online' && eventData?.ticket_roster === true
   const ticketOnly = canFilterTickets && filterWho === 'tickets'
 
   return (
@@ -965,7 +979,14 @@ export default function Home() {
       ) : hasEvent ? (
         <section id={LEADERBOARD_ANCHOR} className="scroll-mt-20">
           <div className="flex flex-wrap justify-between items-end gap-4 mb-5">
-            {isUnderdog ? (
+            {isLifetime ? (
+              <div>
+                <h2 className="text-3xl font-display text-white">Lifetime Avatar Ratings</h2>
+                <p className="text-sm text-text-muted mt-1 max-w-xl">
+                  The best pilots of every avatar across seasons.
+                </p>
+              </div>
+            ) : isUnderdog ? (
               <div>
                 <h2 className="text-3xl font-display text-white">Underdog Leaderboard</h2>
                 <p className="text-sm text-text-muted mt-1 max-w-xl">
@@ -1015,12 +1036,18 @@ export default function Home() {
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
-              <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
+              <EloToggle source={shownSource} onChange={handleSourceChange} hidden={hiddenTabs} />
               {canFilter && <FilterToggle active={bestOnly} onChange={handleBestOnlyChange} />}
               {canFilterTickets && <WhoToggle value={filterWho} onChange={handleFilterWhoChange} />}
             </div>
           </div>
-          {isUnderdog ? (
+          {isLifetime ? (
+            <LifetimeAvatarLeaderboard
+              data={eventData}
+              avatarImageFiles={avatarImageFiles}
+              userId={user ? user.user_id : null}
+            />
+          ) : isUnderdog ? (
             <UnderdogLeaderboard
               data={eventData}
               avatarImageFiles={avatarImageFiles}
@@ -1073,7 +1100,7 @@ export default function Home() {
                         ? 'Filtered: ticket holders only (Patreon counts), each once on their best avatar. This is the race for top cut. '
                         : 'Filtered: each player appears once, on their best avatar. Top cut still gives each player one invite. ')
                       : 'Each avatar is rated separately, so a player can appear once per avatar. Top cut still gives each player one invite. ')}
-                    {eventData.top_cut_min_games > 0 && source === 'online' &&
+                    {eventData.top_cut_min_games > 0 && shownSource === 'online' &&
                       `An entry needs ${eventData.top_cut_min_games} ranked games to count for top cut. `}
                     {endsText && <span className="text-text font-semibold">{endsText}</span>}
                   </p>
@@ -1081,14 +1108,14 @@ export default function Home() {
               </div>
               <EventLeaderboardTable
                 leaderboard={leaderboard}
-                avatarBadges={source === 'online' ? avatarBadges : undefined}
+                avatarBadges={shownSource === 'online' ? avatarBadges : undefined}
                 avatarImageFiles={avatarImageFiles}
                 avatarMode={avatarMode}
                 userId={user ? user.user_id : null}
                 bestOnly={filtered}
                 ticketOnly={ticketOnly}
-                topCutMinGames={source === 'online' ? eventData.top_cut_min_games || 0 : 0}
-                podium={source === 'online'}
+                topCutMinGames={shownSource === 'online' ? eventData.top_cut_min_games || 0 : 0}
+                podium={shownSource === 'online'}
               />
             </>
           )}
@@ -1096,7 +1123,7 @@ export default function Home() {
       ) : (
         <section id={LEADERBOARD_ANCHOR} className="text-center py-4 scroll-mt-20">
           <div className="flex justify-center mb-6">
-            <EloToggle source={source} onChange={handleSourceChange} hidden={dragonlordShown ? [] : ['dragonlord']} />
+            <EloToggle source={shownSource} onChange={handleSourceChange} hidden={hiddenTabs} />
           </div>
           <div className="max-w-2xl mx-auto px-6 py-10 mb-8 bg-bg-surface border border-border rounded-[10px]">
             <h2 className="text-3xl font-display text-white mb-2">No Active Event</h2>

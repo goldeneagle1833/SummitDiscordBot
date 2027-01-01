@@ -27,6 +27,13 @@ KNOWN_PILOTS = {
                        "download a community token PNG. Placeholder frames for now. Admins always see it.",
         "where": "website",
     },
+    "lifetime_avatar_ratings": {
+        "label": "Lifetime Avatar ratings",
+        "description": "Lifetime Avatar ratings shown everywhere: profile Avatars tab for visitors, Season | Lifetime "
+                       "switch on profile Avatar chips, home leaderboard Lifetime tab, Top Lifetime Pilots on Avatar "
+                       "pages and the lifetime change in the match \"Why\" popup. Admins always see it.",
+        "where": "website",
+    },
     "limited_leaderboard": {
         "label": "Limited leaderboard",
         "description": "Shows the Limited leaderboard to everyone (admins always see it).",
@@ -59,7 +66,9 @@ KNOWN_PILOTS = {
 }
 
 # Pilots any visitor's browser may ask about (front-end switches)
-PUBLIC_PILOTS: tuple[str, ...] = ("deck_builder_layout", "token_creator", "community_groups")
+PUBLIC_PILOTS: tuple[str, ...] = (
+    "deck_builder_layout", "token_creator", "community_groups", "lifetime_avatar_ratings",
+)
 
 # Pilots whose feature is now live for everyone and whose switch is gone.
 # A leftover row in the pilots table is not listed on Admin > Pilots.

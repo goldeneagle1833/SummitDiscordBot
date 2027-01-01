@@ -1108,6 +1108,8 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
     # Merge matches and resets into one timeline (a reset at the same moment goes first)
     timeline = [(str(a[3]), 0, i, "adj", a) for i, a in enumerate(adjustments)]
     timeline += [(str(m["timestamp"]), 1, i, "match", m) for i, m in enumerate(matches)]
+    backfill = lifetime_backfill_matches(elo_conn)
+    timeline += [(str(m["timestamp"]), 1, -len(backfill) + i, "backfill", m) for i, m in enumerate(backfill)]
     timeline.sort(key=lambda item: (item[0], item[1], item[2]))
 
     pauses = load_decay_pauses(elo_conn)
@@ -1129,6 +1131,16 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
             continue
         m = item
         w, l = m["winner_id"], m["losser_id"]
+        if kind == "backfill":
+            # A Seasons 1-8 game: only the two lifetime avatar entries move
+            wk, lk = (_entry_id(w), m["winner_avatar"]), (_entry_id(l), m["loser_avatar"])
+            avatar_entries[wk], avatar_entries[lk] = play_lifetime(
+                avatar_entries.get(wk, Rating()), avatar_entries.get(lk, Rating()), m["timestamp"]
+            )
+            avatar_games[wk] = avatar_games.get(wk, 0) + 1
+            avatar_games[lk] = avatar_games.get(lk, 0) + 1
+            backfill_names[wk], backfill_names[lk] = m["winner_display_name"], m["losser_display_name"]
+            continue
         names[w], names[l] = m["winner_display_name"], m["losser_display_name"]
         w_before, l_before = players.get(w, Rating()), players.get(l, Rating())
         ladder = [(e.display, player_games.get(u, 0)) for u, e in players.items()]
@@ -1310,6 +1322,25 @@ def ensure_lifetime_schema(conn: sqlite3.Connection) -> None:
     )
     # avatar: a lifetime avatar entry's set (NULL = the player's lifetime rating)
     _add_columns(conn, "lifetime_rating_adjustments", (("avatar", "TEXT"), *ADJUSTMENT_EXTRA_COLUMNS))
+    # Seasons 1-8 Ranked games fed into lifetime avatar entries (Bruce,
+    # 2027-01-01). Those games were rated on Elo and sit in the archive; the
+    # backfill script saves each one whose two Avatars it could read, once, and
+    # every lifetime rebuild replays them before the Glicko-2 games. They move
+    # only lifetime avatar entries: the player lifetime ladder still starts at
+    # Season 9 (Legacy ELO keeps Seasons 1-8).
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS lifetime_avatar_backfill (
+               archive_match_id INTEGER PRIMARY KEY,
+               event_id         INTEGER,
+               timestamp        TEXT    NOT NULL,
+               winner_id        INTEGER NOT NULL,
+               winner_name      TEXT,
+               winner_avatar    TEXT    NOT NULL,
+               loser_id         INTEGER NOT NULL,
+               loser_name       TEXT,
+               loser_avatar     TEXT    NOT NULL
+           )"""
+    )
 
 
 def _setting(elo_conn, key):
@@ -1521,6 +1552,30 @@ def lifetime_matches(match_conn) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _entry_id(user_id):
+    """A player id as lifetime_avatar_standings keeps it (INTEGER), so a Season 9
+    game and a Seasons 1-8 game of one player land on the same entry even when
+    one table stored the id as text."""
+    try:
+        return int(user_id)
+    except (TypeError, ValueError):
+        return user_id
+
+
+def lifetime_backfill_matches(elo_conn) -> list[dict]:
+    """Seasons 1-8 games saved for the lifetime avatar entries, oldest first."""
+    if not _table_exists(elo_conn, "lifetime_avatar_backfill"):
+        return []
+    rows = elo_conn.execute(
+        """SELECT archive_match_id, timestamp, winner_id, winner_name, winner_avatar,
+                  loser_id, loser_name, loser_avatar
+           FROM lifetime_avatar_backfill ORDER BY timestamp ASC, archive_match_id ASC"""
+    ).fetchall()
+    keys = ("archive_match_id", "timestamp", "winner_id", "winner_display_name", "winner_avatar",
+            "losser_id", "losser_display_name", "loser_avatar")
+    return [dict(zip(keys, r)) for r in rows]
+
+
 def rebuild_lifetime(elo_conn, match_conn) -> dict:
     """Replay the Glicko-2 lifetime ladder from its matches and admin resets.
 
@@ -1538,6 +1593,8 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
     ).fetchall()
     timeline = [(str(a[2]), 0, i, "adj", a) for i, a in enumerate(adjustments)]
     timeline += [(str(m["timestamp"]), 1, i, "match", m) for i, m in enumerate(matches)]
+    backfill = lifetime_backfill_matches(elo_conn)
+    timeline += [(str(m["timestamp"]), 1, -len(backfill) + i, "backfill", m) for i, m in enumerate(backfill)]
     timeline.sort(key=lambda item: (item[0], item[1], item[2]))
 
     players: dict[int, Rating] = {}
@@ -1548,6 +1605,7 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
     avatar_games: dict[tuple[int, str], int] = {}
     avatar_names: dict[tuple[int, str], str] = {}
     avatar_updates = []
+    backfill_names: dict[tuple[int, str], str] = {}
     for _, _, _, kind, item in timeline:
         if kind == "adj":
             user_id, rating, created_at, avatar, rd, vol, keep = item
@@ -1560,6 +1618,16 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
             continue
         m = item
         w, l = m["winner_id"], m["losser_id"]
+        if kind == "backfill":
+            # A Seasons 1-8 game: only the two lifetime avatar entries move
+            wk, lk = (_entry_id(w), m["winner_avatar"]), (_entry_id(l), m["loser_avatar"])
+            avatar_entries[wk], avatar_entries[lk] = play_lifetime(
+                avatar_entries.get(wk, Rating()), avatar_entries.get(lk, Rating()), m["timestamp"]
+            )
+            avatar_games[wk] = avatar_games.get(wk, 0) + 1
+            avatar_games[lk] = avatar_games.get(lk, 0) + 1
+            backfill_names[wk], backfill_names[lk] = m["winner_display_name"], m["losser_display_name"]
+            continue
         names[w], names[l] = m["winner_display_name"], m["losser_display_name"]
         w_before, l_before = players.get(w, Rating()), players.get(l, Rating())
         players[w], players[l] = play_lifetime(
@@ -1568,7 +1636,7 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
         games[w] = games.get(w, 0) + 1
         games[l] = games.get(l, 0) + 1
         if m["winner_avatar"] and m["loser_avatar"]:
-            wk, lk = (w, m["winner_avatar"]), (l, m["loser_avatar"])
+            wk, lk = (_entry_id(w), m["winner_avatar"]), (_entry_id(l), m["loser_avatar"])
             wa_before, la_before = avatar_entries.get(wk, Rating()), avatar_entries.get(lk, Rating())
             avatar_entries[wk], avatar_entries[lk] = play_lifetime(
                 wa_before, la_before, m["timestamp"], m["winner_lifetime_mult"], m["loser_lifetime_mult"]
@@ -1614,13 +1682,18 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
             "SELECT user_id, avatar, user_display_name FROM lifetime_avatar_standings"
         ).fetchall()
     }
+    # Entries played only in Seasons 1-8 take the player's current name
+    current_names = dict(elo_conn.execute(
+        "SELECT user_id, user_display_name FROM overall_standings"
+    ).fetchall())
     elo_conn.execute("DELETE FROM lifetime_avatar_standings")
     elo_conn.executemany(
         """INSERT INTO lifetime_avatar_standings
                (user_id, avatar, user_display_name, elo, rating, rd, vol, last_at, games)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
-            (uid, avatar, avatar_names.get((uid, avatar)) or lifetime_avatar_names.get((uid, avatar)),
+            (uid, avatar, avatar_names.get((uid, avatar)) or lifetime_avatar_names.get((uid, avatar))
+             or current_names.get(uid) or backfill_names.get((uid, avatar)),
              e.display, e.rating, e.rd, e.vol, e.last_at, avatar_games.get((uid, avatar), 0))
             for (uid, avatar), e in avatar_entries.items()
         ],
@@ -1643,7 +1716,7 @@ def rebuild_lifetime(elo_conn, match_conn) -> dict:
                    online_vol = ?, online_last_at = ?, online_games = ? WHERE user_id = ?""",
             (entry.display, entry.rating, entry.rd, entry.vol, entry.last_at, games.get(uid, 0), uid),
         )
-    return {"matches": len(matches), "players": len(players)}
+    return {"matches": len(matches), "players": len(players), "backfill": len(backfill)}
 
 
 def rebuild_after_fix(elo_conn, match_conn, event) -> dict:

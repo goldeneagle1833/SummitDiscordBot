@@ -17,6 +17,7 @@ import { ParitySummary } from '@/components/avatar/RatingParity'
 import AvatarGuideTab from '@/components/guides/AvatarGuideTab'
 import { AvatarFoilWinners } from '@/components/events/RainbowFoilWinners'
 import DecksLink from '@/components/deck/DecksLink'
+import { getLifetimeAvatarLadder } from '@/api/leaderboard'
 
 // Bracket cells with fewer games than this are faded as too thin to read
 const FEW_GAMES = 20
@@ -326,6 +327,54 @@ function StaffPicks({ avatarName }) {
   )
 }
 
+// ── Top lifetime pilots ───────────────────────────────────────
+
+/** The avatar's best pilots on the lifetime avatar rating (Season 9 on, never reset). */
+function LifetimePilots({ avatarName }) {
+  const [entries, setEntries] = useState(null)
+  useEffect(() => {
+    let cancelled = false
+    getLifetimeAvatarLadder(avatarName, 10)
+      .then((data) => {
+        if (cancelled) return
+        const ladder = data?.avatars?.[0]?.entries || []
+        setEntries(ladder.filter((e) => !e.provisional && e.elo != null))
+      })
+      .catch(() => { if (!cancelled) setEntries([]) })
+    return () => { cancelled = true }
+  }, [avatarName])
+  if (!entries?.length) return null
+  return (
+    <div className="p-6 border-t border-border">
+      <h3 className="text-lg font-semibold mb-1">Top Lifetime Pilots</h3>
+      <p className="text-xs text-text-muted mb-4">
+        Lifetime {avatarName} rating across every season since Season 9 (8+ Ranked games)
+      </p>
+      <ol className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {entries.map((e) => (
+          <li key={e.user_id}>
+            <Link
+              to={`/player/${e.user_id}/avatar/${encodeURIComponent(avatarName)}`}
+              className="flex items-center gap-3 rounded-lg border border-border bg-bg-raised/40 px-3 py-2 hover:border-secondary transition-colors"
+            >
+              <span className="w-6 text-right text-sm text-text-muted tabular-nums">{e.rank}</span>
+              <span className="flex-1 min-w-0 truncate font-semibold text-text-primary">{e.display_name}</span>
+              <span className="text-xs text-text-muted tabular-nums">{e.games} games</span>
+              <span className="font-bold text-secondary tabular-nums">{e.elo}</span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+      <Link
+        to={`/avatars/top-players?avatar=${encodeURIComponent(avatarName)}&ladder=lifetime&sort=elo`}
+        className="inline-block mt-3 text-sm text-secondary hover:underline"
+      >
+        Full lifetime ladder &rarr;
+      </Link>
+    </div>
+  )
+}
+
 // ── Top Player Badge ──────────────────────────────────────────
 
 function TopPlayerBadge({ topPlayers }) {
@@ -536,6 +585,9 @@ export default function AvatarDetail() {
             <StatCard value={avatar.total_matches} label="Total Matches" />
           </div>
         </div>
+
+        {/* Best pilots on the lifetime avatar rating */}
+        <LifetimePilots avatarName={avatar.name} />
 
         {/* Rainbow Foil winners (paper event prizes on this Avatar) */}
         <div className="p-6 border-t border-border">

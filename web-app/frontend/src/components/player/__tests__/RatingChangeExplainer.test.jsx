@@ -69,4 +69,15 @@ describe('rating change explainer', () => {
     expect(screen.queryByLabelText('How the rating number works')).toBeNull()
     expect(screen.queryByTestId('rating-change')).toBeNull()
   })
+
+  it('shows the lifetime Avatar change for the game', () => {
+    renderTable([{
+      ...base, result: 'Loss', elo_change: -22, rating_before: 1600, rating_after: 1578, opponent_rating: 1490,
+      lifetime_avatar_change: -14, lifetime_avatar_before: 1710, lifetime_avatar_after: 1696,
+    }])
+    fireEvent.click(screen.getByTestId('rating-change'))
+    const row = screen.getByTestId('lifetime-avatar-change')
+    expect(row).toHaveTextContent('Lifetime Witch rating')
+    expect(row).toHaveTextContent('1710 → 1696 (-14)')
+  })
 })

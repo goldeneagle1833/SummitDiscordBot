@@ -2,10 +2,11 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { get } from '@/api/client'
-import { getDragonlordLeaderboard, getEventLeaderboard, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
+import { getDragonlordLeaderboard, getEventLeaderboard, getLifetimeAvatarLeaderboards, getLimitedLeaderboard, getPreconStandings } from '@/api/leaderboard'
 import { LimitedStats, TrophyRuns, LimitedLeaderboardTable } from '@/components/leaderboard/LimitedLeaderboardContent'
 import { PreconLadder, preconSeasonText } from '@/components/leaderboard/PreconLadderContent'
 import UnderdogLeaderboard from '@/components/leaderboard/UnderdogLeaderboard'
+import LifetimeAvatarLeaderboard from '@/components/leaderboard/LifetimeAvatarLeaderboard'
 import { rowLink } from '@/utils/rowClick'
 import { getUnderdogLeaderboard } from '@/api/brackets'
 import NameBadges from '@/components/player/NameBadges'
@@ -323,8 +324,9 @@ const STORAGE_KEY = 'home_elo_source_preference'
 // Paper is hidden: nobody plays on the paper ladder.
 // The LM / FM precon ladder tab is turned off too (2026-12-28). To show it again,
 // add `precon: 'LM / FM'` back after `limited` below; its loading code is still here.
-const SOURCE_LABELS = { online: 'Online', limited: 'Limited', dragonlord: 'Dragonlord', underdog: 'Underdog' }
+const SOURCE_LABELS = { online: 'Online', lifetime: 'Lifetime', limited: 'Limited', dragonlord: 'Dragonlord', underdog: 'Underdog' }
 const SOURCE_TITLES = {
+  lifetime: 'Lifetime Avatar ratings: each player on each avatar across seasons',
   dragonlord: 'Dragonlord ladder: one rating per player per champion dragon',
   precon: 'Lavamancer vs Frostmage precon ladder',
   underdog: "The season's weakest avatars and who each sends to the underdog bracket",
@@ -789,7 +791,10 @@ export default function Home() {
   const fetchLeaderboard = useCallback(async (src) => {
     setLoading(true)
     try {
-      if (src === 'underdog') {
+      if (src === 'lifetime') {
+        const data = await getLifetimeAvatarLeaderboards()
+        setEventData({ lifetime: true, ...data })
+      } else if (src === 'underdog') {
         const data = await getUnderdogLeaderboard()
         setEventData({ underdog: true, ...data })
       } else if (src === 'dragonlord') {
@@ -895,12 +900,13 @@ export default function Home() {
   const isPrecon = eventData?.precon === true
   const isUnderdog = eventData?.underdog === true
   const isDragonlord = eventData?.dragonlord === true
-  const hasEvent = isLimited || isPrecon || isDragonlord || eventData?.event != null
+  const isLifetime = eventData?.lifetime === true
+  const hasEvent = isLimited || isPrecon || isDragonlord || isLifetime || eventData?.event != null
   const leaderboard = (eventData?.dragonlord ? eventData?.standings : eventData?.leaderboard) || []
   const avatarMode = eventData?.event?.elo_mode === 'avatar'
   const endsText = eventEndsText(eventData?.event?.scheduled_end_at)
   // Limited already lists each player once, so Filtered only applies to avatar seasons
-  const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && avatarMode
+  const canFilter = !isLimited && !isPrecon && !isUnderdog && !isDragonlord && !isLifetime && avatarMode
   const filtered = canFilter && bestOnly
   // Ticket holders only needs the roster; without it Filtered shows everyone
   const canFilterTickets = filtered && source === 'online' && eventData?.ticket_roster === true
@@ -965,7 +971,14 @@ export default function Home() {
       ) : hasEvent ? (
         <section id={LEADERBOARD_ANCHOR} className="scroll-mt-20">
           <div className="flex flex-wrap justify-between items-end gap-4 mb-5">
-            {isUnderdog ? (
+            {isLifetime ? (
+              <div>
+                <h2 className="text-3xl font-display text-white">Lifetime Avatar Ratings</h2>
+                <p className="text-sm text-text-muted mt-1 max-w-xl">
+                  The best pilots of every avatar across seasons.
+                </p>
+              </div>
+            ) : isUnderdog ? (
               <div>
                 <h2 className="text-3xl font-display text-white">Underdog Leaderboard</h2>
                 <p className="text-sm text-text-muted mt-1 max-w-xl">
@@ -1020,7 +1033,13 @@ export default function Home() {
               {canFilterTickets && <WhoToggle value={filterWho} onChange={handleFilterWhoChange} />}
             </div>
           </div>
-          {isUnderdog ? (
+          {isLifetime ? (
+            <LifetimeAvatarLeaderboard
+              data={eventData}
+              avatarImageFiles={avatarImageFiles}
+              userId={user ? user.user_id : null}
+            />
+          ) : isUnderdog ? (
             <UnderdogLeaderboard
               data={eventData}
               avatarImageFiles={avatarImageFiles}

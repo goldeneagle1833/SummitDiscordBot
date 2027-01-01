@@ -42,6 +42,7 @@ export function changeReason(match) {
 /** True when a match has enough to explain beyond the general rules. */
 export function hasRatingDetail(m) {
   return isNum(m.rating_before) || isNum(m.opponent_rating) || Boolean(m.opponent_rating_provisional)
+    || isNum(m.lifetime_avatar_change)
 }
 
 /** Opponent's rating going into the game: "1712", "Provisional" or null. */
@@ -69,6 +70,7 @@ const RULES = [
   ["Your opponent's games count too.", 'Against an opponent whose Avatar is still new (provisional), the result counts for less either way.'],
   ['Inactivity decay comes off first.', 'If an Avatar sat idle long enough to decay, that comes off before your next game, so "before" can be lower than where you left it.'],
   ['First 8 games are provisional.', 'Changes show as a dash until an Avatar has 8 games.'],
+  ['Lifetime Avatar rating never resets.', 'Every Ranked game also moves a second rating on that Avatar that carries across seasons (Season 9 on) and never decays.'],
 ]
 
 /** Popup explaining a match's rating change, or (with no match) how the number works in general. */
@@ -108,6 +110,17 @@ export default function RatingChangeExplainer({ match, onClose }) {
                 {match.opponent_rating_provisional ? 'Provisional' : isNum(match.opponent_rating) ? Math.round(match.opponent_rating) : '-'}
               </span>
             </div>
+            {isNum(match.lifetime_avatar_change) && (
+              <div className="flex justify-between gap-3" data-testid="lifetime-avatar-change">
+                <span className="text-text-muted">Lifetime{match.player_avatar ? ` ${match.player_avatar}` : ' Avatar'} rating</span>
+                <span className="font-medium whitespace-nowrap">
+                  {isNum(match.lifetime_avatar_before) && isNum(match.lifetime_avatar_after)
+                    ? <>{Math.round(match.lifetime_avatar_before)} &rarr; {Math.round(match.lifetime_avatar_after)}{' '}</>
+                    : null}
+                  <span className={match.lifetime_avatar_change >= 0 ? 'text-accent-green' : 'text-accent-red'}>({signed(match.lifetime_avatar_change)})</span>
+                </span>
+              </div>
+            )}
             {chance !== null && (
               <div className="flex justify-between gap-3">
                 <span className="text-text-muted">Your win chance going in</span>

@@ -2832,6 +2832,14 @@ def player_api(player_id):
                 rating_info["opponent_rating_provisional"] = True
             elif avatar_change[4 + opp] is not None:
                 rating_info["opponent_rating"] = avatar_change[4 + opp]
+        # The same game on the player's lifetime avatar rating (Season 9 on;
+        # left out while that lifetime entry was provisional)
+        if avatar_change is not None and len(avatar_change) >= 16:
+            me = 0 if did_win else 1
+            if not avatar_change[14 + me] and avatar_change[8 + me] is not None:
+                rating_info["lifetime_avatar_change"] = avatar_change[8 + me]
+                rating_info["lifetime_avatar_before"] = avatar_change[10 + me]
+                rating_info["lifetime_avatar_after"] = avatar_change[12 + me]
 
         player_deck_url = None
         opponent_deck_url = None
@@ -3302,17 +3310,18 @@ def player_api(player_id):
             return True
         return visibility.get(section_key, False)
 
-    # Lifetime avatar ELO (Glicko-2, first Glicko-2 season on): same visibility
-    # as the profile's lifetime ELO; empty before that season
+    # Lifetime avatar ELO (Glicko-2, first Glicko-2 season on): shown to
+    # everyone, like the player avatar page (hidden avatars stay hidden from
+    # visitors); empty before that season. The player's own lifetime ELO
+    # keeps its owner/admin-only rule above.
     lifetime_avatar_elo = []
-    if show_lifetime:
-        try:
-            lifetime_avatar_elo = [
-                e for e in get_player_lifetime_avatar_elo(player_id_normalized, ELO_DB_PATH)
-                if is_owner or e["avatar"] not in hidden_avatars
-            ]
-        except Exception:
-            logger.exception("Could not load lifetime avatar ELO for %s", player_id_normalized)
+    try:
+        lifetime_avatar_elo = [
+            e for e in get_player_lifetime_avatar_elo(player_id_normalized, ELO_DB_PATH)
+            if is_owner or e["avatar"] not in hidden_avatars
+        ]
+    except Exception:
+        logger.exception("Could not load lifetime avatar ELO for %s", player_id_normalized)
 
     return jsonify(
         {

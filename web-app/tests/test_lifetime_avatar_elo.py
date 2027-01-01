@@ -79,12 +79,15 @@ def test_profile_lists_lifetime_avatar_elo_with_ranks(admin_session, elo_db, mat
     assert bo[0]["rank"] == 1 and bo[0]["elo"] == 1620
 
 
-def test_profile_lifetime_avatar_elo_follows_lifetime_visibility(client, elo_db, match_db):
+def test_profile_lifetime_avatar_elo_shows_to_everyone(client, elo_db, match_db):
     seed_elo_data(elo_db, [{"user_id": "1", "name": "Ann"}, {"user_id": "77", "name": "Reg"}])
     _seed_lifetime(elo_db, LADDER + [(77, "Witch", "Reg", 1550, 9)])
 
-    # A visitor sees no lifetime ratings, avatar ones included
-    assert client.get("/api/player/1").get_json()["lifetime_avatar_elo"] == []
+    # A visitor sees the player's lifetime avatar ratings (like the avatar page)
+    # but still not the player's own lifetime rating
+    visitor = client.get("/api/player/1").get_json()
+    assert [e["avatar"] for e in visitor["lifetime_avatar_elo"]] == ["Witch", "Pathfinder"]
+    assert visitor["elo"] is None
 
     # The owner sees their own
     with client.session_transaction() as sess:

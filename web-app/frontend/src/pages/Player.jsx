@@ -380,6 +380,7 @@ export default function Player() {
         playerId={playerId}
         headline={headline}
         avatarEntries={avatarMode ? avatarEntries : []}
+        lifetimeAvatarEntries={data.lifetime_avatar_elo || []}
         eventFilter={eventFilter}
         pastEvents={pastEvents}
         onEventChange={(val) => refetch(val, 1, undefined, 1)}

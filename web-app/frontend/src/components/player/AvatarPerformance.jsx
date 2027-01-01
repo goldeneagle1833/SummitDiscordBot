@@ -285,7 +285,7 @@ export default function AvatarPerformance({ avatars, playerId, period = 'lifetim
 
       <p className="text-xs text-text-muted">
         &ldquo;Everyone&rdquo; is the win rate of every reported game on that avatar in this period, and the number in brackets is how far you are above or below it. The squares are your last 10 games, newest first.
-        {showLifetimeElo && ' Lifetime avatar rating is your rating on that avatar across seasons, with your place on it among settled players; it shows after 8 games.'}
+        {showLifetimeElo && ' Lifetime avatar rating is the rating on that avatar across seasons (Season 9 on), with the place on it among settled players; it shows after 8 games.'}
       </p>
     </div>
   )

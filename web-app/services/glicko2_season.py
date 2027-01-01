@@ -285,15 +285,50 @@ def _update(mu, phi, vol, mu_j, phi_j, score):
     return new_mu, new_phi, new_vol
 
 
-def play(winner: Rating, loser: Rating, at: str) -> tuple[Rating, Rating]:
+# Upset cushion (Bruce, 2027-01-01): Sorcery is swingy, so when a player loses
+# to someone whose LIFETIME rating is well below theirs, part of the season
+# loss (player ladder and Avatar entry) is taken off. Nothing off up to a
+# 150-point lifetime gap (Bruce), rising evenly to half off at 300, and half off
+# beyond. The winner's gain is unchanged. Lifetime ratings themselves are
+# never cushioned. Applies from the start of Season 10; games before
+# CUSHION_SINCE keep the old rule, also in a rebuild.
+CUSHION_FROM_GAP = 150
+CUSHION_FULL_GAP = 300
+CUSHION_MAX = 0.5
+CUSHION_SINCE = "2027-01-01T00:00:00"
+
+
+def upset_cushion(winner_lifetime, loser_lifetime, at: str | None = None) -> float:
+    """Share of the loser's season loss taken off (0 to CUSHION_MAX) for an upset by lifetime rating."""
+    if winner_lifetime is None or loser_lifetime is None:
+        return 0.0
+    if at is not None and str(at) < CUSHION_SINCE:
+        return 0.0
+    gap = float(loser_lifetime) - float(winner_lifetime)
+    if gap <= CUSHION_FROM_GAP:
+        return 0.0
+    share = CUSHION_MAX * (gap - CUSHION_FROM_GAP) / (CUSHION_FULL_GAP - CUSHION_FROM_GAP)
+    return min(CUSHION_MAX, share)
+
+
+def cushioned(before: Rating, after: Rating, share: float) -> Rating:
+    """``after`` with ``share`` of the rating drop taken off (uncertainty as rated)."""
+    if share <= 0 or after.rating >= before.rating:
+        return after
+    rating = before.rating + (after.rating - before.rating) * (1 - share)
+    return Rating(rating, after.rd, after.vol, after.last_at, after.decay)
+
+
+def play(winner: Rating, loser: Rating, at: str, cushion: float = 0.0) -> tuple[Rating, Rating]:
     """Both entries after ``winner`` beat ``loser`` at time ``at`` (ISO)."""
     w_mu, w_phi = (winner.rating - START_RATING) / _SCALE, rd_at(winner, at) / _SCALE
     l_mu, l_phi = (loser.rating - START_RATING) / _SCALE, rd_at(loser, at) / _SCALE
     nw = _update(w_mu, w_phi, winner.vol, l_mu, l_phi, 1)
     nl = _update(l_mu, l_phi, loser.vol, w_mu, w_phi, 0)
+    new_loser = Rating(START_RATING + nl[0] * _SCALE, nl[1] * _SCALE, nl[2], at)
     return (
         Rating(START_RATING + nw[0] * _SCALE, nw[1] * _SCALE, nw[2], at),
-        Rating(START_RATING + nl[0] * _SCALE, nl[1] * _SCALE, nl[2], at),
+        cushioned(loser, new_loser, cushion),
     )
 
 
@@ -637,7 +672,9 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
     decay pause. Does not commit.
     """
     w_before, l_before = load_player(elo_conn, winner_id), load_player(elo_conn, loser_id)
-    w_after, l_after = play(w_before, l_before, at)
+    # Read before the lifetime ladder rates this game (the caller does that after)
+    cushion = upset_cushion(_lifetime_rating(elo_conn, winner_id), _lifetime_rating(elo_conn, loser_id), at)
+    w_after, l_after = play(w_before, l_before, at, cushion)
     _save_player(elo_conn, winner_id, winner_name, w_after)
     _save_player(elo_conn, loser_id, loser_name, l_after)
     out = {
@@ -650,6 +687,7 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
         "winner_avatar_change": None, "loser_avatar_change": None,
         "winner_avatar_after": None, "loser_avatar_after": None,
         "winner_avatar_games": None, "loser_avatar_games": None,
+        "loser_cushion": cushion,
     }
     if event.get("elo_mode") == "avatar" and winner_avatar and loser_avatar:
         eid = event["event_id"]
@@ -661,7 +699,7 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
         la_before = decayed(load_avatar(elo_conn, eid, loser_id, loser_avatar),
                             _avatar_games(elo_conn, eid, loser_id, loser_avatar), at,
                             pauses.get(str(loser_id), ()))
-        wa_after, la_after = play(wa_before, la_before, at)
+        wa_after, la_after = play(wa_before, la_before, at, cushion)
         _save_avatar(elo_conn, eid, winner_id, winner_name, winner_avatar, wa_after)
         _save_avatar(elo_conn, eid, loser_id, loser_name, loser_avatar, la_after)
         out.update({
@@ -676,6 +714,17 @@ def apply_match(elo_conn, event, winner_id, winner_name, loser_id, loser_name, a
     for uid in (winner_id, loser_id):
         lift_decay_pause(elo_conn, uid, now=str(at))
     return out
+
+
+def _lifetime_rating(elo_conn, user_id):
+    """The player's lifetime rating now (online_elo), 1500 with none, None if unreadable."""
+    try:
+        row = elo_conn.execute(
+            "SELECT online_elo FROM overall_standings WHERE user_id = ?", (user_id,)
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    return row[0] if row and row[0] is not None else START_RATING
 
 
 def _player_games(elo_conn, user_id) -> int:
@@ -1015,10 +1064,15 @@ def season_matches(match_conn, event) -> list[dict]:
     match_conn.row_factory = sqlite3.Row
     try:
         params = [event["event_id"]]
+        table = live_match_table(match_conn)
+        cols = _columns(match_conn, table)
+        lifetime = ", ".join(
+            c if c in cols else f"NULL AS {c}" for c in ("winner_lifetime_before", "loser_lifetime_before")
+        )
         rows = match_conn.execute(
             f"""SELECT rowid AS row_id, winner_id, losser_id, winner_display_name,
-                       losser_display_name, timestamp, winner_avatar, loser_avatar
-                FROM {live_match_table(match_conn)}
+                       losser_display_name, timestamp, winner_avatar, loser_avatar, {lifetime}
+                FROM {table}
                 WHERE event_id = ? AND rating_system = '{GLICKO2}'
                   AND (match_type IS NULL OR match_type NOT IN
                        ({", ".join(f"'{t}'" for t in _NON_RATED_TYPES)}))
@@ -1082,7 +1136,10 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
                     _rank_of(w_before.display, player_games.get(w, 0), ladder, True),
                     _rank_of(l_before.display, player_games.get(l, 0), ladder, True),
                     None, None, None, None]
-        players[w], players[l] = play(w_before, l_before, m["timestamp"])
+        # Lifetime ratings going into the game were saved on the match row
+        cushion = upset_cushion(m.get("winner_lifetime_before"), m.get("loser_lifetime_before"),
+                                m["timestamp"])
+        players[w], players[l] = play(w_before, l_before, m["timestamp"], cushion)
         player_games[w] = player_games.get(w, 0) + 1
         player_games[l] = player_games.get(l, 0) + 1
         change = [players[w].display - w_before.display, players[l].display - l_before.display,
@@ -1101,7 +1158,7 @@ def rebuild_season(elo_conn, match_conn, event, now: str | None = None) -> dict:
             snapshot[4:] = [wa_before.display, la_before.display,
                             _rank_of(wa_before.display, avatar_games.get(wk, 0), entries, True),
                             _rank_of(la_before.display, avatar_games.get(lk, 0), entries, True)]
-            avatars[wk], avatars[lk] = play(wa_before, la_before, m["timestamp"])
+            avatars[wk], avatars[lk] = play(wa_before, la_before, m["timestamp"], cushion)
             avatar_games[wk] = avatar_games.get(wk, 0) + 1
             avatar_games[lk] = avatar_games.get(lk, 0) + 1
             change[2:6] = [avatars[wk].display - wa_before.display, avatars[lk].display - la_before.display,
@@ -1596,8 +1653,10 @@ def rebuild_after_fix(elo_conn, match_conn, event) -> dict:
     (once it is Glicko-2). Elo ladders are left to the caller. Does not commit.
     """
     out = {}
-    if is_glicko2(event):
-        out["season"] = rebuild_season(elo_conn, match_conn, event)
+    # Lifetime first: it rewrites each game's lifetime-before numbers, which
+    # the season's upset cushion reads
     if lifetime_is_glicko2(elo_conn):
         out["lifetime"] = rebuild_lifetime(elo_conn, match_conn)
+    if is_glicko2(event):
+        out["season"] = rebuild_season(elo_conn, match_conn, event)
     return out

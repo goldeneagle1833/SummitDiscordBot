@@ -69,7 +69,10 @@ def test_games_without_a_clear_champion_are_skipped():
 
 
 @pytest.fixture
-def dbs(tmp_path):
+def dbs(tmp_path, monkeypatch):
+    from services import shared_stats_cache
+
+    monkeypatch.setattr(shared_stats_cache, "CACHE_DIR", tmp_path / "stats-cache")
     match_db, elo_db = tmp_path / "match_records.db", tmp_path / "elo.db"
     conn = sqlite3.connect(match_db)
     # Like production: no match_id column, games are addressed by rowid
@@ -104,6 +107,39 @@ def test_leaderboard_reads_only_dragonlord_games(dbs):
     assert [(r["champion"], r["player_name"]) for r in ladder["standings"]] == [
         ("Ignis Rex", "Ann"), ("Talamh Dreig", "Ben"),
     ]
+
+
+def test_leaderboard_is_built_once_and_shared(dbs, monkeypatch):
+    # Production 2026-12-31: rebuilt per worker every minute at 7 s a build
+    calls = []
+    real = dl.build_leaderboard
+    monkeypatch.setattr(dl, "build_leaderboard", lambda *a: calls.append(1) or real(*a))
+    first = dl.leaderboard(*dbs)
+    dl.clear_cache()  # a fresh worker: nothing in memory, reads the saved copy
+    again = dl.leaderboard(*dbs)
+    assert len(calls) == 1
+    assert again["stats"] == first["stats"]
+
+
+def test_match_type_index_serves_the_dragonlord_query(tmp_path):
+    from migrations.add_match_records_indexes import migrate
+
+    db = tmp_path / "m.db"
+    conn = sqlite3.connect(db)
+    for table in ("match_records", "season_match_records"):
+        conn.execute(f"""CREATE TABLE {table} (winner_id TEXT, losser_id TEXT, timestamp TEXT,
+            match_type TEXT, json_deck_data_winner TEXT, json_deck_data_loser TEXT)""")
+    conn.commit()
+    conn.close()
+    migrate(db)
+    conn = sqlite3.connect(db)
+    for table in ("match_records", "season_match_records"):
+        plan = " ".join(str(r[-1]) for r in conn.execute(
+            f"EXPLAIN QUERY PLAN SELECT rowid FROM {table} WHERE match_type = ? ORDER BY timestamp",
+            ("dragonlord",),
+        ))
+        assert "match_type" in plan and "SCAN" not in plan.split("USING")[0].replace("TEMP B-TREE", ""), plan
+    conn.close()
 
 
 def test_api(client, monkeypatch):

@@ -166,9 +166,12 @@ def _save(player_id: str, year: int, data: dict) -> None:
 
 
 def _fresh(built_at: float, year: int, now: datetime) -> bool:
-    if year < now.year:
-        # A past year only changes if it was last built before the year ended
-        return built_at >= datetime(year + 1, 1, 2, tzinfo=timezone.utc).timestamp()
+    # A past year built after Jan 2 (late games are in by then) never changes
+    if year < now.year and built_at >= datetime(year + 1, 1, 2, tzinfo=timezone.utc).timestamp():
+        return True
+    # Otherwise rebuild at most every REFRESH_SECONDS. Production 2027-01-01:
+    # a past year built on Jan 1 was never fresh, so every visit (and the
+    # community card rates) rebuilt from scratch, ~78 s each.
     return time.time() - built_at < REFRESH_SECONDS
 
 

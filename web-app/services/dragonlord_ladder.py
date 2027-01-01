@@ -14,14 +14,13 @@ shows the Avatar. A player with two champions has two rows.
 import json
 import logging
 import sqlite3
-import threading
-import time
 
 import webapp_config
 from services import glicko2_season as g2
 from utils.match_tables import LEGACY_MATCH_TABLE, SEASON_MATCH_TABLE
 from utils.card_images import card_image_key, get_card_image_map
 from services import deck_store
+from services.shared_stats_cache import SharedStatsCache
 
 logger = logging.getLogger(__name__)
 
@@ -31,15 +30,17 @@ MATCH_TYPE = "dragonlord"
 MIN_RANKED_GAMES = g2.PROVISIONAL_GAMES
 # Bruce 2026-12-22: the champion can also sit in the maybe board
 _COLLECTION_SECTIONS = ("sideboard", "collection", "maybeboard")
-_CACHE_SECONDS = 60
+# The home page asks for this on every visit. One saved copy is shared by
+# every web worker (and survives a worker restart); a stale copy keeps being
+# served while one background build refreshes it, so no visitor waits on it.
+# Production 2026-12-31: built per worker every minute it cost 7 s a load.
+_CACHE_SECONDS = 120
 
-_cache_lock = threading.Lock()
-_cache: dict = {}
+_shared_cache = SharedStatsCache("dragonlord-ladder", version=1, ttl=_CACHE_SECONDS, max_keys=4)
 
 
 def clear_cache():
-    with _cache_lock:
-        _cache.clear()
+    _shared_cache.clear()
 
 
 def unique_dragon_names(conn_elo) -> set[str] | None:
@@ -231,13 +232,16 @@ def add_champion_images(ladder: dict, image_map: dict | None = None) -> dict:
 
 
 def leaderboard(match_db=None, elo_db=None) -> dict:
-    """The Dragonlord ladder, cached for a minute."""
+    """The Dragonlord ladder, from the shared cache (rebuilt at most every _CACHE_SECONDS)."""
     key = (str(match_db), str(elo_db))
-    now = time.monotonic()
-    with _cache_lock:
-        hit = _cache.get(key)
-        if hit and now - hit[0] < _CACHE_SECONDS:
-            return hit[1]
+    data = _shared_cache.get(key, lambda: build_leaderboard(match_db, elo_db))
+    if data is None:
+        raise RuntimeError("Dragonlord ladder could not be built")
+    return data
+
+
+def build_leaderboard(match_db=None, elo_db=None) -> dict:
+    """Build the Dragonlord ladder from the match tables (no cache)."""
     match_conn = sqlite3.connect(str(match_db or webapp_config.MATCH_RECORDS_DB_PATH), timeout=10)
     try:
         games = load_games(match_conn)
@@ -252,7 +256,4 @@ def leaderboard(match_db=None, elo_db=None) -> dict:
             elo_conn.close()
     except sqlite3.Error:
         logger.warning("Dragonlord ladder: card catalog unreadable, using any Unique minion")
-    result = add_champion_images(build_ladder(games, dragons))
-    with _cache_lock:
-        _cache[key] = (now, result)
-    return result
+    return add_champion_images(build_ladder(games, dragons))

@@ -197,6 +197,20 @@ def test_past_year_is_kept_once_built_after_it_ended(tables, monkeypatch):
     assert review["complete"] is True
 
 
+def test_past_year_built_on_new_years_day_is_reused(tables, monkeypatch):
+    # Production 2027-01-01: a 2026 review built before Jan 2 was never
+    # fresh, so every visit rebuilt it (~78 s each)
+    _win(tables, "season_match_records", "2025-06-01 10:00:00", "200")
+    jan1 = datetime(2026, 1, 1, 18, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(year_review.time, "time", lambda: jan1.timestamp())
+    calls = []
+    real = year_review.build_year_review
+    monkeypatch.setattr(year_review, "build_year_review", lambda *a, **k: calls.append(1) or real(*a, **k))
+    year_review.get_year_review("100", 2025, now=jan1)
+    year_review.get_year_review("100", 2025, now=jan1)
+    assert len(calls) == 1
+
+
 def test_available_years(tables):
     _win(tables, "season_match_records", "2025-06-01 10:00:00", "200")
     assert year_review.available_years("100", now=NOW) == [2026, 2025]

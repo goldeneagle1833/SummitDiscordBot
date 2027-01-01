@@ -23,6 +23,9 @@ _INDEXES = {
         "idx_match_records_loser": "losser_id",
         "idx_match_records_timestamp": "timestamp",
         "idx_match_records_pairing": "pairing_id",
+        # The Dragonlord ladder reads only match_type 'dragonlord' games; with
+        # no index that walked every row and its deck lists (7 s a build).
+        "idx_match_records_match_type": "match_type",
     },
     # The live Season 9+ table. It copies match_records' indexes (see
     # services/glicko2_season.sync_season_match_table); these two are its own.
@@ -35,6 +38,8 @@ _INDEXES = {
             "timestamp, winner_id, losser_id, winner_avatar, loser_avatar, match_type, voice, source",
         # PSO reports look up the replay link to catch repeats (was a full scan).
         "idx_season_match_records_replay": "replay_url",
+        # Same name sync_season_match_table gives match_records' copy
+        "season_idx_match_records_match_type": "match_type",
     },
     "match_records_archive": {
         "idx_match_records_archive_event": "event_id",

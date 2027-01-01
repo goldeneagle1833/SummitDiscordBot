@@ -769,8 +769,8 @@ def test_manual_set_can_set_rd_and_volatility_or_keep_the_rating():
 
 
 def test_upset_cushion_grows_with_the_lifetime_gap():
-    assert g2.upset_cushion(1400, 1500) == 0  # 100 gap: nothing off
-    assert g2.upset_cushion(1400, 1600) == pytest.approx(0.25)
+    assert g2.upset_cushion(1400, 1550) == 0  # 150 gap: nothing off
+    assert g2.upset_cushion(1400, 1625) == pytest.approx(0.25)
     assert g2.upset_cushion(1400, 1700) == pytest.approx(0.5)
     assert g2.upset_cushion(1400, 1900) == pytest.approx(0.5)  # capped at half
     assert g2.upset_cushion(1700, 1400) == 0  # the stronger player won: no cushion

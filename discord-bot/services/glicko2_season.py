@@ -288,11 +288,11 @@ def _update(mu, phi, vol, mu_j, phi_j, score):
 # Upset cushion (Bruce, 2027-01-01): Sorcery is swingy, so when a player loses
 # to someone whose LIFETIME rating is well below theirs, part of the season
 # loss (player ladder and Avatar entry) is taken off. Nothing off up to a
-# 100-point lifetime gap, rising evenly to half off at 300, and half off
+# 150-point lifetime gap (Bruce), rising evenly to half off at 300, and half off
 # beyond. The winner's gain is unchanged. Lifetime ratings themselves are
 # never cushioned. Applies from the start of Season 10; games before
 # CUSHION_SINCE keep the old rule, also in a rebuild.
-CUSHION_FROM_GAP = 100
+CUSHION_FROM_GAP = 150
 CUSHION_FULL_GAP = 300
 CUSHION_MAX = 0.5
 CUSHION_SINCE = "2027-01-01T00:00:00"

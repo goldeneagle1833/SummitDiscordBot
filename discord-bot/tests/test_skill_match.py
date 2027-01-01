@@ -21,6 +21,8 @@ from cogs.lfg.state import lfg_queue, matching_web_users
 from cogs.lfg.voice import VOICE
 from repositories.skill_match_repo import (
     clean_range,
+    everyone_queues,
+    set_everyone_queue,
     set_skill_match,
     set_skill_match_range,
     skill_match_ids,
@@ -209,6 +211,36 @@ def test_queue_avatar_is_used_for_the_rating(lfg_cog, ctx):
     with patch("cogs.lfg.skill_match.queue_rating", side_effect=rating):
         assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked", joiner_avatar="Flamecaller") == 222
     assert set(seen) == {(999, "Flamecaller"), (222, "Sparkmage")}
+
+
+class TestEveryone:
+    """Admin switch: Skill matching on for every player in a queue."""
+
+    def test_far_players_are_held_apart_with_nobody_opted_in(self, lfg_cog, ctx):
+        set_everyone_queue("ranked", True)
+        lfg_queue[222] = entry(10)  # 300 apart, default gap 130
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") is None
+        lfg_queue[333] = entry(5)  # 50 apart
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") == 333
+
+    def test_players_own_ranges_still_count(self, lfg_cog, ctx):
+        set_everyone_queue("ranked", True)
+        set_skill_match_range(222, 300, 400)  # 222 accepts 300; joiner has the default
+        lfg_queue[222] = entry(4 * 60)  # waited 4 min: default range is 360 now
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "ranked") == 222
+
+    def test_only_the_switched_queue(self, lfg_cog, ctx):
+        set_everyone_queue("ranked", True)
+        lfg_queue[222] = entry(10, queue_type="testing")
+        assert lfg_cog.check_if_someone_is_lfg(ctx, "testing") == 222
+        set_everyone_queue("ranked", False)
+        assert everyone_queues() == set()
+
+    def test_sweep_pairs_everyone_once_the_gap_widens(self, lfg_cog):
+        set_everyone_queue("unranked", True)
+        lfg_queue[111] = entry(5 * 60, queue_type="unranked")
+        lfg_queue[222] = entry(30, queue_type="unranked")
+        assert [(uid, q) for uid, q, _ in skill_players_ready(lfg_cog)] == [(111, "unranked")]
 
 
 class TestSweep:

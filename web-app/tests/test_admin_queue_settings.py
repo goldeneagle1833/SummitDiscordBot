@@ -57,3 +57,32 @@ def test_admin_only(client):
     with client.session_transaction() as sess:
         sess["user_id"] = "123"
     assert client.get("/api/admin/queue-settings").status_code in (401, 403)
+
+
+def test_skill_match_for_everyone_switch(admin):
+    assert admin.get("/api/admin/queue-settings").get_json()["skill_match_everyone"] == {}
+    r = admin.post("/api/admin/skill-match-everyone", json={"queue": "ranked", "on": True})
+    assert r.status_code == 200, r.get_json()
+    assert set(r.get_json()["skill_match_everyone"]) == {"ranked"}
+    everyone = admin.get("/api/admin/queue-settings").get_json()["skill_match_everyone"]
+    assert everyone["ranked"]["set_by"] == "admin_user_1" and everyone["ranked"]["set_at"]
+    # Audit log row
+    from repositories.audit import AuditRepository
+    conn = AuditRepository()._get_connection()
+    try:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM admin_audit_log WHERE action = 'web_skill_match_everyone'"
+        ).fetchone()[0] == 1
+    finally:
+        conn.close()
+    off = admin.post("/api/admin/skill-match-everyone", json={"queue": "ranked", "on": False}).get_json()
+    assert off["skill_match_everyone"] == {}
+
+
+def test_skill_match_for_everyone_bad_requests(admin):
+    assert admin.post("/api/admin/skill-match-everyone", json={"queue": "limited", "on": True}).status_code == 400
+    assert admin.post("/api/admin/skill-match-everyone", json={"queue": "ranked", "on": "yes"}).status_code == 400
+
+
+def test_skill_match_for_everyone_needs_admin(client):
+    assert client.post("/api/admin/skill-match-everyone", json={"queue": "ranked", "on": True}).status_code in (401, 403)

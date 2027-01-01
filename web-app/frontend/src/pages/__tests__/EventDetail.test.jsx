@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithRouter } from '@/test/test-utils'
-import EventDetail from '../EventDetail'
+import EventDetail, { compareCardStats } from '../EventDetail'
 
 vi.mock('@/api/client', () => ({
   get: vi.fn(),
@@ -393,5 +393,32 @@ describe('EventDetail phone layout', () => {
     expect(screen.queryByTestId('top8-grid')).toBeNull()
     expect(screen.queryByRole('button', { name: /Card usage/ })).toBeNull()
     expect(screen.queryByRole('navigation', { name: 'Event sections' })).toBeNull()
+  })
+})
+
+describe('Card Usage Statistics sorting', () => {
+  const cards = [
+    { name: 'Wild Fanatic', type: 'Minion', count: '30', avg_played: '3', deck_percent: '9', top8_deck_percent: '25', conversion_rate: '12' },
+    { name: 'Toolbox', type: 'Artifact', count: '100', avg_played: '1', deck_percent: '84', top8_deck_percent: '88', conversion_rate: '2' },
+    { name: 'Lone Spell', type: 'Magic', count: '5', avg_played: '2', deck_percent: '10', top8_deck_percent: '0', conversion_rate: null },
+  ]
+  const order = (col, dir) => [...cards].sort((a, b) => compareCardStats(a, b, col, dir)).map((c) => c.name)
+
+  it('sorts All % by number, so 84% ranks above 9%', () => {
+    expect(order('deck_percent', 'desc')).toEqual(['Toolbox', 'Lone Spell', 'Wild Fanatic'])
+    expect(order('deck_percent', 'asc')).toEqual(['Wild Fanatic', 'Lone Spell', 'Toolbox'])
+  })
+
+  it('sorts the other number columns by number too', () => {
+    expect(order('count', 'desc')).toEqual(['Toolbox', 'Wild Fanatic', 'Lone Spell'])
+    expect(order('avg_played', 'desc')).toEqual(['Wild Fanatic', 'Lone Spell', 'Toolbox'])
+    expect(order('top8_deck_percent', 'desc')).toEqual(['Toolbox', 'Wild Fanatic', 'Lone Spell'])
+    expect(order('conversion_rate', 'desc')).toEqual(['Wild Fanatic', 'Toolbox', 'Lone Spell'])
+    expect(order('diff', 'desc')).toEqual(['Wild Fanatic', 'Toolbox', 'Lone Spell'])
+  })
+
+  it('still sorts words alphabetically', () => {
+    expect(order('name', 'asc')).toEqual(['Lone Spell', 'Toolbox', 'Wild Fanatic'])
+    expect(order('type', 'asc')).toEqual(['Toolbox', 'Lone Spell', 'Wild Fanatic'])
   })
 })

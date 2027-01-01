@@ -588,6 +588,30 @@ function DeckTable({ decks, isAdmin, tableType, eventFolder, onReorder, matchHis
 }
 
 /* ---- Card Stats Table ---- */
+// Only these columns are words. Every other column (Total, Avg, All %,
+// Top 8 %, Diff, Conv. Rate) holds a number, even when the API sends it as
+// text like "9", so it must sort by value: 9% below 80%, not above it.
+const CARD_TEXT_COLUMNS = new Set(['name', 'type', 'element', 'rarity'])
+
+function cardSortValue(card, col) {
+  if (col === 'diff') {
+    return (parseFloat(card.top8_deck_percent) || 0) - (parseFloat(card.deck_percent) || 0)
+  }
+  return card[col]
+}
+
+export function compareCardStats(a, b, col, dir = 'asc') {
+  let av = cardSortValue(a, col), bv = cardSortValue(b, col)
+  if (CARD_TEXT_COLUMNS.has(col)) {
+    av = String(av ?? '').toLowerCase(); bv = String(bv ?? '').toLowerCase()
+  } else {
+    av = parseFloat(av) || 0; bv = parseFloat(bv) || 0
+  }
+  if (av < bv) return dir === 'asc' ? -1 : 1
+  if (av > bv) return dir === 'asc' ? 1 : -1
+  return String(a.name ?? '').localeCompare(String(b.name ?? ''))
+}
+
 function CardStatsTable({ cardData, top8CardData }) {
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
@@ -625,17 +649,7 @@ function CardStatsTable({ cardData, top8CardData }) {
     if (elementFilter) result = result.filter((c) => c.element === elementFilter)
 
     if (sortCol) {
-      result = [...result].sort((a, b) => {
-        let av = a[sortCol], bv = b[sortCol]
-        if (typeof av === 'string') {
-          av = av.toLowerCase(); bv = bv.toLowerCase()
-        } else {
-          av = parseFloat(av) || 0; bv = parseFloat(bv) || 0
-        }
-        if (av < bv) return sortDir === 'asc' ? -1 : 1
-        if (av > bv) return sortDir === 'asc' ? 1 : -1
-        return 0
-      })
+      result = [...result].sort((a, b) => compareCardStats(a, b, sortCol, sortDir))
     }
     return result
   }, [mergedData, search, typeFilter, elementFilter, sortCol, sortDir])
@@ -715,8 +729,8 @@ function CardStatsTable({ cardData, top8CardData }) {
                   <th className="py-3 px-3 text-left font-semibold cursor-pointer select-none w-28 hidden sm:table-cell" onClick={() => handleSort('top8_deck_percent')}>
                     <span className="text-yellow-400">Top 8 %</span>{sortIcon('top8_deck_percent')}
                   </th>
-                  <th className="py-3 px-3 text-left font-semibold w-16 hidden sm:table-cell">
-                    <span className="text-text-muted">Diff</span>
+                  <th className="py-3 px-3 text-left font-semibold cursor-pointer select-none w-16 hidden sm:table-cell" onClick={() => handleSort('diff')}>
+                    <span className="text-text-muted">Diff</span>{sortIcon('diff')}
                   </th>
                   <th className="py-3 px-3 text-left font-semibold cursor-pointer select-none w-28 hidden sm:table-cell" onClick={() => handleSort('conversion_rate')}>
                     Conv. Rate{sortIcon('conversion_rate')}

@@ -14,6 +14,10 @@ The rating used is the player's lifetime rating in every queue (Bruce,
 2026-12-18): it says how good the player is, whichever Avatar they queued
 with. Players with no games yet count as the starting rating.
 
+An admin can also turn it on for every player in a queue (Admin > Audit
+Log > Queue Settings, table skill_match_everyone). Then every pair in that
+queue is checked, each player with their own range (or the default).
+
 Matching normally happens only when someone joins, so as gaps widen two
 waiting players can become a fair pair with nobody new joining. The sweep at
 the bottom of this file (run from the LFG cog's 5-second loop) finds those
@@ -75,7 +79,7 @@ class SkillGate:
     """
 
     def __init__(self, joiner_id, joiner_avatar, joiner_since, candidates, now,
-                 rating_fn=None, opted_fn=None, ranges_fn=None):
+                 rating_fn=None, opted_fn=None, ranges_fn=None, everyone=False):
         self.joiner_id = joiner_id
         self.joiner_avatar = joiner_avatar
         self.joiner_since = joiner_since or now
@@ -87,7 +91,8 @@ class SkillGate:
                 from repositories.skill_match_repo import skill_match_ids
 
                 opted_fn = skill_match_ids
-            self.opted = opted_fn([joiner_id, *candidates])
+            # An admin turned it on for everyone in this queue: every player counts as opted in
+            self.opted = {joiner_id, *candidates} if everyone else opted_fn([joiner_id, *candidates])
         except Exception as e:
             logger.warning(f"Skill matching: could not read settings, matching as usual: {e}")
             self.opted = set()
@@ -151,7 +156,20 @@ def build_gate(lfg_cog_queue, joiner_id, queue_type, now, joiner_avatar=None, jo
     ]
     if not candidates:
         return None
+    if "everyone" not in kw:
+        kw["everyone"] = queue_type in _everyone_queues()
     return SkillGate(joiner_id, joiner_avatar, joiner_since, candidates, now, **kw)
+
+
+def _everyone_queues() -> set:
+    """Queues an admin set to Skill matching for everyone (empty on a read error)."""
+    try:
+        from repositories.skill_match_repo import everyone_queues
+
+        return everyone_queues()
+    except Exception as e:
+        logger.warning(f"Skill matching: could not read the everyone setting: {e}")
+        return set()
 
 
 # --- Sweep: pair waiting players once their gap has widened enough ---------
@@ -188,6 +206,7 @@ def skill_players_ready(lfg_cog, now=None):
     except Exception as e:
         logger.warning(f"Skill matching sweep: could not read settings: {e}")
         return []
+    everyone = _everyone_queues()
     ready = []
     taken = set()  # a pair takes both players out of every queue
     for queue_type in SKILL_QUEUES:
@@ -196,7 +215,8 @@ def skill_players_ready(lfg_cog, now=None):
             for uid in in_skill_queue
             if uid in lfg_queue and queue_type in lfg_queue[uid].get("queues", {})
         }
-        for uid in sorted((u for u in opted if u in waiting), key=lambda u: waiting[u]["timestamp"]):
+        queue_opted = set(waiting) if queue_type in everyone else opted
+        for uid in sorted((u for u in queue_opted if u in waiting), key=lambda u: waiting[u]["timestamp"]):
             entry = waiting[uid]
             if uid in taken or entry.get("ladder_info"):
                 continue

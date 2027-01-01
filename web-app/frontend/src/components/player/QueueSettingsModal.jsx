@@ -23,12 +23,22 @@ export function secondsToMax(start, max) {
   return Math.max(0, Math.ceil((max - start) / 10) * 10)
 }
 
+const QUEUE_LABELS = { ranked: 'Ranked', unranked: 'Unranked', testing: 'Casual' }
+
+function everyoneLabel(queues) {
+  const names = queues.map((q) => QUEUE_LABELS[q] || q)
+  if (names.length <= 1) return names.join('')
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
 export default function QueueSettingsModal({ playerId, onClose }) {
   const [voiceOnly, setVoiceOnly] = useState(false)
   // On unless the player turned it off
   const [tagMe, setTagMe] = useState(true)
   // Opt-in test: off unless the player turned it on
   const [skillMatch, setSkillMatch] = useState(false)
+  // Queues where an admin turned Skill matching on for everyone
+  const [everyone, setEveryone] = useState([])
   const [startGap, setStartGap] = useState(DEFAULT_LIMITS.default_start)
   const [maxGap, setMaxGap] = useState(DEFAULT_LIMITS.default_max)
   const [limits, setLimits] = useState(DEFAULT_LIMITS)
@@ -42,6 +52,7 @@ export default function QueueSettingsModal({ playerId, onClose }) {
         setVoiceOnly(Boolean(data.voice_only))
         setTagMe(data.tag_me !== false)
         setSkillMatch(Boolean(data.skill_match))
+        setEveryone(Array.isArray(data.skill_match_everyone) ? data.skill_match_everyone : [])
         if (data.skill_range_limits) setLimits({ ...DEFAULT_LIMITS, ...data.skill_range_limits })
         if (data.skill_start_gap) setStartGap(data.skill_start_gap)
         if (data.skill_max_gap) setMaxGap(data.skill_max_gap)
@@ -107,7 +118,13 @@ export default function QueueSettingsModal({ playerId, onClose }) {
               title="🎯 Skill matching (test)"
               detail={`In Ranked, Unranked and Casual, only pair me with players near my lifetime rating (how good I am overall, whichever Avatar I queue with): within ${startGap} points at first, widening by 10 every 10 seconds I wait (60 a minute), up to ${Math.max(startGap, maxGap)}. Waits may be a little longer, mostly near the top or bottom of the ladder.`}
             />
-            {skillMatch && (
+            {everyone.length > 0 && (
+              <p className="text-xs text-secondary px-1">
+                Skill matching is on for everyone in {everyoneLabel(everyone)} right now, so it applies to you
+                there even with this switch off. Your range below is still used.
+              </p>
+            )}
+            {(skillMatch || everyone.length > 0) && (
               <SkillRangePanel
                 playerId={playerId}
                 startGap={startGap}

@@ -4537,6 +4537,8 @@ def get_queue_settings(player_id):
         "voice_only": VoiceOnlyRepository().is_voice_only(key),
         "tag_me": TagMeRepository().wants_tag(key),
         "skill_match": SkillMatchRepository().wants_skill_match(key),
+        # Queues where an admin turned Skill matching on for everyone
+        "skill_match_everyone": sorted(SkillMatchRepository().everyone_queues()),
         **_skill_range_json(SkillMatchRepository().get_range(key)),
     })
 

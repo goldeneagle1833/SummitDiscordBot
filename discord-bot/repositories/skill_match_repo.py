@@ -30,6 +30,16 @@ CREATE_RANGES = """
     )
 """
 
+# Admin switch: Skill matching on for EVERY player in a queue (row = on).
+# Written by the website (Admin > Audit Log > Queue Settings).
+CREATE_EVERYONE = """
+    CREATE TABLE IF NOT EXISTS skill_match_everyone (
+        queue_type TEXT PRIMARY KEY,
+        set_by TEXT,
+        set_at TEXT NOT NULL
+    )
+"""
+
 DEFAULT_START_GAP = 120
 DEFAULT_MAX_GAP = 400
 # What a player may pick (the website and !skill_match range enforce these)
@@ -51,6 +61,7 @@ def _get_connection():
             )
         """)
         conn.execute(CREATE_RANGES)
+        conn.execute(CREATE_EVERYONE)
         yield conn
         conn.commit()
     except Exception:
@@ -73,6 +84,29 @@ def wants_skill_match(user_id) -> bool:
             "SELECT 1 FROM skill_match_players WHERE user_id = ?", (str(user_id),)
         ).fetchone()
     return row is not None
+
+
+def everyone_queues() -> set[str]:
+    """Queues where an admin turned Skill matching on for every player."""
+    with _get_connection() as conn:
+        rows = conn.execute("SELECT queue_type FROM skill_match_everyone").fetchall()
+    return {str(r[0]) for r in rows}
+
+
+def set_everyone_queue(queue_type: str, on: bool, set_by: str = "command") -> bool:
+    """Turn Skill matching on or off for every player in one queue (the website's admin switch)."""
+    with _get_connection() as conn:
+        if on:
+            conn.execute(
+                """
+                INSERT INTO skill_match_everyone (queue_type, set_by, set_at) VALUES (?, ?, ?)
+                ON CONFLICT(queue_type) DO UPDATE SET set_by = excluded.set_by, set_at = excluded.set_at
+                """,
+                (queue_type, set_by, datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+        else:
+            conn.execute("DELETE FROM skill_match_everyone WHERE queue_type = ?", (queue_type,))
+    return on
 
 
 def skill_match_ids(user_ids) -> set[int]:

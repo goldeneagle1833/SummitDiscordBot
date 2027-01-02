@@ -6244,10 +6244,13 @@ components:
       properties:
         winner_id:
           type: string
-          description: Discord user ID of the winner
+          description: >-
+            Winner's Summit id (Discord id, Summit player number or verified email). Four Cores
+            may also send fourcores:<Four Cores user id> for a player who linked Four Cores on
+            Summit, and its Discord ids must belong to a known Summit player (else 404 UNKNOWN_PLAYER).
         loser_id:
           type: string
-          description: Discord user ID of the loser
+          description: Loser's Summit id, same forms as winner_id.
         winner_deck_url:
           type: string
           format: uri

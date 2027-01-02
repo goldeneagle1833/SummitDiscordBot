@@ -110,6 +110,18 @@ class FourCoresLinkRepository:
         finally:
             conn.close()
 
+    def find_by_fc_user(self, fc_user_id: str) -> dict | None:
+        """The Summit login linked to this Four Cores user, if any."""
+        conn = self._get_connection()
+        try:
+            row = conn.execute(
+                "SELECT * FROM four_cores_links WHERE fc_user_id = ? ORDER BY linked_at DESC LIMIT 1",
+                (str(fc_user_id),),
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
     def get(self, user_id: str) -> dict | None:
         conn = self._get_connection()
         try:

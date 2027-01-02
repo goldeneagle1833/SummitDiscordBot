@@ -114,6 +114,8 @@ you asked.
   show; show "Provisional (n/8)" using `provisional_games`.
 - `lifetime` is their lifetime rating, or `null` if they've never played a rated game.
 - `found: false` means the player has no rated games on Summit (or the ID is wrong).
+- `summit_account` is `true` when Summit knows the player (the same rule a report uses), and
+  `summit_user_id` is their Summit ID. A `fourcores:` ID comes back as you sent it in `user_id`.
 - Ratings update a few seconds after each game; Summit caches this answer for a minute.
   Cache it on your side too rather than calling Summit on every page view.
 
@@ -221,13 +223,26 @@ X-API-Key: <your-four-cores-key>
 
 ### Player IDs
 
+The easiest way: a player who linked Four Cores from their Summit profile can be named by
+**their Four Cores user ID**, written `fourcores:<your user id>` (for example
+`"fourcores:u9"`). Summit looks up which Summit account linked that Four Cores account. This
+works in `winner_id`, `loser_id`, `players[].player_id`, and the rating and badge lookups.
+
+You can also send a Summit ID:
+
 | Player signs in to Summit with | Send |
 |---|---|
 | Discord | Their Discord user ID (17 to 20 digits) |
 | Google, or an emailed login code | Their 16-digit Summit player number, or the email they use on Summit |
 
-Always send IDs as strings. A player who has never signed in to Summit can't be recorded
-(`404`, `"code": "UNKNOWN_PLAYER"`); they need to sign in at sorcererssummit.com once.
+Always send IDs as strings. Summit refuses (`404`, `"code": "UNKNOWN_PLAYER"`) a Four Cores
+account nobody linked, a player number or email that matches nobody, and a Discord ID that has
+never signed in to Summit or played on its ladder. To check a player first, use the rating
+lookup (`summit_account`) or a test report.
+
+When a player links Four Cores from their Summit profile, Summit now also sends their Summit ID
+to you in the token request (`summit_user_id`, next to `code` and `client_id`), so you can save
+it with their Four Cores account if you like.
 
 ## What happens next
 
@@ -378,7 +393,26 @@ This key can't change a recorded result. If a game was reported wrong, the playe
 **Can two friends play several ranked games?** Yes. Send a different `game_id` for each game
 and each one is held and recorded on its own, even back to back.
 
+**Can we name players by their Four Cores account?** Yes, `fourcores:<your user id>` for any
+player who linked Four Cores on Summit. See "Player IDs".
+
 **Can we find out whether a report was confirmed or disputed?** Yes, with "Check a report"
 above, by `confirmation_id` or by your `game_id`.
 
-**Is there a test mode?** Yes, `"test": true`. See "Testing" above.
+**Is there a test mode?** Yes, `"test": true`. See "Testing" above. Don't use an unrated
+`source` for testing: it skips the hold and the Discord message, but it saves a real game on
+both players' Summit match history.
+
+**How late can a game be reported?** There's no limit, but Summit has no "played at" field:
+the game is dated when Summit records it (after the 24-hour hold), and counts toward whatever
+season is running then. Please report games as soon as they finish.
+
+**Can we send a fourcores.gg match address as `replay_url`?** Yes. Summit uses it as the game
+id when you don't send `game_id`, so retries are caught. It isn't shown to players. Sending a
+proper `game_id` is still best.
+
+**Are fourcores.gg deck links OK?** Yes, they're saved with the game and never shown publicly.
+Summit can't read them, so send `winner_avatar` / `loser_avatar`, and send `players[]` with
+the cards played for Summit's card stats.
+
+**Draws?** Summit ranked has no draws. Don't report them.

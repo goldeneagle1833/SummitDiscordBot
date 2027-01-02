@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request
 from repositories.pairings import PairingRepository
 from routes.api.matchmaking import relay_to_bot
 from services.external_match import ExternalMatchService
+from services.four_cores_players import resolve_four_cores_player
 from services.summit_player_numbers import UnknownPlayer, resolve_reported_player
 from utils.api_auth import FOUR_CORES, PARTNER_NAMES, current_partner, require_reporting_api_key
 
@@ -76,9 +77,12 @@ def report_external_match():
 
         # Players may be named by Discord id, Summit player number (Google
         # logins), google_<id> or verified email; all become bot-table ids.
+        # Four Cores may also name a player by their linked Four Cores
+        # account ("fourcores:<id>"), and its Discord ids must be known to Summit.
+        resolve = resolve_four_cores_player if four_cores else resolve_reported_player
         try:
-            winner_id = resolve_reported_player(data["winner_id"])
-            loser_id = resolve_reported_player(data["loser_id"])
+            winner_id = resolve(data["winner_id"])
+            loser_id = resolve(data["loser_id"])
         except UnknownPlayer as e:
             return jsonify({"error": str(e), "code": "UNKNOWN_PLAYER", "success": False}), 404
         _resolve_player_entries(data, {

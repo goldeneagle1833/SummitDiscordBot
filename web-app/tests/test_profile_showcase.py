@@ -292,3 +292,15 @@ def test_avatar_rows_use_their_games_with_that_avatar(client, match_db):
     look = client.get("/api/profile-looks").get_json()["looks"]["100"]
     assert look["elements"] == ["Water"]
     assert look["avatars"] == {"seer": ["Water"], "sparkmage": ["Fire"]}
+
+
+def test_profile_looks_failure_is_not_cached_by_the_browser(client, monkeypatch):
+    from repositories.user_profiles import UserProfileRepository
+
+    def boom(self):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(UserProfileRepository, "all_profile_looks", boom)
+    resp = client.get("/api/profile-looks")
+    assert resp.status_code == 200
+    assert resp.headers["Cache-Control"] == "no-store"

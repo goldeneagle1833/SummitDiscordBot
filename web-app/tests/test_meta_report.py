@@ -1065,6 +1065,30 @@ def test_deck_format_reads_the_set_from_the_cards():
     assert meta_report.game_format("Gothic", "Beta") == "Cube"
 
 
+def test_arthurian_gothic_sealed_is_its_own_format_from_2027():
+    mixed = GOTHIC_CARDS[:6] + AL_CARDS  # 2 AL + 4 Gothic sealed pool
+    label = "Arthurian Legends + Gothic"
+    # Before the league switched it was a mix, so Cube (unchanged).
+    assert meta_report.deck_format(mixed) == "Cube"
+    assert meta_report.deck_format(mixed, "2026-12-31") == "Cube"
+    assert meta_report.deck_format(mixed, "2027-01-01") == label
+    # An all-Gothic deck built from that pool counts as the league format too.
+    assert meta_report.deck_format(GOTHIC_CARDS, "2027-01-02") == label
+    # Beta cards are outside the pool: still Cube / Beta.
+    assert meta_report.deck_format(BETA_CARDS, "2027-01-02") == "Beta"
+    assert meta_report.deck_format(BETA_CARDS[:6] + AL_CARDS, "2027-01-02") == "Cube"
+    assert meta_report.game_format(label, label) == label
+    assert meta_report.game_format(label, None) == label
+
+
+def test_limited_games_label_arthurian_gothic_sealed(limited_db):
+    mixed = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS[:6] + AL_CARDS)
+    add_limited(limited_db, "2026-12-30", mixed, mixed)
+    add_limited(limited_db, "2027-01-02", mixed, mixed)
+    games = meta_report.limited_games("2026-12-01", "2027-01-10", limited_db)
+    assert sorted(g["format"] for g in games) == ["Arthurian Legends + Gothic", "Cube"]
+
+
 def test_limited_games_get_a_format_from_their_decks(limited_db):
     gothic = limited_deck("Sorcerer", ["Fire"], GOTHIC_CARDS)
     cube = limited_deck("Sorcerer", ["Water"], GOTHIC_CARDS[:6] + AL_CARDS)

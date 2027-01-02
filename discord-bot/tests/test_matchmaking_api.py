@@ -402,8 +402,10 @@ async def test_sorcery_online_decided_result_records_and_closes_each_queue_type(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("queue_type", ["ranked", "testing", "limited"])
 async def test_sorcery_online_no_contest_closes_each_queue_without_a_match_record(
-    mock_bot, queue_type,
+    mock_bot, queue_type, monkeypatch,
 ):
+    # Reported after the 2-minute grace (test_no_contest_grace.py covers inside it)
+    monkeypatch.setattr("services.summit_result_reporting.NO_CONTEST_GRACE_SECONDS", 0)
     if queue_type == "limited":
         pairing_id = save_limited_pairing(
             1, 10, 20, "deck-a", "deck-b", 101, 202,

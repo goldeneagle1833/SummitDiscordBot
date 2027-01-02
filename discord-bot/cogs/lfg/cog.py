@@ -23,7 +23,7 @@ from cogs.lfg.state import (
     mark_paired,
     matching_web_users,
 )
-from cogs.lfg.helpers import send_milestone_announcement
+from cogs.lfg.helpers import limited_id_hint, send_milestone_announcement
 from cogs.lfg.queue_waits import log_entry_ended, log_queue_wait
 from cogs.lfg.match_reporting import LFGReportButtons, _apply_ladder_elo, LimitedReportView
 from cogs.lfg.persistent_confirm import create_match_card_view
@@ -4499,7 +4499,7 @@ class LFGCog(commands.Cog):
                     details=f"Corrected match #{match_id}: winner flipped from {result['original_winner_name']} to {result['new_winner_name']}, {result['recalculated_count']} subsequent matches recalculated",
                 )
             except ValueError as e:
-                await status_msg.edit(content=str(e))
+                await status_msg.edit(content=f"{e}{limited_id_hint(match_id)}")
             except Exception as e:
                 error_embed = discord.Embed(
                     title="Match Correction Failed",
@@ -4517,7 +4517,10 @@ class LFGCog(commands.Cog):
                 f"A correction request for Match #{match_id} has been sent to **{result['other_player_name']}** for confirmation."
             )
         else:
-            await ctx.send(result.get("message") or "Could not send the correction request.")
+            message = result.get("message") or "Could not send the correction request."
+            if result["status"] in ("not_found", "not_in_match"):
+                message += limited_id_hint(match_id)
+            await ctx.send(message)
 
     @correct_match.error
     async def correct_match_error(self, ctx, error):

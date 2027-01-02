@@ -30,7 +30,9 @@ def correction_tip(match_id=None, match_type=None) -> str:
 
     Pass ``match_id`` wherever the match is already recorded so the command
     can be copied as-is; before that there is no id yet to name.
-    Precon games have their own ids, so they get their own (admin) command.
+    Precon and Limited games have their own ids, so they get their own (admin)
+    commands: ``!correct_match`` on a Limited id finds an unrelated Constructed
+    game with the same number.
     """
     match_ref = match_id if match_id else "<match id>"
     if match_type == "precon":
@@ -39,12 +41,27 @@ def correction_tip(match_id=None, match_type=None) -> str:
             f"`!remove_precon_match {match_ref}` — the game comes off the LM/FM ladder and "
             f"everyone's ratings are recalculated."
         )
+    if match_type == "limited":
+        return (
+            f"🛠️ **Wrong result reported?** Ask an admin in <#{MATCH_CORRECTION_CHANNEL_ID}> to run "
+            f"`!correct_limited_match {match_ref}` (Limited games have their own ids, so "
+            f"`!correct_match` can't find them) — Limited ELO is recalculated.\n"
+            f"🗑️ **Match shouldn't count?** Ask them for `!remove_limited_match {match_ref}` instead."
+        )
     return (
         f"🛠️ **Wrong result reported?** Run `!correct_match {match_ref}` in "
         f"<#{MATCH_CORRECTION_CHANNEL_ID}> — the other player confirms the fix "
         f"and ELO is recalculated.\n"
         f"🗑️ **Match shouldn't count?** Run `!remove_match {match_ref}` there "
         f"instead — the other player confirms and the match is removed."
+    )
+
+
+def limited_id_hint(match_id) -> str:
+    """Added when ``!correct_match`` refuses an id: it may be a Limited game's."""
+    return (
+        f"\nIf #{match_id} is a Limited game, an admin needs "
+        f"`!correct_limited_match {match_id}` instead (Limited games have their own ids)."
     )
 
 

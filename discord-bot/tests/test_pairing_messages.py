@@ -386,3 +386,16 @@ def test_links_in_pairing_messages_are_wrapped_to_skip_embeds():
     assert "<https://pso/a>" in reporter_text
     assert "<https://pso/b>" in other_text
     assert scrub_urls("Deck: <https://curiosa.io/decks/a>") == "Deck: [link removed]"
+
+
+def test_limited_correction_tip_names_the_limited_commands():
+    tip = correction_tip(1876, "limited")
+    assert "!correct_limited_match 1876" in tip
+    assert "!remove_limited_match 1876" in tip
+    assert "`!correct_match 1876`" not in tip
+
+
+def test_limited_id_hint_points_at_the_limited_command():
+    from cogs.lfg.helpers import limited_id_hint
+
+    assert "!correct_limited_match 1876" in limited_id_hint(1876)

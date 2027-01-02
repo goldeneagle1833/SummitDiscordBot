@@ -24,6 +24,7 @@ import stripe
 
 from repositories.sellers import SellerRepository
 from repositories.store import StoreRepository
+from utils.stripe_objects import stripe_get, stripe_id
 from services.coaching_payouts import (account_ready, create_recipient_account,
                                        fetch_account_status, onboarding_url)
 
@@ -83,14 +84,13 @@ class SellerPayoutService:
         if not pi:
             order = self.store.get_order(sale["order_id"]) or {}
             if order.get("payment_provider") == "stripe" and order.get("payment_ref"):
-                pi = stripe.checkout.Session.retrieve(order["payment_ref"]).get(
-                    "payment_intent")
+                pi = stripe_id(stripe_get(
+                    stripe.checkout.Session.retrieve(order["payment_ref"]),
+                    "payment_intent"))
         if not pi:
             return None
-        charge = stripe.PaymentIntent.retrieve(pi).get("latest_charge")
-        if isinstance(charge, dict):
-            charge = charge.get("id")
-        return charge
+        # Not .get(): Stripe objects aren't dicts in stripe-python 12+
+        return stripe_id(stripe_get(stripe.PaymentIntent.retrieve(pi), "latest_charge"))
 
     def pay_seller(self, storefront_id: int, actor: str, kind: str = "manual") -> dict:
         """Pay one seller for every payable sale. Raises ValueError if it can't."""
@@ -129,6 +129,13 @@ class SellerPayoutService:
                 errors.append(f"{s['order_number']}: {message}")
                 self.repo.record_transfer_error(s["id"], message)
                 logger.error(f"Seller transfer failed for sale {s['id']}: {e}")
+                continue
+            except Exception as e:
+                # A bug on our side: the sale stays owed, the payout still
+                # finishes (as failed), and the idempotency key is unchanged.
+                errors.append(f"{s['order_number']}: payout error on our side "
+                              f"({type(e).__name__}), nothing was sent")
+                logger.exception(f"Seller transfer crashed for sale {s['id']}")
                 continue
             if self.repo.record_transfer(s["id"], payout_id, transfer.id):
                 paid_cents += s["seller_cents"]

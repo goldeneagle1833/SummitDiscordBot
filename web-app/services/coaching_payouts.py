@@ -43,6 +43,7 @@ import stripe
 
 from repositories.coaching import PARTNER_NAME, CoachingRepository
 from repositories.store import StoreRepository
+from utils.stripe_objects import stripe_get, stripe_id
 
 logger = logging.getLogger(__name__)
 
@@ -218,10 +219,8 @@ class CoachPayoutService:
         if not pi:
             return None
         intent = stripe.PaymentIntent.retrieve(pi)
-        charge = intent.get("latest_charge")
-        if isinstance(charge, dict):
-            charge = charge.get("id")
-        return charge
+        # Not intent.get(): Stripe objects aren't dicts in stripe-python 12+
+        return stripe_id(stripe_get(intent, "latest_charge"))
 
     def partner_owed(self, paid_before: str | None = None) -> dict:
         sessions = self.repo.partner_payable_sessions(paid_before=paid_before)
@@ -269,10 +268,31 @@ class CoachPayoutService:
                 logger.error(f"Coaching transfer failed for session {s['id']} "
                              f"(partner={partner}): {e}")
                 continue
+            except Exception as e:
+                # A bug on our side (not a Stripe refusal). The session stays
+                # owed and the payout is still finished as failed instead of
+                # sitting on "Sending". No record_error: the idempotency key
+                # stays the same, so if Stripe did make a transfer, a retry
+                # gets that one back rather than paying twice.
+                errors.append(f"{s['order_number']}: payout error on our side "
+                              f"({type(e).__name__}), nothing was sent")
+                logger.exception(f"Coaching transfer crashed for session {s['id']} "
+                                 f"(partner={partner})")
+                continue
             if record(s["id"], payout_id, transfer.id):
                 paid_cents += s[cents_key]
                 paid_count += 1
         return paid_cents, paid_count, errors
+
+    def _transfer_sessions_safely(self, sessions: list[dict], destination: str,
+                                  payout_id: int, partner: bool) -> tuple[int, int, list[str]]:
+        """_transfer_sessions, but a crash still closes the payout row as failed."""
+        try:
+            return self._transfer_sessions(sessions, destination, payout_id, partner)
+        except Exception as e:
+            self.repo.finish_payout(payout_id, 0, 0, "failed",
+                                    f"Stopped by an error on our side ({type(e).__name__})")
+            raise
 
     def pay_partner(self, actor: str, kind: str = "manual", period: str | None = None,
                     paid_before: str | None = None, note: str = "") -> dict:
@@ -284,7 +304,7 @@ class CoachPayoutService:
         if not account["stripe_account_id"] or not account["payouts_enabled"]:
             raise ValueError(f"{PARTNER_NAME} hasn't finished setting up payouts on Stripe")
         payout_id = self.repo.create_payout(None, kind, period, actor, note, payee="partner")
-        paid_cents, paid_count, errors = self._transfer_sessions(
+        paid_cents, paid_count, errors = self._transfer_sessions_safely(
             sessions, account["stripe_account_id"], payout_id, partner=True)
         status = "paid" if not errors else ("partial" if paid_count else "failed")
         self.repo.finish_payout(payout_id, paid_cents, paid_count, status,
@@ -338,7 +358,7 @@ class CoachPayoutService:
                 f"{coach['display_name']} hasn't finished setting up payouts on Stripe")
 
         payout_id = self.repo.create_payout(coach_id, kind, period, actor, note)
-        paid_cents, paid_count, errors = self._transfer_sessions(
+        paid_cents, paid_count, errors = self._transfer_sessions_safely(
             sessions, coach["stripe_account_id"], payout_id, partner=False)
 
         status = "paid" if not errors else ("partial" if paid_count else "failed")

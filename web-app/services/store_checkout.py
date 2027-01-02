@@ -35,6 +35,7 @@ import os
 import stripe
 
 from repositories.store import StoreRepository, webhook_secret_env
+from utils.stripe_objects import stripe_get
 from services.store_shipping import listing_shipping_cents
 from services.store_ship_area import (
     AREA_DETAIL, REFUSED_MESSAGE, US_REGIONS, address_ships, clean_state, state_ships,
@@ -503,7 +504,7 @@ class StoreCheckoutService:
         if not account_id:
             return False
         account = stripe.Account.retrieve(account_id)
-        enabled = bool(account.get("charges_enabled"))
+        enabled = bool(stripe_get(account, "charges_enabled"))
         self.repo.set_stripe_charges_enabled(account_id, enabled)
         return enabled
 

@@ -262,6 +262,36 @@ class TestPayouts:
         sale = sellers.get_sale_for_order(order["id"])
         assert sale["status"] == "owed" and "nope" in sale["transfer_error"]
 
+    def test_real_stripe_objects_not_dicts(self, mock_stripe, tmp_path):
+        import stripe as real_stripe
+        mock_stripe.StripeError = real_stripe.StripeError
+        store, sellers, sid = _setup(tmp_path)
+        _ready(sellers, sid)
+        self._shipped_sale(store, sid)
+        mock_stripe.PaymentIntent.retrieve.return_value = \
+            real_stripe.PaymentIntent.construct_from(
+                {"id": "pi_1", "latest_charge": "ch_real"}, "sk_test")
+        mock_stripe.checkout.Session.retrieve.return_value = \
+            real_stripe.checkout.Session.construct_from(
+                {"id": "cs_1", "payment_intent": "pi_1"}, "sk_test")
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_1")
+        result = self._service(store).pay_seller(sid, "admin")
+        assert result["status"] == "paid"
+        assert mock_stripe.Transfer.create.call_args.kwargs["source_transaction"] == "ch_real"
+
+    def test_crash_on_our_side_finishes_payout(self, mock_stripe, tmp_path):
+        import stripe as real_stripe
+        mock_stripe.StripeError = real_stripe.StripeError
+        store, sellers, sid = _setup(tmp_path)
+        _ready(sellers, sid)
+        order = self._shipped_sale(store, sid)
+        mock_stripe.PaymentIntent.retrieve.side_effect = AttributeError("boom")
+        mock_stripe.checkout.Session.retrieve.side_effect = AttributeError("boom")
+        result = self._service(store).pay_seller(sid, "admin")
+        assert result["status"] == "failed"
+        mock_stripe.Transfer.create.assert_not_called()
+        assert sellers.get_sale_for_order(order["id"])["status"] == "owed"
+
     def test_refund_after_payout_then_reverse(self, mock_stripe, tmp_path):
         store, sellers, sid = _setup(tmp_path)
         _ready(sellers, sid)

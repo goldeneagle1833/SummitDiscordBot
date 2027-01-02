@@ -162,11 +162,30 @@ def test_going_first_and_community_share(tables):
     assert review["more_games_than_pct"] == 50
 
 
+class _Clock:
+    """Stands in for the time module in services.year_review, reading ``now``."""
+
+    def __init__(self, now):
+        self.now = now
+
+    def time(self):
+        return self.now.timestamp()
+
+
+def _pin_clock(monkeypatch, now):
+    clock = _Clock(now)
+    monkeypatch.setattr(year_review, "time", clock)
+    return clock
+
+
 def test_review_is_saved_and_reused(tables, monkeypatch):
     _win(tables, "season_match_records", "2026-11-20 10:00:00", "200")
     calls = []
     real = year_review.build_year_review
     monkeypatch.setattr(year_review, "build_year_review", lambda *a, **k: calls.append(1) or real(*a, **k))
+    # Build times come from the clock; on the real clock after 2026 settled
+    # (Jan 2, 2027) every 2026 copy counts as final and is never rebuilt
+    _pin_clock(monkeypatch, NOW)
 
     first = year_review.get_year_review("100", 2026, now=NOW)
     again = year_review.get_year_review("100", 2026, now=NOW)
@@ -195,6 +214,42 @@ def test_past_year_is_kept_once_built_after_it_ended(tables, monkeypatch):
     review = year_review.get_year_review("100", 2025, now=NOW)
     assert len(calls) == 1
     assert review["complete"] is True
+
+
+def test_just_ended_year_is_reused_on_new_years_day(tables, monkeypatch):
+    """Jan 1: the year isn't settled yet, but a copy is reused like a current-year one.
+
+    It used to count as stale on every visit all of Jan 1, so each visit
+    rebuilt the whole review.
+    """
+    _win(tables, "season_match_records", "2026-11-20 10:00:00", "200")
+    calls = []
+    real = year_review.build_year_review
+    monkeypatch.setattr(year_review, "build_year_review", lambda *a, **k: calls.append(1) or real(*a, **k))
+    # The saved copy's build time comes from the clock, so pin it to the day
+    # being tested (the real clock made this pass only before Jan 2, 2027).
+    clock = _pin_clock(monkeypatch, datetime(2027, 1, 1, 15, 0, tzinfo=timezone.utc))
+    year_review.get_year_review("100", 2026, now=clock.now)
+    year_review.get_year_review("100", 2026, now=clock.now)
+    assert len(calls) == 1
+
+    # Once the year settles (Jan 2), a copy built before then is rebuilt once
+    clock.now = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
+    year_review.get_year_review("100", 2026, now=clock.now)
+    assert len(calls) == 2
+
+
+def test_fresh_rules(monkeypatch):
+    jan1 = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+    jan3 = datetime(2027, 1, 3, tzinfo=timezone.utc)
+    settled = datetime(2027, 1, 2, tzinfo=timezone.utc).timestamp()
+    _pin_clock(monkeypatch, jan1)
+    recent = jan1.timestamp() - 60
+    old = jan1.timestamp() - year_review.REFRESH_SECONDS - 60
+    assert year_review._fresh(recent, 2026, jan1) is True
+    assert year_review._fresh(old, 2026, jan1) is False
+    assert year_review._fresh(settled + 1, 2026, jan3) is True
+    assert year_review._fresh(settled - 1, 2026, jan3) is False
 
 
 def test_available_years(tables):

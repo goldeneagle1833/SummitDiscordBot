@@ -166,14 +166,17 @@ def _save(player_id: str, year: int, data: dict) -> None:
 
 
 def _fresh(built_at: float, year: int, now: datetime) -> bool:
-    if time.time() - built_at < REFRESH_SECONDS:
-        # Fresh enough in any year; before this check a past year built on
-        # Jan 1 was rebuilt on every request until Jan 2
+    # A year is settled on Jan 2 of the next year: late New Year's Eve games
+    # are in by then. A copy built after that is kept for good.
+    settled = datetime(year + 1, 1, 2, tzinfo=timezone.utc)
+    if built_at >= settled.timestamp():
         return True
-    if year < now.year:
-        # A past year only changes if it was last built before the year ended
-        return built_at >= datetime(year + 1, 1, 2, tzinfo=timezone.utc).timestamp()
-    return False
+    if now >= settled:
+        return False  # built before the year settled: rebuild once
+    # Until then (all of January 1st too) a copy is good for REFRESH_SECONDS.
+    # Treating the just-ended year as settled on Jan 1 rebuilt every review on
+    # every visit, all day (77 s a build under New Year's load).
+    return time.time() - built_at < REFRESH_SECONDS
 
 
 def get_year_review(player_id, year: int | None = None, now: datetime | None = None) -> dict:

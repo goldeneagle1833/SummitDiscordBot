@@ -35,8 +35,17 @@ _INDEXES = {
             "timestamp, winner_id, losser_id, winner_avatar, loser_avatar, match_type, voice, source",
         # PSO reports look up the replay link to catch repeats (was a full scan).
         "idx_season_match_records_replay": "replay_url",
+        # Dragonlord ladder: its ~40 games, not every row's deck lists
+        # (0.5-0.8 s a build, several seconds under load)
+        "idx_season_match_records_match_type": "match_type, timestamp",
+        # Season avatar honours: each side's W-L per avatar for one season,
+        # answered from the index without reading the rows
+        "idx_season_match_records_event_winner_avatar": "event_id, winner_avatar, winner_id, source",
+        "idx_season_match_records_event_loser_avatar": "event_id, loser_avatar, losser_id, source",
     },
     "match_records_archive": {
+        "idx_match_records_archive_event_winner_avatar": "event_id, winner_avatar, winner_id, source",
+        "idx_match_records_archive_event_loser_avatar": "event_id, loser_avatar, losser_id, source",
         "idx_match_records_archive_event": "event_id",
         "idx_match_records_archive_winner": "winner_id",
         "idx_match_records_archive_loser": "losser_id",

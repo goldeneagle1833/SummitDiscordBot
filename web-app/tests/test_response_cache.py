@@ -103,3 +103,27 @@ def test_season_table_gets_covering_and_replay_indexes(tmp_path):
         "WHERE timestamp >= ? AND winner_avatar IS NOT NULL", ("2026",)))
     assert "COVERING INDEX idx_season_match_records_season_stats" in plan
     conn.close()
+
+
+def test_dragonlord_and_honours_queries_use_their_indexes(tmp_path):
+    from migrations.add_match_records_indexes import migrate
+
+    db = tmp_path / "m.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE season_match_records (winner_id, losser_id, timestamp, json_deck_data_winner, "
+        "json_deck_data_loser, source, match_type, voice, winner_avatar, loser_avatar, replay_url, event_id)"
+    )
+    conn.commit()
+    conn.close()
+    migrate(db)
+    conn = sqlite3.connect(db)
+    plan = " ".join(r[3] for r in conn.execute(
+        "EXPLAIN QUERY PLAN SELECT rowid, json_deck_data_winner FROM season_match_records"
+        " WHERE match_type = 'dragonlord' ORDER BY timestamp ASC, rowid ASC"))
+    assert "idx_season_match_records_match_type" in plan
+    plan = " ".join(r[3] for r in conn.execute(
+        "EXPLAIN QUERY PLAN SELECT winner_id, winner_avatar FROM season_match_records"
+        " WHERE event_id = 9 AND winner_avatar IS NOT NULL AND (source IS NULL OR source != 'Bracket')"))
+    assert "COVERING INDEX idx_season_match_records_event_winner_avatar" in plan
+    conn.close()

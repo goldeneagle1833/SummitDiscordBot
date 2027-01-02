@@ -14,9 +14,9 @@ The running season never earns any.
 """
 
 import logging
-import os
 import sqlite3
 import threading
+import time
 
 import webapp_config
 from repositories.elo import EloRepository
@@ -27,6 +27,11 @@ HONOUR_PLACES = 3
 HONOUR_MIN_GAMES = 10
 PLACE_WORDS = {1: "Top", 2: "2nd", 3: "3rd"}
 
+# Honours only change when a season ends (or, rarely, when an admin corrects
+# an ended season's games), so a built list is kept while the ended seasons
+# stay the same, for up to CACHE_SECONDS.
+CACHE_SECONDS = 15 * 60
+
 _cache = {}
 _cache_lock = threading.Lock()
 
@@ -34,19 +39,6 @@ _cache_lock = threading.Lock()
 def honour_label(place: int, avatar: str) -> str:
     """'Top Imposter', '2nd Imposter', '3rd Imposter'."""
     return f"{PLACE_WORDS[place]} {avatar}"
-
-
-def _db_signature() -> tuple:
-    """Changes whenever elo.db or match_records.db (or their WAL files) are written."""
-    parts = []
-    for path in (webapp_config.ELO_DB_PATH, webapp_config.MATCH_RECORDS_DB_PATH):
-        for suffix in ("", "-wal"):
-            try:
-                st = os.stat(f"{path}{suffix}")
-                parts.append((str(path), suffix, st.st_mtime_ns, st.st_size))
-            except OSError:
-                parts.append((str(path), suffix, None))
-    return tuple(parts)
 
 
 def _ended_avatar_seasons() -> list[dict]:
@@ -164,18 +156,25 @@ def _season_honours(season: dict, names: dict) -> list[dict]:
 
 
 def get_all_honours() -> list[dict]:
-    """Every honour from every ended Avatar-mode season, newest season first."""
-    key = _db_signature()
-    with _cache_lock:
-        if key in _cache:
-            return _cache[key]
+    """Every honour from every ended Avatar-mode season, newest season first.
 
-    honours = []
+    Kept while the list of ended seasons is unchanged, for CACHE_SECONDS. It
+    used to be keyed on the database files' modified times, which change with
+    every game the bot saves, so it was rebuilt (7-8 s) on nearly every call.
+    """
     try:
         seasons = _ended_avatar_seasons()
     except sqlite3.OperationalError as e:
         logger.warning("Could not list seasons for avatar honours: %s", e)
         seasons = []
+    key = tuple((s["id"], s["end_date"]) for s in seasons)
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < CACHE_SECONDS:
+            return hit[1]
+
+    honours = []
     names = _custom_names() if seasons else {}
     for season in reversed(seasons):
         try:
@@ -185,7 +184,7 @@ def get_all_honours() -> list[dict]:
 
     with _cache_lock:
         _cache.clear()
-        _cache[key] = honours
+        _cache[key] = (now, honours)
     return honours
 
 

@@ -96,8 +96,35 @@ def _public_coach(coach: dict) -> dict:
 
 
 SERVICE_KEYS = ("id", "name", "description", "price_cents", "is_active", "delivery",
-                "turnaround_days", "duration_minutes", "questions")
-SERVICE_DETAIL_KEYS = ("delivery", "turnaround_days", "duration_minutes", "questions")
+                "turnaround_days", "duration_minutes", "questions", "avatars")
+SERVICE_DETAIL_KEYS = ("delivery", "turnaround_days", "duration_minutes", "questions",
+                       "avatars")
+
+
+def _avatar_choices() -> list[str]:
+    from services.event_avatar_badges import avatar_names
+    try:
+        return avatar_names()
+    except Exception:
+        logger.warning("avatar list failed", exc_info=True)
+        from services.event_avatar_badges import KNOWN_AVATARS
+        return list(KNOWN_AVATARS)
+
+
+def _canon_avatars(data: dict) -> None:
+    """Swap a service's "only these Avatars" list for the real Avatar names. Raises ValueError."""
+    if not data.get("avatars"):
+        return
+    if not isinstance(data["avatars"], (list, tuple)):
+        raise ValueError("Avatars must be a list")
+    names = {n.lower(): n for n in _avatar_choices()}
+    out = []
+    for a in data["avatars"]:
+        name = names.get(" ".join(str(a or "").split()).lower())
+        if name is None:
+            raise ValueError(f"{a} isn't an Avatar")
+        out.append(name)
+    data["avatars"] = out
 
 
 def _session_done_notice(repo, s: dict) -> None:
@@ -223,6 +250,7 @@ def my_coaching():
         "services": [{k: o.get(k) for k in SERVICE_KEYS}
                      for o in repo.coach_services(coach["id"])],
         "max_services": MAX_COACH_SERVICES,
+        "avatar_choices": _avatar_choices(),
         "store_open": listing is not None,
         "store_live": bool(listing and listing.get("is_active") and not listing.get("is_private")),
         "hold_days": repo.hold_days(),
@@ -271,6 +299,7 @@ def add_my_service():
     data = request.get_json(silent=True) or {}
     repo = _repo()
     try:
+        _canon_avatars(data)
         option_id = repo.add_coach_service(
             coach["id"], data.get("name"), data.get("price_cents"),
             str(data.get("description") or ""),
@@ -292,6 +321,7 @@ def update_my_service(option_id: int):
     data = request.get_json(silent=True) or {}
     repo = _repo()
     try:
+        _canon_avatars(data)
         updated = repo.update_coach_service(coach["id"], option_id, **data)
     except LookupError as e:
         return jsonify({"error": str(e)}), 404

@@ -80,3 +80,33 @@ def is_shadow_banned(user_id) -> bool:
     except sqlite3.Error as e:
         logger.error(f"shadow ban lookup failed for {user_id}: {e}")
         return False
+
+
+def set_shadow_ban(user_id, *, user_name=None, by_id=None, by_name=None, reason=None) -> None:
+    """Shadow ban a player (or refresh who/why if they already are)."""
+    import datetime
+
+    with _get_connection() as conn:
+        conn.execute(CREATE_SQL)
+        conn.execute(
+            """
+            INSERT INTO shadow_bans (user_id, user_name, banned_by_id, banned_by_name, reason, banned_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                user_name = excluded.user_name,
+                banned_by_id = excluded.banned_by_id,
+                banned_by_name = excluded.banned_by_name,
+                reason = excluded.reason,
+                banned_at = excluded.banned_at
+            """,
+            (str(user_id), user_name, None if by_id is None else str(by_id), by_name, reason,
+             datetime.datetime.now(datetime.timezone.utc).isoformat()),
+        )
+
+
+def remove_shadow_ban(user_id) -> bool:
+    """Lift a shadow ban. False if they didn't have one."""
+    with _get_connection() as conn:
+        conn.execute(CREATE_SQL)
+        cur = conn.execute("DELETE FROM shadow_bans WHERE user_id = ?", (str(user_id),))
+        return cur.rowcount > 0

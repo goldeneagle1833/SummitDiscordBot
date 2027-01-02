@@ -222,6 +222,76 @@ class TestPayouts:
         assert result["status"] == "failed" and result["sessions"] == 0
         assert [p["id"] for p in repo.payable_sessions()] == [s["id"]]
 
+    def test_real_stripe_objects_not_dicts(self, mock_stripe, tmp_path):
+        """Jan 2027: stripe-python objects have no .get(); Pay now crashed and
+        left a $0 payout on "Sending". Use real Stripe objects, not dicts."""
+        import stripe as real_stripe
+        mock_stripe.StripeError = real_stripe.StripeError
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._partner_ready(repo)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = \
+            real_stripe.PaymentIntent.construct_from(
+                {"id": "pi_123", "latest_charge": "ch_real"}, "sk_test")
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_1")
+        result = self._service(store).pay_coach(coach["id"], "admin")
+        assert result["status"] == "paid" and result["amount_cents"] == 2275
+        assert mock_stripe.Transfer.create.call_args.kwargs["source_transaction"] == "ch_real"
+        assert repo.list_payouts()[0]["status"] == "paid"
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_pso")
+        assert self._service(store).pay_partner("admin")["amount_cents"] == 525
+
+    def test_expanded_charge_object(self, mock_stripe, tmp_path):
+        import stripe as real_stripe
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.return_value = \
+            real_stripe.PaymentIntent.construct_from(
+                {"id": "pi_123", "latest_charge": {"id": "ch_x", "object": "charge"}},
+                "sk_test")
+        mock_stripe.Transfer.create.return_value = MagicMock(id="tr_1")
+        self._service(store).pay_coach(coach["id"], "admin")
+        assert mock_stripe.Transfer.create.call_args.kwargs["source_transaction"] == "ch_x"
+
+    def test_crash_on_our_side_finishes_payout_as_failed(self, mock_stripe, tmp_path):
+        import stripe as real_stripe
+        mock_stripe.StripeError = real_stripe.StripeError
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        mock_stripe.PaymentIntent.retrieve.side_effect = AttributeError("boom")
+        result = self._service(store).pay_coach(coach["id"], "admin")
+        assert result["status"] == "failed" and result["sessions"] == 0
+        assert "nothing was sent" in result["errors"][0]
+        mock_stripe.Transfer.create.assert_not_called()
+        payout = repo.list_payouts()[0]
+        assert payout["status"] == "failed" and payout["finished_at"]
+        # Still owed, and no error saved, so a retry reuses the same key
+        assert [p["id"] for p in repo.payable_sessions()] == [s["id"]]
+        assert not repo.get_session(s["id"]).get("transfer_error")
+
+    def test_stuck_sending_payouts_closed(self, mock_stripe, tmp_path):
+        from repositories.coaching import close_stuck_payouts
+        store, repo, pid, opts, coach = _setup(tmp_path)
+        self._ready(repo, coach)
+        _, s = self._paid_session(store, repo, pid, opts, coach)
+        old = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        stuck = repo.create_payout(coach["id"], "manual", None, "admin")
+        fresh = repo.create_payout(coach["id"], "manual", None, "admin")
+        used = repo.create_payout(coach["id"], "manual", None, "admin")
+        assert repo.record_transfer(s["id"], used, "tr_1")
+        with repo._connect() as conn:
+            conn.execute("UPDATE coach_payouts SET created_at = ? WHERE id IN (?, ?)",
+                         (old, stuck, used))
+            assert close_stuck_payouts(conn) == 1
+        rows = {p["id"]: p for p in repo.list_payouts()}
+        assert rows[stuck]["status"] == "failed" and "nothing was sent" not in rows[stuck]["error"]
+        assert "before anything was sent" in rows[stuck]["error"]
+        assert rows[fresh]["status"] == "pending"   # may still be running
+        assert rows[used]["status"] == "pending"    # paid something: left alone
+
     def test_refund_after_payout_flags_reversal(self, mock_stripe, tmp_path):
         store, repo, pid, opts, coach = _setup(tmp_path)
         self._ready(repo, coach)

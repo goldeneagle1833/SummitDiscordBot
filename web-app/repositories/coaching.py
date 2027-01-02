@@ -204,6 +204,33 @@ def ensure_schema(conn) -> None:
     if "payee" not in payout_cols:
         conn.execute("ALTER TABLE coach_payouts ADD COLUMN payee TEXT NOT NULL "
                      "DEFAULT 'coach'")
+    close_stuck_payouts(conn)
+
+
+STUCK_PAYOUT_ERROR = ("Didn't finish: an error on our side stopped it before "
+                      "anything was sent to Stripe. What it was for is still owed.")
+
+
+def close_stuck_payouts(conn, older_than_minutes: int = 60) -> int:
+    """Mark payouts that never finished (left on "Sending") as failed.
+
+    A payout row is made first and finished after its transfers. If the
+    process crashed in between (Jan 2027: stripe-python objects lost .get()),
+    the row stayed 'pending' with $0 forever. Only rows with no session
+    recorded against them are closed, so nothing that was paid is touched;
+    their sessions never left the payable list.
+    """
+    cutoff = (datetime.now(timezone.utc)
+              - timedelta(minutes=older_than_minutes)).isoformat()
+    cur = conn.execute(
+        """UPDATE coach_payouts SET status = 'failed', error = ?, finished_at = ?
+           WHERE status = 'pending' AND finished_at IS NULL AND created_at < ?
+             AND NOT EXISTS (SELECT 1 FROM coaching_sessions cs
+                             WHERE cs.payout_id = coach_payouts.id
+                                OR cs.partner_payout_id = coach_payouts.id)""",
+        (STUCK_PAYOUT_ERROR, _now(), cutoff),
+    )
+    return cur.rowcount
 
 
 def _now() -> str:

@@ -27,8 +27,10 @@ describe('TokenCreator', () => {
     pilots.token_creator = true
     page()
     expect(await screen.findByTestId('token-canvas')).toBeTruthy()
-    // Full art only, no threshold symbols (Bruce 2026-12-09)
-    expect(FORMATS.map((f) => f.id)).toEqual(['full-art'])
+    // Full art + the Banner frame Bruce picked (2026-12-10)
+    expect(FORMATS.map((f) => f.id)).toEqual(['full-art', 'banner'])
+    fireEvent.click(screen.getByRole('button', { name: 'Banner' }))
+    expect(screen.getByRole('button', { name: 'Banner' }).getAttribute('aria-pressed')).toBe('true')
     // Summit's own threshold symbols + bursts (Bruce 2026-12-10)
     expect(screen.getByRole('heading', { name: 'Threshold' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'More Fire' })).toBeTruthy()
@@ -112,10 +114,10 @@ describe('Layout moves and settings file (Bruce 2026-12-10)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset name' }))
     expect(screen.getByText('Size 100%')).toBeTruthy()
     // The fade only moves up and down
-    fireEvent.click(screen.getByRole('button', { name: 'Bottom fade' }))
-    expect(screen.queryByLabelText('Bottom fade size')).toBeNull()
-    expect(screen.queryByLabelText('Bottom fade left / right')).toBeNull()
-    expect(screen.getByLabelText('Bottom fade up / down')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Bottom fade / box' }))
+    expect(screen.queryByLabelText('Bottom fade / box size')).toBeNull()
+    expect(screen.queryByLabelText('Bottom fade / box left / right')).toBeNull()
+    expect(screen.getByLabelText('Bottom fade / box up / down')).toBeTruthy()
   })
 
   it('round-trips settings and rejects other files', () => {

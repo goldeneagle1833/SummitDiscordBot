@@ -56,6 +56,7 @@ EXTERNAL_SERVICES = {
     "curiosa.io": "curiosa",
     "sorcerytcg.com": "curiosa",
     "playsorceryonline.com": "sorcery_online",
+    "playsorcery.online": "sorcery_online",
     "discord.com": "discord",
     "discordapp.com": "discord",
     "googleapis.com": "google",

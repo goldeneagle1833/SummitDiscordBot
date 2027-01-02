@@ -44,6 +44,8 @@ _EVENT_URL_RE = re.compile(
 
 _CURIOSA_HOSTS = ("curiosa.io", "sorcerytcg.com")
 _PSO_HOST = "playsorceryonline.com"
+# PSO moved to playsorcery.online on 2026-12-20; links on either address count
+_PSO_HOSTS = (_PSO_HOST, "playsorcery.online")
 _PSO_DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,}$")
 _CURIOSA_DECK_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 # Path segments the deckbuilder appends after the id; not part of the id.
@@ -75,7 +77,7 @@ def _host_matches(netloc: str, host: str) -> bool:
 def get_pso_deck_id(url: str) -> str | None:
     """Return the deck id from a Play Sorcery Online deck link, else None."""
     parsed = _split_url(url)
-    if not parsed or not _host_matches(parsed.netloc, _PSO_HOST):
+    if not parsed or not any(_host_matches(parsed.netloc, h) for h in _PSO_HOSTS):
         return None
     deck_id = urllib.parse.parse_qs(parsed.query).get("deck", [""])[0].strip()
     return deck_id if _PSO_DECK_ID_RE.match(deck_id) else None

@@ -123,7 +123,7 @@ async def validate_deck_points(deck_url: str) -> tuple[bool, str, int, int]:
         return True, "No point restrictions configured.", 0, max_budget
 
     # Fetch deck data from DraftSorcery or Curiosa
-    if "playsorceryonline.com" in deck_url.lower():
+    if "playsorceryonline.com" in deck_url.lower() or "playsorcery.online" in deck_url.lower():
         deck_data = await _fetch_sorcery_online_deck(deck_url)
         if not deck_data:
             return False, "Could not fetch deck data from Play Sorcery Online. Check the URL and try again.", 0, max_budget

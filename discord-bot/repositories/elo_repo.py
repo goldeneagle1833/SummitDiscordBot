@@ -1304,7 +1304,7 @@ def upgrade_pairing_to_voice(pairing_id: int) -> str:
     return "updated"
 
 
-REPLAY_HOSTS = ("playsorceryonline.com",)
+REPLAY_HOSTS = ("playsorceryonline.com", "playsorcery.online")
 # Schemes that would run code if a "Watch" link were clicked; never saved
 _UNSAFE_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
 

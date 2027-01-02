@@ -7,7 +7,7 @@ const MIN_CHARS = 2
 /** A pasted deck link (Curiosa, sorcerytcg.com, Play Sorcery Online) rather than words to search. */
 export function looksLikeDeckUrl(text) {
   const t = (text || '').trim().toLowerCase()
-  return t.startsWith('http') || /curiosa\.io|sorcerytcg\.com|playsorceryonline\.com/.test(t)
+  return t.startsWith('http') || /curiosa\.io|sorcerytcg\.com|playsorceryonline\.com|playsorcery\.online/.test(t)
 }
 
 /**

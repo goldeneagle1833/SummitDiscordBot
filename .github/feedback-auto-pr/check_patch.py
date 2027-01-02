@@ -78,7 +78,13 @@ def one_line(text, limit):
 def decide(item_id: int, out: Path) -> dict:
     triage_path = out / "triage.json"
     if not triage_path.exists():
-        return {"status": "failed", "note": "The auto PR run didn't finish this item."}
+        note = "The auto PR run didn't finish this item."
+        err_path = out / "claude_error.txt"
+        if err_path.exists():
+            err = one_line(err_path.read_text(errors="replace"), 300)
+            if err:
+                note = f"Claude stopped before finishing: {err}"
+        return {"status": "failed", "note": note}
     try:
         triage = json.loads(triage_path.read_text())
     except json.JSONDecodeError:

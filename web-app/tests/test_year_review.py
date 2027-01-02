@@ -162,11 +162,30 @@ def test_going_first_and_community_share(tables):
     assert review["more_games_than_pct"] == 50
 
 
+class _Clock:
+    """Stands in for the time module in services.year_review, reading ``now``."""
+
+    def __init__(self, now):
+        self.now = now
+
+    def time(self):
+        return self.now.timestamp()
+
+
+def _pin_clock(monkeypatch, now):
+    clock = _Clock(now)
+    monkeypatch.setattr(year_review, "time", clock)
+    return clock
+
+
 def test_review_is_saved_and_reused(tables, monkeypatch):
     _win(tables, "season_match_records", "2026-11-20 10:00:00", "200")
     calls = []
     real = year_review.build_year_review
     monkeypatch.setattr(year_review, "build_year_review", lambda *a, **k: calls.append(1) or real(*a, **k))
+    # Build times come from the clock; on the real clock after 2026 settled
+    # (Jan 2, 2027) every 2026 copy counts as final and is never rebuilt
+    _pin_clock(monkeypatch, NOW)
 
     first = year_review.get_year_review("100", 2026, now=NOW)
     again = year_review.get_year_review("100", 2026, now=NOW)
@@ -195,22 +214,6 @@ def test_past_year_is_kept_once_built_after_it_ended(tables, monkeypatch):
     review = year_review.get_year_review("100", 2025, now=NOW)
     assert len(calls) == 1
     assert review["complete"] is True
-
-
-class _Clock:
-    """Stands in for the time module in services.year_review, reading ``now``."""
-
-    def __init__(self, now):
-        self.now = now
-
-    def time(self):
-        return self.now.timestamp()
-
-
-def _pin_clock(monkeypatch, now):
-    clock = _Clock(now)
-    monkeypatch.setattr(year_review, "time", clock)
-    return clock
 
 
 def test_just_ended_year_is_reused_on_new_years_day(tables, monkeypatch):

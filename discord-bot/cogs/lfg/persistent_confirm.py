@@ -880,7 +880,7 @@ def _dispute_reset_message(*, is_disputer, other_name, other_mention, deck_url, 
     if deck_url and not in_public_channel:
         lines.append(f"**Your Deck:** <{deck_url}>")
     lines.append("")
-    lines.append(correction_tip())
+    lines.append(correction_tip(match_type=match_type))
     return "\n".join(lines)
 
 

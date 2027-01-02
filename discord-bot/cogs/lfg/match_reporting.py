@@ -881,7 +881,7 @@ class WentFirstView(discord.ui.View):
             await interaction.followup.send(
                 f"{match_type_emoji} **{match_type_label} Match Found!** You've been matched with "
                 f"{self.opponent_user.mention}!{deck_text}\n\n"
-                f"Report the match result below:\n\n{correction_tip()}",
+                f"Report the match result below:\n\n{correction_tip(match_type=self.match_type)}",
                 view=view_reporter,
             )
         except discord.NotFound as e:
@@ -906,7 +906,7 @@ class WentFirstView(discord.ui.View):
                         scrub_urls(
                             f"{interaction.user.mention} {match_type_emoji} **{match_type_label} Match Found!** "
                             f"You've been matched with {self.opponent_user.mention}!\n\n"
-                            f"Report the match result below:\n\n{correction_tip()}"
+                            f"Report the match result below:\n\n{correction_tip(match_type=self.match_type)}"
                         ),
                         view=view_reporter,
                     )

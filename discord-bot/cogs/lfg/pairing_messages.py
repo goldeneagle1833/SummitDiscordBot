@@ -151,6 +151,7 @@ def _build_body(
     self_avatar=None,
     opponent_avatar=None,
     meta_text="",
+    match_type=None,
 ):
     """Compose one player's match message.
 
@@ -184,7 +185,7 @@ def _build_body(
 
     return (
         f"{opening}\n\n{role_line}\n\n"
-        f"{_refresh_tip(is_reporter)}\n{correction_tip()}"
+        f"{_refresh_tip(is_reporter)}\n{correction_tip(match_type=match_type)}"
         f"{game_text}{voice_text}"
     )
 
@@ -230,11 +231,12 @@ async def _open_dm_disabled_channel(bot, user_id):
 
 async def _send_reporter(
     bot, reporter, other, *, title, match_card_view, game_url, game_text, voice_text,
-    meta_matches=None,
+    meta_matches=None, match_type=None,
 ):
     """Deliver the match card. Returns True if it had to go to the fallback channel."""
     content = _build_body(
         title=title,
+        match_type=match_type,
         opponent_user=other.user,
         self_deck_url=reporter.deck_url,
         reporter_name=reporter.display_name,
@@ -276,6 +278,7 @@ async def _send_reporter(
             fallback = scrub_urls(
                 _build_body(
                     title=title,
+                    match_type=match_type,
                     opponent_user=other.user,
                     self_deck_url=None,
                     reporter_name=reporter.display_name,
@@ -325,6 +328,7 @@ async def _send_other(
     """
     content = _build_body(
         title=title,
+        match_type=match_type,
         opponent_user=reporter.user,
         self_deck_url=other.deck_url,
         reporter_name=reporter.display_name,
@@ -365,6 +369,7 @@ async def _send_other(
             fallback = scrub_urls(
                 _build_body(
                     title=title,
+                    match_type=match_type,
                     opponent_user=reporter.user,
                     self_deck_url=None,
                     reporter_name=reporter.display_name,
@@ -477,6 +482,7 @@ async def send_pairing_messages(
         game_text=reporter_game_text,
         voice_text=voice_text,
         meta_matches=meta_matches,
+        match_type=match_type,
     )
     other_fell_back = await _send_other(
         bot,

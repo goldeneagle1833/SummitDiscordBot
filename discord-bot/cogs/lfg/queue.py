@@ -1639,7 +1639,7 @@ class JoinQueueButtons(discord.ui.View):
                     f"{match_type_emoji} **{match_type_label} Match Report**\n\n"
                     f"**Opponent:** {opponent_user.mention}{reporter_deck_text}\n\n"
                     f"Use the button below to report the result.\n\n"
-                    f"{correction_tip()}",
+                    f"{correction_tip(match_type=match_type)}",
                     view=match_card_view,
                 )
                 try:
@@ -1670,7 +1670,7 @@ class JoinQueueButtons(discord.ui.View):
                             f"{interaction.user.mention} {match_type_emoji} **{match_type_label} Match Report**\n\n"
                             f"**Opponent:** {opponent_user.mention}\n\n"
                             f"Use the button below to report the result.\n\n"
-                            f"{correction_tip()}",
+                            f"{correction_tip(match_type=match_type)}",
                             view=match_card_view,
                         )
                         try:

@@ -123,7 +123,9 @@ async def test_both_players_get_the_same_match_type_and_the_correction_tip():
     emoji, label = match_type_presentation("limited")
     for text in (reporter_text, other_text):
         assert f"{emoji} **{label} Match Found!**" in text
-        assert "!correct_match <match id>" in text
+        # Limited games have their own ids: name the Limited command
+        assert "!correct_limited_match <match id>" in text
+        assert "`!correct_match <match id>`" not in text
         assert f"<#{MATCH_CORRECTION_CHANNEL_ID}>" in text
 
     # Each player sees their own deck, never their opponent's.
@@ -399,3 +401,28 @@ def test_limited_id_hint_points_at_the_limited_command():
     from cogs.lfg.helpers import limited_id_hint
 
     assert "!correct_limited_match 1876" in limited_id_hint(1876)
+
+
+@pytest.mark.asyncio
+async def test_pso_limited_result_dm_names_the_limited_command():
+    bot = MagicMock()
+    user = MagicMock()
+    user.send = AsyncMock()
+    bot.fetch_user = AsyncMock(return_value=user)
+
+    await _notify_sorcery_online_match_recorded(
+        bot,
+        match_id=1876,
+        match_type="limited",
+        winner_id=10,
+        winner_name="FabianW",
+        loser_id=20,
+        loser_name="childe_roland",
+    )
+
+    assert user.send.await_count == 2
+    for call in user.send.await_args_list:
+        text = call.args[0]
+        assert "**Match ID: #1876**" in text
+        assert "!correct_limited_match 1876" in text
+        assert "`!correct_match 1876`" not in text
